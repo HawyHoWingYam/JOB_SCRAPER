@@ -55,7 +55,7 @@ Existing security exclusion remains. Section13.5/17 do not authorize security
 implementation; sections14/16 require measurement before indexes/cache/transport.
 User authorization for root to choose and continue implementation persists.
 
-Rechecked on2026-10-08 during Job Detail delivery: the user's current file still
+Rechecked on2026-10-08 during Manual field delivery: the user's current file still
 matches the accepted851-line SHA above. Sections1–18 and appended19 remain
 included in this goal program with the stated contract/measurement boundaries.
 
@@ -92,7 +92,7 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 2.4 Browser recovery | Observed behavior / P1 regression gate | Locally delivered collection-shrink recovery, public PG/browser desktop/narrow checks and retained failure context. Loading/no-data guidance remains an incremental audit. |
 | 2.5 Export | P1 actionable feedback locally delivered | Child10-07-job-browser-export-feedback: server-owned10,000 cap/upfront block, keyboard filter recovery without apply, structured growth rejection and no blind retry, actual serialized count/prepared download status. Actual PG10000/10001/all modes, multiline/all-page CSV, real model/browser desktop/narrow and loaded cross-origin counts passed. Frontend369/backend770+6skip/final export31/product17/actual2+loaded2+shared3/controlled16; affected3 healthy,9 owners retained and owned cleanup. Issue102 awaits manual QA. No disk-save or snapshot guarantee. |
 | 2.6 Navigation | P1/P2 proposal | Same-tab applied layers already restore. Manual source URL/submit/export selected; history/named searches/full mode/page/scroll persistence remain separate features. |
-| 3.1–3.3 Detail | P1 grouping/provenance/field recovery locally delivered | Child10-08-job-detail-evidence-clarity: posting/Manual facts and Description before governed Skills/generated content; named keyboard section jumps and bounded read-only refresh. Available empty Skills do not claim no extraction; unavailable fields remain distinct. Actual Manual create/GET/PATCH bug fixed to preserve types without Source projection; structured zero salary/currency preserved without invented period; Manual Source fields not applicable. Frontend420/42, backend782+6skip, actual PG4, final loaded actual browser2 at1366/760 plus320 reflow/read-only exact16-table snapshots; two changed owners/ten retained/owned cleanup. Issue109 manual QA pending. Wider metadata/cost/version proposals need existing contract reconciliation; Manual Browser/Related/experience ownership and broad accessibility remain audits. |
+| 3.1–3.3 Detail | P1 grouping/provenance/field recovery locally delivered | Child10-08-job-detail-evidence-clarity: posting/Manual facts and Description before governed Skills/generated content; named keyboard section jumps and bounded read-only refresh. Available empty Skills do not claim no extraction; unavailable fields remain distinct. Actual Manual create/GET/PATCH bug fixed to preserve types without Source projection; structured zero salary/currency preserved without invented period; Manual Source fields not applicable. Frontend420/42, backend782+6skip, actual PG4, final loaded actual browser2 at1366/760 plus320 reflow/read-only exact16-table snapshots; two changed owners/ten retained/owned cleanup. Issue109 manual QA pending. Wider metadata/cost/version proposals need existing contract reconciliation; Manual Browser/Related/pending experience consistency subsequently delivered as child10-08-manual-product-field-ownership; broader accessibility/mixed enriched provenance remain audits. |
 | 3.4 Related Jobs | Source observes then-local implementation; P1 regressions | Subsequently locally committed/loaded and fully verified navigation, Back/current rereads, retry and focus. Preserve AI-ranked vs similarity and reasons; similarity is not calibrated personal fit. |
 | 3.5 Manual editing | P1 unsent-exit protection locally delivered / regression scope | Child10-07-manual-job-unsaved-exit: confirmed silent Add Job input loss; guards changed unsent Cancel/toggle/Escape/backdrop/close, Sidebar/hash/Back and refresh; refusal keeps fields/editor/URL, clean/reverted input leaves directly. Submitted unknown commands retain original replay identity. Frontend384/backend771+6skip/actual recovery1/actual exits2/loaded2/shared1; real counts/events/worker/search/CSV, focus and Back/Forward passed. Only frontend restarted,11 owners retained, owned cleanup; issue103 awaits manual QA. |
 | 4.1–4.3 Visual system | P1/P2 state dimensions, hierarchy, interaction proposals | Separate posting/eligibility/freshness/execution, unknown neutral states, non-color cues. Company terminal success/partial/failure/unknown tones locally delivered with readable labels and actual browser checks; broader tokens/contrast/motion remain to audit. |
@@ -101,7 +101,7 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 7.1–7.4 Accessibility / responsive | Cross-stage P1 gate plus P1/P2 touch/reflow proposals | Local keyboard Related/Manual/Filters/edit-focus and1366/1440/760/320 Browser reflow verified; Manual dirty exits and long multilingual1366/760 flows delivered. No blanket WCAG conformance. Next audit skip link, dialog background/inherited-disabled focus, zoom and contrast/motion. |
 | 8 / 18 Prioritization | Unified A–E evidence roadmap; no fixed duration | A baseline reconciliation -> B clarity/recovery -> C information/accessibility -> D validated features -> E measured infrastructure. Cross-stage gates apply to every selected task. |
 | 9 Measurement | Baselines before numerical targets | Use named fixed datasets/environments and actual recovery/CSV/task evidence. No fabricated engagement/performance/cost/fit statistics. |
-| 10 / 11 Reuse / formatting | Reuse primitives and rendered tokens; dates/salary/count/status clarity | No mandatory new component library/tabs/toasts. Audit timezone distinctions, intact salary units, unavailable vs zero and long/unknown values. |
+| 10 / 11 Reuse / formatting | Reuse primitives and rendered tokens; dates/salary/count/status clarity | No mandatory new component library/tabs/toasts. Child10-08-manual-product-field-ownership preserves real types on both Related paths with explicit origin, shared Browser/detail numeric salary including zero/currency, and pending Manual experience/numeric-bound priority. Frontend425/backend786+6skip/PG7/actual2+loaded2, real filter/edit/CSV/reload/read snapshots; four owners/eight retained/owned cleanup. Issue110 manual QA pending. Extra canary export GET405 requires request-initiator investigation; broader formatting audits remain. |
 | 12 / Appendices A–B | Source entry points, regression scenarios, glossary and per-change records | Each child records public seams, actual vs controlled traffic, success/failure/race/cleanup evidence and limits. Source checklist is not a claim tests passed. |
 | 13.1–13.4 APIs / operations | P1–P3 additive recovery and measured lifecycle proposals | Existing error normalization, run/outbox infrastructure, pagination and preload observed. No generic queue/envelope/version redesign without actual compatibility need. |
 | 13.5 / 17 Security | Excluded implementation | No authentication/throttling/security audit changes. Normal valid field/search constraints and truthful existing errors remain in UX scope. |
@@ -270,7 +270,24 @@ old-state claim has been confirmed. Selected work must have a task with evidence
     selected deliveries/nine completed linked children, remains unfinished.
     Next audits: Manual Browser/Related/experience field ownership, broader
     accessibility and validated efficiency workflows; security excluded.
-11. Evaluate D efficiency features and E database/architecture work after named
+11. Completed delivery `10-08-manual-product-field-ownership` from3/11/19:
+    reproduced actual Manual similarity schema failure, AI target missing types,
+    search missing numeric pay and pending experience/numeric-level masking.
+    Explicit target origin/types preserve false Manual Source availability;
+    source conflicts still reject. Shared salary formatter/card contract preserves
+    zero/currency/units, pending Manual experience readable before AI. Final
+    frontend425/42/backend786+6skip/actual PG7, actual browser2+loaded2 at1366/760
+    plus320 reflow. Real edit/pay/experience/filter/CSV/reload and exact16-table
+    read snapshots pass. Fixed persisted vectors exercise actual pgvector only;
+    no model/ranking-quality claim. Source hashes caught old worker images;
+    retrieval/recommendation rebuilt/recreated plus backend/frontend restart,
+    eight other owners retained,20 hashes/health matched. Final canary exit0/two
+    owned DBs dropped with0connections/shared jobsdb retained/no cache/Redis deletes
+    or remaining streams. Root review/scout thread limit; issue110 manual QA pending.
+    Parent eleven local deliveries/ten completed linked children, unfinished.
+    Correct CSV observed with extra canary GET405; investigate actual request
+    initiator next, then accessibility/validated efficiency. Security excluded.
+12. Evaluate D efficiency features and E database/architecture work after named
    workflow evidence. Record deferred/declined choices; do not carry over the old
    speculative schedules/DDL/usage metrics or duplicate completed child tasks.
 
