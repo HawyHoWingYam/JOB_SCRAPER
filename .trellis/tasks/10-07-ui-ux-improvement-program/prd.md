@@ -76,6 +76,12 @@ now have complete narrow/enlarged create/edit facts and recovery evidence; nativ
 date/calendar and long title/Close clearance pass. Broader contrast/focus/hierarchy
 and validated efficiency audits remain, without changing the user source.
 
+Rechecked after Crawl recovery presentation delivery: same851-line accepted SHA.
+Sections7.3/11/15.3 now have measured normal/hover/focus contrast, native forced
+colors and whole-word narrow labels, with explicit helper and reviewed continuation
+flows. This remains scoped evidence; broader hierarchy/accessibility/efficiency
+audits continue without rewriting the user source.
+
 ## Delivery principles
 
 1. Prioritize a user being able to understand, complete and recover an actual
@@ -115,10 +121,10 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 4.1–4.3 Visual system | P1/P2 state dimensions, hierarchy, interaction proposals | Separate posting/eligibility/freshness/execution, unknown neutral states, non-color cues. Company terminal success/partial/failure/unknown tones locally delivered with readable labels and actual browser checks; broader tokens/contrast remain to audit; scoped reduced-motion support subsequently delivered. |
 | 5.1–5.4 Guidance | P1/P2 contextual help/notification/loading/recovery proposals | Existing shared client IDs/errors and page deadlines observed. Company retry, Browser recovery, Related retry and Manual entry repair locally delivered. Further recoveries must match actual cause/replay contract. |
 | 6.1–6.5 Efficiency features | P2/P3 presets, history, named searches, comparison/bulk candidates | Define draft-vs-apply, versioned full criteria, dates/capabilities, selection scope and item eligibility. No unsupported Remote/AI-state filter or bulk-delete inferred from examples. |
-| 7.1–7.4 Accessibility / responsive | Cross-stage P1 gate plus P1/P2 touch/reflow proposals | Modal/keyboard/reduced-motion children deliver native background/focus/guard/return, route-preserving main entry and live/lazy motion preference with readable pending/progress. Child10-08-manual-form-reflow now corrects measured320px200% main overflow480→320, wrapped Company modes/native optional fields/feedback/actions and title/Close clearance. Frontend436/45/lint/build/actual PG7/final loaded20(actual11+controlled9), real all-facts create/edit/response-loss/replay/worker/search/CSV pass under reduce. Only frontend restarted/two CSS sources matched/11 owners retained; four guarded DBs/three cycles/exact9 UUID keys/cache/canaries removed. Issues112–115 await explicit manual QA. Scoped Chromium evidence is not blanket WCAG/AT/zoom conformity; wider reflow/focus/contrast/touch remain audits. |
+| 7.1–7.4 Accessibility / responsive | Cross-stage P1 gate plus P1/P2 touch/reflow proposals | Modal/keyboard/reduced-motion children deliver native background/focus/guard/return, route-preserving main entry and live/lazy motion preference with readable pending/progress. Child10-08-manual-form-reflow now corrects measured320px200% main overflow480→320, wrapped Company modes/native optional fields/feedback/actions and title/Close clearance. Frontend436/45/lint/build/actual PG7/final loaded20(actual11+controlled9), real all-facts create/edit/response-loss/replay/worker/search/CSV pass under reduce. Only frontend restarted/two CSS sources matched/11 owners retained; four guarded DBs/three cycles/exact9 UUID keys/cache/canaries removed. Issues112–115 await explicit manual QA. Scoped Chromium evidence is not blanket WCAG/AT/zoom conformity; wider reflow/focus/contrast/touch remain audits. Subsequent child10-08-crawl-recovery-contrast corrects measured2.488→7.587:1 default/focus and9.333:1 hover plus320200 label clipping/word splitting. Frontend436/45/lint/build/backend25 HTTP-SQLite/final loaded24(actual4+controlled20), complete recovery/retry/pending/review-dispatch and original consumers pass; actual shared8-table rows unchanged. Only frontend restarted/11 owners retained; two owned DBs0connections/canaryexit0/config removed. Issue116 awaits explicit manual QA; broader contrast/reflow remains scoped audit. |
 | 8 / 18 Prioritization | Unified A–E evidence roadmap; no fixed duration | A baseline reconciliation -> B clarity/recovery -> C information/accessibility -> D validated features -> E measured infrastructure. Cross-stage gates apply to every selected task. |
 | 9 Measurement | Baselines before numerical targets | Use named fixed datasets/environments and actual recovery/CSV/task evidence. No fabricated engagement/performance/cost/fit statistics. |
-| 10 / 11 Reuse / formatting | Reuse primitives and rendered tokens; dates/salary/count/status clarity | No mandatory new component library/tabs/toasts. Child10-08-manual-product-field-ownership preserves real types on both Related paths with explicit origin, shared Browser/detail numeric salary including zero/currency, and pending Manual experience/numeric-bound priority. Frontend425/backend786+6skip/PG7/actual2+loaded2, real filter/edit/CSV/reload/read snapshots; four owners/eight retained/owned cleanup. Issue110 manual QA pending. Subsequent CSV child proved extra GET405 comes from tracing's cross-URL body fallback, fixed shared test relay and verified real CSV/command identity with API counters; no product GET alias or export change. Broader formatting audits remain. |
+| 10 / 11 Reuse / formatting | Reuse primitives and rendered tokens; dates/salary/count/status clarity | No mandatory new component library/tabs/toasts. Child10-08-manual-product-field-ownership preserves real types on both Related paths with explicit origin, shared Browser/detail numeric salary including zero/currency, and pending Manual experience/numeric-bound priority. Frontend425/backend786+6skip/PG7/actual2+loaded2, real filter/edit/CSV/reload/read snapshots; four owners/eight retained/owned cleanup. Issue110 manual QA pending. Subsequent CSV child proved extra GET405 comes from tracing's cross-URL body fallback, fixed shared test relay and verified real CSV/command identity with API counters; no product GET alias or export change. Broader formatting audits remain. Crawl recovery subsequently reuses existing bright-blue/dark tokens with explicit hover fill; shared test sRGB/alpha math preserves keyboard thresholds. No palette-wide contrast claim. |
 | 12 / Appendices A–B | Source entry points, regression scenarios, glossary and per-change records | Each child records public seams, actual vs controlled traffic, success/failure/race/cleanup evidence and limits. Child10-08-csv-download-request-ownership adds traced desktop/narrow actual download/read snapshots/POST/422 identity and two original consumers; frontend425/backend786+6skip/PG7/actual6, all12 owners retained/four owned DBs and UUID/cache resources cleaned. Forced archive tracing timeouts excluded; explicit final CSV traces valid. Issue111 manual QA pending. Source checklist is not a claim tests passed. |
 | 13.1–13.4 APIs / operations | P1–P3 additive recovery and measured lifecycle proposals | Existing error normalization, run/outbox infrastructure, pagination and preload observed. No generic queue/envelope/version redesign without actual compatibility need. |
 | 13.5 / 17 Security | Excluded implementation | No authentication/throttling/security audit changes. Normal valid field/search constraints and truthful existing errors remain in UX scope. |
@@ -126,7 +132,7 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 14.5 Retention | Deferred separate lifecycle decision | No partition/archive/delete inferred or authorized by examples. |
 | 15.1 Companies | P1/P2 outcomes/read recovery; other feature demand separately | Retry ID isolation/actionable409 retained. Child10-07-company-run-outcome-feedback locally delivers persistent success/partial/fail/unknown panels, independent run/item GET errors, explicit read-only recovery and separate saved-description/failure detail. Frontend393/backend771+6skip/PG23/actual browser3/loaded1; no refresh POST or persisted changes; only frontend restarted,11 owners retained and owned cleanup. Issue106 awaits manual QA. Supported search/sort/count/export and wider detail/accessibility remain candidates. |
 | 15.2 Settings | P1 saved/draft/test/readiness clarity and recovery locally delivered | Child10-07-settings-profile-readiness: independent profile saved provider/readiness/test/draft, reread after every probe outcome, snapshot-bound per-profile feedback, GET-only draft-preserving recovery, bounded owned requests and truthful missing/stale/unconfirmed state. Failed draft probes affect saved readiness; Company search warnings stay separate. UTC probe timestamp corrected. Frontend406/41, Settings35, backend778+6skip, actual PG7, final loaded actual browser2/existing controlled3, panel reflow1366/760/320; only frontend restarted/11 owners retained/owned cleanup. Issue108 manual QA pending. No active-run snapshot/cost guarantees. |
-| 15.3 Operations | P1/P2 lifecycle/partial outcomes; P3 templates/comparison | Preserve existing source-scoped wizard, polling, cancellation acknowledgement and selected context. No second unvalidated authoring flow. |
+| 15.3 Operations | P1/P2 lifecycle/partial outcomes; P3 templates/comparison | Preserve existing source-scoped wizard, polling, cancellation acknowledgement and selected context. No second unvalidated authoring flow. Child10-08-crawl-recovery-contrast locally delivers readable Copy/Open/Resume/Continue through default/hover/focus, narrow/enlarged/forced colors, exact helper/retry/pending and explicit reviewed capped-ID dispatch; actual persisted-task audit/return/refresh remains GET-only. Workbf481f67/archive09d2adc8; issue116 manual QA pending. |
 | 15.4 Whole journey | P2 first-use/navigation proposal | Include empty/non-AI path collect -> browse -> inspect -> analyze -> export and meaningful return context. Manual Dashboard repair is a selected first-use seam. |
 | 16.1–16.3 Architecture | P2/P3 measured transport/offline/monitoring options | Existing non-overlapping polls/request IDs first. No blanket WebSockets/service-worker/analytics rewrite; cached reads and unknown offline must be distinguished. |
 | 19.1–19.3 Browser redesign | Accepted for a prioritized evidence/prototype audit | Selected Browser child measures narrow first-card y1828.2 at baseline vs chosen prototype562.2 and final loaded584.8; delivered explicit Filters disclosure, compact search/actions and applied scope. Other card/preset efficiency proposals remain to audit. Preserve distinct actions/three modes/current API data; optional history/save/bookmark/share/comparison have independent contracts. |
@@ -407,7 +413,33 @@ old-state claim has been confirmed. Selected work must have a task with evidence
     children remains unfinished. Broader focus/contrast/touch/reflow/hierarchy
     (including repeated Company location) and validated efficiency remain;
     scoped Chromium text sizing is not blanket browser zoom/WCAG/AT compliance.
-17. Evaluate D efficiency features and E database/architecture work after named
+17. Completed delivery `10-08-crawl-recovery-contrast` from7.3/11/15.3:
+    loaded active Copy/Continue white14px600 on blue measured2.488479623:1 at
+    default/focus. Scoped existing dark token foreground plus explicit enabled
+    bright hover now7.586794291/9.332672885:1. Root screenshot review found
+    known words split at320px200% despite fitted borders; causal Range check
+    and viewport-bounded detail/recovery padding preserve full label words.
+    Original7 recovery failures plus1 known-word failure recorded; harness URL/
+    relay/readiness failures excluded. Final frontend436/45/lint/build, relevant
+    backend25 HTTP/SQLite, final loaded24(actual4+controlled20) pass. Controlled
+    exact helper offline→online→open→connected→explicit reuse503→202/pending,
+    capped-ID draft/server review/no early dispatch/one explicit Confirm dispatch
+    and original Scheduler/Crawl/keyboard consumers pass. Actual public persisted
+    Task/audit/return/Refresh2 and owned PG/keyboard/modal/draft/guard2 pass;
+    shared8-table REPEATABLE READ readonly counts/digests unchanged. No real
+    helper/profile/source crawl or new full backend/PG-contract/model claim.
+    Only frontend restarted; changed local/container/served CSS matches; other11
+    IDs/images/start retained/health. Two exact guarded DBs0connections dropped
+    (contract DB created but unused), canaryexit0/config removed, no model copies/
+    Redis writes or deletions/owned Vite listeners; shared jobsdb OID16384 retained.
+    Root inspected final100%/200%/forced screenshots and owns review; independent
+    scout at cumulative thread limit. Workbf481f67/archive09d2adc8; child archived;
+    exactly one issue116 completion comment6047741401 updated, issue OPEN for
+    explicit manual QA. Parent17 local deliveries/16 completed linked children
+    remains unfinished. Wider focus/reflow/touch/contrast/hierarchy (including
+    repeated Company location) and validated efficiency audits remain. Scoped
+    computed colors/text sizing are not general WCAG/AT/browser-zoom conformity.
+18. Evaluate D efficiency features and E database/architecture work after named
    workflow evidence. Record deferred/declined choices; do not carry over the old
    speculative schedules/DDL/usage metrics or duplicate completed child tasks.
 
