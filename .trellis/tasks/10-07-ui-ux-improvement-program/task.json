@@ -1,0 +1,28 @@
+{
+  "id": "ui-ux-improvement-program",
+  "name": "ui-ux-improvement-program",
+  "title": "Deliver evidence-backed UI and UX improvements",
+  "description": "Extend the active autonomous improvement goal with docs/UI_UX_IMPROVEMENT_RECOMMENDATIONS.md; validate current gaps, prioritize user workflows, and verify database/API/browser outcomes.",
+  "status": "planning",
+  "dev_type": "fullstack",
+  "scope": "ui-ux-improvement-program",
+  "package": null,
+  "priority": "P2",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-07",
+  "completedAt": null,
+  "branch": "codex/offertoday-it-coverage-20260702",
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "docs/UI_UX_IMPROVEMENT_RECOMMENDATIONS.md"
+  ],
+  "notes": "2026-10-07 explicit additive user goal instruction recorded in prd.md. Created --no-start to preserve the current Company retry task. Goal remains active; root decides and implements, scouts read-only, security excluded. Full coverage audit and selected deliveries pending.",
+  "meta": {}
+}
