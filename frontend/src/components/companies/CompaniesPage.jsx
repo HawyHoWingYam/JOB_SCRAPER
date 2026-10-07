@@ -3,16 +3,12 @@ import { Sparkles } from 'lucide-react';
 import PaginationControl from '../PaginationControl';
 import CompanyDetailModal from './CompanyDetailModal';
 import CompanySummaryCard from './CompanySummaryCard';
-import useCompanyEnrichmentRun, { getRunStatusLabel } from './useCompanyEnrichmentRun';
+import useCompanyEnrichmentRun, { getRunStatusLabel, hasCompanyAIDescription } from './useCompanyEnrichmentRun';
 import { API_BASE_URL, apiPath } from '../../api/base';
 import { apiFetchJson } from '../../api/client';
 import './CompaniesPage.css';
 
 const PAGE_SIZE = 25;
-
-function hasCompanyAIDescription(company) {
-  return Boolean(company?.ai_description?.trim());
-}
 
 function CompaniesPage() {
   const [companies, setCompanies] = useState([]);

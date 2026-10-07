@@ -171,6 +171,146 @@ beforeEach(() => {
 });
 
 describe("CrawlTasksPage list projections", () => {
+  it("recovers a shrinking result page and keeps the selected task and filters", async () => {
+    window.history.replaceState(null, "", "#crawl-tasks?task=linked-task&status=running&source=jobsdb&page=3");
+    apiFetchJson.mockImplementation(async (url) => {
+      if (isDetailRequest(url)) return normalizedTaskDetail({ id: detailId(url) });
+      const requestedPage = Number(new URL(url, "http://localhost").searchParams.get("page"));
+      return { ...listPayload(requestedPage === 2 ? [listingTask] : []), total: 20, page: requestedPage };
+    });
+    render(<CrawlTasksPage />);
+    expect(await screen.findByText("Page 2 of 2")).toBeInTheDocument();
+    expect(window.location.hash).toContain("page=2");
+    expect(window.location.hash).toContain("task=linked-task");
+    expect(window.location.hash).toContain("status=running");
+    expect(window.location.hash).toContain("source=jobsdb");
+    expect(screen.queryByText("No tasks match these filters.")).not.toBeInTheDocument();
+    expect(await screen.findByText("linked-task")).toBeInTheDocument();
+    expect(apiFetchJson.mock.calls.some(([url]) => String(url).includes("page=2"))).toBe(true);
+  });
+
+  it("canonicalizes an empty result to page one and preserves the audit view", async () => {
+    window.history.replaceState(null, "", "#crawl-tasks?task=linked-task&view=events&status=failed&page=99");
+    apiFetchJson.mockImplementation(async (url) => {
+      if (String(url).includes("/events?")) return { events: [], total: 0 };
+      if (isDetailRequest(url)) return normalizedTaskDetail({ id: detailId(url) });
+      return { ...listPayload([]), page: Number(new URL(url, "http://localhost").searchParams.get("page")) };
+    });
+    const historySize = window.history.length;
+    render(<CrawlTasksPage />);
+    expect(await screen.findByText("No tasks match these filters.")).toBeInTheDocument();
+    expect(screen.getByText("Page 1 of 1")).toBeInTheDocument();
+    expect(window.location.hash).toContain("task=linked-task");
+    expect(window.location.hash).toContain("view=events");
+    expect(window.location.hash).toContain("status=failed");
+    expect(window.location.hash).not.toContain("page=");
+    expect(window.history.length).toBe(historySize);
+    expect(screen.getByRole("heading", { name: "Audit events" })).toBeInTheDocument();
+  });
+
+  it("ignores a late shrinking response after navigating to a different scope", async () => {
+    window.history.replaceState(null, "", "#crawl-tasks?task=linked-task&page=3");
+    let resolveOld;
+    let oldSignal;
+    apiFetchJson.mockImplementation((url, options) => {
+      if (isDetailRequest(url)) return Promise.resolve(normalizedTaskDetail({ id: detailId(url) }));
+      const requestedPage = Number(new URL(url, "http://localhost").searchParams.get("page"));
+      if (requestedPage === 3) {
+        oldSignal = options.signal;
+        return new Promise(resolve => { resolveOld = resolve; });
+      }
+      return Promise.resolve({ ...listPayload([listingTask]), total: 20, page: requestedPage });
+    });
+    render(<CrawlTasksPage />);
+    await waitFor(() => expect(resolveOld).toBeDefined());
+    await act(async () => {
+      window.history.replaceState(null, "", "#crawl-tasks?task=linked-task&status=running&page=2");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    expect(await screen.findByText("Page 2 of 2")).toBeInTheDocument();
+    expect(oldSignal.aborted).toBe(true);
+    await act(async () => { resolveOld({ ...listPayload([]), total: 0, page: 3 }); });
+    expect(screen.getByText("Page 2 of 2")).toBeInTheDocument();
+    expect(window.location.hash).toContain("page=2");
+    expect(window.location.hash).toContain("status=running");
+    expect(screen.queryByText("No tasks match these filters.")).not.toBeInTheDocument();
+  });
+
+  it("invalidates the old list synchronously at the hashchange boundary", async () => {
+    window.history.replaceState(null, "", "#crawl-tasks?task=linked-task&page=3");
+    let resolveOld;
+    let oldSignal;
+    apiFetchJson.mockImplementation((url, options) => {
+      if (isDetailRequest(url)) return Promise.resolve(normalizedTaskDetail({ id: detailId(url) }));
+      const requestedPage = Number(new URL(url, "http://localhost").searchParams.get("page"));
+      if (requestedPage === 3) {
+        oldSignal = options.signal;
+        return new Promise(resolve => { resolveOld = resolve; });
+      }
+      return Promise.resolve({ ...listPayload([listingTask]), total: 20, page: requestedPage });
+    });
+    render(<CrawlTasksPage />);
+    await waitFor(() => expect(resolveOld).toBeDefined());
+    await act(async () => {
+      window.history.replaceState(null, "", "#crawl-tasks?task=linked-task&status=running&page=2");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+      // Resolve in the same turn, before React commits the replacement scope.
+      expect(oldSignal.aborted).toBe(true);
+      resolveOld({ ...listPayload([]), total: 0, page: 3 });
+    });
+    expect(await screen.findByText("Page 2 of 2")).toBeInTheDocument();
+    expect(window.location.hash).toContain("status=running");
+    expect(window.location.hash).toContain("page=2");
+  });
+
+  it("does not let a pending list correction reopen Crawl Tasks after leaving", async () => {
+    window.history.replaceState(null, "", "#crawl-tasks?page=3");
+    let resolveOld;
+    let oldSignal;
+    apiFetchJson.mockImplementation((_url, options) => {
+      oldSignal = options.signal;
+      return new Promise(resolve => { resolveOld = resolve; });
+    });
+    render(<CrawlTasksPage />);
+    await waitFor(() => expect(resolveOld).toBeDefined());
+    await act(async () => {
+      window.history.replaceState(null, "", "#companies");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+      expect(oldSignal.aborted).toBe(true);
+      resolveOld({ ...listPayload([]), total: 0, page: 3 });
+    });
+    expect(window.location.hash).toBe("#companies");
+  });
+
+  it("retains a task and audit view opened immediately before a shrinking response", async () => {
+    window.history.replaceState(null, "", "#crawl-tasks?task=linked-task&page=3");
+    let resolveOld;
+    let oldSignal;
+    apiFetchJson.mockImplementation((url, options) => {
+      if (String(url).includes("/events?")) return Promise.resolve({ events: [], total: 0 });
+      if (isDetailRequest(url)) return Promise.resolve(normalizedTaskDetail({ id: detailId(url) }));
+      const requestedPage = Number(new URL(url, "http://localhost").searchParams.get("page"));
+      if (requestedPage === 3) {
+        oldSignal = options.signal;
+        return new Promise(resolve => { resolveOld = resolve; });
+      }
+      return Promise.resolve({ ...listPayload([listingTask]), total: 20, page: requestedPage });
+    });
+    render(<CrawlTasksPage />);
+    await waitFor(() => expect(resolveOld).toBeDefined());
+    await act(async () => {
+      window.history.replaceState(null, "", "#crawl-tasks?task=new-task&view=events&page=3");
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+      expect(oldSignal.aborted).toBe(false);
+      resolveOld({ ...listPayload([]), total: 20, page: 3 });
+      await Promise.resolve();
+    });
+    expect(await screen.findByRole("heading", { name: "Audit events" })).toBeInTheDocument();
+    await waitFor(() => expect(window.location.hash).toContain("page=2"));
+    expect(window.location.hash).toContain("task=new-task");
+    expect(window.location.hash).toContain("view=events");
+  });
+
   it("keeps slow cancelling list and detail polls single-flight and cancels both on exit", async () => {
     vi.useFakeTimers();
     const cancellingList = listPayload([{ ...listingTask, status: "cancelling" }]);
@@ -670,7 +810,7 @@ describe('Crawl Tasks navigation continuity', () => {
     apiFetchJson.mockImplementation(async (url) => {
       if (String(url).includes('/events?')) return { events: [{ id: 1, sequence_no: 7, event_type: 'crawl_failed', payload: { reason: 'Source unavailable' }, created_at: '2026-09-23T00:00:00Z' }], total: 1 };
       if (isDetailRequest(url)) return normalizedTaskDetail({ id: detailId(url) });
-      return listPayload([]);
+      return { ...listPayload([]), total: 20, page: 2 };
     });
     render(<CrawlTasksPage />);
     expect(await screen.findByText('crawl failed')).toBeInTheDocument();

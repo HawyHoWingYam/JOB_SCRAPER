@@ -99,6 +99,7 @@ backend/tests/*
 !backend/tests/test_enrichment_queue_snapshot.py
 !backend/tests/test_manual_job_search_lifecycle.py
 !backend/tests/test_related_jobs_service.py
+!backend/tests/test_company_description_lifecycle.py
 !backend/tests/conftest.py
 !backend/tests/e2e/
 !backend/tests/e2e/*.py

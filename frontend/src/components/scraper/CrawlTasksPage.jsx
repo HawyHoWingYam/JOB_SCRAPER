@@ -453,11 +453,19 @@ export default function CrawlTasksPage() {
   const listControllerRef = useRef(null);
   const detailControllerRef = useRef(null);
   const dialogTriggerRef = useRef(null);
+  const routeContextRef = useRef(null);
+  routeContextRef.current = { selectedTaskId, detailView, filters, page };
   const pageCount = Math.max(
     1,
     Math.ceil((pagination.total || 0) / (pagination.pageSize || PAGE_SIZE)),
   );
   const hasCancellingTask = tasks.some(isCancellingTask);
+
+  const invalidateListRequest = useCallback(() => {
+    latestLoadRef.current += 1;
+    listControllerRef.current?.abort();
+    listControllerRef.current = null;
+  }, []);
 
   const loadSelectedTaskDetail = useCallback(async ({ reason = "refresh" } = {}) => {
     if (reason === "poll" && detailControllerRef.current) return;
@@ -517,11 +525,26 @@ export default function CrawlTasksPage() {
         }
 
         const nextItems = Array.isArray(data?.items) ? data.items : [];
+        const nextTotal = Number(data?.total || 0);
+        const nextPageSize = Number(data?.page_size || PAGE_SIZE);
+        const lastPage = Math.max(1, Math.ceil(nextTotal / nextPageSize));
+        if (page > lastPage) {
+          const context = routeContextRef.current;
+          window.history.replaceState(window.history.state, "", buildCrawlTaskRoute(
+            context.selectedTaskId, context.detailView, { filters, page: lastPage },
+          ));
+          routeContextRef.current = { ...context, page: lastPage };
+          setPagination({ total: nextTotal, page: lastPage, pageSize: nextPageSize });
+          setPage(lastPage);
+          // Keep loading until the page-owned effect fetches the canonical page.
+          controller.abort();
+          return;
+        }
         setTasks(nextItems);
         setPagination({
-          total: Number(data?.total || 0),
+          total: nextTotal,
           page: Number(data?.page || page),
-          pageSize: Number(data?.page_size || PAGE_SIZE),
+          pageSize: nextPageSize,
         });
         setRefreshedAt(data?.refreshed_at || null);
         setSelectedTaskId((currentId) => {
@@ -603,7 +626,16 @@ export default function CrawlTasksPage() {
   useEffect(() => {
     const onHashChange = () => {
       const next = parseCrawlTaskRoute(window.location.hash);
+      const current = routeContextRef.current;
+      if (next.kind !== "tasks" || next.page !== current.page
+        || JSON.stringify(next.filters) !== JSON.stringify(current.filters)) {
+        invalidateListRequest();
+      }
       if (next.kind === "tasks") {
+        routeContextRef.current = {
+          selectedTaskId: next.taskId, detailView: next.view,
+          filters: next.filters, page: next.page,
+        };
         setSelectedTaskId(next.taskId);
         setDetailView(next.view);
         setFilters((current) => JSON.stringify(current) === JSON.stringify(next.filters) ? current : next.filters);
@@ -613,21 +645,27 @@ export default function CrawlTasksPage() {
     };
     window.addEventListener("hashchange", onHashChange);
     return () => window.removeEventListener("hashchange", onHashChange);
-  }, []);
+  }, [invalidateListRequest]);
 
   const navigateTasks = useCallback((taskId, view, nextFilters = filters, nextPage = page) => {
+    if (nextPage !== page || JSON.stringify(nextFilters) !== JSON.stringify(filters)) {
+      invalidateListRequest();
+    }
     if (taskId !== selectedTaskId) {
       latestDetailRef.current += 1;
       setSelectedTaskDetail(null);
       setSelectedTaskDetailError(null);
     }
+    routeContextRef.current = {
+      selectedTaskId: taskId, detailView: view, filters: nextFilters, page: nextPage,
+    };
     setSelectedTaskId(taskId);
     setDetailView(view);
     setFilters(nextFilters);
     setPage(nextPage);
     window.location.hash = buildCrawlTaskRoute(taskId, view, { filters: nextFilters, page: nextPage });
     setActionState({ pending: null, error: null, notice: null });
-  }, [filters, page, selectedTaskId]);
+  }, [filters, invalidateListRequest, page, selectedTaskId]);
 
   const handleFilterChange = (field) => (event) => {
     navigateTasks(selectedTaskId, detailView, { ...filters, [field]: event.target.value }, 1);

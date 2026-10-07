@@ -3,7 +3,7 @@ import { apiFetchJson } from '../../api/client';
 
 const RUN_POLL_INTERVAL_MS = 2000;
 
-function hasCompanyAIDescription(company) {
+export function hasCompanyAIDescription(company) {
   return Boolean(company?.ai_description?.trim());
 }
 
@@ -132,10 +132,10 @@ export function getCompanyDescriptionText(company, status, runItem) {
   }
 
   if (status === 'failed') {
-    return runItem?.error_message || company.ai_description || 'Description generation failed for this company.';
+    return runItem?.error_message || (hasCompanyAIDescription(company) ? company.ai_description : 'Description generation failed for this company.');
   }
 
-  return company.ai_description || 'No AI description yet. Generate one for this company.';
+  return hasCompanyAIDescription(company) ? company.ai_description : 'No AI description yet. Generate one for this company.';
 }
 
 function buildRunItemsByCompanyId(items) {

@@ -3,11 +3,12 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 import uuid
+import os
 
 import pytest
 from fastapi import BackgroundTasks, HTTPException
-from sqlalchemy import UUID, create_engine
-from sqlalchemy.ext.compiler import compiles
+from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from app.api import companies as companies_api
@@ -24,11 +25,6 @@ from app.models.company_enrichment_run import (
 )
 from app.services.company_enrichment_run_service import CompanyEnrichmentRunService
 from app.services.company_enrichment_service import CompanyEnrichmentService
-
-
-@compiles(UUID, "sqlite")
-def _compile_uuid_for_sqlite(_type, _compiler, **_kwargs):
-    return "CHAR(32)"
 
 
 class _EmptyJobsQuery:
@@ -78,7 +74,12 @@ def _company():
 
 @pytest.fixture
 def company_run_db():
-    engine = create_engine("sqlite:///:memory:")
+    database_url = os.getenv("JOB_INTELLIGENCE_TEST_DATABASE_URL")
+    if not database_url:
+        pytest.skip("JOB_INTELLIGENCE_TEST_DATABASE_URL is not configured")
+    if not (make_url(database_url).database or "").endswith("_test"):
+        pytest.fail("Company run tests require a dedicated *_test database")
+    engine = create_engine(database_url)
     Company.__table__.create(engine)
     CompanyEnrichmentRun.__table__.create(engine)
     CompanyEnrichmentRunItem.__table__.create(engine)
@@ -87,6 +88,9 @@ def company_run_db():
         yield db
     finally:
         db.close()
+        CompanyEnrichmentRunItem.__table__.drop(engine)
+        CompanyEnrichmentRun.__table__.drop(engine)
+        Company.__table__.drop(engine)
         engine.dispose()
 
 

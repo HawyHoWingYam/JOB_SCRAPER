@@ -925,7 +925,8 @@ describe('CompaniesPage', () => {
     expect(screen.getByRole('button', { name: /generate missing descriptions/i })).not.toBeDisabled();
   });
 
-  it('opens the detail modal and shows the current AI description text', async () => {
+  it.each([null, ' \t\n', '\u00a0\u3000', '\ufeff'])('shows the missing description message for blank content %j', async (description) => {
+    companyPages['status=pending&q=&page=1&page_size=25'].items[0].ai_description = description;
     const user = userEvent.setup();
     render(<CompaniesPage />);
 

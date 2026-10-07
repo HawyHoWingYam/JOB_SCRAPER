@@ -116,6 +116,20 @@ app_runtime_settings.companies_web_search_last_test_fingerprint VARCHAR(128) NUL
   falls back to an unlabeled ordinary description.
 - `generate_missing` selects non-deleted Companies whose `ai_description` is
   null/blank, ordered by `created_at ASC, id ASC`.
+- Blank uses the frontend's ECMAScript `String.trim()` character set, including
+  tabs, line breaks, NBSP, Unicode spaces, and BOM. Zero-width space remains
+  content. `app.utils.company_descriptions` owns the Python predicate and
+  NULL-safe SQL `length(trim(coalesce(column, ''), characters)) > 0` expression.
+  Company list Pending/Ready filters and Pending-first order, global run
+  selection, legacy batch filtering, and execution skip decisions share it.
+- Never use SQL default `trim(column)` or `column == ''` for this contract;
+  PostgreSQL's default trim does not express the UI's complete whitespace set.
+  Description normalization rejects all-blank provider output, including BOM;
+  stored descriptions are not rewritten merely to classify their status.
+- Model output whitespace folding uses that same explicit character set, then
+  checks usability after removing Markdown links. Python default `split/strip`
+  must not redefine empty: e.g. U+0085 and U+001C remain content under this
+  product contract, just as in JavaScript trim and the persisted SQL predicate.
 - `regenerate_existing` selects non-deleted Companies with non-blank
   descriptions, ordered by `ai_description_updated_at ASC NULLS FIRST, id ASC`,
   and requires `regenerate_confirmed=true`.
@@ -212,6 +226,17 @@ app_runtime_settings.companies_web_search_last_test_fingerprint VARCHAR(128) NUL
   POST, Mode and Run size payloads, no input maximum, Regenerate cancellation
   and confirmation, retry-failed action, and persisted active-run intent. Job
   surfaces must contain no Web Search control.
+- `test_company_description_lifecycle.py` exercises real PostgreSQL through
+  list/detail/run/item/legacy batch HTTP routes, replacing only external LLM and
+  profile readiness boundaries. Verify whitespace partitions, deleted exclusion,
+  frozen ordering, description/timestamp writes, and failed regeneration
+  preservation. Company persistence fixtures require guarded `_test` URLs.
+- `frontend/e2e/companyDescriptionWorkflow.spec.js` uses the isolated
+  `tests/e2e/company_description_smoke_api.py` and real production routes/services
+  with a deterministic LLM. Verify Needs AI -> Generate -> AI Ready and saved
+  details. Startup refuses non-`_test`/nonempty databases; no live provider calls.
+- Company detail text uses the same usable-description check as its status;
+  whitespace-only content shows the missing-description message.
 - Empty-schema bootstrap tests assert the Company enrichment tables and current
   columns are present in metadata; no in-place schema upgrade test exists.
 

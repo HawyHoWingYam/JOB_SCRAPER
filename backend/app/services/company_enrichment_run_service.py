@@ -5,7 +5,7 @@ import uuid
 from types import SimpleNamespace
 from typing import List, Optional
 
-from sqlalchemy import case, func, or_
+from sqlalchemy import case, func
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.exc import NoResultFound
 
@@ -17,6 +17,7 @@ from app.models.company_enrichment_run import (
 )
 from app.services.ai_runtime_settings_service import AIRuntimeSettingsService
 from app.utils.time import utc_now
+from app.utils.company_descriptions import company_description_present_clause
 
 ACTIVE_RUN_STATUSES = ("pending", "running")
 TERMINAL_RUN_STATUSES = ("completed", "completed_with_failures", "failed")
@@ -30,14 +31,14 @@ class CompanyEnrichmentRunService:
 
     def _eligible_company_query(self, mode: str):
         query = self.db.query(Company.id).filter(Company.is_deleted.is_(False))
+        description_present = company_description_present_clause(Company.ai_description)
         if mode == "generate_missing":
             return query.filter(
-                or_(Company.ai_description.is_(None), Company.ai_description == ""),
+                ~description_present,
             ).order_by(Company.created_at.asc(), Company.id.asc())
         if mode == "regenerate_existing":
             return query.filter(
-                Company.ai_description.is_not(None),
-                func.length(func.trim(Company.ai_description)) > 0,
+                description_present,
             ).order_by(
                 Company.ai_description_updated_at.asc().nullsfirst(),
                 Company.id.asc(),

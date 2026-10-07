@@ -102,10 +102,11 @@ export function normalizedTaskDetail({
   };
 }
 
-export async function interceptCrawl(page) {
+export async function interceptCrawl(page, { total = 21 } = {}) {
   const requests = [];
   let status = 'running';
   let failEvents = true;
+  let taskTotal = total;
   await page.route(url => url.pathname.startsWith('/api/crawl-jobs/'), async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -113,7 +114,10 @@ export async function interceptCrawl(page) {
     requests.push({ path, method: request.method() });
     let result;
     if (path === '/api/crawl-jobs/tasks') {
-      result = { items: [{ ...listingTask, crawl_job_id: 'task-1', status }], total: 21, page: Number(url.searchParams.get('page')), page_size: 10, refreshed_at: '2026-09-23T08:00:00Z' };
+      const requestedPage = Number(url.searchParams.get('page'));
+      const items = taskTotal > 0 && requestedPage <= Math.ceil(taskTotal / 10)
+        ? [{ ...listingTask, crawl_job_id: 'task-1', status }] : [];
+      result = { items, total: taskTotal, page: requestedPage, page_size: 10, refreshed_at: '2026-09-23T08:00:00Z' };
     } else if (path.endsWith('/events')) {
       if (failEvents) { return route.fulfill({ status: 503, json: { detail: 'Events temporarily unavailable' } }); }
       result = { events: [{ id: 1, sequence_no: 7, event_type: 'crawl.started', payload: { message: 'Collection started' }, created_at: '2026-09-23T08:00:00Z' }], total: 1 };
@@ -128,5 +132,5 @@ export async function interceptCrawl(page) {
     } else return route.fulfill({ status: 404, json: { detail: `Unmocked crawl API: ${path}` } });
     return route.fulfill({ json: result });
   });
-  return { requests, acknowledgeCancellation: () => { status = 'cancelled'; }, allowEvents: () => { failEvents = false; } };
+  return { requests, acknowledgeCancellation: () => { status = 'cancelled'; }, allowEvents: () => { failEvents = false; }, setTaskTotal: value => { taskTotal = value; } };
 }

@@ -11,6 +11,10 @@ from app.ai.llm_client import get_llm_client
 from app.database import SessionLocal
 from app.models import Company, Job
 from app.utils.time import utc_now
+from app.utils.company_descriptions import (
+    COMPANY_DESCRIPTION_WHITESPACE,
+    has_company_description,
+)
 
 _PROCESS_NARRATION_PREFIXES = (
     "searching ",
@@ -29,13 +33,14 @@ _PROCESS_NARRATION_PREFIXES = (
 )
 _PROCESS_NARRATION_RE = re.compile(r"\bthen i(?:'| a)?ll\b|\bcondense\b|\bdistill\b")
 _MARKDOWN_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]+\)")
+_COMPANY_WHITESPACE_RE = re.compile(f"[{re.escape(COMPANY_DESCRIPTION_WHITESPACE)}]+")
 
 
 def normalize_company_description(text: str) -> str:
     """Reject process narration and normalize final company description text."""
-    normalized = " ".join(str(text or "").split()).strip()
-    normalized = _MARKDOWN_LINK_RE.sub(r"\1", normalized)
-    if not normalized:
+    normalized = _COMPANY_WHITESPACE_RE.sub(" ", str(text or ""))
+    normalized = _MARKDOWN_LINK_RE.sub(r"\1", normalized).strip(COMPANY_DESCRIPTION_WHITESPACE)
+    if not has_company_description(normalized):
         raise ValueError("LLM returned an empty company description")
 
     lowered = normalized.lower()
@@ -147,7 +152,7 @@ class CompanyEnrichmentService:
 
     def _has_ai_description(self, company) -> bool:
         """Return whether the company already has a usable AI description."""
-        return bool((company.ai_description or "").strip())
+        return has_company_description(company.ai_description)
 
     async def _generate_company_description(
         self,

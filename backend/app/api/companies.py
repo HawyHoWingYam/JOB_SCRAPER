@@ -1,6 +1,6 @@
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import case, or_
+from sqlalchemy import case
 from sqlalchemy.orm import Session
 from uuid import UUID
 import uuid
@@ -12,6 +12,10 @@ from app.models.company_enrichment_run import CompanyEnrichmentRunItem
 from app.schemas import CompanyCreateSchema, CompanyProductSchema, CompanySchema
 from app.services.company_enrichment_service import CompanyEnrichmentService
 from app.services.company_enrichment_run_service import CompanyEnrichmentRunService
+from app.utils.company_descriptions import (
+    company_description_present_clause,
+    has_company_description,
+)
 from app.services.ai_runtime_settings_service import (
     AIRuntimeSettingsService,
     ProfileRuntimeNotReadyError,
@@ -294,7 +298,7 @@ def list_companies(
     db: Session = Depends(get_db),
 ):
     """List all companies with pagination."""
-    ai_missing_clause = or_(Company.ai_description.is_(None), Company.ai_description == "")
+    ai_missing_clause = ~company_description_present_clause(Company.ai_description)
     query = db.query(Company).filter(Company.is_deleted.is_(False))
     if q:
         query = query.filter(Company.name.ilike(f"%{q}%"))
@@ -433,7 +437,7 @@ async def batch_enrich_company_descriptions(
     pending_companies = [
         company
         for company in ordered_companies
-        if not (company.ai_description or "").strip()
+        if not has_company_description(company.ai_description)
     ]
 
     return await CompanyEnrichmentService().enrich_company_descriptions(pending_companies, db)
