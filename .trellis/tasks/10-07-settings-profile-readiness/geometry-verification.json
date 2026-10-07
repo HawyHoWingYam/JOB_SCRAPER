@@ -1,0 +1,54 @@
+{
+  "panels": [
+    {
+      "width": 1366,
+      "label": "AI Enrichment saved runtime",
+      "clientWidth": 1046,
+      "scrollWidth": 1046,
+      "text": "Saved provider\nCustom\nSaved runtime\nReady\nRecorded test status\nPassed\nCurrent draft\nMatches saved configuration\n\nLast probe: 08 Oct 2026, 12:36 am HKT"
+    },
+    {
+      "width": 1366,
+      "label": "Companies saved runtime",
+      "clientWidth": 1046,
+      "scrollWidth": 1046,
+      "text": "Saved provider\nCustom\nSaved runtime\nReady\nRecorded test status\nPassed\nCurrent draft\nMatches saved configuration\n\nLast probe: 08 Oct 2026, 12:36 am HKT\n\nWeb Search unavailable: This provider does not support web search."
+    },
+    {
+      "width": 760,
+      "label": "AI Enrichment saved runtime",
+      "clientWidth": 684,
+      "scrollWidth": 684,
+      "text": "Saved provider\nCustom\nSaved runtime\nReady\nRecorded test status\nPassed\nCurrent draft\nMatches saved configuration\n\nLast probe: 08 Oct 2026, 12:36 am HKT"
+    },
+    {
+      "width": 760,
+      "label": "Companies saved runtime",
+      "clientWidth": 684,
+      "scrollWidth": 684,
+      "text": "Saved provider\nCustom\nSaved runtime\nReady\nRecorded test status\nPassed\nCurrent draft\nMatches saved configuration\n\nLast probe: 08 Oct 2026, 12:36 am HKT\n\nWeb Search unavailable: This provider does not support web search."
+    },
+    {
+      "width": 320,
+      "label": "AI Enrichment saved runtime",
+      "clientWidth": 244,
+      "scrollWidth": 244,
+      "text": "Saved provider\nCustom\nSaved runtime\nReady\nRecorded test status\nPassed\nCurrent draft\nMatches saved configuration\n\nLast probe: 08 Oct 2026, 12:36 am HKT"
+    },
+    {
+      "width": 320,
+      "label": "Companies saved runtime",
+      "clientWidth": 244,
+      "scrollWidth": 244,
+      "text": "Saved provider\nCustom\nSaved runtime\nReady\nRecorded test status\nPassed\nCurrent draft\nMatches saved configuration\n\nLast probe: 08 Oct 2026, 12:36 am HKT\n\nWeb Search unavailable: This provider does not support web search."
+    }
+  ],
+  "viewports": [
+    1366,
+    760,
+    320
+  ],
+  "page_overflow": false,
+  "mutations": 0,
+  "provider_calls": 0
+}

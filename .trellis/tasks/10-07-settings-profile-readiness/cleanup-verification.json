@@ -1,0 +1,70 @@
+{
+  "pre_cleanup_databases": {
+    "settings_readiness_contract_test": {
+      "tables": [],
+      "settings_rows": 0
+    },
+    "settings_readiness_browser_test": {
+      "tables": [
+        "app_runtime_settings"
+      ],
+      "settings_rows": 1
+    }
+  },
+  "canary_model_calls": 10,
+  "canary_search_calls": 0,
+  "final_profiles_ready": true,
+  "final_company_search": "unsupported",
+  "canary_exit_code": 0,
+  "canary_removed": true,
+  "dropped_databases": [
+    "settings_readiness_contract_test",
+    "settings_readiness_browser_test"
+  ],
+  "connections_before_drop": {
+    "settings_readiness_contract_test": 0,
+    "settings_readiness_browser_test": 0
+  },
+  "shared_jobsdb_oid": 16384,
+  "remaining_test_stream_keys": {
+    "manual-lifecycle-test:*": [],
+    "manual-browser-test:*": []
+  },
+  "redis_deletes_by_cleanup": 0,
+  "model_cache_copies_created": 0,
+  "prior_verification_cycle": {
+    "pre_cleanup_databases": {
+      "settings_readiness_contract_test": {
+        "tables": [],
+        "settings_rows": 0
+      },
+      "settings_readiness_browser_test": {
+        "tables": [
+          "app_runtime_settings"
+        ],
+        "settings_rows": 1
+      }
+    },
+    "canary_model_calls": 20,
+    "canary_search_calls": 0,
+    "final_profiles_ready": true,
+    "final_company_search": "unsupported",
+    "canary_exit_code": 0,
+    "canary_removed": true,
+    "dropped_databases": [
+      "settings_readiness_contract_test",
+      "settings_readiness_browser_test"
+    ],
+    "connections_before_drop": {
+      "settings_readiness_contract_test": 0,
+      "settings_readiness_browser_test": 0
+    },
+    "shared_jobsdb_oid": 16384,
+    "remaining_test_stream_keys": {
+      "manual-lifecycle-test:*": [],
+      "manual-browser-test:*": []
+    },
+    "redis_deletes_by_cleanup": 0,
+    "model_cache_copies_created": 0
+  }
+}

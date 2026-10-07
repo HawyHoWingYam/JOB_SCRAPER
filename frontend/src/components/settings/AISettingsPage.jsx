@@ -16,12 +16,24 @@ import { buildSettingsRoute, parseSettingsRoute } from "./settingsRoute";
 import { apiPath } from "../../api/base";
 import { apiFetchJson } from "../../api/client";
 import ScraperPacingSettings from "./ScraperPacingSettings";
+import { formatControlDateTime } from "../../features/taskControl/shared/controlTime";
 import "./AISettingsPage.css";
 
 const PROFILE_LABELS = {
   jobs: "AI Enrichment",
   companies: "Companies",
 };
+// A Company probe can spend two 120s model attempts and two 180s search
+// attempts. Leave margin for transport retry delays and response consumption.
+const PROFILE_PROBE_TIMEOUT_MS = 660000;
+
+function requireSettingsPayload(payload) {
+  if (!['persisted_config', 'effective_config', 'provider_catalog'].every(key =>
+    payload?.[key] && typeof payload[key] === 'object' && !Array.isArray(payload[key]))) {
+    throw new Error('Saved runtime response is incomplete.');
+  }
+  return payload;
+}
 
 function getProviderCatalog(payload) {
   return payload?.provider_catalog || {};
@@ -432,13 +444,20 @@ function SummaryCard({ icon, label, value, hint, tone = "default" }) {
 }
 
 function getRuntimeStateLabel(runtimeStatus) {
-  if (runtimeStatus?.is_ready) {
+  if (runtimeStatus?.is_ready === true) {
     return "Ready";
   }
   if (runtimeStatus?.requires_test) {
     return "Needs test";
   }
-  return "Blocked";
+  return runtimeStatus?.is_ready === false ? "Blocked" : "Unavailable";
+}
+
+function getRuntimeTone(state) {
+  if (state === 'Ready') return 'success';
+  if (state === 'Needs test') return 'warning';
+  if (state === 'Blocked') return 'error';
+  return 'default';
 }
 
 function getAggregateRuntimeState(jobRuntimeStatus, companyRuntimeStatus) {
@@ -453,6 +472,7 @@ function getAggregateRuntimeState(jobRuntimeStatus, companyRuntimeStatus) {
   if (states.includes("Needs test")) {
     return "Needs test";
   }
+  if (states.includes('Unavailable')) return 'Unavailable';
   return "Blocked";
 }
 
@@ -481,9 +501,15 @@ function getProfileSummaryProviderValue(
   return "Not configured";
 }
 
-function FeedbackBanner({ feedback }) {
+function FeedbackBanner({ feedback, label, role = 'alert', focus = true, focusKey = feedback }) {
   const ref = useRef(null);
-  useEffect(() => { if (feedback) ref.current?.focus(); }, [feedback]);
+  const announcedRef = useRef(null);
+  useEffect(() => {
+    if (feedback && focus && announcedRef.current !== focusKey) {
+      announcedRef.current = focusKey;
+      ref.current?.focus();
+    }
+  }, [feedback, focus, focusKey]);
   if (!feedback) {
     return null;
   }
@@ -493,10 +519,11 @@ function FeedbackBanner({ feedback }) {
       ref={ref}
       tabIndex={-1}
       className={`ai-settings-message ai-settings-message-${feedback.tone} glass-panel`}
-      role="alert"
+      role={role}
+      aria-label={label}
     >
       <div className="ai-settings-message-title-row">
-        {feedback.tone === "error" || feedback.tone === "warning" ? (
+        {feedback.tone !== "success" ? (
           <AlertTriangle size={18} />
         ) : (
           <ShieldCheck size={18} />
@@ -514,6 +541,42 @@ function FeedbackBanner({ feedback }) {
   );
 }
 
+function formatProfileTestTime(value) {
+  // Settings stores UTC in timezone-free DateTime columns. Keep explicit
+  // offsets intact; normalize their ISO serialization before local formatting.
+  const utcValue = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(value)
+    ? `${value}Z`
+    : value;
+  return formatControlDateTime(utcValue);
+}
+
+function ProfileReadiness({ profileLabel, profileKey, settingsPayload, draftChanged, statusReadPhase }) {
+  const runtime = settingsPayload?.[profileKey === 'jobs' ? 'runtime_status' : 'company_runtime_status'];
+  const state = getRuntimeStateLabel(runtime);
+  const current = statusReadPhase === 'current';
+  const testLabels = { passed: 'Passed', failed: 'Failed', untested: 'Not tested' };
+  const provider = runtime && 'configured_provider' in runtime
+    ? runtime.configured_provider
+    : settingsPayload?.persisted_config?.[getProfileProviderKey(profileKey)] || settingsPayload?.effective_config?.[getProfileProviderKey(profileKey)];
+  return (
+    <div className={`ai-settings-profile-readiness tone-${current ? getRuntimeTone(state) : 'default'}`} role="region" aria-label={`${profileLabel} saved runtime`}>
+      <dl>
+        <div><dt>Saved provider</dt><dd>{provider ? toProviderLabel(settingsPayload, provider) : 'Not configured'}</dd></div>
+        <div><dt>{current ? 'Saved runtime' : 'Last known saved runtime'}</dt><dd>{state}</dd></div>
+        <div><dt>Recorded test status</dt><dd>{testLabels[runtime?.last_test_status] || 'Unavailable'}</dd></div>
+        <div><dt>Current draft</dt><dd>{draftChanged ? 'Unsaved changes' : 'Matches saved configuration'}</dd></div>
+      </dl>
+      {runtime?.last_tested_at && <p>Last probe: {formatProfileTestTime(runtime.last_tested_at)}</p>}
+      {statusReadPhase !== 'current' && <p>{statusReadPhase === 'checking' ? 'Refreshing saved status...' : 'Saved status is not current. Use Refresh saved status to check again.'}</p>}
+      {state !== 'Ready' && <p>{runtime?.degradation_reason || (provider ? 'Test the intended configuration successfully before running.' : 'Choose a provider, test its configuration, then save it.')}</p>}
+      {runtime?.last_test_error && <p>Last probe error: {runtime.last_test_error}</p>}
+      {profileKey === 'companies' && <p>{typeof runtime?.web_search?.available !== 'boolean'
+        ? 'Web Search status unavailable.'
+        : runtime.web_search.available ? 'Web Search available.' : `Web Search unavailable: ${runtime.web_search.reason || 'Test the Company profile to check search support.'}`}</p>}
+    </div>
+  );
+}
+
 function ProfileSection({
   profileKey,
   profileLabel,
@@ -526,6 +589,9 @@ function ProfileSection({
   updateProfileProvider,
   updateProfileField,
   onTestProfile,
+  draftTest,
+  latestTestProfile,
+  statusReadPhase,
 }) {
   const catalogProviders = getProviderCatalogProviders(settingsPayload);
   const selectedProvider =
@@ -553,6 +619,12 @@ function ProfileSection({
   const customApiFormatOptions = getCustomApiFormatOptions(settingsPayload);
   const showProviderSetupHint =
     providerFields.length === 0 && !secretRequestKey;
+  const draftChanged = JSON.stringify(formState) !== JSON.stringify(createProfileState(settingsPayload, profileKey));
+  const testMatchesDraft = draftTest?.snapshot === JSON.stringify(buildProfileTestPayload(profileKey, { [profileKey]: formState }, settingsPayload));
+  const testFeedback = draftTest ? testMatchesDraft ? draftTest.feedback : {
+    tone: 'info', title: 'Draft changed after this test',
+    lines: ['Test the edited configuration again before relying on this result. Saving applies the current draft.'],
+  } : null;
 
   return (
     <section id={`settings-${profileKey}`} tabIndex={-1} className="ai-settings-panel glass-panel">
@@ -577,6 +649,8 @@ function ProfileSection({
         </button>
       </div>
 
+      <ProfileReadiness profileLabel={profileLabel} profileKey={profileKey} settingsPayload={settingsPayload} draftChanged={draftChanged} statusReadPhase={statusReadPhase} />
+      <FeedbackBanner feedback={testFeedback} label={`${profileLabel} draft test`} role={latestTestProfile === profileKey ? 'alert' : 'status'} focus={testMatchesDraft && latestTestProfile === profileKey} focusKey={draftTest?.feedback} />
       <p className="ai-settings-test-note">Testing sends the current draft to the provider and may incur usage charges. Save settings to apply edited configuration; testing alone does not save the draft.</p>
       <div
         className="ai-settings-provider-picker"
@@ -742,11 +816,26 @@ function AIRuntimeSettings({ profileFocus }) {
   const [testingProfile, setTestingProfile] = useState(null);
   const [error, setError] = useState(null);
   const [feedback, setFeedback] = useState(null);
+  const [draftTests, setDraftTests] = useState({ jobs: null, companies: null });
+  const [latestTestProfile, setLatestTestProfile] = useState(null);
+  const [statusReadPhase, setStatusReadPhase] = useState('current');
+  const [statusReadError, setStatusReadError] = useState(null);
+  const mountedRef = useRef(true);
+  const statusControllerRef = useRef(null);
+  const actionControllerRef = useRef(null);
   const [secretVisibility, setSecretVisibility] = useState(
     createSecretVisibilityState,
   );
 
   const dirty = Boolean(formState && settingsPayload && JSON.stringify(formState) !== JSON.stringify(createFormState(settingsPayload)));
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      statusControllerRef.current?.abort();
+      actionControllerRef.current?.abort();
+    };
+  }, []);
   useEffect(() => {
     if (!dirty) return undefined;
     const warn = event => { event.preventDefault(); event.returnValue = ''; };
@@ -768,11 +857,13 @@ function AIRuntimeSettings({ profileFocus }) {
       setError(null);
 
       try {
-        const payload = await apiFetchJson(apiPath("/settings/ai"), { signal: controller.signal });
+        const payload = requireSettingsPayload(await apiFetchJson(apiPath("/settings/ai"), { signal: controller.signal }));
         if (!cancelled) {
           setSettingsPayload(payload);
           setFormState(createFormState(payload));
           setSecretVisibility(createSecretVisibilityState());
+          setStatusReadPhase('current');
+          setStatusReadError(null);
         }
       } catch (err) {
         if (!cancelled) {
@@ -833,120 +924,116 @@ function AIRuntimeSettings({ profileFocus }) {
     }));
   }
 
+  async function refreshSavedStatus() {
+    statusControllerRef.current?.abort();
+    const controller = new AbortController();
+    statusControllerRef.current = controller;
+    const isCurrent = () => mountedRef.current && !controller.signal.aborted && statusControllerRef.current === controller;
+    setStatusReadPhase('checking');
+    try {
+      const payload = requireSettingsPayload(await apiFetchJson(apiPath('/settings/ai'), { signal: controller.signal }));
+      if (!isCurrent()) return;
+      setSettingsPayload(payload);
+      setStatusReadError(null);
+      setStatusReadPhase('current');
+    } catch (err) {
+      if (!isCurrent()) return;
+      setStatusReadError(err.message);
+      setStatusReadPhase('stale');
+    } finally {
+      if (statusControllerRef.current === controller) statusControllerRef.current = null;
+    }
+  }
+
   async function handleSubmit(event) {
     event.preventDefault();
+    if (actionControllerRef.current && !actionControllerRef.current.signal.aborted) return;
+    statusControllerRef.current?.abort();
+    const controller = new AbortController();
+    actionControllerRef.current = controller;
+    const isCurrent = () => mountedRef.current && !controller.signal.aborted && actionControllerRef.current === controller;
+    const previousStatusPhase = statusReadPhase === 'checking' ? 'stale' : statusReadPhase;
     setSaving(true);
+    setStatusReadPhase('checking');
     setFeedback(null);
-
     try {
-      const response = await fetch(apiPath("/settings/ai"), {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-        },
+      const payload = requireSettingsPayload(await apiFetchJson(apiPath('/settings/ai'), {
+        method: 'PUT', signal: controller.signal,
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(buildRequestBody(formState, settingsPayload)),
-      });
-
-      const payload = await response.json();
-
-      if (!response.ok) {
-        if (response.status === 422) {
-          setFeedback({
-            tone: "error",
-            title: "Validation failed",
-            lines: [...formatValidationErrors(payload?.detail), "Your unsaved changes are retained. Correct the fields and save again."],
-          });
-          return;
-        }
-
-        throw new Error(`Failed to save AI settings (${response.status})`);
-      }
-
+      }));
+      if (!isCurrent()) return;
       setSettingsPayload(payload);
       setFormState(createFormState(payload));
       setSecretVisibility(createSecretVisibilityState());
-
+      setDraftTests({ jobs: null, companies: null });
+      setLatestTestProfile(null);
+      setStatusReadPhase('current');
+      setStatusReadError(null);
       const degradedLines = [];
-      if (payload?.runtime_status?.requires_test) {
-        degradedLines.push(
-          `AI Enrichment needs a successful configuration test before it can run. ${payload.runtime_status.degradation_reason || ""}`.trim(),
-        );
+      for (const [scope, key] of [['jobs', 'runtime_status'], ['companies', 'company_runtime_status']]) {
+        if (payload?.[key]?.is_ready !== true) degradedLines.push(`${PROFILE_LABELS[scope]} saved runtime: ${getRuntimeStateLabel(payload?.[key])}. ${payload?.[key]?.degradation_reason || ''}`.trim());
       }
-      if (payload?.company_runtime_status?.requires_test) {
-        degradedLines.push(
-          `Companies needs a successful configuration test before it can run. ${payload.company_runtime_status.degradation_reason || ""}`.trim(),
-        );
-      }
-
-      setFeedback(
-        degradedLines.length
-          ? {
-              tone: "warning",
-              title: "AI runtime settings saved",
-              lines: degradedLines,
-            }
-          : {
-              tone: "success",
-              title: "AI runtime settings saved",
-              lines: ["Runtime settings are saved."],
-            },
-      );
+      setFeedback({ tone: degradedLines.length ? 'warning' : 'success', title: 'AI runtime settings saved', lines: degradedLines.length ? degradedLines : ['Runtime settings are saved.'] });
     } catch (err) {
-      setFeedback({
-        tone: "error",
-        title: "Save failed",
-        lines: [err.message, "Your unsaved changes are retained. Retry Save settings when ready."],
-      });
+      if (!isCurrent()) return;
+      if (err.status === 422) {
+        setStatusReadPhase(previousStatusPhase);
+        setFeedback({ tone: 'error', title: 'Validation failed', lines: [...formatValidationErrors(err.detail), 'Your unsaved changes are retained. Correct the fields and save again.'] });
+      } else {
+        setStatusReadPhase('stale');
+        setFeedback({ tone: 'warning', title: 'Save not confirmed', lines: [err.message, 'Your unsaved changes are retained. Refresh saved status to inspect current configuration before explicitly saving again.'] });
+      }
     } finally {
-      setSaving(false);
+      if (actionControllerRef.current === controller) {
+        actionControllerRef.current = null;
+        if (mountedRef.current) setSaving(false);
+      }
     }
   }
 
   async function handleTestProfile(profileKey) {
+    if (actionControllerRef.current && !actionControllerRef.current.signal.aborted) return;
+    statusControllerRef.current?.abort();
+    const controller = new AbortController();
+    actionControllerRef.current = controller;
+    const isCurrent = () => mountedRef.current && !controller.signal.aborted && actionControllerRef.current === controller;
+    const request = buildProfileTestPayload(profileKey, formState, settingsPayload);
+    const snapshot = JSON.stringify(request);
     setTestingProfile(profileKey);
+    setLatestTestProfile(profileKey);
+    setDraftTests(current => ({ ...current, [profileKey]: null }));
     setFeedback(null);
-
+    setStatusReadPhase('checking');
+    let result;
     try {
-      const response = await fetch(apiPath("/settings/ai/test"), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(
-          buildProfileTestPayload(profileKey, formState, settingsPayload),
-        ),
+      const payload = await apiFetchJson(apiPath('/settings/ai/test'), {
+        method: 'POST', signal: controller.signal, timeoutMs: PROFILE_PROBE_TIMEOUT_MS,
+        headers: { 'Content-Type': 'application/json' }, body: snapshot,
       });
-
-      const payload = await response.json();
-
-      if (!response.ok) {
-        const message =
-          payload?.detail?.error_message || "Configuration test failed";
-        setFeedback({
-          tone: "error",
-          title: "Configuration test failed",
-          lines: [message],
-        });
-        return;
+      if (!isCurrent()) return;
+      if (payload?.ok !== true || (payload.scope && payload.scope !== profileKey)) {
+        throw new Error('Provider test response was not confirmed for this profile.');
       }
-
-      const nextFeedback = buildProfileTestFeedback(profileKey, payload);
-      try {
-        const refreshed = await fetch(apiPath('/settings/ai'));
-        if (!refreshed.ok) throw new Error('Saved runtime status could not be refreshed.');
-        setSettingsPayload(await refreshed.json());
-      } catch {
-        nextFeedback.lines = [...(nextFeedback.lines || []), 'The test finished, but saved runtime status could not be refreshed. Your draft is retained.'];
-      }
-      setFeedback(nextFeedback);
+      result = buildProfileTestFeedback(profileKey, payload);
     } catch (err) {
-      setFeedback({
-        tone: "error",
-        title: "Configuration test failed",
-        lines: [err.message],
-      });
+      if (!isCurrent()) return;
+      result = {
+        tone: err.status ? 'error' : 'warning', title: err.status ? 'Configuration test failed' : 'Test result not confirmed',
+        lines: Array.isArray(err.detail) ? formatValidationErrors(err.detail) : [err.detail?.error_message || err.message],
+      };
+      if (!err.status) result.lines.push('The provider test may still finish. Refresh saved status to inspect the latest result; no test is repeated automatically.');
     } finally {
-      setTestingProfile(null);
+      if (isCurrent()) {
+        if (result) setDraftTests(current => ({ ...current, [profileKey]: { snapshot, feedback: result } }));
+        // Every probe can change persisted test history/readiness, including a
+        // rejected or unconfirmed response. This read must never reset drafts.
+        await refreshSavedStatus();
+      }
+      if (actionControllerRef.current === controller) {
+        actionControllerRef.current = null;
+        if (mountedRef.current) setTestingProfile(null);
+      }
     }
   }
 
@@ -986,13 +1073,12 @@ function AIRuntimeSettings({ profileFocus }) {
   const effectiveConfig = settingsPayload?.effective_config || {};
   const jobRuntimeStatus = settingsPayload?.runtime_status || {};
   const companyRuntimeStatus = settingsPayload?.company_runtime_status || {};
-  const isAnyDegraded = Boolean(
-    jobRuntimeStatus.is_degraded || companyRuntimeStatus.is_degraded,
-  );
   const aggregateRuntimeState = getAggregateRuntimeState(
     jobRuntimeStatus,
     companyRuntimeStatus,
   );
+  const displayedRuntimeState = statusReadPhase === 'current' ? aggregateRuntimeState : 'Unavailable';
+  const isAnyDegraded = aggregateRuntimeState !== 'Ready';
 
   return (
     <section className="ai-settings-page">
@@ -1010,16 +1096,25 @@ function AIRuntimeSettings({ profileFocus }) {
             {saving ? "Saving..." : dirty ? "Unsaved changes" : "Saved configuration"}
           </span>
           <span
-            className={`ai-settings-chip ${isAnyDegraded ? "warning" : "success"}`}
+            className={`ai-settings-chip ${getRuntimeTone(displayedRuntimeState)}`}
           >
-            {aggregateRuntimeState === "Ready"
-              ? "Runtime ready"
-              : aggregateRuntimeState}
+            {displayedRuntimeState === "Ready"
+              ? "Saved runtime ready"
+              : statusReadPhase === 'checking' ? 'Refreshing status...' : `Saved runtime: ${displayedRuntimeState}`}
           </span>
         </div>
       </header>
 
       <FeedbackBanner feedback={feedback} />
+      {statusReadError && <div className="ai-settings-message ai-settings-message-error glass-panel" role="alert">
+        Could not refresh saved runtime status: {statusReadError}. Showing last known values; your draft is retained.
+      </div>}
+      <div className="ai-settings-status-refresh">
+        <button type="button" disabled={saving || Boolean(testingProfile) || statusReadPhase === 'checking'} onClick={() => {
+          if (actionControllerRef.current || (statusControllerRef.current && !statusControllerRef.current.signal.aborted)) return;
+          refreshSavedStatus();
+        }}>Refresh saved status</button>
+      </div>
 
       <nav className="ai-settings-jump-nav" aria-label="Runtime configuration sections">
         {[["jobs", "AI Enrichment profile"], ["companies", "Companies profile"], ["throughput", "Throughput"]].map(([id, label]) => <button type="button" key={id} onClick={() => document.getElementById(`settings-${id}`)?.focus()}>{label}</button>)}
@@ -1074,13 +1169,13 @@ function AIRuntimeSettings({ profileFocus }) {
         <SummaryCard
           icon={isAnyDegraded ? AlertTriangle : ShieldCheck}
           label="Runtime state"
-          value={aggregateRuntimeState}
+          value={displayedRuntimeState}
           hint={
-            jobRuntimeStatus.degradation_reason ||
+            statusReadPhase !== 'current' ? 'Showing last known profile values. Refresh saved status to check readiness.' : jobRuntimeStatus.degradation_reason ||
             companyRuntimeStatus.degradation_reason ||
-            "Both profiles are ready to run"
+            (aggregateRuntimeState === 'Ready' ? 'Both profiles are ready to run' : 'Check each saved profile below before running.')
           }
-          tone={isAnyDegraded ? "warning" : "success"}
+          tone={getRuntimeTone(displayedRuntimeState)}
         />
       </section>
 
@@ -1099,6 +1194,8 @@ function AIRuntimeSettings({ profileFocus }) {
             <button type="button" disabled={!dirty || saving || Boolean(testingProfile)} onClick={() => {
               setFormState(createFormState(settingsPayload));
               setSecretVisibility(createSecretVisibilityState());
+              setDraftTests({ jobs: null, companies: null });
+              setLatestTestProfile(null);
               setFeedback({ tone: 'success', title: 'Changes discarded', lines: ['The saved configuration is restored.'] });
             }}>Discard changes</button>
             <button
@@ -1125,6 +1222,9 @@ function AIRuntimeSettings({ profileFocus }) {
           updateProfileProvider={updateProfileProvider}
           updateProfileField={updateProfileField}
           onTestProfile={handleTestProfile}
+          draftTest={draftTests.jobs}
+          latestTestProfile={latestTestProfile}
+          statusReadPhase={statusReadPhase}
         />
 
         <ProfileSection
@@ -1139,6 +1239,9 @@ function AIRuntimeSettings({ profileFocus }) {
           updateProfileProvider={updateProfileProvider}
           updateProfileField={updateProfileField}
           onTestProfile={handleTestProfile}
+          draftTest={draftTests.companies}
+          latestTestProfile={latestTestProfile}
+          statusReadPhase={statusReadPhase}
        />
 
        <section id="settings-throughput" tabIndex={-1} className="ai-settings-panel glass-panel">
@@ -1214,8 +1317,9 @@ function AIRuntimeSettings({ profileFocus }) {
             </p>
             {isAnyDegraded ? (
               <p className="ai-settings-warning-copy">
-                One or more profiles still need a successful configuration test
-                before runtime can start.
+                {displayedRuntimeState === 'Unavailable'
+                  ? 'Readiness is unavailable. Refresh saved status before starting.'
+                  : 'One or more profiles need configuration or a successful test before runtime can start.'}
               </p>
             ) : null}
           </div>

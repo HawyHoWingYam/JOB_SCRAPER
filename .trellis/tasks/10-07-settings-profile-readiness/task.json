@@ -1,0 +1,37 @@
+{
+  "id": "settings-profile-readiness",
+  "name": "settings-profile-readiness",
+  "title": "Keep Settings profile readiness and draft tests truthful",
+  "description": "Refresh authoritative readiness after every draft probe, preserve drafts and show independent saved/profile/test/recovery state.",
+  "status": "in_progress",
+  "dev_type": "fullstack",
+  "scope": "settings-readiness",
+  "package": null,
+  "priority": "P1",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-07",
+  "completedAt": null,
+  "branch": "codex/offertoday-it-coverage-20260702",
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "10-07-ui-ux-improvement-program",
+  "relatedFiles": [
+    "docs/UI_UX_IMPROVEMENT_RECOMMENDATIONS.md",
+    "frontend/src/components/settings/AISettingsPage.jsx",
+    "backend/app/api/settings.py",
+    "backend/app/services/ai_runtime_settings_service.py"
+  ],
+  "notes": "Selected UI/UX15.2 implemented/loaded: frontend406/41, Settings35, official backend778+6skip, actual PG7, final loaded actual browser2, existing controlled3, read-only panels1366/760/320. Only frontend restarted/11 owners retained, owned cleanup verified. Issue108 pending explicit manual QA; parent/goal unfinished; root review, independent review unavailable at thread limit.",
+  "meta": {
+    "github_issue": 108,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/108",
+    "quality_gate": "passed",
+    "manual_qa": "pending",
+    "verification": "verification.md"
+  }
+}

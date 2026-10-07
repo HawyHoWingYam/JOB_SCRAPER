@@ -1429,7 +1429,7 @@ describe("AISettingsPage", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(
-      /needs a successful configuration test before it can run/i,
+      /AI Enrichment saved runtime: Needs test/i,
     );
     expect(alert).toHaveTextContent(/failed to initialize provider 'gemini'/i);
     expect(screen.getAllByText(/^Needs test$/i).length).toBeGreaterThan(0);

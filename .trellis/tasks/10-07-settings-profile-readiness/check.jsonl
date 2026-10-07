@@ -1,0 +1,3 @@
+{"file": ".trellis/spec/frontend/page-loading.md", "reason": "Bounded owned requests and cancellation without mutation replay"}
+{"file": ".trellis/spec/frontend/settings-profile-readiness.md", "reason": "Saved readiness, independent probe metadata and GET-only recovery"}
+{"file": ".trellis/spec/backend/company-enrichment-runs.md", "reason": "Separate ordinary model readiness from Company Web Search"}
