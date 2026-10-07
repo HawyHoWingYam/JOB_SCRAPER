@@ -31,7 +31,7 @@ under controlled GET-only responses and screenshots; no live writes.
   at320px100%/200%,760/1366 and on resize; complete actual create/edit/save.
 - [x] Original recovery/dirty-exit/modal/keyboard/motion and actual saved retrieval/
   CSV consumers pass; frontend checks and relevant actual PG contracts pass.
-- [ ] Loaded source/runtime preservation, cleanup, root review/spec/local commits,
+- [x] Loaded source/runtime preservation, cleanup, root review/spec/local commits,
   task/issue evidence, parent and journal complete.
 
 Standing user autonomy covers task review/start/implementation/tests/local commits.

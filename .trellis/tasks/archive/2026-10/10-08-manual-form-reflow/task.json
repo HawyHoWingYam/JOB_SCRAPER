@@ -28,9 +28,11 @@
     "frontend/e2e/manualReflowWorkflow.spec.js",
     ".trellis/spec/frontend/manual-form-reflow.md"
   ],
-  "notes": "Root reviewed/implemented under standing user autonomy. Current quality and actual loaded browser gates pass; scoped Chromium layout, no blanket WCAG/AT/zoom claim. Independent scout unavailable at cumulative thread limit. Issue115 remains OPEN for explicit manual QA; broad goal and parent unfinished.",
+  "notes": "Selected delivery complete/archived; work2c5bc0b0/archive9fb63643/parent99a2e013/session99. Frontend436/45/lint/build/actual PG7/final loaded20(actual11+controlled9) under reduce, actual all-facts create/edit/worker/search/CSV and original consumers pass. Two loaded CSS checks/11 other owners retained/four guarded DBs0connections/three cyclesexit0/exact9 keys/cache/canaries/tempconfigs/Vite cleanup verified. Root final review; independent scout unavailable at cumulative thread limit. Issue115 OPEN for explicit manual QA. Broad goal ACTIVE/parent unfinished; ten unrelated tasks/security exclusion preserved; no push or new backend full-suite/blanket WCAG claim.",
   "meta": {
     "github_issue": 115,
-    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/115"
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/115",
+    "github_evidence_comment": 6047203392,
+    "github_evidence_comment_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/115#issuecomment-6047203392"
   }
 }

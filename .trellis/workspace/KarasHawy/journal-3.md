@@ -246,3 +246,68 @@ Work024f0546, archive6d0a65f5, parentc86dc552. Child archived; existing issue114
   focus/contrast/hierarchy and validated efficiency; preserve security exclusion.
 - Parent remains planning/unfinished with15 local deliveries/14 completed linked
   children. Issue114 remains OPEN for explicit manual QA; no push asserted.
+
+
+## Session 99: Manual form reflow and actual create edit consumers
+
+**Date**: 2026-10-08
+**Task**: Manual form reflow and actual create edit consumers
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Delivered native narrow enlarged Manual forms, verified actual saved flows, updated UI UX coverage and retained active goal.
+
+### Main Changes
+
+Completed selected Manual form reflow delivery under the active autonomous goal; broad program remains unfinished.
+
+Accepted recommendation remains851 lines, SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20. Sections1–18/reconciled mixed-revision19 remain in parent. Parent now16 local deliveries/15 completed linked children, planning/unfinished; ten unrelated tasks preserved. Security excluded; no push or issue closure.
+
+Loaded320px200% Manual create main480/client320, native Company min-content/nowrap and enlarged nested padding clipped fields/modes/date. Shared CSS now uses adaptive tracks/min-width0, viewport-bounded token spacing, native date/field padding and wrapped labels/feedback/actions. Exact values, dirty exits and submitted replay identity stay intact. Actual new flow exposed title377/client286 overflow despite fitting element borders; text Range wrapping fixes it. Root final screenshot inspection then found title/Close intersection at100%; deterministic actual numeric-title failure proves actual36px Close/inset reservation correction.
+
+Original3 new form browser cases failed causally; final title/Close check fails before its final CSS fix. Fractional vertical positions900.42/900.80 require only1px rounding, not clipping tolerance. Old-card-name assertion after saved rename, async heading readiness and failed trace/context teardown were corrected/excluded; random timestamp title alone did not reliably reproduce Close overlap. Root owns final review; independent scout unavailable at cumulative thread limit.
+
+After final header CSS, full frontend436/45, ESLint and Vite production build pass. Current actual guarded PostgreSQL lifecycle7 passes. No new backend full suite for CSS-only product change; previous786+6skip belongs to a separate baseline. No separate TypeScript checker claim.
+
+Final loaded20 Chromium cases pass under reduced motion: main14 + explicitly rerun original Detail2 (initial command used a wrong filename) + Manual4. Actual11: Detail2/modal2/keyboard2/readonly enlarged saved edit1/response-loss1/dirty exits2/new all-facts320px200% flow1. Controlled9: create fields1/validation-duplicate-unknown-replay1/lazy all-nine-shell1/pending confirmation2/live-lazy motion4. Earlier host main16 and Manual3+1 support diagnosis; final20 loaded CSS cases are the product gate.
+
+Actual all-facts create/edit retains bilingual Company/title/location/Description, zero salary/experience, currency, date/multiple types; refusal retains edited fields, Tab Save/Close and clean return work. Saved reopen confirms facts; one create/one update event/two receipts/current document/embedding, actual offline model/UUID Redis worker/lexical-semantic-hybrid/real CSV pass. Exact nineteen-table read snapshots and export observed state remain unchanged. Original payload/key/duplicate recovery and native background/focus/AX ownership remain.
+
+Measured create main320/client320/scrollLeft0 at100%/200%; form294.4/date276.4 fit. Long title modal286/client286/scrollLeft0 and no Close intersection at both sizes. Root inspected full Company-mode labels, title and native10/07/2026/date calendar screenshots. Scoped Chromium text sizing does not establish whole-page WCAG/AT/browser-zoom compliance.
+
+Only frontend restarted; two changed local/container/served CSS hashes match; other11 IDs/images/StartedAt retained. FrontendHTTP200 and running health-checked owners healthy; untouched one-shotbootstrap exited1 separately recorded. Three Manual cycles unpublished/pending/lag0 and exit0; evidence canaryexit0. Four exact guarded DBs dropped at0connections, jobsdb OID16384 retained, exact9 UUID keys absent/test-key scan0/rootRedisdeletes0. Owned cache copy/canaries/tempconfigs/Vite listeners removed; original model cache retained.
+
+Work2c5bc0b0, archive9fb63643, parent99a2e013. Child archived; exactly one existing issue115 comment6047203392 updated with final evidence, issue OPEN for explicit manual QA. Journal/child final AC metadata are committed at wrap-up. Broad goal remains ACTIVE; no blocker or completion declaration.
+
+Next evidence-led audits: broader focus/contrast/touch/reflow/hierarchy (including observed repeated Company location) and validated efficiency features. No unsupported schedules/usage/fit metrics or speculative database/security changes.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `2c5bc0b0` | (see git log) |
+| `99a2e013` | (see git log) |
+
+### Testing
+
+- Full frontend436/45, ESLint and production build pass after final header CSS.
+- Actual guarded PostgreSQL lifecycle7 passes; no new full backend-suite claim.
+- Final loaded20 browser cases pass: actual11/controlled9, with reduced motion.
+  Original consumers and real all-facts create/edit/worker/search/CSV are retained.
+- Original3 form and deterministic actual title/Close regressions fail causally;
+  harness/readiness/trace failures excluded from positive verification.
+- Two loaded CSS sources match; other11 owners and shared data retained; exact
+  owned DB/key/cache/container/tempconfig/Vite cleanup verified.
+
+### Status
+
+[OK] **Selected child complete; broad goal ACTIVE and unfinished.**
+
+### Next Steps
+
+- Continue broader focus/contrast/touch/reflow/hierarchy (including repeated
+  Company location) and valid efficiency audits; security remains excluded.
+- Parent planning/unfinished with16 local deliveries/15 completed linked children.
+  Issue115 OPEN for explicit manual QA; ten unrelated tasks preserved; no push.
