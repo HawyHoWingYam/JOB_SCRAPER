@@ -256,6 +256,109 @@ describe('JobBrowser governed filters', () => {
     expect(screen.getByRole('dialog')).toBeInTheDocument();
   });
 
+  it.each(['removed', 'replaced', 'loading'])('restores usable Browser focus after a saved edit leaves its original card %s', async (destination) => {
+    const user = userEvent.setup();
+    const first = productFixture.job_search.jobs[0];
+    const detail = { ...productFixture.job_detail, id: first.id, title: first.title,
+      origin: 'manual_entry', manual_editable: true };
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    let saved = false;
+    const refresh = createDeferredSearchResponse();
+    globalThis.fetch.mockImplementation((input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === `/api/jobs/${first.id}`) return Promise.resolve({ ok: true, json: async () => detail });
+      if (path === `/api/jobs/${first.id}/similar`) return Promise.resolve({ ok: true, json: async () => ({ recommendations: [] }) });
+      if (path === `/api/jobs/manual/${first.id}`) {
+        saved = true;
+        return Promise.resolve({ ok: true, json: async () => ({ ...detail, title: 'Updated Manual Role' }) });
+      }
+      if (path === '/api/jobs/search' && saved) {
+        if (destination === 'loading') return refresh.promise;
+        return Promise.resolve({ ok: true, json: async () => jobSearchPayload({
+          jobs: destination === 'replaced' ? [{ ...first, title: 'Updated Manual Role' }] : [],
+          total: destination === 'replaced' ? 1 : 0,
+          total_pages: destination === 'replaced' ? 1 : 0,
+        }) });
+      }
+      return baseFetch(input, init);
+    });
+    render(<JobBrowser />);
+    await user.click(await screen.findByRole('button', { name: `View ${first.title} at ${first.company_name}` }));
+    await user.click(await screen.findByRole('button', { name: 'Edit Manual Job' }));
+    await user.click(screen.getByRole('button', { name: 'Save Job' }));
+    await screen.findByRole('dialog', { name: 'Updated Manual Role' });
+    if (destination === 'removed') await screen.findByRole('heading', { name: 'No Jobs Found' });
+    else if (destination === 'replaced') await screen.findByRole('button', { name: `View Updated Manual Role at ${first.company_name}` });
+    else expect(screen.getByText('Querying jobs…')).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    if (destination === 'removed') expect(screen.getByPlaceholderText('Search Job Description...')).toHaveFocus();
+    else if (destination === 'replaced') expect(screen.getByRole('button', { name: `View Updated Manual Role at ${first.company_name}` })).toHaveFocus();
+    else {
+      expect(screen.getByRole('heading', { name: 'Job Browser' })).toHaveFocus();
+      await act(async () => refresh.resolve(jobSearchPayload({ jobs: [], total: 0, total_pages: 0 })));
+      expect(screen.getByRole('heading', { name: 'Job Browser' })).toHaveFocus();
+    }
+  });
+
+  it('preserves applied paging, mode, draft and export while navigating Related Jobs', async () => {
+    const user = userEvent.setup();
+    const first = productFixture.job_search.jobs[0];
+    const download = mockDownloads();
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation((input, init) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === '/api/jobs/search') {
+        const request = JSON.parse(init.body);
+        return Promise.resolve({ ok: true, json: async () => jobSearchPayload({
+          applied_scope: request.scope, total: 30, total_pages: 2,
+        }) });
+      }
+      if (path === `/api/jobs/${first.id}`) return Promise.resolve({ ok: true, json: async () => ({ ...productFixture.job_detail, id: first.id, title: first.title }) });
+      if (path === `/api/jobs/${first.id}/similar`) return Promise.resolve({ ok: true, json: async () => ({ result_source: 'ai_ranked', recommendations: [{ id: 'peer', title: 'Related Peer', company_name: 'Peer Company', reason: 'Saved reason' }] }) });
+      if (path === '/api/jobs/peer') return Promise.resolve({ ok: true, json: async () => ({ ...productFixture.job_detail, id: 'peer', title: 'Related Peer' }) });
+      if (path === '/api/jobs/peer/similar') return Promise.resolve({ ok: true, json: async () => ({ recommendations: [] }) });
+      if (path === '/api/jobs/search/export') return Promise.resolve({ ok: true, blob: async () => new Blob(['current applied scope']) });
+      return baseFetch(input, init);
+    });
+    render(<JobBrowser />);
+    const search = screen.getByPlaceholderText('Search Job Description...');
+    await waitFor(() => expect(search).toBeEnabled());
+    await user.type(search, 'Applied Python');
+    await user.selectOptions(screen.getByLabelText('Retrieval mode'), 'semantic');
+    await user.click(screen.getByRole('button', { name: 'Search all jobs' }));
+    await screen.findByText('Semantic retrieval');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await screen.findByText('2 / 2');
+    await user.clear(search);
+    await user.type(search, 'Unsubmitted Kubernetes');
+    await user.selectOptions(screen.getByLabelText('Retrieval mode'), 'hybrid');
+    const searches = jobSearchCalls().length;
+    const facets = facetSearchCalls().length;
+    const applied = JSON.parse(jobSearchCalls().at(-1)[1].body);
+    const hash = window.location.hash;
+    const opener = screen.getByRole('button', { name: `View ${first.title} at ${first.company_name}` });
+    await user.click(opener);
+    await user.click(await screen.findByRole('button', { name: 'View details for Related Peer at Peer Company' }));
+    await screen.findByRole('dialog', { name: 'Related Peer' });
+    await user.click(screen.getByRole('button', { name: `Back to ${first.title}` }));
+    await screen.findByRole('dialog', { name: first.title });
+    await user.keyboard('{Escape}');
+    expect(opener).toHaveFocus();
+    expect(search).toHaveValue('Unsubmitted Kubernetes');
+    expect(screen.getByLabelText('Retrieval mode')).toHaveValue('hybrid');
+    expect(screen.getByText('Semantic retrieval')).toBeInTheDocument();
+    expect(screen.getByText('2 / 2')).toBeInTheDocument();
+    expect(window.location.hash).toBe(hash);
+    expect(jobSearchCalls()).toHaveLength(searches);
+    expect(facetSearchCalls()).toHaveLength(facets);
+    await user.click(screen.getByRole('button', { name: 'Export 30 results' }));
+    await waitFor(() => expect(download).toHaveBeenCalled());
+    expect(JSON.parse(fetchCallsFor('/api/jobs/search/export')[0][1].body)).toEqual({
+      scope: applied.scope, retrieval_mode: 'semantic',
+    });
+  });
+
   it('submits governed multi-value filters through the Job Browser scope', async () => {
     const user = userEvent.setup();
 
@@ -754,6 +857,7 @@ describe('JobBrowser governed filters', () => {
     });
     render(<JobBrowser />);
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(1));
+    await waitFor(() => expect(screen.getByLabelText('Retrieval mode')).toBeEnabled());
 
     await user.selectOptions(screen.getByLabelText('Retrieval mode'), 'semantic');
     expect(screen.getByText('Lexical retrieval')).toBeInTheDocument();

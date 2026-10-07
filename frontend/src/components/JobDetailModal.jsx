@@ -125,10 +125,20 @@ function relatedEmploymentTypesLabel(relatedJob) {
   return labels.length > 0 ? labels.join(', ') : 'Employment Types Unknown';
 }
 
-function JobDetailModal({ jobId, apiUrl, onClose, onJobUpdated, capabilities = null, capabilitiesLoading = false }) {
+function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated, capabilities = null, capabilitiesLoading = false }) {
   const dialogRef = useRef(null);
   const closeButtonRef = useRef(null);
   const onCloseRef = useRef(onClose);
+  const restoreFocusRef = useRef(onRestoreFocus);
+  const editButtonRef = useRef(null);
+  const editFormRef = useRef(null);
+  const detailControllerRef = useRef(null);
+  const relatedControllerRef = useRef(null);
+  const relatedActionRefs = useRef(new Map());
+  const returnRelatedIdRef = useRef(null);
+  const [navigationPath, setNavigationPath] = useState([{ id: jobId, title: null }]);
+  const activeJobId = navigationPath.at(-1).id;
+  const previousJob = navigationPath.at(-2);
   const [job, setJob] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -138,11 +148,13 @@ function JobDetailModal({ jobId, apiUrl, onClose, onJobUpdated, capabilities = n
   const [relatedJobsResultSource, setRelatedJobsResultSource] = useState('similarity');
   const [isEditing, setIsEditing] = useState(false);
   const [recommendationRevision, setRecommendationRevision] = useState(0);
+  const [detailRevision, setDetailRevision] = useState(0);
   const recommendationsAvailable = capabilities?.recommendations?.similar_jobs?.available !== false;
 
   useEffect(() => {
     onCloseRef.current = onClose;
-  }, [onClose]);
+    restoreFocusRef.current = onRestoreFocus;
+  }, [onClose, onRestoreFocus]);
 
   useEffect(() => {
     const previouslyFocused = document.activeElement;
@@ -161,7 +173,7 @@ function JobDetailModal({ jobId, apiUrl, onClose, onJobUpdated, capabilities = n
       }
 
       const focusable = Array.from(dialogRef.current?.querySelectorAll(
-        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
       ) || []).filter((element) => element.getAttribute('aria-hidden') !== 'true');
       if (focusable.length === 0) {
         return;
@@ -186,6 +198,8 @@ function JobDetailModal({ jobId, apiUrl, onClose, onJobUpdated, capabilities = n
       document.removeEventListener('keydown', handleKeyDown);
       if (previouslyFocused instanceof HTMLElement && previouslyFocused.isConnected) {
         previouslyFocused.focus();
+      } else {
+        restoreFocusRef.current?.();
       }
     };
   }, []);
@@ -193,30 +207,33 @@ function JobDetailModal({ jobId, apiUrl, onClose, onJobUpdated, capabilities = n
   useEffect(() => {
     let isActive = true;
     const controller = new AbortController();
+    detailControllerRef.current = controller;
+    setJob(null);
     setLoading(true);
     setError(null);
 
-    apiFetchJson(`${apiUrl}/api/jobs/${jobId}`, { signal: controller.signal })
+    apiFetchJson(`${apiUrl}/api/jobs/${activeJobId}`, { signal: controller.signal })
       .then((data) => {
-        if (!isActive) {
+        if (!isActive || controller.signal.aborted) {
           return;
         }
         setJob(data);
         setLoading(false);
       })
       .catch((err) => {
-        if (!isActive) {
+        if (!isActive || controller.signal.aborted) {
           return;
         }
-        setError(err.status ? 'Job not found' : err.message);
+        setError(err.status === 404 ? 'Job not found' : err.message);
         setLoading(false);
       });
 
     return () => {
       isActive = false;
       controller.abort();
+      if (detailControllerRef.current === controller) detailControllerRef.current = null;
     };
-  }, [jobId, apiUrl]);
+  }, [activeJobId, apiUrl, detailRevision]);
 
   useEffect(() => {
     let isActive = true;
@@ -242,9 +259,10 @@ function JobDetailModal({ jobId, apiUrl, onClose, onJobUpdated, capabilities = n
     setRelatedJobsLoading(true);
 
     const controller = new AbortController();
-    apiFetchJson(`${apiUrl}/api/jobs/${jobId}/similar`, { signal: controller.signal, timeoutMs: 10000 })
+    relatedControllerRef.current = controller;
+    apiFetchJson(`${apiUrl}/api/jobs/${activeJobId}/similar`, { signal: controller.signal, timeoutMs: 10000 })
       .then((data) => {
-        if (!isActive) {
+        if (!isActive || controller.signal.aborted) {
           return;
         }
         setRelatedJobs(data.recommendations || []);
@@ -252,7 +270,7 @@ function JobDetailModal({ jobId, apiUrl, onClose, onJobUpdated, capabilities = n
         setRelatedJobsLoading(false);
       })
       .catch((err) => {
-        if (!isActive) {
+        if (!isActive || controller.signal.aborted) {
           return;
         }
         if (err.code === 'REQUEST_TIMEOUT') {
@@ -266,8 +284,68 @@ function JobDetailModal({ jobId, apiUrl, onClose, onJobUpdated, capabilities = n
     return () => {
       isActive = false;
       controller.abort();
+      if (relatedControllerRef.current === controller) relatedControllerRef.current = null;
     };
-  }, [jobId, apiUrl, capabilitiesLoading, recommendationsAvailable, recommendationRevision]);
+  }, [activeJobId, apiUrl, capabilitiesLoading, recommendationsAvailable, recommendationRevision]);
+
+  useEffect(() => {
+    const returnId = returnRelatedIdRef.current;
+    if (!returnId || loading || relatedJobsLoading) return;
+    if (document.activeElement === closeButtonRef.current) {
+      (relatedActionRefs.current.get(returnId) || closeButtonRef.current)?.focus();
+    }
+    returnRelatedIdRef.current = null;
+  }, [loading, relatedJobsLoading, relatedJobs]);
+
+  useEffect(() => {
+    if (isEditing) {
+      editFormRef.current?.querySelector('input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)')?.focus();
+    }
+  }, [isEditing]);
+
+  const closeEditForm = () => {
+    editButtonRef.current?.focus();
+    setIsEditing(false);
+  };
+
+  const prepareNavigation = () => {
+    detailControllerRef.current?.abort();
+    relatedControllerRef.current?.abort();
+    setJob(null);
+    setRelatedJobs([]);
+    setError(null);
+    setRelatedJobsError('');
+    setIsEditing(false);
+    setLoading(true);
+    setRelatedJobsLoading(true);
+    closeButtonRef.current?.focus();
+    if (dialogRef.current) dialogRef.current.scrollTop = 0;
+  };
+
+  const openRelatedJob = (relatedJob) => {
+    if (isEditing || loading || !relatedJob.id || relatedJob.id === activeJobId) return;
+    returnRelatedIdRef.current = null;
+    prepareNavigation();
+    setNavigationPath((path) => [
+      ...path.slice(0, -1), { id: activeJobId, title: job.title },
+      { id: relatedJob.id, title: relatedJob.title },
+    ]);
+  };
+
+  const goBack = () => {
+    if (isEditing || !previousJob) return;
+    returnRelatedIdRef.current = activeJobId;
+    prepareNavigation();
+    setNavigationPath((path) => path.slice(0, -1));
+  };
+
+  const retryCurrentReads = () => {
+    if (isEditing) return;
+    returnRelatedIdRef.current = null;
+    prepareNavigation();
+    setDetailRevision((revision) => revision + 1);
+    setRecommendationRevision((revision) => revision + 1);
+  };
 
   const handleOverlayClick = (e) => {
     if (e.target === e.currentTarget) {
@@ -311,6 +389,12 @@ function JobDetailModal({ jobId, apiUrl, onClose, onJobUpdated, capabilities = n
           <X size={18} />
         </button>
 
+        {previousJob && (
+          <button type="button" className="job-detail-back" onClick={goBack} disabled={isEditing}>
+            Back to {previousJob.title || 'previous job'}
+          </button>
+        )}
+
         {loading && (
           <div className="modal-loading" role="status" aria-live="polite">
             Loading job details…
@@ -320,6 +404,7 @@ function JobDetailModal({ jobId, apiUrl, onClose, onJobUpdated, capabilities = n
         {error && (
           <div className="modal-error" role="alert">
             <p>{error}</p>
+            <button type="button" onClick={retryCurrentReads}>Retry job details</button>
             <button type="button" onClick={onClose}>Close</button>
           </div>
         )}
@@ -337,43 +422,48 @@ function JobDetailModal({ jobId, apiUrl, onClose, onJobUpdated, capabilities = n
                 <p className="modal-ai-state">Needs job description before AI enrichment</p>
               )}
               {job.manual_editable && (
-                <button type="button" onClick={() => setIsEditing((value) => !value)}>
+                <button ref={editButtonRef} type="button" onClick={() => {
+                  if (isEditing) closeEditForm();
+                  else setIsEditing(true);
+                }}>
                   <Pencil size={15} /> {isEditing ? 'Close edit form' : 'Edit Manual Job'}
                 </button>
               )}
             </div>
 
             {isEditing && (
-              <ManualJobForm
-                endpoint={`/jobs/manual/${job.id}`}
-                method="PATCH"
-                submitLabel="Save Job"
-                initialValue={{
-                  title: job.title,
-                  description: job.description || '',
-                  company: {
-                    mode: 'existing',
-                    value: { id: job.company_id, name: job.company_name },
-                  },
-                  details: {
-                    salaryMin: job.salary_min == null ? '' : String(job.salary_min),
-                    salaryMax: job.salary_max == null ? '' : String(job.salary_max),
-                    salaryCurrency: job.salary_currency || 'HKD',
-                    location: job.location || '',
-                    employmentTypeCodes: employmentTypes.map((item) => item.code),
-                    postedDate: job.posted_date ? String(job.posted_date).slice(0, 10) : '',
-                    experienceMin: job.experience_min_years == null ? '' : String(job.experience_min_years),
-                    experienceMax: job.experience_max_years == null ? '' : String(job.experience_max_years),
-                  },
-                }}
-                onSuccess={(updatedJob) => {
-                  setJob(updatedJob);
-                  setIsEditing(false);
-                  setRecommendationRevision((revision) => revision + 1);
-                  onJobUpdated?.(updatedJob);
-                }}
-                onCancel={() => setIsEditing(false)}
-              />
+              <div ref={editFormRef}>
+                <ManualJobForm
+                  endpoint={`/jobs/manual/${job.id}`}
+                  method="PATCH"
+                  submitLabel="Save Job"
+                  initialValue={{
+                    title: job.title,
+                    description: job.description || '',
+                    company: {
+                      mode: 'existing',
+                      value: { id: job.company_id, name: job.company_name },
+                    },
+                    details: {
+                      salaryMin: job.salary_min == null ? '' : String(job.salary_min),
+                      salaryMax: job.salary_max == null ? '' : String(job.salary_max),
+                      salaryCurrency: job.salary_currency || 'HKD',
+                      location: job.location || '',
+                      employmentTypeCodes: employmentTypes.map((item) => item.code),
+                      postedDate: job.posted_date ? String(job.posted_date).slice(0, 10) : '',
+                      experienceMin: job.experience_min_years == null ? '' : String(job.experience_min_years),
+                      experienceMax: job.experience_max_years == null ? '' : String(job.experience_max_years),
+                    },
+                  }}
+                  onSuccess={(updatedJob) => {
+                    setJob(updatedJob);
+                    closeEditForm();
+                    setRecommendationRevision((revision) => revision + 1);
+                    onJobUpdated?.(updatedJob);
+                  }}
+                  onCancel={closeEditForm}
+                />
+              </div>
             )}
 
            <section
@@ -505,11 +595,11 @@ function JobDetailModal({ jobId, apiUrl, onClose, onJobUpdated, capabilities = n
 
             <section className="modal-section">
               <h3>Related Jobs</h3>
-              <p className="modal-evidence-note">
+              {!relatedJobsLoading && !relatedJobsError && relatedJobs.length > 0 && <p className="modal-evidence-note">
                 {relatedJobsResultSource === 'ai_ranked'
                   ? 'AI-ranked from the latest enrichment'
                   : 'Suggested by job similarity'}
-              </p>
+              </p>}
               {relatedJobsLoading ? (
                 <p className="modal-empty">Loading related jobs...</p>
               ) : relatedJobs.length > 0 ? (
@@ -535,12 +625,30 @@ function JobDetailModal({ jobId, apiUrl, onClose, onJobUpdated, capabilities = n
                         {relatedJob.posted_date && <span>{formatRelativePostedState(relatedJob.posted_date)}</span>}
                       </div>
                       {relatedJob.reason && <p className="related-job-reason">{relatedJob.reason}</p>}
+                      <button
+                        ref={(button) => {
+                          if (button) relatedActionRefs.current.set(relatedJob.id, button);
+                          else relatedActionRefs.current.delete(relatedJob.id);
+                        }}
+                        type="button"
+                        className="related-job-view"
+                        aria-label={`View details for ${relatedJob.title} at ${relatedJob.company_name || 'Unknown company'}`}
+                        disabled={isEditing || !relatedJob.id || relatedJob.id === activeJobId}
+                        onClick={() => openRelatedJob(relatedJob)}
+                      >View details</button>
                     </article>
                   ))}
                 </div>
+              ) : relatedJobsError ? (
+                <div role={recommendationsAvailable ? 'alert' : undefined}>
+                  <p className="modal-empty">{relatedJobsError}</p>
+                  {recommendationsAvailable && !capabilitiesLoading && (
+                    <button type="button" disabled={isEditing} onClick={retryCurrentReads}>Retry related jobs</button>
+                  )}
+                </div>
               ) : (
                 <p className="modal-empty">
-                  {relatedJobsError || 'No related jobs available'}
+                  No related jobs available
                 </p>
               )}
             </section>
@@ -549,6 +657,10 @@ function JobDetailModal({ jobId, apiUrl, onClose, onJobUpdated, capabilities = n
       </div>
     </div>
   );
+}
+
+function JobDetailModal({ jobId, ...props }) {
+  return <JobDetailDialog key={jobId} jobId={jobId} {...props} />;
 }
 
 export default JobDetailModal;

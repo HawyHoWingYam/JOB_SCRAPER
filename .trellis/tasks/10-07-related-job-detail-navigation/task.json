@@ -1,0 +1,40 @@
+{
+  "id": "related-job-detail-navigation",
+  "name": "related-job-detail-navigation",
+  "title": "Navigate related Job details and preserve keyboard focus",
+  "description": "Open Related Job details and return through current reads with reliable dialog/edit focus and preserved Browser intent.",
+  "status": "in_progress",
+  "dev_type": "fullstack",
+  "scope": "related-job-detail-navigation",
+  "package": null,
+  "priority": "P2",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-07",
+  "completedAt": null,
+  "branch": "codex/offertoday-it-coverage-20260702",
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "10-07-ui-ux-improvement-program",
+  "relatedFiles": [
+    "frontend/src/components/JobDetailModal.jsx",
+    "frontend/src/components/JobDetailModal.test.jsx",
+    "frontend/src/components/JobBrowser.jsx",
+    "frontend/src/components/JobBrowser.test.jsx",
+    "frontend/src/App.css",
+    "frontend/e2e/aiOriginWorkflow.spec.js",
+    "backend/tests/e2e/source_ai_smoke_api.py",
+    ".trellis/spec/frontend/related-job-detail-navigation.md",
+    ".trellis/spec/frontend/index.md",
+    ".trellis/spec/backend/job-intelligence-product-surfaces.md"
+  ],
+  "notes": "Baseline e2a89ab0. Standing autonomy authorizes root planning/implementation/checks, existing public component/PG/browser seams and owned fixtures/local rollout/commits. Scouts one-shot/read-only. Security excluded; preserve parent and ten unrelated tasks.",
+  "meta": {
+    "github_issue": 99,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/99"
+  }
+}

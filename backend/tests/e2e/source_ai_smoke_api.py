@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI
 import redis
-from sqlalchemy import inspect, text
+from sqlalchemy import func, inspect, text
 from sqlalchemy.engine import make_url
 import uvicorn
 
@@ -267,6 +267,12 @@ def create_app():
                 and embedding.document_hash
                 == (EmbeddingDocumentBuilder().build_for_job(job).document_hash),
                 "target_indexed": target_embedding is not None,
+                "stream_prefix": prefix,
+                "event_counts": dict(
+                    db.query(EventOutbox.event_type, func.count(EventOutbox.id))
+                    .group_by(EventOutbox.event_type)
+                    .all()
+                ),
                 "skills": [
                     {"code": row.skill_code, "provenance": row.provenance}
                     for row in assignments
@@ -278,6 +284,14 @@ def create_app():
                 .filter_by(event_type="job.enriched")
                 .count(),
             }
+
+    @app.post("/api/test/source-ai/target-availability")
+    def target_availability(deleted: bool):
+        with SessionLocal() as db:
+            job = db.get(Job, identities["target"])
+            job.is_deleted = deleted
+            db.commit()
+            return {"id": str(job.id), "is_deleted": job.is_deleted}
 
     @app.post("/api/test/source-ai/repair")
     def repair():

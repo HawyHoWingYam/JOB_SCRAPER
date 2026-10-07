@@ -61,6 +61,11 @@ Primary reads include `GET /api/jobs/{id}`, `POST /api/jobs/search`,
 - Product responses expose no separate provider receipt, model, request ID,
   cost, evaluation status, secondary operation state, or duplicate-vacancy
   review surface.
+- Each usable Related Job has a named View details action in the same dialog,
+  with Back through its local session path. Every hop reads current public detail
+  and recommendations; deleted targets yield a recoverable public 404. Browser
+  scope/drafts/export and Manual edit focus follow
+  `../frontend/related-job-detail-navigation.md`; navigation queues no enrichment.
 - Deterministic similarity uses semantic score, governed Skill overlap, and
   freshness with stable tie breakers and title deduplication.
 - Backend and frontend copies of
@@ -121,6 +126,9 @@ Primary reads include `GET /api/jobs/{id}`, `POST /api/jobs/search`,
   stability, empty snapshots and preloaded ORM refresh. Detail and pending preview
   must agree on verified inputs. Browser extends the same Origin canary through
   an explicit filtered refresh and current replacement at desktop/narrow widths.
+- The same real Source AI browser harness opens AI/similarity targets, recovers
+  a target deleted after listing, and navigates to/edit/returns from a Manual
+  target. Read-only windows retain extraction inputs, snapshot and outbox counts.
 
 ## 7. Wrong vs Correct
 

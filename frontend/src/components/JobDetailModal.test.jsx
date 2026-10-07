@@ -85,6 +85,33 @@ function createSkillState(overrides = {}) {
   };
 }
 
+function navigationReads(handler = null) {
+  globalThis.fetch = vi.fn((input, init = {}) => {
+    const path = new URL(String(input), 'http://localhost').pathname;
+    const intercepted = handler?.(path, init);
+    if (intercepted) return intercepted;
+    if (path === '/api/jobs/filters') return mockJsonResponse(productFixture.job_filters);
+    const id = path.split('/')[3];
+    if (path.endsWith('/similar')) {
+      const next = id === 'job-1' ? 'job-2' : 'job-3';
+      return mockJsonResponse({ result_source: 'similarity', recommendations: [{
+        id: next, title: `Role ${next}`, company_name: 'Navigation Company', combined_score: 0.75,
+      }] });
+    }
+    return mockJsonResponse(createJobPayload({ id, title: `Role ${id}` }));
+  });
+}
+
+function deferredRead() {
+  let resolve;
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => {
+    resolve = (payload) => resolvePromise({ ok: true, json: async () => payload });
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
 function renderModalWithPayload(payload) {
   globalThis.fetch = vi.fn(() => mockJsonResponse(payload));
 
@@ -126,6 +153,247 @@ function renderModalWithDetailAndRecommendations(payload, recommendations, resul
 }
 
 describe('JobDetailModal', () => {
+  it('returns one hop at a time and closes the session to its original keyboard opener', async () => {
+    navigationReads();
+    const user = userEvent.setup();
+    function Harness() {
+      const [open, setOpen] = useState(false);
+      return <><button onClick={() => setOpen(true)}>Open original</button>{open && (
+        <JobDetailModal jobId="job-1" apiUrl="http://localhost" onClose={() => setOpen(false)} />
+      )}</>;
+    }
+    render(<Harness />);
+    const opener = screen.getByRole('button', { name: 'Open original' });
+    opener.focus();
+    await user.keyboard('{Enter}');
+    for (const id of ['job-2', 'job-3']) {
+      await user.click(await screen.findByRole('button', { name: `View details for Role ${id} at Navigation Company` }));
+      expect(await screen.findByRole('dialog', { name: `Role ${id}` })).toBeInTheDocument();
+      expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    }
+    await user.click(screen.getByRole('button', { name: 'Back to Role job-2' }));
+    expect(await screen.findByRole('dialog', { name: 'Role job-2' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'View details for Role job-3 at Navigation Company' })).toHaveFocus());
+    await user.click(screen.getByRole('button', { name: 'Back to Role job-1' }));
+    expect(await screen.findByRole('dialog', { name: 'Role job-1' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Back to/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'View details for Role job-2 at Navigation Company' }));
+    await screen.findByRole('dialog', { name: 'Role job-2' });
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(opener).toHaveFocus();
+  });
+
+  it.each(['success', 'failure'])('cancels both obsolete target reads and ignores late %s during a current Back read', async (outcome) => {
+    const targetDetail = deferredRead();
+    const targetRelated = deferredRead();
+    const returnedDetail = deferredRead();
+    const targetSignals = [];
+    let originalReads = 0;
+    navigationReads((path, init) => {
+      if (path === '/api/jobs/job-1' && ++originalReads > 1) return returnedDetail.promise;
+      if (path.startsWith('/api/jobs/job-2')) {
+        targetSignals.push(init.signal);
+        return path.endsWith('/similar') ? targetRelated.promise : targetDetail.promise;
+      }
+    });
+    const user = userEvent.setup();
+    render(<JobDetailModal jobId="job-1" apiUrl="http://localhost" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'View details for Role job-2 at Navigation Company' }));
+    expect(screen.getByRole('status')).toHaveTextContent('Loading job details');
+    expect(screen.queryByText('Builds internal platform services and backend APIs.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Close job details' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Back to Role job-1' }));
+    expect(targetSignals).toHaveLength(2);
+    expect(targetSignals.every((signal) => signal.aborted)).toBe(true);
+    await act(async () => {
+      if (outcome === 'success') {
+        targetDetail.resolve(createJobPayload({ title: 'Obsolete target' }));
+        targetRelated.resolve({ recommendations: [{ id: 'old', title: 'Obsolete suggestion' }] });
+      } else {
+        targetDetail.reject(new Error('Obsolete detail failure'));
+        targetRelated.reject(new Error('Obsolete related failure'));
+      }
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('Loading job details');
+    expect(screen.queryByText(/Obsolete/)).not.toBeInTheDocument();
+    await act(async () => returnedDetail.resolve(createJobPayload({ title: 'Current original' })));
+    expect(await screen.findByRole('dialog', { name: 'Current original' })).toBeInTheDocument();
+  });
+
+  it.each([404, 503])('shows current target failure %s with Back and an explicit complete retry', async (status) => {
+    let targetReads = 0;
+    let relatedReads = 0;
+    navigationReads((path) => {
+      if (path === '/api/jobs/job-2' && ++targetReads === 1) {
+        return Promise.resolve({ ok: false, status, json: async () => ({ detail: 'Detail temporarily unavailable' }) });
+      }
+      if (path === '/api/jobs/job-2/similar') {
+        relatedReads += 1;
+        return relatedReads === 1
+          ? Promise.reject(new Error('Related temporarily unavailable'))
+          : mockJsonResponse({ recommendations: [] });
+      }
+    });
+    const user = userEvent.setup();
+    render(<JobDetailModal jobId="job-1" apiUrl="http://localhost" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'View details for Role job-2 at Navigation Company' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(status === 404 ? 'Job not found' : 'Detail temporarily unavailable');
+    expect(screen.getByRole('button', { name: 'Back to Role job-1' })).toBeEnabled();
+    expect(screen.queryByRole('heading', { name: 'Role job-1' })).not.toBeInTheDocument();
+    expect(targetReads).toBe(1);
+    await user.click(screen.getByRole('button', { name: 'Retry job details' }));
+    expect(await screen.findByRole('dialog', { name: 'Role job-2' })).toBeInTheDocument();
+    expect(await screen.findByText('No related jobs available')).toBeInTheDocument();
+    expect(relatedReads).toBe(2);
+    expect(targetReads).toBe(2);
+    expect(globalThis.fetch.mock.calls.every(([, init]) => !init.method || init.method === 'GET')).toBe(true);
+  });
+
+  it('resets navigation when its owner selects a new root and cancels new reads on unmount', async () => {
+    const pending = [];
+    navigationReads((path, init) => {
+      if (path.startsWith('/api/jobs/job-2') || path.startsWith('/api/jobs/replacement')) {
+        const read = deferredRead();
+        pending.push({ ...read, signal: init.signal });
+        return read.promise;
+      }
+    });
+    const user = userEvent.setup();
+    const view = render(<JobDetailModal jobId="job-1" apiUrl="http://localhost" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'View details for Role job-2 at Navigation Company' }));
+    view.rerender(<JobDetailModal jobId="replacement" apiUrl="http://localhost" onClose={vi.fn()} />);
+    expect(screen.queryByRole('button', { name: /^Back to/ })).not.toBeInTheDocument();
+    expect(pending.slice(0, 2).every((read) => read.signal.aborted)).toBe(true);
+    await act(async () => {
+      pending[0].resolve(createJobPayload({ title: 'Obsolete root target' }));
+      pending[1].resolve({ recommendations: [] });
+    });
+    expect(screen.getByRole('status')).toHaveTextContent('Loading job details');
+    expect(screen.queryByText('Obsolete root target')).not.toBeInTheDocument();
+    view.unmount();
+    expect(pending).toHaveLength(4);
+    expect(pending.every((read) => read.signal.aborted)).toBe(true);
+    await act(async () => {
+      pending[2].resolve(createJobPayload({ title: 'Unmounted result' }));
+      pending[3].resolve({ recommendations: [] });
+    });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('bounds hanging target reads and returns safely after both deadlines', async () => {
+    const signals = [];
+    navigationReads((path, init) => {
+      if (!path.startsWith('/api/jobs/job-2')) return null;
+      signals.push(init.signal);
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')));
+      });
+    });
+    const view = render(<JobDetailModal jobId="job-1" apiUrl="http://localhost" onClose={vi.fn()} />);
+    await screen.findByRole('button', { name: 'View details for Role job-2 at Navigation Company' });
+    vi.useFakeTimers();
+    try {
+      await act(async () => screen.getByRole('button', { name: 'View details for Role job-2 at Navigation Company' }).click());
+      await act(async () => vi.advanceTimersByTimeAsync(10000));
+      expect(screen.getByRole('status')).toHaveTextContent('Loading job details');
+      expect(signals[1].aborted).toBe(true);
+      await act(async () => vi.advanceTimersByTimeAsync(5000));
+      expect(screen.getByRole('alert')).toHaveTextContent('Request timed out after 15000 ms');
+      expect(signals[0].aborted).toBe(true);
+      await act(async () => screen.getByRole('button', { name: 'Back to Role job-1' }).click());
+      expect(screen.getByRole('dialog', { name: 'Role job-1' })).toBeInTheDocument();
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it('edits the current related Manual Job while guarding its draft from Back navigation', async () => {
+    let patch;
+    navigationReads((path, init) => {
+      if (path === '/api/jobs/job-2') return mockJsonResponse(createJobPayload({ id: 'job-2', title: 'Related Manual', origin: 'manual_entry', manual_editable: true }));
+      if (path === '/api/jobs/manual/job-2') {
+        patch = { method: init.method, body: JSON.parse(init.body) };
+        return mockJsonResponse(createJobPayload({ id: 'job-2', title: patch.body.title, origin: 'manual_entry', manual_editable: true }));
+      }
+    });
+    const user = userEvent.setup();
+    render(<JobDetailModal jobId="job-1" apiUrl="http://localhost" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'View details for Role job-2 at Navigation Company' }));
+    await user.click(await screen.findByRole('button', { name: 'Edit Manual Job' }));
+    const title = screen.getByRole('textbox', { name: /Job Title/ });
+    expect(title).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Back to Role job-1' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'View details for Role job-3 at Navigation Company' })).toBeDisabled();
+    await user.clear(title);
+    await user.type(title, 'Updated related Manual');
+    await user.click(screen.getByRole('button', { name: 'Save Job' }));
+    expect(await screen.findByRole('dialog', { name: 'Updated related Manual' })).toBeInTheDocument();
+    expect(patch).toMatchObject({ method: 'PATCH', body: { title: 'Updated related Manual' } });
+    expect(screen.getByRole('button', { name: 'Edit Manual Job' })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Back to Role job-1' })).toBeEnabled();
+  });
+
+  it('keeps the operator in a returned Manual form when delayed recommendations finish', async () => {
+    const returnedRelated = deferredRead();
+    let relatedReads = 0;
+    navigationReads((path) => {
+      if (path === '/api/jobs/job-1') return mockJsonResponse(createJobPayload({ id: 'job-1', title: 'Original Manual', origin: 'manual_entry', manual_editable: true }));
+      if (path === '/api/jobs/job-1/similar' && ++relatedReads > 1) return returnedRelated.promise;
+    });
+    const user = userEvent.setup();
+    render(<JobDetailModal jobId="job-1" apiUrl="http://localhost" onClose={vi.fn()} />);
+    await user.click(await screen.findByRole('button', { name: 'View details for Role job-2 at Navigation Company' }));
+    await screen.findByRole('dialog', { name: 'Role job-2' });
+    await user.click(screen.getByRole('button', { name: 'Back to Original Manual' }));
+    await user.click(await screen.findByRole('button', { name: 'Edit Manual Job' }));
+    const title = screen.getByRole('textbox', { name: /Job Title/ });
+    expect(title).toHaveFocus();
+    await act(async () => returnedRelated.resolve({ recommendations: [] }));
+    expect(title).toHaveFocus();
+  });
+
+  it.each(['503', 'timeout'])('retries a recommendation-only %s failure without abandoning an edit draft', async (failure) => {
+    let detailReads = 0;
+    let relatedReads = 0;
+    navigationReads((path, init) => {
+      if (path === '/api/jobs/job-2') {
+        detailReads += 1;
+        return mockJsonResponse(createJobPayload({ id: 'job-2', title: 'Target Manual', origin: 'manual_entry', manual_editable: true }));
+      }
+      if (path === '/api/jobs/job-2/similar') {
+        if (++relatedReads > 1) return mockJsonResponse({ recommendations: [] });
+        if (failure === '503') return Promise.resolve({ ok: false, status: 503, json: async () => ({ detail: 'Recommendations temporarily unavailable' }) });
+        return new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError'))));
+      }
+    });
+    const view = render(<JobDetailModal jobId="job-1" apiUrl="http://localhost" onClose={vi.fn()} />);
+    const action = await screen.findByRole('button', { name: 'View details for Role job-2 at Navigation Company' });
+    vi.useFakeTimers();
+    try {
+      await act(async () => action.click());
+      if (failure === 'timeout') await act(async () => vi.advanceTimersByTimeAsync(10000));
+      expect(screen.getByRole('dialog', { name: 'Target Manual' })).toBeInTheDocument();
+      const retry = screen.getByRole('button', { name: 'Retry related jobs' });
+      expect(retry).toBeEnabled();
+      expect(screen.getByRole('alert')).toHaveTextContent(failure === '503' ? 'Recommendations temporarily unavailable' : 'Related jobs timed out');
+      await act(async () => screen.getByRole('button', { name: 'Edit Manual Job' }).click());
+      expect(retry).toBeDisabled();
+      expect(screen.getByRole('textbox', { name: /Job Title/ })).toHaveFocus();
+      await act(async () => screen.getByRole('button', { name: 'Cancel', exact: true }).click());
+      await act(async () => retry.click());
+      expect(screen.getByRole('dialog', { name: 'Target Manual' })).toBeInTheDocument();
+      expect(screen.getByText('No related jobs available')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Close job details' })).toHaveFocus();
+      expect(detailReads).toBe(2);
+      expect(relatedReads).toBe(2);
+      expect(globalThis.fetch.mock.calls.every(([, init]) => !init.method || init.method === 'GET')).toBe(true);
+    } finally {
+      view.unmount();
+      vi.useRealTimers();
+    }
+  });
   it('ends a hanging detail read and cancels it when the modal closes', async () => {
     vi.useFakeTimers();
     const signals = [];
@@ -234,6 +502,44 @@ describe('JobDetailModal', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Job not found');
   });
 
+  it('opens a Related Job in one dialog and returns to the current original detail', async () => {
+    const user = userEvent.setup();
+    let originalReads = 0;
+    globalThis.fetch = vi.fn((input) => {
+      const path = new URL(String(input)).pathname;
+      if (path === '/api/jobs/job-1') {
+        originalReads += 1;
+        return mockJsonResponse(createJobPayload({
+          id: 'job-1', title: originalReads === 1 ? 'Original Role' : 'Updated Original Role',
+        }));
+      }
+      if (path === '/api/jobs/job-1/similar') return mockJsonResponse({
+        result_source: 'ai_ranked', recommendations: [{
+          id: 'job-2', title: 'Related Role', company_name: 'Related Company', reason: 'Saved reason',
+        }],
+      });
+      if (path === '/api/jobs/job-2') return mockJsonResponse(createJobPayload({
+        id: 'job-2', title: 'Related Role', company_name: 'Related Company',
+      }));
+      if (path === '/api/jobs/job-2/similar') return mockJsonResponse({ recommendations: [] });
+      return Promise.reject(new Error(`Unhandled fetch: ${path}`));
+    });
+    render(<JobDetailModal jobId="job-1" apiUrl="http://localhost:8000" onClose={vi.fn()} />);
+    expect(await screen.findByRole('dialog', { name: 'Original Role' })).toBeInTheDocument();
+    const relatedAction = await screen.findByRole('button', { name: 'View details for Related Role at Related Company' });
+    relatedAction.focus();
+    await user.keyboard('{Enter}');
+    expect(await screen.findByRole('dialog', { name: 'Related Role' })).toBeInTheDocument();
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Close job details' })).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Back to Original Role' }));
+    expect(await screen.findByRole('dialog', { name: 'Updated Original Role' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Back to/ })).not.toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'View details for Related Role at Related Company' })).toHaveFocus();
+    expect(originalReads).toBe(2);
+    expect(globalThis.fetch.mock.calls.every(([, options]) => !options.method || options.method === 'GET')).toBe(true);
+  });
+
   it('edits operator-authored fields only for a Manual Job', async () => {
     const payload = createJobPayload({
       origin: 'manual_entry',
@@ -286,11 +592,38 @@ describe('JobDetailModal', () => {
     });
     expect(new Headers(patches[0].headers).get('Idempotency-Key')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Save Job' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Manual Job' })).toHaveFocus();
     expect(await screen.findByText('No related jobs available')).toBeInTheDocument();
     expect(screen.queryByText('Old Recommendation')).not.toBeInTheDocument();
     expect(onJobUpdated).toHaveBeenCalledWith(expect.objectContaining({
       description: 'Operator supplied description',
     }));
+  });
+
+  it('focuses Manual editing and returns to its trigger after keyboard cancellation', async () => {
+    const user = userEvent.setup();
+    const payload = createJobPayload({ origin: 'manual_entry', manual_editable: true });
+    globalThis.fetch = vi.fn((input) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === '/api/jobs/job-1') return mockJsonResponse(payload);
+      if (path === '/api/jobs/job-1/similar') return mockJsonResponse({ recommendations: [{
+        id: 'job-2', title: 'Related Role', company_name: 'Related Company',
+      }] });
+      if (path === '/api/jobs/filters') return mockJsonResponse(productFixture.job_filters);
+      return Promise.reject(new Error(`Unhandled fetch: ${path}`));
+    });
+    render(<JobDetailModal jobId="job-1" apiUrl="http://localhost:8000" onClose={vi.fn()} />);
+    const edit = await screen.findByRole('button', { name: 'Edit Manual Job' });
+    edit.focus();
+    await user.keyboard('{Enter}');
+    expect(screen.getByRole('textbox', { name: /Job Title/ })).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'View details for Related Role at Related Company' })).toBeDisabled();
+    const cancel = screen.getByRole('button', { name: 'Cancel', exact: true });
+    cancel.focus();
+    await user.keyboard(' ');
+    expect(screen.queryByRole('button', { name: 'Save Job' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Manual Job' })).toHaveFocus();
+    expect(globalThis.fetch.mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false);
   });
 
   it('renders company name, salary range, relational skills, and ai summary from the detail API', async () => {
@@ -517,6 +850,7 @@ describe('JobDetailModal', () => {
     expect(
       screen.getByText('Related jobs are unavailable in the current runtime profile.'),
     ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry related jobs' })).not.toBeInTheDocument();
     expect(
       globalThis.fetch.mock.calls.some(([input]) => String(input).includes('/api/jobs/job-1/similar')),
     ).toBe(false);

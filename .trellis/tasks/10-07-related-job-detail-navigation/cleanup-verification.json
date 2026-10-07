@@ -1,0 +1,105 @@
+{
+  "owned_database_connections_before_drop": {
+    "related_detail_lifecycle_test": 0,
+    "related_detail_browser_test": 0
+  },
+  "owned_databases_absent": true,
+  "shared_jobsdb_oid": 16384,
+  "exact_canary_keys_remaining": 0,
+  "lifecycle_test_keys_remaining": 0,
+  "canary_exit_code": 0,
+  "canary_removed": true,
+  "owned_cache_copy_removed": true,
+  "drains": [
+    {
+      "prefix": "source-ai-browser-test:0a7d61cb-86d7-4720-9b2f-b8474855f3d2:",
+      "unpublished": 0,
+      "groups": {
+        "source-ai-browser-test:0a7d61cb-86d7-4720-9b2f-b8474855f3d2:stream.job.lifecycle": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "1791373075824-0",
+            "entries-read": 10,
+            "lag": 0
+          },
+          {
+            "name": "enrichment-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "1791373075824-0",
+            "entries-read": 10,
+            "lag": 0
+          }
+        ],
+        "source-ai-browser-test:0a7d61cb-86d7-4720-9b2f-b8474855f3d2:stream.crawl.progress": [
+          {
+            "name": "enrichment-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "0-0",
+            "entries-read": null,
+            "lag": 0
+          }
+        ],
+        "source-ai-browser-test:0a7d61cb-86d7-4720-9b2f-b8474855f3d2:job-intelligence-projections": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "1791373028776-0",
+            "entries-read": 2,
+            "lag": 0
+          }
+        ],
+        "source-ai-browser-test:0a7d61cb-86d7-4720-9b2f-b8474855f3d2:stream.job.embedding": []
+      }
+    },
+    {
+      "prefix": "source-ai-browser-test:95ac8951-fa5b-4c01-af2d-fd3be73ce524:",
+      "unpublished": 0,
+      "groups": {
+        "source-ai-browser-test:95ac8951-fa5b-4c01-af2d-fd3be73ce524:stream.job.lifecycle": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "1791373736536-1",
+            "entries-read": 11,
+            "lag": 0
+          },
+          {
+            "name": "enrichment-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "1791373736536-1",
+            "entries-read": 11,
+            "lag": 0
+          }
+        ],
+        "source-ai-browser-test:95ac8951-fa5b-4c01-af2d-fd3be73ce524:stream.crawl.progress": [
+          {
+            "name": "enrichment-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "0-0",
+            "entries-read": null,
+            "lag": 0
+          }
+        ],
+        "source-ai-browser-test:95ac8951-fa5b-4c01-af2d-fd3be73ce524:job-intelligence-projections": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "1791373724727-0",
+            "entries-read": 2,
+            "lag": 0
+          }
+        ],
+        "source-ai-browser-test:95ac8951-fa5b-4c01-af2d-fd3be73ce524:stream.job.embedding": []
+      }
+    }
+  ]
+}

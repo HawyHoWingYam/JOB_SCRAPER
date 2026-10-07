@@ -57,11 +57,11 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 2.1 Job Browser search | Clear layer actions, contextual help and layer indicators | To audit committed/draft search ownership and usability without hiding advanced controls. |
 | 2.2–2.3 Retrieval and state | Explain retrieval choices; readable, accessible state names and badges | To audit current retrieval and freshness surfaces; preserve real mode semantics. |
 | 2.4–2.5 Browser feedback | Loading/empty guidance and export progress/outcome | Delivered: out-of-range nonzero-total page recovery with loading/empty/CSV verification; details below. Audit remaining export feedback separately. |
-| 3.1–3.5 Job Detail | Tabs/accordions, plain language, consistent empty states, related-job context/actions and prominent editing state | To audit current modal and task contracts; select information architecture from actual contents and keyboard/mobile behavior. |
+| 3.1–3.5 Job Detail | Tabs/accordions, plain language, consistent empty states, related-job context/actions and prominent editing state | Delivered Related Job current-detail navigation, multihop Back, actionable recovery and Manual edit focus; remaining information architecture/copy to audit. |
 | 4.1–4.3 Visual system | State colors, panel hierarchy, hover/pressed/focus behavior | Observed candidate: Company terminal failure summary uses the same green styling as success (`CompaniesPage.jsx:365`, `CompaniesPage.css:374-377`); audit status/message ownership before choosing the change. Audit remaining tokens/contrast; retain non-color cues. |
-| 5.1–5.4 Guidance | Tooltips, notifications, skeletons and actionable recovery | Company retry error recovery completed; Job Browser page recovery delivered. Remaining shared/page behavior to audit. Persistent actionable errors must remain reviewable. |
+| 5.1–5.4 Guidance | Tooltips, notifications, skeletons and actionable recovery | Company retry, Job Browser page and Related detail/recommendation recovery delivered. Remaining shared/page behavior to audit. Persistent actionable errors must remain reviewable. |
 | 6.1–6.5 Features | Quick filters, history, saved searches, comparison and bulk actions | Candidate features; evaluate committed scope serialization, duplicate execution, persisted selection and user value before selecting. |
-| 7.1–7.3 Accessibility | Keyboard operation, names/live regions and focus return | To audit meaningful workflows and dialogs with actual keyboard/browser checks; avoid conflicting global shortcuts. |
+| 7.1–7.3 Accessibility | Keyboard operation, names/live regions and focus return | Related navigation/edit/close focus and Browser refresh fallback delivered with component and actual desktop/narrow keyboard checks; remaining workflows to audit. Avoid conflicting global shortcuts. |
 | 8, 18 Roadmaps | Sequencing and phased delivery | Use evidence-based order below; original durations are not commitments. Security items excluded. |
 | 9 Metrics | Task completion/recovery/discovery/satisfaction and performance/accessibility targets | Aspirational targets; establish a reproducible baseline before claiming improvement or compliance. No fabricated usage statistics. |
 | 10–11, Appendices A–B | Shared components, tokens and examples | Reuse current components first; evaluate proposed primitives when a selected flow needs them. Examples are not copy-ready current contracts. |
@@ -105,12 +105,30 @@ old-state claim has been confirmed. Selected work must have a task with evidence
    navigation2, lint/build/Ruff, independent Standards/Spec0 findings and owned
    cleanup. See the archived child verification for details; remaining coverage
    audits and selected UI/UX deliveries keep this program unfinished.
-3. Audit the highest-impact current UI gaps in independent, narrow read-only
+3. Completed delivery `10-07-related-job-detail-navigation`: Related cards open
+   current details in one dialog, Back rereads each prior Job, errors support
+   explicit retry, and keyboard focus remains usable through editing/closing
+   and Browser refresh. Navigation preserves applied scope/mode/page, draft/hash
+   and export intent without starting enrichment. Verification: detail38/
+   Browser45, frontend347/37 files, backend760/6 skipped, real PG/Redis/offline
+   model/API/browser3, loaded UI/real canary navigation2 plus live shared-backend
+   page reads2, lint/build/Ruff, independent Spec0 and resolved Standards finding
+   independently confirmed0. Only frontend restarted, eleven other owners
+   retained, owned DB/UUID streams/cache copy drained/removed. See the archived
+   child verification. This maps to recommendation 3.4/5.4/7/12/Phase4 and does
+   not complete the remaining coverage audit.
+4. Audit the highest-impact current UI gaps in independent, narrow read-only
    explorations: terminology/loading/error recovery, Detail information/focus,
    accessibility and Dashboard metrics, including the observed Company terminal
    failure color above. Root reads foundational design docs and
    chooses the resulting implementation tasks.
-4. Evaluate feature and database/architecture proposals after current workflow
+   Read-only Dashboard audit found candidates around Manual readiness visibility
+   and displayed-vs-returned governed Skill counts. Existing AI-eligible backlog
+   wording is qualified; root must verify the intended population before calling
+   it a count defect. Root also decides whether unbucketed skills need display
+   or a clearer count explanation. Keep these as candidates until selected with
+   current contracts and a meaningful regression.
+5. Evaluate feature and database/architecture proposals after current workflow
    reliability and usability gaps. Advance a proposal when its evidence and
    benefit justify the scope; record deferred/declined choices with reasons.
 

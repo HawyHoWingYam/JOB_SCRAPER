@@ -1,0 +1,6 @@
+{"file": ".trellis/spec/frontend/related-job-detail-navigation.md", "reason": "Current dialog navigation, editing, focus and real-browser contract"}
+{"file": ".trellis/spec/frontend/page-loading.md", "reason": "Shared read deadlines and replacement ownership"}
+{"file": ".trellis/spec/frontend/manual-job-save-recovery.md", "reason": "Retain explicit submitted Manual command/replay semantics"}
+{"file": ".trellis/spec/backend/job-intelligence-product-surfaces.md", "reason": "Current detail, AI ranking and similarity product authority"}
+{"file": ".trellis/spec/backend/job-browser-search.md", "reason": "Applied scope/drafts/paging/export ownership"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "Owned guarded PostgreSQL fixtures and data integrity"}

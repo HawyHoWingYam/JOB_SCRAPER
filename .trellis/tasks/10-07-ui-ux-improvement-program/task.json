@@ -19,7 +19,8 @@
   "pr_url": null,
   "subtasks": [],
   "children": [
-    "10-07-job-browser-page-recovery"
+    "10-07-job-browser-page-recovery",
+    "10-07-related-job-detail-navigation"
   ],
   "parent": null,
   "relatedFiles": [

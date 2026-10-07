@@ -156,6 +156,9 @@ function JobBrowser({
     const facetAbortControllerRef = useRef(null);
     const exportAbortControllerRef = useRef(null);
     const lastWrittenRouteHashRef = useRef(null);
+    const viewButtonRefs = useRef(new Map());
+    const queryConsoleRef = useRef(null);
+    const browserHeadingRef = useRef(null);
     const [jobs, setJobs] = useState([]);
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState(null);
@@ -656,7 +659,7 @@ function JobBrowser({
                     <div className="query-console-top">
                         <div className="query-console-copy">
                             <p className="console-eyebrow">Find opportunities</p>
-                            <h2>Job Browser</h2>
+                            <h2 ref={browserHeadingRef} tabIndex={-1}>Job Browser</h2>
                             <p className="subtitle">Choose your search and filters, then apply them to see matching jobs.</p>
                         </div>
 
@@ -684,7 +687,7 @@ function JobBrowser({
                         </div>
                     </div>
 
-                    <div className="query-console-main">
+                    <div ref={queryConsoleRef} className="query-console-main">
                         <SearchBar
                             value={draftLayer.text_expression}
                             onChange={handleSearchChange}
@@ -926,6 +929,10 @@ function JobBrowser({
                                     <div className="job-card-header">
                                         <h3 className="job-title">{job.title}</h3>
                                         <button
+                                            ref={(element) => {
+                                                if (element) viewButtonRefs.current.set(job.id, element);
+                                                else viewButtonRefs.current.delete(job.id);
+                                            }}
                                             type="button"
                                             className="view-btn"
                                             aria-label={`View ${job.title} at ${job.company_name}`}
@@ -991,6 +998,11 @@ function JobBrowser({
                     apiUrl={API_BASE_URL}
                     capabilities={capabilities}
                     capabilitiesLoading={capabilitiesLoading}
+                    onRestoreFocus={() => {
+                        (viewButtonRefs.current.get(selectedJobId)
+                            || queryConsoleRef.current?.querySelector('input:not(:disabled)')
+                            || browserHeadingRef.current)?.focus();
+                    }}
                     onJobUpdated={() => {
                         void fetchJobs({
                             scope: activeScope,
