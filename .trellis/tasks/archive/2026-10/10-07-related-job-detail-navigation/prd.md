@@ -47,7 +47,7 @@ candidates; they are not bundled into this delivery.
   errors/retry, timeouts and late replaced/unmounted reads are verified.
 - [x] Existing guarded public PG and real DB/API/browser seams, full applicable
   tests/lint/build/Ruff, independent Standards/Spec review pass.
-- [ ] Contracts/program updated, affected runtime loaded/healthy with actual
+- [x] Contracts/program updated, affected runtime loaded/healthy with actual
   live navigation, own resources drained/removed, local commit/archive/journal.
 
 ## Authority and limits
