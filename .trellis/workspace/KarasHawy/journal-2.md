@@ -604,3 +604,36 @@ Offloaded synchronous ORM reads; consolidated queue counts into one SQL snapshot
 ### Next Steps
 
 - None - task complete
+
+
+## Session 73: Complete Manual Job search and projection lifecycle
+
+**Date**: 2026-10-07
+**Task**: Complete Manual Job search and projection lifecycle
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Completed Manual Entry filtering and original URL contracts, atomic embedding invalidation/outbox events, stale Related Jobs fallback, and edit refresh. Verified 624 backend tests (6 skipped), 263 frontend tests, lint/build, real PostgreSQL/Redis failure and locking regressions, real-model browser canary, and two live navigation checks. Independent standards/spec reviews passed. Refreshed local API, embedding/retrieval/recommendation services and cleaned isolated test databases. Deferred Crawl Tasks page clamping and whitespace-only Company AI eligibility are recorded in the archived task.
+
+### Main Changes
+
+- Detailed change bullets were not supplied; see the summary above.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `7ceecf0f` | (see git log) |
+
+### Testing
+
+- Validation was not recorded for this session.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
