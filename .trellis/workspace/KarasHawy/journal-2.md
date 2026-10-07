@@ -618,7 +618,9 @@ Completed Manual Entry filtering and original URL contracts, atomic embedding in
 
 ### Main Changes
 
-- Detailed change bullets were not supplied; see the summary above.
+- Unified original URLs and Manual Entry filtering across detail, search, facets, and CSV.
+- Added transactional embedding invalidation/outbox work and worker retry/locking guarantees.
+- Prevented stale Manual Related Jobs snapshots and refreshed modal/list reads after edits.
 
 ### Git Commits
 
@@ -628,7 +630,11 @@ Completed Manual Entry filtering and original URL contracts, atomic embedding in
 
 ### Testing
 
-- Validation was not recorded for this session.
+- Backend: 624 passed, 6 skipped; frontend: 263 passed in 36 files.
+- Frontend lint/build, changed-Python Ruff, whitespace checks, and independent standards/spec reviews passed.
+- Isolated real-model Manual Job browser workflow: 1 passed; shared-app desktop/narrow navigation: 2 passed.
+- PostgreSQL/Redis tests cover rollback, duplicate events, empty descriptions, failure reclaim, and observed worker/edit lock contention.
+- Refreshed services are healthy; all three retrieval modes accept Manual Entry. Isolated databases and smoke service cleaned up.
 
 ### Status
 
@@ -636,4 +642,5 @@ Completed Manual Entry filtering and original URL contracts, atomic embedding in
 
 ### Next Steps
 
-- None - task complete
+- This Manual Job task is complete. The broader exploration goal remains active.
+- Investigate Crawl Tasks page clamping and whitespace-only Company AI eligibility; references are in the archived task's exploration-findings.md.
