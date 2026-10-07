@@ -1783,3 +1783,46 @@ explicit manual QA. UI/UX parent planning; broad autonomous goal ACTIVE.
 
 - Continue Company outcome styling, Settings readiness, provenance and accessibility audits.
 - Preserve existing Manual recovery and search/export contracts; security remains excluded.
+
+
+## Session 91: Company outcomes and read recovery
+
+**Date**: 2026-10-07
+**Task**: Company outcomes and read recovery
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Truthful Company execution feedback and GET recovery; frontend393/backend771, real PG and actual/loaded browser verified; UI UX goal remains active.
+
+### Main Changes
+
+Delivered updated UI/UX Sections4.1/15.1 as Company outcome/read-recovery feedback. Initial and polled terminal runs now use one persistent success/warning/danger panel, unknown stays neutral, and action/read errors are separate. Explicit GET refresh retains same-run item results, clears old run membership on accepted retry and rejects late old errors. Saved descriptions remain visible during running/failed replacement, with separate failure explanation.
+
+Evidence: original 7 new tests failed; final focused43 and frontend393/40, lint/build, isolated real PostgreSQL Company lifecycle23, official backend771+6 skipped, actual production-service/browser3 and loaded-owner read recovery1 passed. Partial run persisted2success/1failure; controlled delivery failures recovered with zeroPOST and exact run/item/Company snapshot equality at1366/760. No live provider call. Runtime four source hashes/served module/health match; only frontend restarted and11 other owners retained. Shared Company list/current GETs read only. Owned canary3companies/4runs/7items/7extractions, active0, graceful exit0, two guarded DBs dropped with0connections, no model-copy, read-only scans0test streams and cleanup0Redis deletes. A fresh independent final review spawn failed at thread limit; root final review/fixes are recorded without claiming independent signoff.
+
+Archived only the current Company child; issue106 stays open pending user manual QA. Updated parent program to eight selected deliveries/seven completed linked children. Accepted851-line source hash unchanged. Broad autonomous goal and UI/UX parent remain active/unfinished; next audit Settings readiness, detail provenance and accessibility from reproducible workflow evidence. Security excluded; ten unrelated tasks retained. Local work commit db28d840; no push.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `db28d840` | (see git log) |
+
+### Testing
+
+- Frontend393/40 and focused Company43; ESLint/build/Ruff passed.
+- Backend official771 passed/6 skipped; actual PostgreSQL Company lifecycle23 passed.
+- Actual production-service/browser3 and loaded frontend read recovery1 passed at1366/760; zero refreshPOST and unchanged persisted snapshots.
+- Only frontend restarted/11 owners retained; served source hashes/health match. Canary exit0 and owned database/stream cleanup verified.
+
+### Status
+
+[OK] **Company child completed; manual QA pending. UI/UX parent and autonomous goal remain active and unfinished.**
+
+### Next Steps
+
+- Audit Settings readiness, detail provenance and accessibility using actual workflow evidence.
+- Keep issue106 open until explicit user manual QA; preserve ten unrelated tasks.
+- Continue the accepted updated UI/UX input within the autonomous goal; security remains excluded.

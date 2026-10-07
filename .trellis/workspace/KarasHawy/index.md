@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 90
+- **Total Sessions**: 91
 - **Last Active**: 2026-10-07
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~1785 | Active |
+| `journal-2.md` | ~1828 | Active |
 | `journal-1.md` | ~1968 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 91 | 2026-10-07 | Company outcomes and read recovery | `db28d840` | `codex/offertoday-it-coverage-20260702` |
 | 90 | 2026-10-07 | Protect unsaved Manual Job input and preserve save recovery | `365382e4` | `codex/offertoday-it-coverage-20260702` |
 | 89 | 2026-10-07 | Actionable CSV export under revised UI UX goal | `3182bcc4` | `codex/offertoday-it-coverage-20260702` |
 | 88 | 2026-10-07 | Browser clarity and responsive results under revised UI UX goal | `923e27d8` | `codex/offertoday-it-coverage-20260702` |
