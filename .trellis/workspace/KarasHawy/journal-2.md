@@ -1353,3 +1353,85 @@ Work commit ee3474f4; archive0432070e only this child. Issue98 remains open with
   including Company terminal failure styling; validate actual gaps before selection.
 - Require measured query/latency/freshness evidence for database/cache/architecture work.
 - Preserve ten unrelated tasks; issue98 awaits explicit user manual-QA verdict.
+
+
+## Session 86: Related Job navigation and keyboard continuity under UI UX goal
+
+**Date**: 2026-10-07
+**Task**: Related Job navigation and keyboard continuity under UI UX goal
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Delivered current Related navigation and recoverable reads with keyboard/edit continuity; full suites, real PG/API/browser and loaded runtime checks passed; parent/broad goal remain active.
+
+### Main Changes
+
+Delivered the Related Job navigation child under the active UI/UX program and
+standing autonomous goal. The recommendation document remains the additive goal
+reference; security changes remain excluded. Baseline e2a89ab0, work 64990158.
+
+- Related cards now open current public details in one keyed dialog, support
+  multiple hops and Back/current rereads, preserve Browser scope/mode/page/drafts/
+  route/export, and abort/clear obsolete reads before each navigation.
+- Added actionable target and recommendation-only error recovery. Current detail
+  and recommendation reads retry together; deadlines/capability/late responses
+  stay owned. Native names, editing focus/exit, non-stealing returned focus and
+  removed/replaced/loading opener fallback retain a usable keyboard workflow.
+- Extended existing component tests and Source AI canary/browser, using guarded
+  own PostgreSQL, UUID Redis, real enrichment/embedding workers and an offline
+  COPY of the existing cache. Only external extraction is controlled. Real
+  public Manual create/PATCH, target removal/404, saved AI/similarity and actual
+  returned detail are covered at desktop/narrow widths.
+- Causal action/focus/delayed-focus regressions failed before corresponding fixes.
+  Independent Standards found recommendation-only missing retry; both 503 and
+  deadline regressions failed then passed with the fix. A fresh reviewer confirmed
+  0 final findings; Spec review had 0. Root owns changes and final verification.
+- Updated executable contracts and the parent coverage/delivery/candidate matrix.
+  Only frontend restarted, source hashes/served code/health verified, eleven
+  other owners unchanged. Test resources drained and removed; shared jobsdb OID
+  16384 and running model services/caches preserved.
+
+Validation: frontend347/37 files (10.61s), backend760 passed/6 skipped (112.37s),
+real PG/Redis/offline-model/public-API/browser3 (19.1s), directly loaded UI/real
+canary navigation2 (4.7s), existing shared-backend live page reads2 (13.7s),
+lint/build3.33s/Ruff/whitespace/context and independent review passed. The initial
+loaded test proxy captured /src/api modules; corrected the API URL boundary in
+that test only, then both loaded tests passed. Both canaries exit0 after zero
+unpublished/pending/lag; DB connections0, both owned DBs absent, UUID keys0,
+canary and own cache copy removed. Evidence in the archived child verification.
+
+This child is complete and archived. Issue99 remains OPEN pending explicit user
+manual-QA verdict. The UI/UX parent is planning/unfinished, broad goal ACTIVE;
+ten unrelated task metadata files are unchanged. Next root audit candidates:
+Dashboard Manual readiness and displayed-vs-returned Skill count semantics,
+Company terminal failure feedback, and remaining recommendation coverage. Treat
+scout observations as candidates and verify the intended populations/current
+contracts before selecting another task; do not reopen stale findings.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `64990158` | feat(jobs): navigate Related details with recoverable reads and keyboard focus |
+
+### Testing
+
+- Frontend: 347 passed / 37 files; backend: 760 passed, 6 skipped.
+- Real PostgreSQL/Redis/offline-model/API/browser: 3 passed at desktop/narrow.
+- Loaded frontend with actual canary API: 2 passed; shared-backend live pages: 2 passed.
+- Lint, build, Ruff, whitespace, task context and independent reviews passed.
+- Eleven other runtime owners unchanged; owned resources drained/removed; shared jobsdb retained.
+
+### Status
+
+[OK] **Related Job child completed and archived**. UI/UX parent unfinished;
+broad autonomous goal remains **ACTIVE**. Issue #99 awaits explicit user manual QA.
+
+### Next Steps
+
+- Continue the UI/UX program coverage audit against current contracts.
+- Validate Dashboard Manual readiness and displayed/returned Skill semantics before selecting a change.
+- Audit Company terminal failure feedback and remaining detail/accessibility proposals.
+- Preserve ten unrelated tasks and the existing security exclusion.
