@@ -29,6 +29,6 @@
   "relatedFiles": [
     "docs/UI_UX_IMPROVEMENT_RECOMMENDATIONS.md"
   ],
-  "notes": "Active unbounded goal; root read original2867 and updated851-line UI/UX source. Revised coverage1–19, SHA256 and v3/legacy19 boundary recorded. Four local deliveries recorded, current Manual child verified. Parent remains planning/unfinished; next prioritize current Browser2/19 clarity prototype/evidence and residual candidates. Security excluded; preserve ten unrelated tasks.",
+  "notes": "Active unbounded goal; root read original 2867 and updated 851-line UI/UX source. Revised coverage 1–19, SHA256 and v3/legacy19 boundary recorded. Six selected local deliveries recorded; CSV export feedback child completed/archived with actual boundary/count/CORS tests and affected-owner rollout/cleanup. Parent remains planning/unfinished; next audit Company outcome styling, dirty Manual exits, Settings readiness, detail provenance and accessibility from real workflow evidence. Security excluded; preserve ten unrelated tasks.",
   "meta": {}
 }

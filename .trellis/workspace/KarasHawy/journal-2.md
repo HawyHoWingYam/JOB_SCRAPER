@@ -1616,3 +1616,94 @@ user manual QA. Ten unrelated tasks preserved.
 - Continue Company outcome, dirty Manual exits, Settings readiness/provenance and accessibility evidence.
 - Preserve Description-only layered search, three modes and committed export ownership.
 - Keep recommendation revision tracking current and security implementation excluded.
+
+
+## Session 89: Actionable CSV export under revised UI UX goal
+
+**Date**: 2026-10-07
+**Task**: Actionable CSV export under revised UI UX goal
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Deliver server-owned CSV cap, actionable narrowing and actual prepared count with full-flow verification and isolated rollout/cleanup.
+
+### Main Changes
+
+Recommendation2.5 delivered under the active autonomous UI/UX goal. The updated
+851-line source remains accepted at SHA256f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20;
+parent coverage/execution tracking updated without editing the ignored user doc.
+
+Actual baseline22,772 scope allowed a doomed export click with no upfront cap or
+recovery. Search now carries one server-owned10,000 cap; materialized rows are
+rechecked after the initial count. Internal/public retrieval preserve CSV body,
+actual count and structured limit details. Browser blocks known oversize, opens
+and focuses an enabled filter without applying/discarding draft, keeps rejection
+through failed search and reevaluates on successful read. Preparing status is
+indeterminate; CSV prepared/download requested reports actual serialized count
+or no count when metadata is missing/invalid/unsafe. Zero remains valid. Filename,
+Unicode/CSV quoting/newlines, every-page scope and ranked bounds are retained.
+
+Final frontend369/37 files, Browser60/client22; official backend full770+6skip
+in103.81s before the later test-only zero-count case; final real PG/export and
+transport31 in23.15s and paired actual product contracts17. Actual isolated
+PG/Redis/model/API/browser2 and loaded frontend/actual canary2 verify10000/10001,
+growth rejection, narrowing, all-page actual31 vs list30 and real ranked exports.
+Large cohorts are direct read fixtures; representative rows use real production
+intake/outbox/worker. Controlled HTTP regression browser16 covers timeout/retry,
+late cancellation/scope, navigation, geometry and usability. Loaded read-only
+shared CSV3 modes4639/1000/1000 and direct different-origin browser calls expose
+and read the actual count through the shipped client/preflight/CORS. Root source
+review plus independent implementation0 and spec/test coverage gaps fixed; fresh
+revision review confirms no remaining source-design finding, not test execution.
+
+ESLint/Vite build/scoped Ruff/whitespace/context pass. Unscoped Ruff148 diagnostics
+in22 baseline-identical files remain documented. Existing deprecation warnings
+remain. No latency/engagement/WCAG/disk-save/snapshot claims. Initial authoring
+corrected existing filename, focus during busy facets and full error text. CORS
+checks account for dev proxy and JSON Content-Type. Stalled temporary runner was
+closed with only its owned child tree and replaced by bounded persisted tests.
+
+Only backend-api/retrieval-api/frontend-ui updated; retrieval rebuilt/replaced
+with--no-deps and existing cache restored from a task copy. All3 healthy,16 source
+hashes and served copy match;9 other owner IDs/images/start times retained. Actual
+initial-data first card y642.95/642.95/752.53 at1366×768/1440×900/760×900 while
+facets refresh;320 initial/expanded/invalid no overflow, no first-fold320 claim.
+Root visually inspected760. Two drains0 unpublished/pending/lag; gracefulcanary
+exit0;2 own*_test DBs dropped after0 connections; exactUUID/lifecycle keys0;
+canary/cache/transfer copies and temporary runner removed. SharedjobsdbOID16384
+preserved. Cleanup helper output-path error corrected with post-removal recheck.
+
+Local work3182bcc4 followed by child archive and session record. Issue102 stays
+OPEN pending explicit user manual QA. Parent planning/broad goalACTIVE,10 unrelated
+tasks retained; next audit Company outcomes, dirty Manual exits, Settings
+readiness/provenance/accessibility with evidence and security exclusion retained.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `3182bcc4` | (see git log) |
+
+### Testing
+
+- Frontend final: 369 passed / 37 files; Browser 60 and client 22.
+- Official backend full: 770 passed, 6 skipped; subsequent changed export tests: 31 passed; paired actual PG product contracts: 17 passed.
+- Actual isolated PG/Redis/model/API/browser: 2 passed; loaded frontend with actual canary: 2 passed.
+- Loaded shared read-only exports and true cross-origin client metadata: 3 passed, CSV 4639/1000/1000 rows.
+- Controlled browser regression/geometry/usability: 16 passed.
+- ESLint, Vite build, changed-file Ruff, whitespace/context and independent revision source review passed; unscoped Ruff 148 baseline diagnostics documented.
+- Three affected owners healthy; nine other owners retained; exact owned DB/stream/cache/runner resources removed.
+
+### Status
+
+[OK] **CSV export feedback child completed and archived**. UI/UX parent remains
+planning; broad autonomous goal is **ACTIVE**. Issue #102 is OPEN pending explicit
+user manual QA. Ten unrelated tasks preserved.
+
+### Next Steps
+
+- Audit Company outcome styling, dirty Manual exits, Settings readiness, detail provenance and accessibility against actual user flows.
+- Preserve actual CSV count, layered Description-only search, three modes and committed export ownership.
+- Keep recommendation revision tracking current and security implementation excluded.

@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 88
+- **Total Sessions**: 89
 - **Last Active**: 2026-10-07
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~1618 | Active |
+| `journal-2.md` | ~1709 | Active |
 | `journal-1.md` | ~1968 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 89 | 2026-10-07 | Actionable CSV export under revised UI UX goal | `3182bcc4` | `codex/offertoday-it-coverage-20260702` |
 | 88 | 2026-10-07 | Browser clarity and responsive results under revised UI UX goal | `923e27d8` | `codex/offertoday-it-coverage-20260702` |
 | 87 | 2026-10-07 | Dashboard Manual readiness and revised UI UX goal | `a3325405` | `codex/offertoday-it-coverage-20260702` |
 | 86 | 2026-10-07 | Related Job navigation and keyboard continuity under UI UX goal | `64990158` | `codex/offertoday-it-coverage-20260702` |
