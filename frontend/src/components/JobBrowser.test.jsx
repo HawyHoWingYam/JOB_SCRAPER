@@ -1384,6 +1384,75 @@ describe('JobBrowser governed filters', () => {
     }
   });
 
+  it('blocks known oversized exports and opens filters without applying or discarding a draft', async () => {
+    const user = userEvent.setup();
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation((url, init) => String(url).endsWith('/jobs/search')
+      ? Promise.resolve({ ok: true, json: async () => jobSearchPayload({ total: 10001, total_pages: 417, export_max_rows: 10000 }) })
+      : baseFetch(url, init));
+    render(<JobBrowser />);
+    await screen.findAllByRole('article');
+    const input = screen.getByPlaceholderText('Search Job Description...');
+    await user.type(input, 'Unapplied Rust');
+    const reads = jobSearchCalls().length;
+    expect(screen.getByRole('button', { name: 'Export 10001 results' })).toBeDisabled();
+    expect(screen.getByRole('status', { name: 'Export scope' })).toHaveTextContent('10,000');
+    await user.click(screen.getByRole('button', { name: 'Open export filters' }));
+    expect(screen.getByRole('button', { name: 'Filters', exact: true })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('combobox', { name: 'Source', exact: true })).toHaveFocus();
+    expect(input).toHaveValue('Unapplied Rust');
+    expect(jobSearchCalls()).toHaveLength(reads);
+    expect(fetchCallsFor('/api/jobs/search/export')).toHaveLength(0);
+  });
+
+  it('blocks unchanged server-rejected scope until a successful result refresh', async () => {
+    const user = userEvent.setup();
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    let failSearch = false;
+    globalThis.fetch.mockImplementation((url, init) => {
+      if (String(url).endsWith('/jobs/search') && failSearch) return Promise.resolve({ ok: false, status: 503, json: async () => ({ detail: 'Search unavailable for this attempt' }) });
+      return String(url).endsWith('/jobs/search/export')
+        ? Promise.resolve({ ok: false, status: 422, json: async () => ({ detail: {
+          code: 'job_search_export_too_large', message: 'Collection grew. Narrow the scope before exporting.',
+          details: { max_rows: 10000, total: 10001 },
+        } }) }) : baseFetch(url, init);
+    });
+    render(<JobBrowser />);
+    await screen.findAllByRole('article');
+    await user.click(screen.getByRole('button', { name: /^Export \d+ results$/ }));
+    expect(await screen.findByRole('alert', { name: 'CSV export' })).toHaveTextContent('10,000');
+    expect(screen.getByRole('button', { name: /^Export \d+ results$/ })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Open export filters' }));
+    await user.type(screen.getByPlaceholderText('Search Job Description...'), 'Python');
+    failSearch = true;
+    await user.click(screen.getByRole('button', { name: 'New search', exact: true }));
+    await screen.findByText(/Could not update results: Search unavailable for this attempt/);
+    expect(screen.getByRole('alert', { name: 'CSV export' })).toHaveTextContent('10,000');
+    expect(screen.getByRole('button', { name: /^Export \d+ results$/ })).toBeDisabled();
+    expect(screen.getAllByRole('article')).toHaveLength(3);
+    expect(screen.getByPlaceholderText('Search Job Description...')).toHaveValue('Python');
+    failSearch = false;
+    await user.click(screen.getByRole('button', { name: 'New search', exact: true }));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Export \d+ results$/ })).toBeEnabled());
+    expect(screen.queryByRole('alert', { name: 'CSV export' })).not.toBeInTheDocument();
+    expect(fetchCallsFor('/api/jobs/search/export')).toHaveLength(1);
+  });
+
+  it.each(['2', '0', null, 'invalid', '9007199254740992'])('reports the actual prepared count or no count with header %s', async (count) => {
+    const user = userEvent.setup();
+    mockDownloads();
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation((url, init) => String(url).endsWith('/jobs/search/export')
+      ? Promise.resolve({ ok: true, headers: new Headers(count === null ? {} : { 'X-Export-Row-Count': count }), blob: async () => new Blob(['csv']) })
+      : baseFetch(url, init));
+    render(<JobBrowser />);
+    await screen.findAllByRole('article');
+    await user.click(screen.getByRole('button', { name: /^Export \d+ results$/ }));
+    const status = await screen.findByRole('status', { name: 'CSV export' });
+    expect(status).toHaveTextContent(count === '2' || count === '0' ? `CSV prepared: ${count} rows; download requested.` : 'CSV prepared; download requested.');
+    expect(status).not.toHaveTextContent(/saved|downloaded|3 rows/);
+  });
+
   it.each(['headers', 'body'])('ends a hanging export %s with an error and successful retry', async (kind) => {
     vi.useFakeTimers();
     const download = mockDownloads();
@@ -1494,7 +1563,7 @@ describe('JobBrowser governed filters', () => {
     expect(flights).toHaveLength(2);
     await act(async () => { flights[0].resolve({ ok: true, blob: async () => new Blob(['old']) }); });
     expect(download).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Exporting...', exact: true })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Preparing CSV…', exact: true })).toBeDisabled();
     await act(async () => { flights[1].resolve({ ok: true, blob: async () => new Blob(['new']) }); });
     expect(download).toHaveBeenCalledOnce();
     expect(flights[1].request.scope.layers[0].text_expression).toBe('Kubernetes');

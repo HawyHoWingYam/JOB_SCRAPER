@@ -313,11 +313,46 @@ query.join(
 - Disable export during result submission and cancel an earlier export when
   requesting replacement results. The complete CSV download has a 60-second
   deadline with explicit error/retry feedback. Failed searches keep the prior
-  committed scope exportable. See `../frontend/page-loading.md`.
+  committed scope exportable, subject to an existing export-limit rejection.
+  See `../frontend/page-loading.md`.
 - A failed apply renders an accessible error alongside prior successful rows.
   Keeping rows in state while an error conditional hides them is insufficient.
 - `frontend/e2e/usability.spec.js` verifies viewport geometry, explicit apply,
   failed-apply row retention, and export availability against an isolated API.
+
+## CSV limit and actual prepared rows
+
+- `app/search/csv_export.py` owns the 10,000-row cap and CSV filename. Search
+  responses expose `export_max_rows`; do not duplicate the cap in frontend code.
+  A known oversized applied result count disables Export and explains the cap
+  before a request. Open export filters expands and focuses an enabled field,
+  preserving draft/edit/applied state and making no search request. If facets
+  are loading, a date/experience field remains reachable.
+- The server checks both its initial count and materialized export rows. Exactly
+  10,000 is accepted; 10,001 returns HTTP422 with code
+  `job_search_export_too_large` and `details={max_rows:10000,total:actual}`.
+  Serialize the complete matching lexical set in existing deterministic order;
+  semantic/hybrid retain the 1,000-result ranked bound and lexical fallback.
+- Successful CSV carries `X-Export-Row-Count` from the actual serialized row
+  list. `JobSearchCsvExport` carries body/count through internal retrieval and
+  public gateway. Export error forwarding unwraps the standard FastAPI detail
+  envelope once so the governed code/details reach the UI. Existing CORS exposes
+  the public count header without changing origins or credential policy.
+- CSV keeps UTF-8 and standard quoting for Unicode, commas, quotes and embedded
+  newlines. Do not count text lines or reuse the earlier search total. Missing
+  upstream count headers remain compatible; the UI gives count-free success.
+- A server limit rejection retains rows and blocks another export of that
+  rejected scope until a successful result read reevaluates eligibility. Failed
+  searches retain the rejection. Preparing CSV is indeterminate; success says
+  CSV prepared and download requested, not saved to disk or a frozen snapshot.
+- `test_manual_job_search_lifecycle.py` covers actual PostgreSQL public HTTP
+  10,000/10,001 across all modes, growth/shrink after a list read and multiline
+  fields. Its materialized-growth race seam is controlled. Transport tests cover
+  proxy metadata/errors and absent/invalid headers. `jobExportFeedback.spec.js`
+  covers real API/browser boundary downloads, rejection/recovery, all-page31
+  rows versus list30, and actual ranked model exports at1366/760. Large cohorts
+  are direct read fixtures in the guarded test DB; representative embedded rows
+  use production intake/outbox/worker. Do not claim 10,001 intake/embedding jobs.
 
 
 ## Browser draft editor and responsive disclosure

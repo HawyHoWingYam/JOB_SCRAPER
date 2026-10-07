@@ -113,7 +113,7 @@ async function apiFetch(url, options, bodyType) {
           headers,
           signal,
         });
-        const data = response.ok && bodyType === 'blob'
+        const data = response.ok && (bodyType === 'blob' || bodyType === 'blob-response')
           ? await response.blob()
           : await response.json().catch((error) => {
             // A cancelled body read is still a cancelled request. Swallowing it
@@ -175,7 +175,9 @@ async function apiFetch(url, options, bodyType) {
           });
         }
 
-        return data;
+        return bodyType === 'blob-response'
+          ? { blob: data, headers: new Headers(response.headers || {}) }
+          : data;
       } catch (error) {
         const callerCancelled = error?.name === 'AbortError' && fetchOptions.signal?.aborted;
         const canRetryNetworkError =
@@ -228,4 +230,9 @@ export function apiFetchJson(url, options = {}) {
 
 export function apiFetchBlob(url, options = {}) {
   return apiFetch(url, options, 'blob');
+}
+
+// Uses the same complete-body deadline/cancellation/error lifecycle as Blob.
+export function apiFetchBlobResponse(url, options = {}) {
+  return apiFetch(url, options, 'blob-response');
 }

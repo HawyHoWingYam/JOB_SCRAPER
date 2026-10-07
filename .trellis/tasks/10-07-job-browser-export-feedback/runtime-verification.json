@@ -1,0 +1,190 @@
+{
+  "runtime_before": [
+    {
+      "service": "backend-api",
+      "id": "ede94a4b7b3dc0f92625734028fd5bd6322429dca31ca2a79c90d672d5ff31c6",
+      "image": "sha256:a02c3d396c7c6e3cfa8bd6e9c6e90849a6f33f98b6a7142226c4ca788f9a08c0",
+      "started_at": "2026-10-07T10:31:19.283766292Z"
+    },
+    {
+      "service": "frontend-ui",
+      "id": "6ce292dbc8b12ae7dbdd98a529ff1ebee71e6cb1c88172cdc5e04ac51d2b659f",
+      "image": "sha256:e3c5c531b4af91f32c7015ec8d6dd4b6be495c23383466c6c06c9693ee30a3a3",
+      "started_at": "2026-10-07T13:36:36.435309924Z"
+    },
+    {
+      "service": "db-bootstrap",
+      "id": "e508bab2bc527b54924a8256754cfbfbbd1b0a51cea370e58188b9a5ae87f960",
+      "image": "sha256:8093deb9c8a39645b4307454d5a83b6f1426192d8cfb744c5841d9f0ea8967d9",
+      "started_at": "2026-10-07T06:36:10.792511345Z"
+    },
+    {
+      "service": "embedding-worker",
+      "id": "1cb434a02243901ae9a35e7899c12dfc06ed5cc02a93f27ae871f9df2411a032",
+      "image": "sha256:2d25b4cc521d3ecba044139d56437915546b90dddee13cd3581331df16b80cd6",
+      "started_at": "2026-10-07T06:36:23.678970629Z"
+    },
+    {
+      "service": "enrichment-worker",
+      "id": "0e3bca2fc8cbe50565a77462177d0bc5041a2c6c4bbe4040cdb0bd21955b321b",
+      "image": "sha256:969f47262abbf5fd3296457c4c5ac528c83ca128a74cb4c9259025cc414cb03a",
+      "started_at": "2026-10-07T09:46:39.966011219Z"
+    },
+    {
+      "service": "ingest-worker",
+      "id": "13eb276dc6eb116a0c577f8ddc01f573b572392c1457d3f17d8eab978efe2bc1",
+      "image": "sha256:57893e54e36dcd523c35ab23b860e347e27149153c14f5b98d39902e2a21458a",
+      "started_at": "2026-10-07T06:36:23.671098712Z"
+    },
+    {
+      "service": "recommendation-api",
+      "id": "3720b5b9697e86243e4327e0ed821142c49c74534c040b2bbb895c3f10ac0345",
+      "image": "sha256:f1ebd0a69c549a1debc0fe6c06e23ca6e21d2229fa6bb9643a88de084ee0976b",
+      "started_at": "2026-10-07T09:46:39.977942094Z"
+    },
+    {
+      "service": "retrieval-api",
+      "id": "08bd5763ca75713d6ed041ee1ee08d2b23e02adf47ec1c530ba0d08a7464eb07",
+      "image": "sha256:ef572964a4634220a34b582750c0b50768c88b0fd6e651ac700228f68a780a24",
+      "started_at": "2026-10-07T05:09:37.037826385Z"
+    },
+    {
+      "service": "scheduler-worker",
+      "id": "9f6824acadc1a3da9594b049bd689d640438fc97f826185b1c134df0d2b1cc72",
+      "image": "sha256:db5f04e9ac9aad8625c154069ea2a2ddd015d9620677a60648b4f171c2e33291",
+      "started_at": "2026-09-29T17:22:38.761036588Z"
+    },
+    {
+      "service": "postgres-db",
+      "id": "084309e7975e96910aa5d368dbebedfe5569d794e3c27edae257e6d19df7a6ec",
+      "image": "sha256:18d16372b8406bb38a9f94cbff15d125c463d71fde2770aa8b5c64bfcc1578ee",
+      "started_at": "2026-08-27T09:14:00.970268213Z"
+    },
+    {
+      "service": "redis-mq",
+      "id": "4c38ebf7a18542aad1a1dc9ef48ff035c6dc313f017432dea19f5fcb1086ded4",
+      "image": "sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99",
+      "started_at": "2026-08-27T09:14:00.956109588Z"
+    },
+    {
+      "service": "scrapyd",
+      "id": "ddb343ad22758c57cd6de256469ca7ca1c82619219ce42d098403613b73705e5",
+      "image": "sha256:353f1ed4293ba7b34005ca5b174482582af683cf4239c90e306b057859f1d0ae",
+      "started_at": "2026-09-29T17:22:38.809957463Z"
+    }
+  ],
+  "runtime_after": {
+    "backend-api": {
+      "id": "ede94a4b7b3dc0f92625734028fd5bd6322429dca31ca2a79c90d672d5ff31c6",
+      "image": "sha256:a02c3d396c7c6e3cfa8bd6e9c6e90849a6f33f98b6a7142226c4ca788f9a08c0",
+      "started_at": "2026-10-07T14:15:33.118428714Z",
+      "health": "healthy"
+    },
+    "frontend-ui": {
+      "id": "6ce292dbc8b12ae7dbdd98a529ff1ebee71e6cb1c88172cdc5e04ac51d2b659f",
+      "image": "sha256:e3c5c531b4af91f32c7015ec8d6dd4b6be495c23383466c6c06c9693ee30a3a3",
+      "started_at": "2026-10-07T14:15:32.35198613Z",
+      "health": "healthy"
+    },
+    "db-bootstrap": {
+      "id": "e508bab2bc527b54924a8256754cfbfbbd1b0a51cea370e58188b9a5ae87f960",
+      "image": "sha256:8093deb9c8a39645b4307454d5a83b6f1426192d8cfb744c5841d9f0ea8967d9",
+      "started_at": "2026-10-07T06:36:10.792511345Z",
+      "health": null
+    },
+    "embedding-worker": {
+      "id": "1cb434a02243901ae9a35e7899c12dfc06ed5cc02a93f27ae871f9df2411a032",
+      "image": "sha256:2d25b4cc521d3ecba044139d56437915546b90dddee13cd3581331df16b80cd6",
+      "started_at": "2026-10-07T06:36:23.678970629Z",
+      "health": null
+    },
+    "enrichment-worker": {
+      "id": "0e3bca2fc8cbe50565a77462177d0bc5041a2c6c4bbe4040cdb0bd21955b321b",
+      "image": "sha256:969f47262abbf5fd3296457c4c5ac528c83ca128a74cb4c9259025cc414cb03a",
+      "started_at": "2026-10-07T09:46:39.966011219Z",
+      "health": null
+    },
+    "ingest-worker": {
+      "id": "13eb276dc6eb116a0c577f8ddc01f573b572392c1457d3f17d8eab978efe2bc1",
+      "image": "sha256:57893e54e36dcd523c35ab23b860e347e27149153c14f5b98d39902e2a21458a",
+      "started_at": "2026-10-07T06:36:23.671098712Z",
+      "health": null
+    },
+    "recommendation-api": {
+      "id": "3720b5b9697e86243e4327e0ed821142c49c74534c040b2bbb895c3f10ac0345",
+      "image": "sha256:f1ebd0a69c549a1debc0fe6c06e23ca6e21d2229fa6bb9643a88de084ee0976b",
+      "started_at": "2026-10-07T09:46:39.977942094Z",
+      "health": "healthy"
+    },
+    "retrieval-api": {
+      "id": "f5f14dec475d97bc00a09491c5653b2a0d44657e707a9eea2388542adb1890a0",
+      "image": "sha256:f6a19e701825d33cd5449432015fab77ef543836b342884e5ef71c14a02284cf",
+      "started_at": "2026-10-07T14:14:59.574413171Z",
+      "health": "healthy"
+    },
+    "scheduler-worker": {
+      "id": "9f6824acadc1a3da9594b049bd689d640438fc97f826185b1c134df0d2b1cc72",
+      "image": "sha256:db5f04e9ac9aad8625c154069ea2a2ddd015d9620677a60648b4f171c2e33291",
+      "started_at": "2026-09-29T17:22:38.761036588Z",
+      "health": null
+    },
+    "postgres-db": {
+      "id": "084309e7975e96910aa5d368dbebedfe5569d794e3c27edae257e6d19df7a6ec",
+      "image": "sha256:18d16372b8406bb38a9f94cbff15d125c463d71fde2770aa8b5c64bfcc1578ee",
+      "started_at": "2026-08-27T09:14:00.970268213Z",
+      "health": "healthy"
+    },
+    "redis-mq": {
+      "id": "4c38ebf7a18542aad1a1dc9ef48ff035c6dc313f017432dea19f5fcb1086ded4",
+      "image": "sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99",
+      "started_at": "2026-08-27T09:14:00.956109588Z",
+      "health": "healthy"
+    },
+    "scrapyd": {
+      "id": "ddb343ad22758c57cd6de256469ca7ca1c82619219ce42d098403613b73705e5",
+      "image": "sha256:353f1ed4293ba7b34005ca5b174482582af683cf4239c90e306b057859f1d0ae",
+      "started_at": "2026-09-29T17:22:38.809957463Z",
+      "health": "healthy"
+    }
+  },
+  "affected_owners": [
+    "backend-api",
+    "frontend-ui",
+    "retrieval-api"
+  ],
+  "unchanged_owners": [
+    "db-bootstrap",
+    "embedding-worker",
+    "enrichment-worker",
+    "ingest-worker",
+    "recommendation-api",
+    "scheduler-worker",
+    "postgres-db",
+    "redis-mq",
+    "scrapyd"
+  ],
+  "source_hashes_match": {
+    "backend-api/app/api/jobs.py": "5cd7bfb026dc85b334e1d37f7a1f07e710839a3e8449848013a6d1ec2e2b118f",
+    "backend-api/app/api/retrieval.py": "046cc0153b469dc5ba6cb075af506281eaea3c9696718181c50024f5d7c9169b",
+    "backend-api/app/main.py": "e6999fcb1d9dca858b479fa277c1d37faf0ca9f02c1b47df29a60f17c00227d8",
+    "backend-api/app/schemas/job_search.py": "389f97d81617789b7c9f6bc2def3c078379a937810829e509a67e7c950cb2a0e",
+    "backend-api/app/search/csv_export.py": "6eba7ce7de326352f3f4cd546b2abaac5dc59fd208150bd7d98d32d1489f9f99",
+    "backend-api/app/services/retrieval_client.py": "e869113769c7fe1e44e16cc16fdfc82a63c64e100629acfbc79b8f6b4daa4ef0",
+    "backend-api/app/services/retrieval_service.py": "58261226b506519c6999e7696f1f68aa21ff9afb1cccb80d3f6ab2efad204277",
+    "retrieval-api/app/api/jobs.py": "5cd7bfb026dc85b334e1d37f7a1f07e710839a3e8449848013a6d1ec2e2b118f",
+    "retrieval-api/app/api/retrieval.py": "046cc0153b469dc5ba6cb075af506281eaea3c9696718181c50024f5d7c9169b",
+    "retrieval-api/app/main.py": "e6999fcb1d9dca858b479fa277c1d37faf0ca9f02c1b47df29a60f17c00227d8",
+    "retrieval-api/app/schemas/job_search.py": "389f97d81617789b7c9f6bc2def3c078379a937810829e509a67e7c950cb2a0e",
+    "retrieval-api/app/search/csv_export.py": "6eba7ce7de326352f3f4cd546b2abaac5dc59fd208150bd7d98d32d1489f9f99",
+    "retrieval-api/app/services/retrieval_client.py": "e869113769c7fe1e44e16cc16fdfc82a63c64e100629acfbc79b8f6b4daa4ef0",
+    "retrieval-api/app/services/retrieval_service.py": "58261226b506519c6999e7696f1f68aa21ff9afb1cccb80d3f6ab2efad204277",
+    "frontend-ui/src/api/client.js": "85ceb2479b4bfac44afe657c0f56607e4396e14b8efe1e64a0b7eac51a8ee706",
+    "frontend-ui/src/components/JobBrowser.jsx": "b8733804cfbec0ad83c925131e38e989058d267482dfa21502a56a20f9c14165"
+  },
+  "served_export_feedback": true,
+  "retrieval_model_cache_preserved_by_copy": true,
+  "api_health": {
+    "status": "healthy",
+    "service": "backend-api"
+  }
+}

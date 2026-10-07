@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+from app.search.csv_export import EXPORT_ROW_COUNT_HEADER, JobSearchCsvExport
 
 
 class RetrievalClientError(RuntimeError):
@@ -63,7 +64,7 @@ class RetrievalClient:
 
         return response.json()
 
-    async def export_jobs_csv(self, payload: dict[str, Any]) -> bytes:
+    async def export_jobs_csv(self, payload: dict[str, Any]) -> JobSearchCsvExport:
         if not self.base_url:
             raise RetrievalClientUnavailableError("retrieval_api_url is not configured")
 
@@ -90,4 +91,6 @@ class RetrievalClient:
                 }
             raise RetrievalClientResponseError(status_code=response.status_code, detail=detail)
 
-        return response.content
+        raw_count = response.headers.get(EXPORT_ROW_COUNT_HEADER, "")
+        row_count = int(raw_count) if raw_count.isascii() and raw_count.isdigit() else None
+        return JobSearchCsvExport(response.content, row_count)

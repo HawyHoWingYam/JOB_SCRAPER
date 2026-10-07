@@ -6,6 +6,7 @@ import time
 from typing import Any
 
 from app.search.hybrid_ranker import rank_hybrid_rows
+from app.search.csv_export import JobSearchCsvExport
 from app.search.embedding_contract import (
     EMBEDDING_MODEL_NAME,
     HYBRID_CANDIDATE_LIMIT,
@@ -188,11 +189,12 @@ class RetrievalService:
 
         raise ValueError(f"Unsupported retrieval_mode: {retrieval_mode}")
 
-    def export_csv(self, request) -> str:
+    def export_csv(self, request) -> JobSearchCsvExport:
         from app.api import jobs as jobs_api
 
         rows = self._collect_export_rows(request)
-        return jobs_api._serialize_export_rows(rows)
+        jobs_api._validate_export_row_limit(len(rows))
+        return JobSearchCsvExport(jobs_api._serialize_export_rows(rows), len(rows))
 
     def _collect_export_rows(self, request):
         from app.api import jobs as jobs_api

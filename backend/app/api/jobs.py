@@ -75,8 +75,14 @@ from app.utils.location_normalizer import (
     normalize_location,
 )
 
+from app.search.csv_export import (
+    EXPORT_ROW_COUNT_HEADER,
+    JOB_SEARCH_EXPORT_FILENAME,
+    JOB_SEARCH_EXPORT_MAX_ROWS,
+    JobSearchCsvExport,
+)
+
 router = APIRouter(prefix="/jobs", tags=["jobs"])
-JOB_SEARCH_EXPORT_MAX_ROWS = 10000
 SOURCE_SITE_LABELS = JOB_ORIGIN_LABELS
 JOB_SEARCH_EXPORT_FIELDNAMES = [
     "job_id",
@@ -683,12 +689,20 @@ def _serialize_export_rows(rows) -> str:
 
 
 def _build_csv_export_response(rows) -> Response:
+    # The earlier count and the materialized rows need not observe one snapshot.
+    _validate_export_row_limit(len(rows))
+    return _csv_export_response(JobSearchCsvExport(_serialize_export_rows(rows), len(rows)))
+
+
+def _csv_export_response(export: JobSearchCsvExport) -> Response:
+    headers = {"Content-Disposition": f'attachment; filename="{JOB_SEARCH_EXPORT_FILENAME}"'}
+    if export.row_count is not None:
+        _validate_export_row_limit(export.row_count)
+        headers[EXPORT_ROW_COUNT_HEADER] = str(export.row_count)
     return Response(
-        content=_serialize_export_rows(rows),
+        content=export.content,
         media_type="text/csv",
-        headers={
-            "Content-Disposition": 'attachment; filename="job-search-export.csv"',
-        },
+        headers=headers,
     )
 
 
@@ -702,6 +716,7 @@ def _validate_export_row_limit(total: int) -> None:
                     f"Export scope contains {total} rows, exceeding the limit of "
                     f"{JOB_SEARCH_EXPORT_MAX_ROWS}. Narrow the scope before exporting."
                 ),
+                "details": {"max_rows": JOB_SEARCH_EXPORT_MAX_ROWS, "total": total},
             },
         )
 
@@ -738,9 +753,12 @@ async def _export_via_retrieval_api(request: JobSearchRequestSchema) -> Response
 
     client = RetrievalClient(base_url=settings.retrieval_api_url)
     try:
-        csv_content = await client.export_jobs_csv(payload)
+        export = await client.export_jobs_csv(payload)
     except RetrievalClientResponseError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        detail = exc.detail
+        if isinstance(detail, dict) and "detail" in detail:
+            detail = detail["detail"]
+        raise HTTPException(status_code=exc.status_code, detail=detail) from exc
     except RetrievalClientUnavailableError as exc:
         raise HTTPException(
             status_code=503,
@@ -750,13 +768,7 @@ async def _export_via_retrieval_api(request: JobSearchRequestSchema) -> Response
             },
         ) from exc
 
-    return Response(
-        content=csv_content,
-        media_type="text/csv",
-        headers={
-            "Content-Disposition": 'attachment; filename="job-search-export.csv"',
-        },
-    )
+    return _csv_export_response(export)
 
 
 @router.get("", response_model=list[JobSchema])

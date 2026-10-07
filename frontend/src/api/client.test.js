@@ -10,7 +10,7 @@ vi.mock('../monitoring', () => ({
   logError: logErrorSpy,
 }));
 
-import { apiFetchBlob, apiFetchJson } from './client';
+import { apiFetchBlob, apiFetchBlobResponse, apiFetchJson } from './client';
 
 describe('api client', () => {
   beforeEach(() => {
@@ -361,6 +361,15 @@ describe('api client', () => {
     expect(globalThis.fetch).toHaveBeenCalledOnce();
   });
 
+  it('returns completed CSV body and response headers without changing Blob-only callers', async () => {
+    const csv = new Blob(['title\n平台']);
+    globalThis.fetch = vi.fn(async () => ({ ok: true, headers: new Headers({ 'X-Export-Row-Count': '1' }), blob: async () => csv }));
+    const result = await apiFetchBlobResponse('/api/jobs/search/export', { method: 'POST' });
+    expect(result.blob).toBe(csv);
+    expect(result.headers.get('X-Export-Row-Count')).toBe('1');
+    expect(await apiFetchBlob('/api/jobs/search/export', { method: 'POST' })).toBe(csv);
+  });
+
   it.each(['headers', 'blob', 'error body'])('bounds export %s with the complete request deadline', async (phase) => {
     vi.useFakeTimers();
     try {
@@ -373,7 +382,7 @@ describe('api client', () => {
           ? { ok: true, blob: pending }
           : { ok: false, status: 503, json: pending });
       });
-      const result = apiFetchBlob('/api/jobs/search/export', { method: 'POST', timeoutMs: 25 })
+      const result = apiFetchBlobResponse('/api/jobs/search/export', { method: 'POST', timeoutMs: 25 })
         .catch(error => error);
       await vi.advanceTimersByTimeAsync(25);
       expect(await result).toMatchObject({ code: 'REQUEST_TIMEOUT' });
@@ -392,7 +401,7 @@ describe('api client', () => {
         reject(new DOMException('Cancelled export', 'AbortError'));
       })),
     }));
-    const result = apiFetchBlob('/api/jobs/search/export', { method: 'POST', signal: controller.signal })
+    const result = apiFetchBlobResponse('/api/jobs/search/export', { method: 'POST', signal: controller.signal })
       .catch(error => error);
     await Promise.resolve();
     controller.abort();

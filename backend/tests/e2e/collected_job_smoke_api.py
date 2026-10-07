@@ -33,6 +33,15 @@ class PageCohortShrink(BaseModel):
     keep: int = Field(ge=0, le=100)
 
 
+class ExportCohort(BaseModel):
+    token: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9-]+$")
+    size: int = Field(ge=1, le=10001)
+
+
+class ExportCohortResize(BaseModel):
+    keep: int = Field(ge=0, le=10001)
+
+
 def create_app():
     app = create_search_app(service_name="collected-job-smoke-api")
     # The shared harness validates the *_test URL before importing the engine.
@@ -46,6 +55,7 @@ def create_app():
     from app.models.job_embedding import JobEmbedding
     from app.repositories.job_repository import JobRepository
     from app.services.jobsdb_detail_repair_service import JobsDBDetailRepairService
+    from sqlalchemy import case, insert, update
 
     def evidence():
         return JobsDBSourceEvidenceAdapter().extract(
@@ -130,6 +140,51 @@ def create_app():
                 job.is_deleted = True
             db.commit()
             return {"remaining": sum(not job.is_deleted for job in jobs)}
+
+    @app.post("/api/test/collected/export-cohorts")
+    def create_export_cohort(command: ExportCohort):
+        # Large read fixtures intentionally bypass intake/outbox. Representative
+        # embedded rows still use /collected/jobs and the production worker.
+        # create_search_app checks the parsed *_test URL before creating engine.
+        with SessionLocal() as db:
+            company = db.query(Company).filter(Company.company_id == "smoke-company").one()
+            rows = []
+            for index in range(command.size):
+                identity = f"export-{command.token}-{index:05d}"
+                rows.append({
+                    "job_id": identity,
+                    "source_site": "jobsdb",
+                    "source_job_id": identity,
+                    "company_id": company.id,
+                    "title": f'{command.token} 平台 "Lead",\nEngineer' if index == 0 else f"{command.token} Role {index:05d}",
+                    "description": f"{command.token} {'Narrow Python platforms' if index < 30 else 'Wide systems'}",
+                })
+            db.execute(insert(Job), rows)
+            db.commit()
+            return {"size": command.size, "company_name": company.name, "special_title": rows[0]["title"]}
+
+    @app.post("/api/test/collected/export-cohorts/{token}/resize")
+    def resize_export_cohort(token: str, command: ExportCohortResize):
+        with SessionLocal() as db:
+            prefix = f"export-{token}-"
+            query = db.query(Job).filter(
+                Job.source_site == "jobsdb",
+                Job.source_job_id.startswith(prefix, autoescape=True),
+            )
+            size = query.count()
+            if not size:
+                raise HTTPException(404, "Test export cohort not found")
+            if command.keep > size:
+                raise HTTPException(422, "Requested size exceeds the test cohort")
+            db.execute(update(Job).where(
+                Job.source_site == "jobsdb",
+                Job.source_job_id.startswith(prefix, autoescape=True),
+            ).values(is_deleted=case(
+                (Job.source_job_id < f"{prefix}{command.keep:05d}", False),
+                else_=True,
+            )))
+            db.commit()
+            return {"remaining": query.filter(Job.is_deleted.is_(False)).count()}
 
     @app.post("/api/test/collected/jobs/{job_id}/repair")
     def repair(job_id: UUID, command: CollectedDescription):

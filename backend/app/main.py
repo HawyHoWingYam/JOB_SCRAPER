@@ -151,6 +151,8 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    # Public download metadata; origins, methods and credentials are unchanged.
+    expose_headers=["X-Export-Row-Count"],
 )
 
 # Include API routes

@@ -86,7 +86,7 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 1.1–1.3 Dashboard | P1/P2 clarity/hierarchy proposals; independent refresh already observed | Manual readiness/navigation locally delivered with real counts. Pending candidates must not be described as scheduled runs; stale/zero/unavailable tested. Further duplicated-metric hierarchy and named stale summary remain candidates. |
 | 2.1–2.3 Browser | P1 clearer replace/refine/edit wording, mode labels, applied/draft visibility | Preserve layered AND intersection, parser rules, Description-only text and committed retrieval/export ownership. Selected10-07-job-browser-clarity: three real-data same-route prototypes captured atf04be908; root chose compact search/disclosure/full-width results. Locally delivered/loaded: compact search, Filters disclosure, explicit replace/refine/edit, unapplied mode/draft, committed scope/export and independent capability recovery. Frontend361/backend761+6skip/PG21/actual browser5/loaded3/intercepted11; final narrow first-card584.8,320px no overflow. Child verification records limits/cleanup; issue101 awaits manual QA. |
 | 2.4 Browser recovery | Observed behavior / P1 regression gate | Locally delivered collection-shrink recovery, public PG/browser desktop/narrow checks and retained failure context. Loading/no-data guidance remains an incremental audit. |
-| 2.5 Export | Existing scope/deadline/cancellation; P1 feedback proposal | Preserve10,000-row cap/ranked bounds. Current Browser child verifies actual non-ASCII/quoted title CSV and committed scope across three modes. Next audit: oversized-scope action, download-request wording and multiline/count boundary cases. No disk-save or snapshot guarantee. |
+| 2.5 Export | P1 actionable feedback locally delivered | Child10-07-job-browser-export-feedback: server-owned10,000 cap/upfront block, keyboard filter recovery without apply, structured growth rejection and no blind retry, actual serialized count/prepared download status. Actual PG10000/10001/all modes, multiline/all-page CSV, real model/browser desktop/narrow and loaded cross-origin counts passed. Frontend369/backend770+6skip/final export31/product17/actual2+loaded2+shared3/controlled16; affected3 healthy,9 owners retained and owned cleanup. Issue102 awaits manual QA. No disk-save or snapshot guarantee. |
 | 2.6 Navigation | P1/P2 proposal | Same-tab applied layers already restore. Manual source URL/submit/export selected; history/named searches/full mode/page/scroll persistence remain separate features. |
 | 3.1–3.3 Detail | P1/P2 grouping/provenance/field-state proposals | Preserve Source evidence vs governed Skills vs generated interpretation, historical saved content and actual freshness. Compare anchor/disclosure/tabs using real review flows before choosing. |
 | 3.4 Related Jobs | Source observes then-local implementation; P1 regressions | Subsequently locally committed/loaded and fully verified navigation, Back/current rereads, retry and focus. Preserve AI-ranked vs similarity and reasons; similarity is not calibrated personal fit. |
@@ -175,13 +175,28 @@ old-state claim has been confirmed. Selected work must have a task with evidence
    Standards0, missing explanation and two focused revision findings fixed and
    independently confirmed0. Issue101 open pending explicit user manual QA.
    This completes selected Browser clarity, not all Section19 features or program.
-   Next audit oversized export scope: actual loaded initial scope22,772 exceeds
-   the existing10,000-row cap; inspect recovery/copy before choosing a change.
+   Oversized export feedback was subsequently selected/delivered as child6.
    Keep Company outcome styling, dirty Manual exits, Settings readiness,
    field/provenance and accessibility as competing evidenced candidates. Skills
    null-bucket/returned naming remains a candidate, not a demonstrated current
    canonical production omission; current catalog has no Other root.
-6. Evaluate D efficiency features and E database/architecture work after named
+6. Completed delivery `10-07-job-browser-export-feedback` from Section2.5:
+   actual initial22,772 scope lacked preflight cap/help. Server now owns cap/search
+   metadata, actual CSV count and structured errors through retrieval; Browser
+   blocks known oversize, opens usable filters without applying draft, retains
+   rejection through failed search and reports actual CSV prepared/download request.
+   Real PG10000/10001/multiline/changed counts and model/browser1366/760 checks
+   pass. Final frontend369, backend full770+6 skipped plus final changed export31
+   and product-contract17; actual2+loaded2+shared cross-origin3/controlled16.
+   Actual shared read CSV4639/1000/1000; no shared writes. Only backend-api,
+   retrieval-api/frontend-ui rolled out,9 other owners retained; owned DB/streams/
+   cache copies drained/removed. Implementation review0, spec/test metadata gaps
+   concretely covered. Issue102 remains open pending explicit manual QA.
+   See archived child verification for exact scope, actual-vs-controlled and
+   existing unscoped Ruff148 baseline diagnostics. Next priority audit retains
+   Company outcome styling, dirty Manual exits, Settings readiness, detail
+   provenance and accessibility; choose from reproducible user-flow evidence.
+7. Evaluate D efficiency features and E database/architecture work after named
    workflow evidence. Record deferred/declined choices; do not carry over the old
    speculative schedules/DDL/usage metrics or duplicate completed child tasks.
 

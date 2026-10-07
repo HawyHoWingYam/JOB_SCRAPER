@@ -11,6 +11,7 @@ lookups, Settings, Scheduler, and Crawl Tasks use the shared request client.
 ```javascript
 apiFetchJson(url, { signal, timeoutMs = 15000, ...fetchOptions })
 apiFetchBlob(url, { signal, timeoutMs = 15000, ...fetchOptions })
+apiFetchBlobResponse(url, { signal, timeoutMs = 15000, ...fetchOptions })
 ```
 
 Manual Job lookup reads `GET /api/jobs/filters?include_source_classifications=false`.
@@ -32,6 +33,9 @@ disables that deadline while preserving caller cancellation.
   for both transports. Blob success consumes `response.blob()`; failed Blob
   requests still parse governed JSON error envelopes. Export POSTs do not opt
   into automatic retries.
+- `apiFetchBlobResponse` uses that same loop and returns `{blob, headers}` after
+  the body finishes; ordinary `apiFetchBlob` callers still receive only a Blob.
+  Success count metadata never bypasses body deadline/cancellation ownership.
 - Job Browser owns one export controller. Starting any result request or
   unmounting aborts and invalidates it synchronously. Only the current,
   non-aborted export may download or commit error/loading state. Draft changes
@@ -39,7 +43,9 @@ disables that deadline while preserving caller cancellation.
 - Export is disabled while results load, and its handler checks active search
   and export controllers to prevent duplicate or outdated requests before render.
   Successful search commits the exported scope/mode; failed search leaves the
-  previous committed scope exportable. Timeout shows an alert and restores
+  previous committed scope exportable unless already rejected for its row limit.
+  A row-limit rejection stays visible through a failed search and blocks repeated
+  export; only a successful result read clears and reevaluates it. Timeout shows an alert and restores
   Export for an explicit retry; caller cancellation stays silent.
 - Job Browser page recovery belongs to the original result generation and
   controller. Keep loading and export disabled through all strictly descending
@@ -96,6 +102,9 @@ disables that deadline while preserving caller cancellation.
 |---|---|
 | Network or JSON body hangs | Deadline aborts; show error and finish loading |
 | CSV headers, Blob body, or JSON error body hangs | 60-second export deadline aborts; show retryable alert |
+| Known search count exceeds server CSV cap | Disable Export; explain cap and offer keyboard filter recovery without applying draft |
+| Data grows after search and export returns limit422 | Retain rows/scope, expose actual count/cap and block blind retry until a successful result read |
+| CSV completes with absent/invalid count header | Say CSV prepared; download requested, with no guessed row count |
 | New results requested during export | Abort export; ignore its late completion and keep export disabled until search settles |
 | New export starts after an old one was cancelled | Old finally cannot clear the new export loading state |
 | Caller leaves page or closes modal | Abort; ignore late state changes |
@@ -131,6 +140,10 @@ disables that deadline while preserving caller cancellation.
   Blob/error-body deadline, and silent caller cancellation.
 - Job Browser export: timeout/retry, success/failure of applying scope,
   unmount cancellation, superseded response, and preserved newer export flight.
+- Export feedback: authoritative search cap, limit-rejection recovery without
+  implicit apply, actual metadata count/fallback, and prepared status. Real
+  `jobExportFeedback.spec.js` additionally covers guarded PG/Redis/model/API
+  downloads and exact CSV parsing, including quoted embedded newlines.
 - Job Browser recovery: repeated strict descent, genuine-zero normalization
   without extra read, applied lexical/semantic/hybrid mode/scope, unchanged
   drafts/facets, export disabled until settlement, unavailable/changed-result

@@ -1,0 +1,4 @@
+{"file": ".trellis/spec/backend/job-browser-search.md", "reason": "Export lifecycle, public contracts, presentation and owned resource gate"}
+{"file": ".trellis/spec/frontend/page-loading.md", "reason": "Export lifecycle, public contracts, presentation and owned resource gate"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "Export lifecycle, public contracts, presentation and owned resource gate"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "Export lifecycle, public contracts, presentation and owned resource gate"}

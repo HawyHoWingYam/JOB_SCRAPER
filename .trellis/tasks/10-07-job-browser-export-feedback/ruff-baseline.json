@@ -1,0 +1,28 @@
+{
+  "diagnostics": 148,
+  "files": [
+    "backend/app/api/progress.py",
+    "backend/app/repositories/company_repository.py",
+    "backend/app/services/offertoday_research_staging_service.py",
+    "backend/app/sources/offertoday/constants.py",
+    "backend/app/sources/offertoday/listing_contract.py",
+    "backend/app/sources/offertoday/research/artifacts.py",
+    "backend/app/sources/offertoday/research/calibration.py",
+    "backend/app/sources/offertoday/research/conservation.py",
+    "backend/app/sources/offertoday/research/contracts.py",
+    "backend/app/sources/offertoday/research/dual_cohort.py",
+    "backend/app/sources/offertoday/research/dual_cohort_stage_gate.py",
+    "backend/app/sources/offertoday/research/live_contracts.py",
+    "backend/app/sources/offertoday/research/pagination_bakeoff.py",
+    "backend/app/sources/offertoday/research/pagination_stage_gate.py",
+    "backend/app/sources/offertoday/research/partition_research.py",
+    "backend/app/sources/offertoday/research/partition_stage_gate.py",
+    "backend/app/sources/offertoday/research/phase_d.py",
+    "backend/app/sources/offertoday/research/phase_d_stage_gate.py",
+    "backend/app/sources/offertoday/research/smoke.py",
+    "backend/app/sources/offertoday/research/stability.py",
+    "backend/app/sources/offertoday/research/stage_gate.py",
+    "backend/app/sources/offertoday/response_policy.py"
+  ],
+  "all_diagnostic_files_identical_to_baseline": true
+}

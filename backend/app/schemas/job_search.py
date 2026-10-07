@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 from typing import Literal, Optional, List
 
 from app.job_intelligence.source_attributes import EMPLOYMENT_TYPE_SEEDS
+from app.search.csv_export import JOB_SEARCH_EXPORT_MAX_ROWS
 from app.schemas.job import (
     EmploymentTypeCode,
     EmploymentTypeSchema,
@@ -237,6 +238,7 @@ class JobSearchResponse(BaseModel):
     result_kind: Literal["exhaustive", "ranked"] = "exhaustive"
     result_limit: Optional[int] = None
     ranked_candidate_count: Optional[int] = None
+    export_max_rows: int = Field(default=JOB_SEARCH_EXPORT_MAX_ROWS, gt=0)
     applied_scope: Optional[JobSearchScopeSchema] = None
     layer_summaries: Optional[List[JobSearchLayerSummarySchema]] = None
     facets: Optional[JobSearchFacetsSchema] = None

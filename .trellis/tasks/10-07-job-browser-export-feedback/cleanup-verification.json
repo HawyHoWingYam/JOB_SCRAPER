@@ -1,0 +1,72 @@
+{
+  "owned_databases_absent": true,
+  "shared_jobsdb_oid": 16384,
+  "exact_canary_keys_remaining": 0,
+  "lifecycle_test_keys_remaining": 0,
+  "owned_database_connections_before_drop": {
+    "export_feedback_contract_test": 0,
+    "export_feedback_browser_test": 0
+  },
+  "canary_exit_code": 0,
+  "canary_removed": true,
+  "owned_cache_copy_removed": true,
+  "runtime_cache_copy_removed_after_restore": true,
+  "drains": [
+    {
+      "prefix": "manual-browser-test:50b11adc-ef32-43ef-9fec-4d1626c58480:",
+      "unpublished": 0,
+      "groups": {
+        "manual-browser-test:50b11adc-ef32-43ef-9fec-4d1626c58480:stream.job.lifecycle": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "1791382600059-0",
+            "entries-read": 5,
+            "lag": 0
+          }
+        ],
+        "manual-browser-test:50b11adc-ef32-43ef-9fec-4d1626c58480:job-intelligence-projections": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "1791382600061-0",
+            "entries-read": 5,
+            "lag": 0
+          }
+        ],
+        "manual-browser-test:50b11adc-ef32-43ef-9fec-4d1626c58480:stream.job.embedding": []
+      }
+    },
+    {
+      "prefix": "manual-browser-test:50b11adc-ef32-43ef-9fec-4d1626c58480:",
+      "unpublished": 0,
+      "groups": {
+        "manual-browser-test:50b11adc-ef32-43ef-9fec-4d1626c58480:stream.job.lifecycle": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "1791382600059-0",
+            "entries-read": 5,
+            "lag": 0
+          }
+        ],
+        "manual-browser-test:50b11adc-ef32-43ef-9fec-4d1626c58480:job-intelligence-projections": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "1791382600061-0",
+            "entries-read": 5,
+            "lag": 0
+          }
+        ],
+        "manual-browser-test:50b11adc-ef32-43ef-9fec-4d1626c58480:stream.job.embedding": []
+      }
+    }
+  ],
+  "temporary_stalled_read_runner_and_its_children_closed": true,
+  "cleanup_evidence_rechecked_after_adapted_output_path_error": true
+}

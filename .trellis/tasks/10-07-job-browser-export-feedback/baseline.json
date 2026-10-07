@@ -1,0 +1,33 @@
+[
+  {
+    "width": 1366,
+    "button": "Export 22772 results",
+    "response": {
+      "status": 422,
+      "body": {
+        "detail": {
+          "code": "job_search_export_too_large",
+          "message": "Export scope contains 22772 rows, exceeding the limit of 10000. Narrow the scope before exporting."
+        }
+      }
+    },
+    "alerts": [
+      "Export scope contains 22772 rows, exceeding the limit of 10000. Narrow the scope before exporting."
+    ],
+    "downloadCount": 0,
+    "rows": 24,
+    "overflow": false,
+    "limit_visible_after_failed_click": true,
+    "limit_visible_before_click": false
+  },
+  {
+    "width": 760,
+    "button": "Export 22772 results",
+    "response": null,
+    "alerts": [],
+    "downloadCount": 0,
+    "rows": 24,
+    "overflow": false,
+    "limit_visible_before_click": false
+  }
+]

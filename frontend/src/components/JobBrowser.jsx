@@ -5,7 +5,7 @@ import FilterPanel from './FilterPanel';
 import PaginationControl from './PaginationControl';
 import JobDetailModal from './JobDetailModal';
 import { API_BASE_URL, apiPath } from '../api/base';
-import { apiFetchBlob, apiFetchJson } from '../api/client';
+import { apiFetchBlobResponse, apiFetchJson } from '../api/client';
 import { fetchCapabilities } from '../api/capabilities';
 import { hashForJobsRoute, parseJobsRoute } from '../appRoute';
 import {
@@ -131,6 +131,11 @@ function JobBrowser({
     const [error, setError] = useState(null);
     const [searchError, setSearchError] = useState('');
     const [exportError, setExportError] = useState('');
+    const [exportRejection, setExportRejection] = useState(null);
+    const [exportStatus, setExportStatus] = useState('');
+    const [exportMaxRows, setExportMaxRows] = useState(null);
+    const [rankedResultLimit, setRankedResultLimit] = useState(null);
+    const [exportFilterFocusRevision, setExportFilterFocusRevision] = useState(0);
     const [isExporting, setIsExporting] = useState(false);
     const [draftLayer, setDraftLayer] = useState(createEmptyJobBrowserLayer);
     const [activeScope, setActiveScope] = useState(createEmptyJobBrowserScope);
@@ -187,6 +192,8 @@ function JobBrowser({
     const retrievalConfigurationMissing = unavailableModes.some(([mode]) => (
         capabilities?.search?.[mode]?.reason === 'retrieval_api_url_not_configured'
     ));
+    const knownOversizedExport = exportMaxRows !== null && pagination.total > exportMaxRows;
+    const exportBlocked = knownOversizedExport || exportRejection !== null;
 
     const syncRouteToScope = (scope) => {
         if (typeof window === 'undefined') return;
@@ -252,6 +259,7 @@ function JobBrowser({
         exportAbortControllerRef.current?.abort();
         exportAbortControllerRef.current = null;
         setIsExporting(false);
+        setExportStatus('');
         const requestSequence = searchRequestSequenceRef.current + 1;
         searchRequestSequenceRef.current = requestSequence;
         searchAbortControllerRef.current?.abort();
@@ -273,7 +281,7 @@ function JobBrowser({
             setFacetsError('');
         }
         setError(null);
-        setExportError('');
+        if (!exportRejection) setExportError('');
 
         try {
             let resolvedPage = page;
@@ -312,6 +320,10 @@ function JobBrowser({
 
             setJobs(data.jobs);
             setResultKind(data.result_kind || 'exhaustive');
+            setExportMaxRows(Number.isSafeInteger(data.export_max_rows) && data.export_max_rows > 0 ? data.export_max_rows : null);
+            setRankedResultLimit(Number.isSafeInteger(data.result_limit) && data.result_limit > 0 ? data.result_limit : null);
+            setExportRejection(null);
+            setExportError('');
             setPagination((prev) => ({
                 ...prev,
                 page: data.total === 0 ? 1 : resolvedPage,
@@ -606,8 +618,21 @@ function JobBrowser({
         }
     };
 
+    useEffect(() => {
+        if (exportFilterFocusRevision === 0) return;
+        const controls = queryConsoleRef.current?.closest('.browser-controls');
+        const field = controls?.querySelector('#job-browser-draft-filters select:not(:disabled), #job-browser-draft-filters input:not(:disabled)');
+        field?.scrollIntoView?.({ block: 'center' });
+        field?.focus();
+    }, [exportFilterFocusRevision]);
+
+    const handleOpenExportFilters = () => {
+        setFiltersExpanded(true);
+        setExportFilterFocusRevision((revision) => revision + 1);
+    };
+
     const handleExport = async () => {
-        if (isLoading || pagination.total === 0
+        if (isLoading || exportBlocked || pagination.total === 0
             || searchAbortControllerRef.current || exportAbortControllerRef.current) return;
         const controller = new AbortController();
         exportAbortControllerRef.current = controller;
@@ -615,9 +640,10 @@ function JobBrowser({
             && !controller.signal.aborted;
         setIsExporting(true);
         setExportError('');
+        setExportStatus('');
 
         try {
-            const blob = await apiFetchBlob(apiPath('/jobs/search/export'), {
+            const { blob, headers } = await apiFetchBlobResponse(apiPath('/jobs/search/export'), {
                 method: 'POST',
                 signal: controller.signal,
                 timeoutMs: 60000,
@@ -632,8 +658,22 @@ function JobBrowser({
 
             if (!isCurrent()) return;
             downloadBlob(blob, 'job-search-export.csv');
+            const rawCount = headers.get('X-Export-Row-Count');
+            const count = rawCount !== null && /^\d+$/.test(rawCount) ? Number(rawCount) : NaN;
+            setExportStatus(Number.isSafeInteger(count) && count >= 0
+                ? `CSV prepared: ${count.toLocaleString()} rows; download requested.`
+                : 'CSV prepared; download requested.');
         } catch (err) {
             if (!isCurrent() || err?.name === 'AbortError') return;
+            if (err.code === 'job_search_export_too_large') {
+                const maxRows = Number.isSafeInteger(err.details?.max_rows) && err.details.max_rows > 0 ? err.details.max_rows : exportMaxRows;
+                const total = Number.isSafeInteger(err.details?.total) && err.details.total >= 0 ? err.details.total : null;
+                setExportRejection({ maxRows, total });
+                setExportError(maxRows !== null
+                    ? `Export${total !== null ? ` contains ${total.toLocaleString()} rows and` : ''} exceeds the ${maxRows.toLocaleString()}-row limit. Narrow the applied scope before exporting.`
+                    : err.message || 'Export is too large. Narrow the applied scope before exporting.');
+                return;
+            }
             setExportError(err.code === 'REQUEST_TIMEOUT'
                 ? 'Export timed out after 60 seconds. Try again.' : err.message);
         } finally {
@@ -818,11 +858,29 @@ function JobBrowser({
                                 type="button"
                                 className="apply-filters-btn secondary"
                                 onClick={handleExport}
-                                disabled={isLoading || isExporting || pagination.total === 0}
+                                disabled={isLoading || isExporting || exportBlocked || pagination.total === 0}
                             >
-                                {isExporting ? 'Exporting...' : `Export ${pagination.total} results`}
+                                {isExporting ? 'Preparing CSV…' : `Export ${pagination.total} results`}
                             </button>
                         </div>
+
+                        <p className="query-export-note" role="status" aria-label="Export scope">
+                            {resultKind === 'ranked'
+                                ? `Exports the applied ranked set${rankedResultLimit !== null ? `, up to ${rankedResultLimit.toLocaleString()} results` : ''}`
+                                : 'Exports all matching results'}; includes every page.
+                            {exportMaxRows !== null && ` CSV limit: ${exportMaxRows.toLocaleString()} rows.`}
+                            {knownOversizedExport && ` Current results exceed the limit; narrow the applied scope.`}
+                        </p>
+                        {exportBlocked && (
+                            <button type="button" className="apply-filters-btn secondary query-export-recovery" onClick={handleOpenExportFilters} disabled={isLoading}>
+                                Open export filters
+                            </button>
+                        )}
+                        {(isExporting || exportStatus) && (
+                            <p className="query-export-note" role="status" aria-label="CSV export">
+                                {isExporting ? 'Preparing CSV…' : exportStatus}
+                            </p>
+                        )}
 
                         {(hasPendingChanges || hasModeChanges) && (
                             <p className="query-export-note" role="status">Unapplied changes. Export uses current results, not pending edits.</p>
@@ -833,7 +891,7 @@ function JobBrowser({
                             <span>{jobs.length} jobs on this page</span>
                         </p>
                         {exportError && (
-                            <p className="filter-validation-message query-validation-message" role="alert">{exportError}</p>
+                            <p className="filter-validation-message query-validation-message" role="alert" aria-label="CSV export">{exportError}</p>
                         )}
                 </div>
 

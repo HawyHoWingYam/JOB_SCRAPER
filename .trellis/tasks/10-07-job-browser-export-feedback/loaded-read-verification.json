@@ -1,0 +1,59 @@
+{
+  "geometry": [
+    {
+      "width": 1366,
+      "height": 768,
+      "first_card_y": 642.953125,
+      "cap_visible": true,
+      "oversize_disabled": true
+    },
+    {
+      "width": 1440,
+      "height": 900,
+      "first_card_y": 642.953125,
+      "cap_visible": true,
+      "oversize_disabled": true
+    },
+    {
+      "width": 760,
+      "height": 900,
+      "first_card_y": 752.53125,
+      "cap_visible": true,
+      "oversize_disabled": true
+    },
+    {
+      "width": 320,
+      "height": 900,
+      "first_card_y": 1096.0625,
+      "cap_visible": true,
+      "oversize_disabled": true,
+      "expanded_and_invalid_no_overflow": true
+    }
+  ],
+  "exports": [
+    {
+      "mode": "lexical",
+      "search_total": 4639,
+      "downloaded_rows": 4639,
+      "cross_origin_rows": 4639,
+      "csv_metadata_readable_in_browser": true
+    },
+    {
+      "mode": "semantic",
+      "search_total": 1000,
+      "downloaded_rows": 1000,
+      "cross_origin_rows": 1000,
+      "csv_metadata_readable_in_browser": true
+    },
+    {
+      "mode": "hybrid",
+      "search_total": 1000,
+      "downloaded_rows": 1000,
+      "cross_origin_rows": 1000,
+      "csv_metadata_readable_in_browser": true
+    }
+  ],
+  "page_errors": [],
+  "shared_corpus_read_only": true,
+  "actual_cross_origin_tests_passed": 3
+}

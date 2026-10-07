@@ -18,6 +18,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.api import jobs as jobs_api
 from app.api import ai as ai_api
+from app.api import retrieval as retrieval_api
 from app.database import Base, get_db
 from app.job_intelligence.source_attributes import EMPLOYMENT_TYPE_SEEDS
 from app.models import Job
@@ -122,6 +123,7 @@ def client(database):
     app = FastAPI()
     app.include_router(jobs_api.router, prefix="/api")
     app.include_router(ai_api.router)
+    app.include_router(retrieval_api.router, prefix="/api")
 
     def session():
         with database() as db:
@@ -210,6 +212,77 @@ def test_manual_entry_can_be_filtered_counted_and_exported(client, database):
     assert len(rows) == 1
     assert rows[0]["job_id"] == created["job_id"]
     assert rows[0]["original_job_url"] == ""
+
+
+@pytest.mark.parametrize("mode", ["lexical", "semantic", "hybrid"])
+def test_public_csv_exact_limit_and_retrieval_fallback_metadata(client, database, monkeypatch, mode):
+    import httpx
+    from sqlalchemy import insert
+    from app.models import Company
+    from app.services.retrieval_client import RetrievalClient
+
+    # Public proxy and internal export both use the real guarded PG session.
+    monkeypatch.setattr(jobs_api, "RetrievalClient", lambda **kwargs: RetrievalClient(
+        base_url="http://testserver", transport=httpx.ASGITransport(app=client.app)
+    ))
+    with database() as db:
+        company = Company(company_id="csv-boundary-company", source_site="jobsdb",
+                          source_company_id="csv-boundary-company", name='平台 "Company",\nSecond line')
+        db.add(company)
+        db.flush()
+        db.execute(insert(Job), [{
+            "job_id": f"csv-boundary-{index:05d}", "source_site": "jobsdb",
+            "source_job_id": f"csv-boundary-{index:05d}", "company_id": company.id,
+            "title": '平台 "Lead",\nEngineer' if index == 0 else f"Boundary {index}",
+            "description": "Boundary Python descriptions", "is_deleted": False,
+        } for index in range(10000)])
+        db.commit()
+        company_id = company.id
+    request = {"scope": {"layers": []}, "retrieval_mode": mode, "page": 2, "page_size": 24, "include_facets": False}
+    search = client.post("/api/jobs/search", json=request)
+    assert search.status_code == 200, search.text
+    assert search.json()["total"] == 10000
+    assert search.json()["export_max_rows"] == 10000
+    exported = client.post("/api/jobs/search/export", json=request)
+    assert exported.status_code == 200, exported.text
+    assert exported.headers["x-export-row-count"] == "10000"
+    assert exported.headers["content-type"] == "text/csv; charset=utf-8"
+    assert exported.headers["content-disposition"] == 'attachment; filename="job-search-export.csv"'
+    records = list(csv.DictReader(StringIO(exported.content.decode("utf-8"))))
+    assert len(records) == 10000  # Every page, regardless of page=2/size=24.
+    special = next(row for row in records if row["job_id"] == "csv-boundary-00000")
+    assert special["title"] == '平台 "Lead",\nEngineer'
+    assert special["company_name"] == '平台 "Company",\nSecond line'
+    with database() as db:
+        db.add(Job(job_id="csv-boundary-extra", source_site="jobsdb",
+                   source_job_id="csv-boundary-extra", company_id=company_id,
+                   title="Collection grew", description="Boundary Python descriptions"))
+        db.commit()
+    rejected = client.post("/api/jobs/search/export", json=request)
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"]["code"] == "job_search_export_too_large"
+    assert rejected.json()["detail"]["details"] == {"max_rows": 10000, "total": 10001}
+    assert "x-export-row-count" not in rejected.headers
+    # Count can change after a successful list; actual serialized rows win.
+    with database() as db:
+        db.query(Job).filter(Job.job_id != "csv-boundary-00000").update({Job.is_deleted: True})
+        db.commit()
+    narrowed = client.post("/api/jobs/search/export", json=request)
+    assert narrowed.status_code == 200
+    assert narrowed.headers["x-export-row-count"] == "1"
+    assert len(list(csv.DictReader(StringIO(narrowed.text)))) == 1
+
+
+def test_export_rechecks_materialized_rows_when_count_was_outdated(client, database, monkeypatch):
+    _create(client)
+    build = jobs_api._build_export_rows
+    def grew(query):
+        rows = build(query)
+        return rows * 10001
+    monkeypatch.setattr(jobs_api, "_build_export_rows", grew)
+    rejected = client.post("/api/jobs/search/export", json={"scope": {"layers": []}})
+    assert rejected.status_code == 422
+    assert rejected.json()["detail"]["details"] == {"max_rows": 10000, "total": 10001}
 
 
 def test_public_search_counts_survivors_on_out_of_range_and_empty_pages(client, database):

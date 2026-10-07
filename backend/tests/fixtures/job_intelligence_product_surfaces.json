@@ -101,6 +101,7 @@
       }
     ],
     "total": 3,
+    "export_max_rows": 10000,
     "page": 1,
     "page_size": 24,
     "total_pages": 1,
