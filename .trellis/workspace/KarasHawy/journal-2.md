@@ -684,3 +684,44 @@ Unified Company list, run eligibility, generation skip, output normalization and
 
 - This operator consistency task is complete; the broader autonomous exploration goal remains active.
 - Reassess other opportunities from authoritative state; Company soft-deletion visibility remains an unconfirmed candidate, requiring contract evidence before a change.
+
+
+## Session 75: Guard Manual AI publication against concurrent edits
+
+**Date**: 2026-10-07
+**Task**: Guard Manual AI publication against concurrent edits
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Manual AI captures coherent facts under a short Job lock, releases before provider await, then rechecks current evidence/authority under the same lock through atomic commit. Superseded responses fail job_evidence_changed, preserving operator edits and prior intelligence; actual run retry publishes current facts. Backend 648 passed/6 skipped, frontend 272 passed, post-review focused45 passed, deterministic-provider real API/PostgreSQL/Redis/worker browser1 passed, live reads2 passed, Ruff/ESLint/build passed. Rebuilt enrichment-worker and restarted API; removed both owned test databases and canary. Next confirmed candidate: Job Browser export lacks deadline and allows export during search submission. Company deletion visibility unconfirmed because no runtime writer. Autonomous goal remains active.
+
+### Main Changes
+
+- Manual AI refreshes coherent facts/evidence under a short Job row lock, releases before provider await, and rejects superseded responses before any intelligence mutation.
+- Existing failed-run handling exposes job_evidence_changed and Retry Failed publishes current facts without overwriting operator experience.
+- Real PostgreSQL/HTTP concurrency regressions and an isolated real Redis/enrichment-worker browser flow cover both compare/write boundaries.
+- Updated executable specs; rebuilt the enrichment worker and restarted the mounted API.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `41d31199` | (see git log) |
+
+### Testing
+
+- Complete backend: 648 passed, 6 skipped; frontend: 272 passed in 36 files.
+- Post-review focused suites: 45 passed after strengthening retained projection and identical-facts assertions.
+- Isolated real API/PostgreSQL/Redis/worker browser: 1 passed; shared-app read-only navigation at two widths: 2 passed.
+- Ruff, ESLint, build and git diff checks passed. Independent Standards review passed; Spec review assertion gaps addressed.
+- Both owned test databases and canary removed. Shared jobsdb was not reset; no external AI/search calls or schema changes.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- This concurrency task is complete; the autonomous exploration goal remains active.
+- Implement the confirmed Job Browser export deadline/submission-state gap next. Company soft-delete visibility is unconfirmed because no runtime writer exists; do not change its semantics without evidence.
