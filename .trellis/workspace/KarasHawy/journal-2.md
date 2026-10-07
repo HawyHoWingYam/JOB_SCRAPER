@@ -1826,3 +1826,50 @@ Archived only the current Company child; issue106 stays open pending user manual
 - Audit Settings readiness, detail provenance and accessibility using actual workflow evidence.
 - Keep issue106 open until explicit user manual QA; preserve ten unrelated tasks.
 - Continue the accepted updated UI/UX input within the autonomous goal; security remains excluded.
+
+
+## Session 92: Settings saved readiness and draft test recovery
+
+**Date**: 2026-10-08
+**Task**: Settings saved readiness and draft test recovery
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Updated UI UX goal records Settings delivery: independent saved/draft/test readiness, GET recovery and correct probe times; frontend406/backend778 and actual PG/loaded browser verified.
+
+### Main Changes
+
+Delivered revised UI/UX15.2 as independent saved provider/readiness, recorded test status and local draft/result applicability for Jobs/Companies. All probe outcomes reread authoritative metadata; GET-only refresh preserves every draft/credential, Company Web Search stays separate, and missing/stale/unconfirmed views remain truthful. Bound read/save/probe ownership without automatic mutation retry; cancel on unmount. Actual narrow inspection found and corrected timezone-free UTC probe rendering, with explicit-offset behavior preserved.
+
+Evidence: original6 regressions red, timestamp regression red; final Settings35/frontend406/41, ESLint/build/Ruff, official backend778+6 skipped and dedicated actual PostgreSQL7 passed. Actual final loaded frontend/production API/PG browser2 at1366/760 verified edit/test/save, failed probe execution blocking/retest, Company search warning, genuine executed probe with lost reply, GET503 recovery, no refresh mutations, unchanged snapshots/call lists, draft/secret retention, focus and reload. Existing controlled Settings navigation/pacing/return3 passed at1366/1440/760. Final read-only profile panels1366/760/320 showed no page/region overflow, no writes/probes and correct Hong Kong timestamps. An intermediate full-suite test attempted focus before controls re-enabled; root synchronized the test to the actual action lifecycle, final complete suite green. No live provider calls or usage/active-run snapshot guarantees.
+
+Only frontend restarted,11 other compose owners preserved exactly; final source hashes/served module and health match. First owned verification cycle20 deterministic canary model probes, final fresh cycle10; both ordinary profiles ready/search unsupported. Each cycle removed its canary after exit0, dropped exactly two guarded owned DBs with0connections, preserved jobsdb OID16384; no model copy/Redis cleanup deletion and read-only scans0test streams. Cleanup/runtime/geometry JSON and verification are archived with the child. Independent final review unavailable at thread limit; root reviewed exact changes, tests, contracts and loaded screenshots without claiming independent signoff.
+
+User-updated851-line recommendation SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20 rechecked unchanged; Sections1–18 plus appended19 are accepted and reconciled with actual contracts/unmeasured targets. Parent records9 selected deliveries/8 completed linked children, remains planning/unfinished. Child only archived; issue108 OPEN pending explicit user manual QA. Work commit18b1f6ea, archive203763d0, parent37775e08; no push. Broad autonomous goal ACTIVE, security excluded, ten unrelated tasks preserved. Next audit detail provenance/accessibility and valid efficiency workflows from actual evidence.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `18b1f6ea` | (see git log) |
+| `203763d0` | (see git log) |
+| `37775e08` | (see git log) |
+
+### Testing
+
+- Settings35 and complete frontend406/41; ESLint/build and targeted backend Ruff passed.
+- Official backend778 passed/6 skipped; dedicated actual PostgreSQL Settings7 passed.
+- Final loaded production API/PG browser2 at1366/760, existing controlled browser3, and6 read-only panels at1366/760/320 passed with no overflow/refresh mutation.
+- UTC timestamp red/green and actual non-UTC browser persisted-time check passed; source/served UI/health matched,11 other owners retained and owned cleanup verified.
+
+### Status
+
+[OK] **Settings child completed and archived; manual QA pending. UI/UX parent and autonomous goal remain active and unfinished.**
+
+### Next Steps
+
+- Audit detail provenance, accessibility and valid efficiency workflows using actual evidence.
+- Keep issue108 open until explicit user manual QA; preserve ten unrelated tasks.
+- Continue the accepted updated UI/UX input and Section19 contract/measurement reconciliation; security remains excluded.
