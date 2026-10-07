@@ -1,0 +1,14 @@
+{
+  "dropped_owned_databases": [
+    "ai_origin_lifecycle_test",
+    "ai_origin_browser_test"
+  ],
+  "shared_jobsdb_oid_preserved": 16384,
+  "active_owned_connections_before_drop": 0,
+  "verified_at": "2026-10-07T08:08:38.833769+00:00",
+  "removed_container": "ai-origin-canary",
+  "canary_shutdown": "graceful with worker drain and scoped Redis cleanup",
+  "redis_prefix": "source-ai-browser-test:a3449e71-0d78-44fa-96ac-6433ea8c2e04:",
+  "remaining_redis_keys": 0,
+  "removed_cache": "/tmp/ai-origin-model-cache"
+}

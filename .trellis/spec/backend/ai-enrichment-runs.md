@@ -10,6 +10,7 @@ enrichment is separate.
 
 ```python
 AIEnrichmentService.enrich_job(job, db) -> dict
+EnrichmentRunService.get_pending_filter_options() -> list[dict[str, object]]
 source_enrichment_input_fingerprint(job, source_evidence_hash) -> str
 JobInsightExtractor.extract(
     title,
@@ -84,6 +85,15 @@ Persistence adds one current snapshot per source Job in
   an LLM.
 - Ordinary run states, preview, Start, Stop, failed-only retry, monitoring,
   history, reservation, and evidence eligibility remain the run authority.
+- Pending filter Origins come from the same eligible, pending, nondeleted and
+  nonreserved Job population used by preview. Origin belongs to the Job;
+  Source classification paths and nodes are optional evidence. A supported Source
+  with a valid empty projection still appears with `classification_paths: []`
+  and `classifications: []`, as does eligible Manual Entry.
+- Build filter options from the pending candidate subquery and outer join paths
+  and nodes in one statement. Preserve populated Source-qualified paths and
+  labels; never promote legacy scalar labels or invent taxonomy for empty rows.
+  Classification-specific filters continue to exclude pathless Jobs.
 - Historical successful Jobs are not automatically reset or queued when this
   contract changes.
 
@@ -105,6 +115,11 @@ Persistence adds one current snapshot per source Job in
 | Manual facts remain identical through another edit receipt | Publish normally against the unchanged evidence hash |
 | Manual edit reaches the final publication transaction | Wait for Job lock, then preserve its newer facts as stale intelligence |
 | Empty explicit filters without acknowledgement | `422` |
+| Eligible pending Source has no path or a path without nodes | Include its Origin with empty classification choices; Origin-only preview retains it |
+| An Origin has only missing evidence, enriched, deleted, or actively reserved Jobs | Omit it from pending options and preview |
+| A pending eligible Job belongs only to a terminal run | Include it; terminal items do not reserve pending work |
+| Manual Job has no description and is the only Manual Job | Omit Manual Entry from pending options |
+| Classification-specific filter meets a pathless Source Job | Exclude that Job without fabricating a classification |
 | A run already owns the active slot | `409`, `detail.code=active_run_exists` |
 
 ## 5. Good / Base / Bad Cases
@@ -113,6 +128,10 @@ Persistence adds one current snapshot per source Job in
   experience, and ranks three supplied candidates in one commit.
 - Base: there are no deterministic candidates; enrichment succeeds with an
   empty snapshot and the read side may return no similar Jobs.
+- Good: an eligible JobsDB Job has no Source classification path. JobsDB remains
+  selectable and a JobsDB-only run requires no all-pending acknowledgement.
+- Bad: hide that Origin because an inner join requires a classification node,
+  while the same Job remains eligible for preview.
 - Bad: update `job.ai_summary` before discovering that a Related Job ID was
   invented.
 - Bad: issue a second provider request to correct Skills or rank Related Jobs.
@@ -146,6 +165,15 @@ Persistence adds one current snapshot per source Job in
   fallback, and no provider call on reads.
 - Assert ordinary preview/create/retry/stop/evidence eligibility behavior and
   public route inventory.
+- `test_ai_origin_filter_options.py` uses guarded real PostgreSQL and public HTTP
+  to cover all three pathless Sources, Manual description readiness, empty-node
+  paths, mixed multi-path Source identities, classification-specific selection,
+  missing evidence, enriched/deleted Jobs, active and terminal reservations, and
+  unsupported Origin rejection.
+- `aiOriginWorkflow.spec.js` reuses `source_ai_smoke_api.py` to select an explicit
+  pathless Origin, preview and create the exact scoped run without all-pending
+  acknowledgement, complete actual Redis worker execution, and inspect current
+  Summary, Skills and Related Jobs. Successful work leaves pending options.
 
 ## 7. Wrong vs Correct
 
@@ -168,3 +196,19 @@ db.commit()
 ```
 
 Required sections never receive permissive defaults before validation.
+
+For pending filter options, use the Job population as the query owner:
+
+```python
+# Wrong: optional taxonomy evidence becomes an eligibility requirement.
+db.query(JobSourceClassificationPath).join(JobSourceClassificationPathNode)
+
+# Correct: the existing pending candidate query owns Origin membership.
+candidates = self._query_pending_candidates(Job.id, Job.source_site).subquery()
+db.query(candidates.c.source_site, JobSourceClassificationPath.id).select_from(
+    candidates
+).outerjoin(
+    JobSourceClassificationPath,
+    JobSourceClassificationPath.job_id == candidates.c.id,
+).outerjoin(JobSourceClassificationPathNode)
+```

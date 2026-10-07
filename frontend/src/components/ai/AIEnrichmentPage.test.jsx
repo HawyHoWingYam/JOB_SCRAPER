@@ -472,6 +472,30 @@ describe('AIEnrichmentPage', () => {
     });
   });
 
+  it.each(['jobsdb', 'ctgoodjobs', 'offertoday'])('launches a scoped %s run without classification evidence', async (source) => {
+    installFetch({
+      overviewPayload: { ...overview, active_runs: 0 }, runs: [completedRun], previewCount: 1,
+      filterOptions: { sources: [{ source_site: source, classification_paths: [], classifications: [] }] },
+    });
+    const user = userEvent.setup();
+    render(<AIEnrichmentPage />);
+    await user.click(await screen.findByLabelText(source));
+    expect(screen.getByLabelText('Search Source Classifications')).toBeInTheDocument();
+    expect(screen.getByLabelText('Search Source Subclassifications')).toBeInTheDocument();
+    const launch = await screen.findByRole('button', { name: 'Run 1 filtered jobs' });
+    await waitFor(() => expect(launch).toBeEnabled());
+    await user.click(launch);
+    await waitFor(() => {
+      const create = globalThis.fetch.mock.calls.find(([url, init]) => String(url).endsWith('/ai/runs') && init?.method === 'POST');
+      expect(create).toBeTruthy();
+      expect(JSON.parse(create[1].body)).toMatchObject({
+        filters: { source_sites: [source], source_classification_ids: [], source_subclassification_ids: [] },
+        all_pending_acknowledged: false,
+      });
+    });
+    expect(window.confirm).not.toHaveBeenCalled();
+  });
+
   it('stops an active run from its card and renders stopping as active', async () => {
     const user = userEvent.setup();
     render(<AIEnrichmentPage />);

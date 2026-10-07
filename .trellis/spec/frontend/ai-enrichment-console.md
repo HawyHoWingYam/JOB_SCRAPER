@@ -22,6 +22,11 @@ Use this contract when changing `AIEnrichmentPage`, its API payloads, run cards,
   Subclassification, remain searchable, and clear hidden invalid selections.
   Manual-only scope hides both Source classification controls and never creates
   a fabricated Source path.
+- Retain every Origin supplied by filter options even when its classification
+  arrays are empty. Source-only selection preserves exact `source_sites`, can
+  preview/create a scoped run, and does not require all-pending acknowledgement.
+  Empty Source taxonomy controls show no choices; Manual-only controls remain
+  hidden. An empty taxonomy never turns an explicit Origin into global scope.
 - Preview is debounced and aborts stale requests. Launch displays `effective_item_count` and is disabled for loading/error/zero/active/submitting.
 - Preview also displays `excluded_item_count` and grouped `excluded_items` details (source category ID/name, count, reason); excluded jobs are not included in the launch count.
 - Every exclusion deep link carries the detail's source-qualified
@@ -52,6 +57,9 @@ Use this contract when changing `AIEnrichmentPage`, its API payloads, run cards,
   empty or stale scope into the global Review queue.
 - Explicit Manual-only Origin with no Source classifications -> submit
   `source_sites: ["manual"]`; never normalize it to an empty/all-pending filter.
+- Explicit supported Source with no Source classifications -> retain that
+  `source_sites` value and submit empty classification ID arrays with
+  `all_pending_acknowledged: false`.
 
 ## 5. Good / Base / Bad Cases
 
@@ -59,6 +67,8 @@ Use this contract when changing `AIEnrichmentPage`, its API payloads, run cards,
 - Good: preview says `14 match · 12 will run · 2 excluded` and lists `Farming (offertoday:113000)` with its reason.
 - Good: Manual Entry alone shows Manual pending and Needs job description
   metrics while Source Classification controls are absent.
+- Good: JobsDB alone has no classification choices, previews one eligible Job,
+  and launches that scoped Job without an all-pending confirmation.
 - Base: fewer than two qualifying runs render accessible empty slot cards.
 - Bad: a detached retry button that silently targets whichever failed run happens to be newest.
 - Bad: rendering `completed_with_exclusions` through the failure summary or offering `Retry failed jobs (2)` for two excluded items.
@@ -70,6 +80,12 @@ Use this contract when changing `AIEnrichmentPage`, its API payloads, run cards,
 - Assert Manual Entry round-trip through v1 storage, Manual-only control hiding,
   explicit scoped payload, invalid/stale selection cleanup, and storage
   read/write failure fallback.
+- Parameterize pathless Origin launch across JobsDB, CTgoodjobs and OfferToday;
+  assert explicit `source_sites`, empty classification IDs, no all-pending
+  acknowledgement and no global-scope confirmation.
+- `aiOriginWorkflow.spec.js` verifies source-only option metadata and the real
+  API/PostgreSQL/Redis worker flow through scoped preview, run membership,
+  successful monitoring and current Job Detail intelligence.
 - Preserve active polling, visibility pause/resume, degraded partial refresh, production build, desktop two-column and narrow monitor-first checks.
 - Assert `completed_with_exclusions` shows excluded metrics/details, reaches settled progress, and has no retry action; assert preview details preserve source IDs/names and reasons.
 

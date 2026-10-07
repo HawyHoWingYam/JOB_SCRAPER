@@ -1,0 +1,37 @@
+{
+  "id": "ai-origin-filter-options",
+  "name": "ai-origin-filter-options",
+  "title": "Include eligible jobs in AI Origin filter choices",
+  "description": "Include pending supported Origins independently of Source classification path evidence.",
+  "status": "in_progress",
+  "dev_type": "fullstack",
+  "scope": "ai-enrichment-filters",
+  "package": null,
+  "priority": "P2",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-07",
+  "completedAt": null,
+  "branch": "codex/offertoday-it-coverage-20260702",
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "backend/app/services/enrichment_run_service.py",
+    "backend/tests/test_ai_origin_filter_options.py",
+    "frontend/src/components/ai/AIEnrichmentPage.test.jsx",
+    "frontend/e2e/aiOriginWorkflow.spec.js",
+    ".trellis/spec/backend/ai-enrichment-runs.md",
+    ".trellis/spec/frontend/ai-enrichment-console.md",
+    ".gitignore"
+  ],
+  "notes": "Baseline 544a12b5. Full backend 727 passed/6 skipped; frontend302/37; real-worker browser1 and live desktop/narrow2 passed; ESLint/build/Ruff passed. Independent Standards/Spec no findings. Runtime module hashes match; owned PG/Redis/container/cache cleaned. Root-only implementation under standing autonomous authority; persisted stale-filter reconciliation is separate followup.",
+  "meta": {
+    "github_issue": 93,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/93"
+  }
+}

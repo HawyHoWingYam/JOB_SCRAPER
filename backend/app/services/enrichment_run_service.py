@@ -364,36 +364,44 @@ class EnrichmentRunService:
         return supported, excluded_reasons, list(grouped.values())
 
     def get_pending_filter_options(self) -> list[dict[str, object]]:
-        candidate_ids = self._query_pending_candidates(Job.id).subquery()
+        candidates = self._query_pending_candidates(
+            Job.id, func.lower(Job.source_site).label("source_site")
+        ).subquery()
         rows = (
             self.db.query(
+                candidates.c.source_site,
                 JobSourceClassificationPath.id,
-                JobSourceClassificationPath.source_site,
                 JobSourceClassificationPathNode.source_position,
                 JobSourceClassificationPathNode.source_classification_id,
                 JobSourceClassificationPathNode.label,
             )
-            .join(
-                candidate_ids, candidate_ids.c.id == JobSourceClassificationPath.job_id
+            .select_from(candidates)
+            .outerjoin(
+                JobSourceClassificationPath,
+                JobSourceClassificationPath.job_id == candidates.c.id,
             )
-            .join(
+            .outerjoin(
                 JobSourceClassificationPathNode,
                 JobSourceClassificationPathNode.path_id
                 == JobSourceClassificationPath.id,
             )
             .order_by(
-                JobSourceClassificationPath.source_site.asc(),
+                candidates.c.source_site.asc(),
                 JobSourceClassificationPath.id.asc(),
                 JobSourceClassificationPathNode.source_position.asc(),
             )
             .all()
         )
-        paths: dict[str, dict[str, object]] = {}
-        for path_id, source_site, source_position, classification_id, label in rows:
+        # Origin belongs to the pending Job, independently of optional paths.
+        # A missing path/node yields a source-only option, including Manual Entry.
+        paths: dict[tuple[str, str | None], dict[str, object]] = {}
+        for source_site, path_id, source_position, classification_id, label in rows:
             path = paths.setdefault(
-                str(path_id),
+                (source_site, str(path_id) if path_id is not None else None),
                 {"source_site": source_site, "nodes": []},
             )
+            if source_position is None:
+                continue
             path["nodes"].append(
                 {
                     "source_position": int(source_position),
@@ -401,15 +409,7 @@ class EnrichmentRunService:
                     "label": label,
                 }
             )
-        values = list(paths.values())
-        manual_pending = (
-            self._query_pending_candidates(func.count(Job.id))
-            .filter(func.lower(Job.source_site) == MANUAL_ORIGIN)
-            .scalar()
-        )
-        if int(manual_pending or 0) > 0:
-            values.append({"source_site": MANUAL_ORIGIN, "nodes": []})
-        return values
+        return list(paths.values())
 
     def get_job_queue_counts(self) -> dict[str, int]:
         reserved = (

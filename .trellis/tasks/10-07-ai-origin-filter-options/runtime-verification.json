@@ -1,0 +1,503 @@
+{
+  "verified_at": "2026-10-07T08:08:03.046527+00:00",
+  "module_sha256": "8ee94f1b380566705ee4685055a4e4650ee1b0ff44cbc4615bd7a74434489c8b",
+  "runtime_sha256": {
+    "backend-api": "8ee94f1b380566705ee4685055a4e4650ee1b0ff44cbc4615bd7a74434489c8b",
+    "job_scraper-enrichment-worker-1": "8ee94f1b380566705ee4685055a4e4650ee1b0ff44cbc4615bd7a74434489c8b"
+  },
+  "containers": {
+    "backend-api": {
+      "status": "running",
+      "health": "healthy",
+      "image": "sha256:a02c3d396c7c6e3cfa8bd6e9c6e90849a6f33f98b6a7142226c4ca788f9a08c0"
+    },
+    "frontend-ui": {
+      "status": "running",
+      "health": "healthy",
+      "image": "sha256:e3c5c531b4af91f32c7015ec8d6dd4b6be495c23383466c6c06c9693ee30a3a3"
+    },
+    "job_scraper-enrichment-worker-1": {
+      "status": "running",
+      "health": null,
+      "image": "sha256:a57bac3267da08f40209bebe60f601df426c3d706551fe377f536afa4d292c0d"
+    }
+  },
+  "pending_by_origin": {
+    "ctgoodjobs": 728,
+    "jobsdb": 329
+  },
+  "filter_options": {
+    "sources": [
+      {
+        "source_site": "ctgoodjobs",
+        "classification_paths": [
+          {
+            "nodes": [
+              {
+                "id": "ctgoodjobs:021",
+                "name": "Information Technology",
+                "source_position": 0
+              }
+            ]
+          }
+        ],
+        "classifications": [
+          {
+            "id": "ctgoodjobs:021",
+            "source_site": "ctgoodjobs",
+            "name": "Information Technology",
+            "subclassifications": [],
+            "subclassification_options": []
+          }
+        ]
+      },
+      {
+        "source_site": "jobsdb",
+        "classification_paths": [
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6282",
+                "name": "Architects",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6283",
+                "name": "Business/Systems Analysts",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6284",
+                "name": "Computer Operators",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6285",
+                "name": "Consultants",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6286",
+                "name": "Database Development & Administration",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6287",
+                "name": "Developers/Programmers",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6289",
+                "name": "Engineering - Network",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6290",
+                "name": "Engineering - Software",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6291",
+                "name": "Help Desk & IT Support",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6292",
+                "name": "Management",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6293",
+                "name": "Networks & Systems Administration",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6294",
+                "name": "Product Management & Development",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6295",
+                "name": "Programme & Project Management",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6296",
+                "name": "Sales - Pre & Post",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6297",
+                "name": "Security",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6298",
+                "name": "Team Leaders",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6300",
+                "name": "Telecommunications",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6301",
+                "name": "Testing & Quality Assurance",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6302",
+                "name": "Web Development & Production",
+                "source_position": 1
+              }
+            ]
+          },
+          {
+            "nodes": [
+              {
+                "id": "jobsdb:6281",
+                "name": "Information & Communication Technology",
+                "source_position": 0
+              },
+              {
+                "id": "jobsdb:6303",
+                "name": "Other",
+                "source_position": 1
+              }
+            ]
+          }
+        ],
+        "classifications": [
+          {
+            "id": "jobsdb:6281",
+            "source_site": "jobsdb",
+            "name": "Information & Communication Technology",
+            "subclassifications": [
+              "Architects",
+              "Business/Systems Analysts",
+              "Computer Operators",
+              "Consultants",
+              "Database Development & Administration",
+              "Developers/Programmers",
+              "Engineering - Network",
+              "Engineering - Software",
+              "Help Desk & IT Support",
+              "Management",
+              "Networks & Systems Administration",
+              "Other",
+              "Product Management & Development",
+              "Programme & Project Management",
+              "Sales - Pre & Post",
+              "Security",
+              "Team Leaders",
+              "Telecommunications",
+              "Testing & Quality Assurance",
+              "Web Development & Production"
+            ],
+            "subclassification_options": [
+              {
+                "id": "jobsdb:6282",
+                "source_site": "jobsdb",
+                "name": "Architects",
+                "breadcrumb": "Information & Communication Technology / Architects"
+              },
+              {
+                "id": "jobsdb:6283",
+                "source_site": "jobsdb",
+                "name": "Business/Systems Analysts",
+                "breadcrumb": "Information & Communication Technology / Business/Systems Analysts"
+              },
+              {
+                "id": "jobsdb:6284",
+                "source_site": "jobsdb",
+                "name": "Computer Operators",
+                "breadcrumb": "Information & Communication Technology / Computer Operators"
+              },
+              {
+                "id": "jobsdb:6285",
+                "source_site": "jobsdb",
+                "name": "Consultants",
+                "breadcrumb": "Information & Communication Technology / Consultants"
+              },
+              {
+                "id": "jobsdb:6286",
+                "source_site": "jobsdb",
+                "name": "Database Development & Administration",
+                "breadcrumb": "Information & Communication Technology / Database Development & Administration"
+              },
+              {
+                "id": "jobsdb:6287",
+                "source_site": "jobsdb",
+                "name": "Developers/Programmers",
+                "breadcrumb": "Information & Communication Technology / Developers/Programmers"
+              },
+              {
+                "id": "jobsdb:6289",
+                "source_site": "jobsdb",
+                "name": "Engineering - Network",
+                "breadcrumb": "Information & Communication Technology / Engineering - Network"
+              },
+              {
+                "id": "jobsdb:6290",
+                "source_site": "jobsdb",
+                "name": "Engineering - Software",
+                "breadcrumb": "Information & Communication Technology / Engineering - Software"
+              },
+              {
+                "id": "jobsdb:6291",
+                "source_site": "jobsdb",
+                "name": "Help Desk & IT Support",
+                "breadcrumb": "Information & Communication Technology / Help Desk & IT Support"
+              },
+              {
+                "id": "jobsdb:6292",
+                "source_site": "jobsdb",
+                "name": "Management",
+                "breadcrumb": "Information & Communication Technology / Management"
+              },
+              {
+                "id": "jobsdb:6293",
+                "source_site": "jobsdb",
+                "name": "Networks & Systems Administration",
+                "breadcrumb": "Information & Communication Technology / Networks & Systems Administration"
+              },
+              {
+                "id": "jobsdb:6303",
+                "source_site": "jobsdb",
+                "name": "Other",
+                "breadcrumb": "Information & Communication Technology / Other"
+              },
+              {
+                "id": "jobsdb:6294",
+                "source_site": "jobsdb",
+                "name": "Product Management & Development",
+                "breadcrumb": "Information & Communication Technology / Product Management & Development"
+              },
+              {
+                "id": "jobsdb:6295",
+                "source_site": "jobsdb",
+                "name": "Programme & Project Management",
+                "breadcrumb": "Information & Communication Technology / Programme & Project Management"
+              },
+              {
+                "id": "jobsdb:6296",
+                "source_site": "jobsdb",
+                "name": "Sales - Pre & Post",
+                "breadcrumb": "Information & Communication Technology / Sales - Pre & Post"
+              },
+              {
+                "id": "jobsdb:6297",
+                "source_site": "jobsdb",
+                "name": "Security",
+                "breadcrumb": "Information & Communication Technology / Security"
+              },
+              {
+                "id": "jobsdb:6298",
+                "source_site": "jobsdb",
+                "name": "Team Leaders",
+                "breadcrumb": "Information & Communication Technology / Team Leaders"
+              },
+              {
+                "id": "jobsdb:6300",
+                "source_site": "jobsdb",
+                "name": "Telecommunications",
+                "breadcrumb": "Information & Communication Technology / Telecommunications"
+              },
+              {
+                "id": "jobsdb:6301",
+                "source_site": "jobsdb",
+                "name": "Testing & Quality Assurance",
+                "breadcrumb": "Information & Communication Technology / Testing & Quality Assurance"
+              },
+              {
+                "id": "jobsdb:6302",
+                "source_site": "jobsdb",
+                "name": "Web Development & Production",
+                "breadcrumb": "Information & Communication Technology / Web Development & Production"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "scoped_previews": {
+    "ctgoodjobs": {
+      "matching_pending_count": 728,
+      "effective_item_count": 10
+    },
+    "jobsdb": {
+      "matching_pending_count": 329,
+      "effective_item_count": 10
+    }
+  },
+  "note": "Read-only shared corpus verification; previews reserve no work."
+}
