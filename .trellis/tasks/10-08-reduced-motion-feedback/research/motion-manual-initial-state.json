@@ -1,0 +1,43 @@
+{
+  "state": {
+    "redis_prefix": "manual-browser-test:e8ef4414-cbcf-43b6-ac0d-f4ff723e4a45:",
+    "manual_jobs": 4,
+    "companies": 4,
+    "receipts": [],
+    "created_events": 0,
+    "updated_events": 0,
+    "document_text": null,
+    "embedding_current": false
+  },
+  "drain": {
+    "unpublished": 0,
+    "keys": [
+      "manual-browser-test:e8ef4414-cbcf-43b6-ac0d-f4ff723e4a45:job-intelligence-projections",
+      "manual-browser-test:e8ef4414-cbcf-43b6-ac0d-f4ff723e4a45:stream.job.embedding",
+      "manual-browser-test:e8ef4414-cbcf-43b6-ac0d-f4ff723e4a45:stream.job.lifecycle"
+    ],
+    "groups": {
+      "manual-browser-test:e8ef4414-cbcf-43b6-ac0d-f4ff723e4a45:job-intelligence-projections": [
+        {
+          "name": "embedding-workers",
+          "consumers": 1,
+          "pending": 0,
+          "last-delivered-id": "0-0",
+          "entries-read": null,
+          "lag": 0
+        }
+      ],
+      "manual-browser-test:e8ef4414-cbcf-43b6-ac0d-f4ff723e4a45:stream.job.embedding": [],
+      "manual-browser-test:e8ef4414-cbcf-43b6-ac0d-f4ff723e4a45:stream.job.lifecycle": [
+        {
+          "name": "embedding-workers",
+          "consumers": 1,
+          "pending": 0,
+          "last-delivered-id": "1791406197955-0",
+          "entries-read": 7,
+          "lag": 0
+        }
+      ]
+    }
+  }
+}

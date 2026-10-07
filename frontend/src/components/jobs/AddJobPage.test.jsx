@@ -79,8 +79,11 @@ describe('AddJobPage manual persistence', () => {
       await act(async () => { view = render(<AddJobPage />); });
       fireEvent.change(screen.getByLabelText('Job Title *'), { target: { value: 'Draft engineer' } });
       fireEvent.change(screen.getByLabelText('Search Company'), { target: { value: 'Slow company' } });
-      await act(async () => { await vi.advanceTimersByTimeAsync(15300); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+      expect(screen.getByRole('status')).toHaveTextContent('Searching companies…');
+      await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
       expect(screen.getByRole('alert')).toHaveTextContent(/timed out/i);
+      expect(screen.queryByText('Searching companies…')).not.toBeInTheDocument();
       expect(screen.getByLabelText('Job Title *')).toHaveValue('Draft engineer');
       expect(signal.aborted).toBe(true);
     } finally {

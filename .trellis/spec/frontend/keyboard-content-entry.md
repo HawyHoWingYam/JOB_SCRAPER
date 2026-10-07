@@ -82,6 +82,10 @@ active view or raising an unrelated unsent-draft discard prompt.
 - Reuse original Detail/modal and actual Manual response-loss/unsent/save/worker/
   search/CSV consumers. Loaded tests route API traffic to owned canaries. Preserve
   shared data/runtime owners and remove exact owned resources.
+- Wait for active canary route handlers in afterEach with page.unrouteAll and
+  behavior:wait before Playwright closes the dirty Manual view. A debounced GET
+  can still be relaying at teardown; do not swallow its errors or change product
+  requests. See [Playwright route cleanup](https://playwright.dev/docs/api/class-page#page-unroute-all).
 
 ## 7. Wrong versus correct
 

@@ -247,3 +247,13 @@ textarea::placeholder {
 ::-webkit-scrollbar-thumb:hover {
   background: #454d59;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    /* Keep work/status visible; override decorative motion in later lazy styles. */
+    animation: none !important;
+    transition: none !important;
+  }
+}

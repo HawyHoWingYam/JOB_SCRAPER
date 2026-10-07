@@ -1,6 +1,12 @@
 import { expect, test } from '@playwright/test';
 import { forwardCanaryApi } from './liveCanaryRoutes';
 
+// Finish real canary relays before Playwright closes a dirty Manual view.
+// Waiting preserves route errors instead of hiding them during teardown.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'wait' });
+});
+
 const expectFocusedVisible = async (page, link) => {
   await expect(link).toBeFocused();
   const bounds = await link.boundingBox();

@@ -37,6 +37,7 @@ This directory contains guidelines for frontend development. Fill in each file w
 | [Related Job Detail Navigation](./related-job-detail-navigation.md) | Single dialog hops, current rereads, unavailable-target recovery, Manual edit focus and Browser continuity | Active |
 | [Modal Interaction](./modal-interaction.md) | Native background isolation, contained keyboard focus, owner-controlled closure and logical return | Active |
 | [Keyboard Content Entry](./keyboard-content-entry.md) | Visible first-keyboard main access without changing routes, drafts or modal ownership | Active |
+| [Reduced Motion Feedback](./reduced-motion-feedback.md) | Live CSS motion preference with readable pending work and current progress | Active |
 | [Job Detail Evidence](./job-detail-evidence.md) | Posting-first provenance, governed field states, Manual ownership, section focus and read recovery | Active |
 | [Job Browser Search](../backend/job-browser-search.md) | Layered scope, contextual facets, selector behavior, pagination, and same-tab restoration | Active |
 

@@ -31,7 +31,8 @@
     "10-08-manual-product-field-ownership",
     "10-08-csv-download-request-ownership",
     "10-08-modal-interaction-ownership",
-    "10-08-keyboard-main-content"
+    "10-08-keyboard-main-content",
+    "10-08-reduced-motion-feedback"
   ],
   "parent": null,
   "relatedFiles": [

@@ -367,8 +367,9 @@ function ManualJobFormFields({
                     chooseSuggestion(companySuggestions[activeSuggestion]);
                   }
                 }} />
-              {isSearchingCompany && <Loader size={16} className="add-job-spinner" />}
+              {isSearchingCompany && <Loader size={16} className="add-job-spinner" aria-hidden="true" />}
             </div>
+            {isSearchingCompany && <p className="add-job-field-note" role="status">Searching companies…</p>}
             {companySearchError && <p className="add-job-field-error" role="alert">{companySearchError}</p>}
             {companySuggestions.length > 0 && !selectedCompany && (
               <ul className="add-job-suggestions" role="listbox" aria-label="Company suggestions">
