@@ -580,7 +580,9 @@ Offloaded synchronous ORM reads; consolidated queue counts into one SQL snapshot
 
 ### Main Changes
 
-- Detailed change bullets were not supplied; see the summary above.
+- Moved synchronous ORM reads off the event loop and replaced six queue-count queries with one consistent SQL snapshot.
+- Added JSON request deadlines, caller cancellation, current-response guards, and non-overlapping cancellation polls.
+- Added lightweight Manual Job filter metadata, regression coverage, and executable page-loading specifications.
 
 ### Git Commits
 
@@ -590,7 +592,10 @@ Offloaded synchronous ORM reads; consolidated queue counts into one SQL snapshot
 
 ### Testing
 
-- Validation was not recorded for this session.
+- Backend: 616 passed with isolated PostgreSQL and disposable Redis; no skips.
+- Frontend: 263 tests passed; ESLint and production build passed.
+- Browser: 20 isolated workflows and 7 local service/navigation cases passed; desktop/narrow live reads were rechecked after strengthening assertions.
+- Runtime: overview 49–83 ms, AI overview 52–81 ms under concurrent reads; retained corpus counts unchanged. See the diagnostic report for measurements and test boundaries.
 
 ### Status
 
