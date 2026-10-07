@@ -439,3 +439,60 @@ Next evidence-led audits: wider information hierarchy/accessibility/reflow/contr
   validated efficiency/read-performance audits; repeated Company location resolved.
 - Parent planning/unfinished with18 local deliveries/17 completed linked children.
   Issue117 OPEN for explicit manual QA; ten unrelated tasks preserved; no push.
+
+
+## Session 102: Measured Company read efficiency under UI UX goal
+
+**Date**: 2026-10-08
+**Task**: Measured Company read efficiency under UI UX goal
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Measured actual Company reads and preserved data/runtime; keep current queries and record scoped infrastructure disposition.
+
+### Main Changes
+
+Completed a bounded Company read efficiency audit under the active autonomous goal; kept the current implementation after measuring actual PostgreSQL and the running API.
+
+Accepted source remains 851 lines, SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20, including reconciled Section19; ignored/unmodified. Program tracking now records recommendations13.4/14.1–14.4 evidence. This is an investigation outcome: code deliveries18 and completed linked children17 remain unchanged; parent planning/unfinished. Ten unrelated tasks preserved; security excluded.
+
+Actual shared population4237 Companies:777 Pending and3460 Ready. All three status filters at25/100 rows use exactly2 business SELECTs; detail1. Actual lastpage170 returns12/4237 with1 query, pastlast171 returns0/4237 with2, preserving nonzero totals. Name-prefix search5/5 and emptysearch0/0 each1; currentrun null/missingrun404/missingitems404 each1. Shared runs/items are empty, so populated-run scaling is not measured.
+
+Fifteen cases each use one excluded warm-up and six measured sequential HTTP rounds:105 instrumented/90 measured. Twenty-three actual SELECT EXPLAIN(ANALYZE,BUFFERS,JSON) plans and existing indexes recorded. Seven selected cases have three independent running-API requests each:21 real HTTP reads. Complete response hashes match every round and actual API. Running API All25/100 median11.11/13.42ms; last14.50/pastlast17.41ms. List plans are warm-cache scans and bounded/full sorts, no shared disk-read/temp spill; no concurrent/P95/future-scale or index-write/storage claim.
+
+Reusable audit mounts the actual Company router without startup/recovery lifecycle and overrides only database dependency. Parsed jobsdb target checked before engine open; REPEATABLE READ/READ ONLY verified on each connection, transaction-local10s statement deadline, setup verification excluded from business counts, engine disposed. No mocked fixtures, external provider/search or new isolated database needed for read-only measurement. JSON omits Company names/descriptions/parameters/connection URLs/provider settings. Python syntax and container Ruff pass; artifact consistency verifies15/23/7 cases, literal partition/pagination/counts and exact source identifiers.
+
+Before/after shared Company/run/item/runtime-settings/outbox5-table count/sorted full-row digests unchanged:4237/0/0/1/22793. Six inspected owner sources match local/container hashes. All12 existing Compose IDs/images/StartedAt/states/health exactly retained;11 running/health-checked healthy, frontendHTTP200/backendhealth200. Existing db-bootstrap exited1 separately recorded/retained. No service restart, schema/DB/container/cache/provider/Redis/security/product mutation; no new full product suite/browser claim.
+
+Root reviewed source owners/contracts and harness accounting/safety/pagination/plan redaction. Read-only one-shot scout attempt rejected by cumulative thread limit; no independent-review claim. First bounded audit execution succeeds; Full findings, raw plans/results, metadata and runtime snapshots committed under parent research/. Keep current Company reads; measured workload does not establish N+1/index/cache need. Work28fe1753; no active child to archive, no issue comment/closure or push.
+
+Next named candidate: CompaniesPage.jsx:74 clears prior Companies/total on list GET failure. Audit actual refresh-failure/modal-return behavior and query/status/page ownership before deciding whether and how to retain an older successful snapshot; this source observation is not a reproduced browser defect. Continue broader hierarchy/accessibility/recovery and measured efficiency, with explicit evidence/scoped canaries before implementation. Broad goal ACTIVE; not complete or blocked.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `28fe1753` | (see git log) |
+
+### Testing
+
+- Python syntax and container Ruff pass for the bounded read-only audit script.
+- Fifteen actual PostgreSQL HTTP cases: 90 measured samples plus 15 warm-ups.
+- Twenty-three actual EXPLAIN plans and 21 running-API reads; response hashes match.
+- Literal partitions/query counts/last and past-last totals/artifact consistency pass.
+- Scoped five-table row digests, six source hashes and all12 runtime owners retained;
+  frontend/backend health200. No new runtime resources or product suite claims.
+
+### Status
+
+[OK] **Bounded audit complete; broad goal ACTIVE and unfinished.**
+
+### Next Steps
+
+- Audit actual Company list refresh failures, retained detail/modal return and
+  query/status/page ownership at CompaniesPage.jsx:74 before choosing a change.
+- Continue broader hierarchy/accessibility/recovery and measured efficiency;
+  parent18 code deliveries/17 linked completed children remains planning.
+- Preserve ten unrelated tasks/security exclusion; no issue closure or push.
