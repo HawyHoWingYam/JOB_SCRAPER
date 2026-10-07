@@ -15,7 +15,7 @@
   "branch": "codex/offertoday-it-coverage-20260702",
   "base_branch": "codex/offertoday-it-coverage-20260702",
   "worktree_path": null,
-  "commit": null,
+  "commit": "bf481f67",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -28,9 +28,12 @@
     "frontend/e2e/keyboardMainContent.spec.js",
     ".trellis/spec/frontend/crawl-recovery-presentation.md"
   ],
-  "notes": "Root final review; causal7 original recovery failures +1 known-word failure. Final frontend436/45/lint/build/backend25 HTTP-SQLite/final loaded24(actual4+controlled20), complete helper/retry/pending/review-dispatch and original consumers pass. Actual shared8-table readonly snapshots exact. Only frontend restarted, loaded CSS matches/other11 retained/health; two guarded owned DBs0connections/canaryexit0/config removed, no model/Redis writes. Security excluded; independent scout at cumulative thread limit. Broad goal ACTIVE; child archive/journal wrap-up pending.",
+  "notes": "Root final review; causal7 original recovery failures +1 known-word failure. Final frontend436/45/lint/build/backend25 HTTP-SQLite/final loaded24(actual4+controlled20), complete helper/retry/pending/review-dispatch and original consumers pass. Actual shared8-table readonly snapshots exact. Only frontend restarted, loaded CSS matches/other11 retained/health; two guarded owned DBs0connections/canaryexit0/config removed, no model/Redis writes. Security excluded; independent scout at cumulative thread limit. Broad goal ACTIVE; child archived09d2adc8, parentc999f76b and JournalSession100 recorded; issue116 OPEN with one updated comment6047741401 for explicit manual QA.",
   "meta": {
     "github_issue": 116,
-    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/116"
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/116",
+    "archive_commit": "09d2adc8",
+    "github_evidence_comment_id": 6047741401,
+    "journal_session": 100
   }
 }

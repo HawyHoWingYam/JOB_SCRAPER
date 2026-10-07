@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-3.md`
-- **Total Sessions**: 99
+- **Total Sessions**: 100
 - **Last Active**: 2026-10-08
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-3.md` | ~313 | Active |
+| `journal-3.md` | ~376 | Active |
 | `journal-2.md` | ~1972 | Archived |
 | `journal-1.md` | ~1968 | Archived |
 <!-- @@@/auto:active-documents -->
@@ -31,6 +31,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 100 | 2026-10-08 | Readable Crawl recovery controls and preserved workflows | `bf481f67`, `c999f76b` | `codex/offertoday-it-coverage-20260702` |
 | 99 | 2026-10-08 | Manual form reflow and actual create edit consumers | `2c5bc0b0`, `99a2e013` | `codex/offertoday-it-coverage-20260702` |
 | 98 | 2026-10-08 | Reduced motion feedback and actual consumer verification | `024f0546`, `c86dc552` | `codex/offertoday-it-coverage-20260702` |
 | 97 | 2026-10-08 | Keyboard main entry without route or draft loss | `3cd898ee`, `8b961b7b` | `codex/offertoday-it-coverage-20260702` |

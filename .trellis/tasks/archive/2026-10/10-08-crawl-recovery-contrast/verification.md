@@ -115,9 +115,10 @@ DBs/tasks or wildcard keys are touched. See cleanup.json/runtime-loaded.json.
 
 ## Tracking
 
-Work commit and child archival are recorded at wrap-up. The parent receives the
-seventeenth local delivery/sixteenth completed linked child. Issue116 stays OPEN
+Workbf481f67, archive09d2adc8 and parentc999f76b are locally committed. The parent
+records the seventeenth local delivery/sixteenth completed linked child. Issue116 stays OPEN
 for explicit manual QA; exactly one completion evidence comment is updated under
-[trellis-finish-work](../../../.agents/skills/trellis-finish-work/SKILL.md).
+[trellis-finish-work](../../../../../.agents/skills/trellis-finish-work/SKILL.md).
+Existing comment6047741401 was updated, with no duplicate or issue closure.
 Session100 records exact scope and remaining focus/reflow/hierarchy/efficiency
 audits. Ten unrelated tasks preserved; no push or broad-goal completion.

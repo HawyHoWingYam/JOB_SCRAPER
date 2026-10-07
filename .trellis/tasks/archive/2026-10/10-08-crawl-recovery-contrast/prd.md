@@ -30,7 +30,7 @@ not justify a speculative palette rewrite; fix the demonstrated recovery owners.
   known label words remain whole; controls remain visible/hit-testable through narrow/enlarged/high-contrast states.
 - [x] Complete helper/retry/pending/continuation and original Crawl/Scheduler/keyboard
   consumer gates pass, with controlled vs actual reads stated precisely.
-- [ ] Loaded source/runtime preservation, scoped cleanup, root review/spec/local
+- [x] Loaded source/runtime preservation, scoped cleanup, root review/spec/local
   commits/child archive/issue/parent/journal are complete.
 
 Standing user autonomy authorizes planning/start/implementation/tests/local commits.

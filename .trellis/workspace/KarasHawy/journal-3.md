@@ -311,3 +311,66 @@ Next evidence-led audits: broader focus/contrast/touch/reflow/hierarchy (includi
   Company location) and valid efficiency audits; security remains excluded.
 - Parent planning/unfinished with16 local deliveries/15 completed linked children.
   Issue115 OPEN for explicit manual QA; ten unrelated tasks preserved; no push.
+
+
+## Session 100: Readable Crawl recovery controls and preserved workflows
+
+**Date**: 2026-10-08
+**Task**: Readable Crawl recovery controls and preserved workflows
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Delivered measured recovery contrast and narrow whole-word labels; verified complete browser flows, actual shared reads and scoped cleanup.
+
+### Main Changes
+
+Completed selected Crawl recovery presentation under the active autonomous goal; parent/broad goal remain unfinished.
+
+Accepted recommendations still851 lines, SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20, including reconciled Section19. Current delivery covers7.3/11/15.3; source ignored/unmodified. Parent now17 local deliveries/16 completed linked children, planning/unfinished. Ten unrelated tasks preserved; security excluded; no push or issue closure.
+
+Loaded white14px600 recovery Copy/Continue on blue measured2.488479623:1 at default/focus. Scoped existing dark token foreground with explicit bright enabled-hover fill now7.586794291/9.332672885:1. Wrap/bounds preserve labels and icons; final screenshot inspection found known words broken at320px200% despite fitted borders. New whole-word Range assertion fails before viewport-bounded detail/recovery padding at600px and below; final Resume/Continue/forced Copy words remain whole.
+
+Original7 formal browser failures are causal:6 contrast failures plus1 forced-color label clipping. Additional1 known-word failure verifies the final spacing correction. Percent-URL/fixture/readiness problems and failed fetch/fulfill actual GET relay are harness evidence, excluded from product failures/positives. ERR_ABORTED-only relay guard was ineffective and removed; actual shared GETs continue via existing loaded frontend proxy backend-api:8000, preserving browser cancellation. Shared sRGB helper rejects unsupported painting and composites rgba outlines; original keyboard thresholds retained. Root owns final review; scout unavailable at cumulative thread limit.
+
+Final CSS quality gate: frontend436 tests/45 files, ESLint and production build pass. Relevant backend test_crawl_control_api.py/test_crawl_job_runtime.py25 pass with in-process HTTP/SQLite scope. No new full backend suite, PG-contract test, TypeScript checker, actual model/source crawl or blanket WCAG/AT/browser-zoom claim.
+
+Final loaded3000 Chromium24 cases pass:actual4 pluscontrolled20. Actual saved CrawlTask/audit/return/Refresh2 at1366/760, owned PG/keyboard/modal/route-history-request/nineteen-table snapshots/dirty Manual refusal2. Controlled recovery7 at1366/760/320100%/200% plus forced colors320200, original Scheduler5/Crawl7 and all-nine-view lazy/forced keyboard1. Controlled helper offline→online→open→connected→explicit same-task reuse503→202/pending exact body/ID and duplicate lock; health no open/resume. Partial continuation exact capped-ID versioned draft/server review/no early dispatch/one explicit Confirm dispatch and exact accepted-task link. Clipboard/helper/profile/external source operations controlled; no host command executed.
+
+Explicit REPEATABLE READ + SET TRANSACTION READ ONLY shared snapshots match all8 tables exactly:4 tasks/1402 events/4 executions/0crawl_runs/4plans/1312targets/1312target rows/22793outbox. Actual UI reads remain GET-only. This is the named table scope, not an unrelated-table whole-database assertion.
+
+Only frontend restarted for initial and final CSS. One changed local/container/served CSS SHA aa70f9af7b622c2adf486771bcfbd7b83370e07de1194abe4b6fa49f68f169c4 matches; other11 owners exact ID/image/StartedAt preserved. FrontendHTTP200 and running health-checked owners healthy; untouched one-shot db-bootstrap exited1 separately recorded. Owned evidence canaryexit0 removed; exact contrast_main_contract_test/contrast_main_browser_test dropped at0connections after suffix guards before DDL/connection. Contract DB created but unused; shared jobsdb OID16384 retained. One temporary config removed; no Vite listeners/cache copies/Redis writes or deletions created by this task.
+
+Workbf481f67/archive09d2adc8/parentc999f76b. Child archived; exactly one existing issue116 comment6047741401 updated using trellis-finish-work, issue OPEN for explicit manual QA. JournalSession100 and final child AC/metadata are committed at wrap-up. Broad goal ACTIVE; no completion/blocker declaration.
+
+Next evidence-led audits: wider focus/reflow/touch/contrast and hierarchy (including repeated Company location), followed by validated efficiency features. Preserve truthful Source/Manual/AI capabilities and command/read ownership; no speculative schedules/database/security work.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `bf481f67` | (see git log) |
+| `c999f76b` | (see git log) |
+
+### Testing
+
+- Final frontend436 tests/45 files, ESLint and production build pass.
+- Relevant backend25 in-process HTTP/SQLite contracts pass; no new full suite.
+- Final loaded24 Chromium cases pass: actual4 / controlled20. Complete recovery,
+  pending/retry/review-dispatch and original Scheduler/Crawl/keyboard consumers.
+- Original7 recovery failures and additional1 whole-word failure are causal;
+  harness/relay/readiness failures excluded from successful product evidence.
+- Exact shared eight-table readonly snapshots unchanged; loaded CSS matches;
+  other11 owners retained/health and exact owned DB/canary/config cleanup verified.
+
+### Status
+
+[OK] **Selected child complete; broad goal ACTIVE and unfinished.**
+
+### Next Steps
+
+- Continue wider focus/reflow/touch/contrast and hierarchy (including repeated
+  Company location), then validated efficiency audits; security remains excluded.
+- Parent planning/unfinished with17 local deliveries/16 completed linked children.
+  Issue116 OPEN for explicit manual QA; ten unrelated tasks preserved; no push.
