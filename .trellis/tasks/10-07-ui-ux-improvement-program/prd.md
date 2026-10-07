@@ -55,6 +55,10 @@ Existing security exclusion remains. Section13.5/17 do not authorize security
 implementation; sections14/16 require measurement before indexes/cache/transport.
 User authorization for root to choose and continue implementation persists.
 
+Rechecked on2026-10-08 during Settings delivery: the user's current file still
+matches the accepted851-line SHA above. Sections1–18 and appended19 remain
+included in this goal program with the stated contract/measurement boundaries.
+
 ## Delivery principles
 
 1. Prioritize a user being able to understand, complete and recover an actual
@@ -104,7 +108,7 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 14.1–14.4 Database | Measurement-required indexes/N+1/aggregate/cache investigations | Withdraw speculative missing-index/N+1 assumptions. Require real query counts/EXPLAIN/latency and unchanged counts; caching needs invalidation/TTL/write-read contracts. |
 | 14.5 Retention | Deferred separate lifecycle decision | No partition/archive/delete inferred or authorized by examples. |
 | 15.1 Companies | P1/P2 outcomes/read recovery; other feature demand separately | Retry ID isolation/actionable409 retained. Child10-07-company-run-outcome-feedback locally delivers persistent success/partial/fail/unknown panels, independent run/item GET errors, explicit read-only recovery and separate saved-description/failure detail. Frontend393/backend771+6skip/PG23/actual browser3/loaded1; no refresh POST or persisted changes; only frontend restarted,11 owners retained and owned cleanup. Issue106 awaits manual QA. Supported search/sort/count/export and wider detail/accessibility remain candidates. |
-| 15.2 Settings | Existing draft tests observed; P1 discoverability/readiness proposal | Audit tested/saved/configured/Jobs-vs-Companies-ready ownership. Tests may call providers; new runs/active settings and cost claims require actual contracts. |
+| 15.2 Settings | P1 saved/draft/test/readiness clarity and recovery locally delivered | Child10-07-settings-profile-readiness: independent profile saved provider/readiness/test/draft, reread after every probe outcome, snapshot-bound per-profile feedback, GET-only draft-preserving recovery, bounded owned requests and truthful missing/stale/unconfirmed state. Failed draft probes affect saved readiness; Company search warnings stay separate. UTC probe timestamp corrected. Frontend406/41, Settings35, backend778+6skip, actual PG7, final loaded actual browser2/existing controlled3, panel reflow1366/760/320; only frontend restarted/11 owners retained/owned cleanup. Issue108 manual QA pending. No active-run snapshot/cost guarantees. |
 | 15.3 Operations | P1/P2 lifecycle/partial outcomes; P3 templates/comparison | Preserve existing source-scoped wizard, polling, cancellation acknowledgement and selected context. No second unvalidated authoring flow. |
 | 15.4 Whole journey | P2 first-use/navigation proposal | Include empty/non-AI path collect -> browse -> inspect -> analyze -> export and meaningful return context. Manual Dashboard repair is a selected first-use seam. |
 | 16.1–16.3 Architecture | P2/P3 measured transport/offline/monitoring options | Existing non-overlapping polls/request IDs first. No blanket WebSockets/service-worker/analytics rewrite; cached reads and unknown offline must be distinguished. |
@@ -230,7 +234,26 @@ old-state claim has been confirmed. Selected work must have a task with evidence
    Parent now records eight deliveries/seven completed linked children, remains
    unfinished. Next evidenced audits: Settings readiness, detail provenance,
    accessibility and valid efficiency features. Security remains excluded.
-9. Evaluate D efficiency features and E database/architecture work after named
+9. Completed delivery `10-07-settings-profile-readiness` from15.2/4.1/11:
+   failed draft probes now reread persisted metadata instead of retaining old
+   Ready. Independent saved provider/readiness/recorded test/current draft
+   views, separate Company search capability, snapshot-bound profile feedback
+   and GET-only recovery preserve fields/credentials. Responses/deadlines/
+   unmount are owned/bounded without automatic mutation retry. Root's actual
+   narrow inspection also found/corrected timezone-free UTC probe display.
+   Original6 regressions plus timestamp regression had causal red evidence.
+   Final Settings35/frontend406/41, official backend778+6skip, actual PG7,
+   final loaded production API/PG browser2 and existing controlled3 passed;
+   actual rendered panels1366/760/320 have no overflow/extra mutations/probes.
+   Only frontend restarted,11 other owners retained; source/served UI/health
+   matched. Two owned DBs/canary cleaned in each cycle with0connections/exit0,
+   shared jobsdb retained, no model copy/Redis cleanup deletion/test streams.
+   Work commit18b1f6ea; child archived; issue108 OPEN pending manual QA.
+   Root final review recorded; independent review unavailable at thread limit.
+   Parent now records nine selected deliveries/eight completed linked children
+   and remains unfinished. Next evidence-led audits: detail provenance,
+   accessibility and valid efficiency workflows. Security remains excluded.
+10. Evaluate D efficiency features and E database/architecture work after named
    workflow evidence. Record deferred/declined choices; do not carry over the old
    speculative schedules/DDL/usage metrics or duplicate completed child tasks.
 
