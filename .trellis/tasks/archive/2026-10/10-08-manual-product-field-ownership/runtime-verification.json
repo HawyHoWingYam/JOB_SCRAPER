@@ -167,7 +167,7 @@
     "src/components/JobDetailModal.jsx": "d7e6ebfb8ef9c8378b1b77ac00dd31bdc243ec95bdfc9c59760e42394308010f",
     "src/components/JobBrowser.jsx": "4979cf86fb5eeee9fce1b7dc54cedddb0fb108e913d8d3b2ae373273e47b1992",
     "src/components/JobBrowser.css": "d8f873a2ee574645d793f9af91be1de103d5598d0a4c6f771f1138b7f78c8da5",
-    "src/utils/salaryDisplay.js": "8cf62b3ed32e2c81258664b5274818154f9643ac40ac2688c6cef2f3274e953a",
+    "src/utils/salaryDisplay.js": "0c87cc429576876f7fa498817bf2a026c66f5ab6140652c612a21b7cb9d34a66",
     "src/utils/experienceDisplay.js": "8883723c877b7cb086c0641a1dfc045cac2b38d207435015b688abed19cf95cc",
     "backend-api/app/api/jobs.py": "19a7353d1c78ba2bf7d309f5d23e1236be778e38096f1764ba5b7212127ac18a",
     "backend-api/app/schemas/job_search.py": "85befb74b7f8983960a22c95cea699a082feaff6553ff57c5b16c674c7603015",
