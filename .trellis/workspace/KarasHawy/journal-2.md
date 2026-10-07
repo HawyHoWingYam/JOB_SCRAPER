@@ -765,3 +765,46 @@ Job Browser CSV uses shared monitored Blob transport, 60s fetch/body/error-body 
 
 - This export task is complete; the broader autonomous exploration goal remains active.
 - Continue evidence-based exploration of product boundaries; Company deletion visibility remains unconfirmed because no runtime writer exists.
+
+
+## Session 77: Collected description search lifecycle
+
+**Date**: 2026-10-07
+**Task**: Collected description search lifecycle
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Closed collected source description projection gaps across upsert and JobsDB repair with atomic invalidation and durable reconstruction, retained Manual/ingest semantics, retired generic update bypass, and verified PostgreSQL/Redis plus real-model browse/export.
+
+### Main Changes
+
+- Shared JobDescriptionProjection atomically invalidates Description vectors and enqueues durable rebuild for collected upserts, JobsDB repair, and Manual intake.
+- Collected writers lock/reload before comparison; queued events read current facts; blanks, identical descriptions and metadata-only edits retain correct projection behavior.
+- Retained normal job.ingested crawl/AI metadata and Manual lifecycle event names. Retired unused generic update_job after independent Spec review exposed a bypass; Standards review found no actionable violations.
+- Added real PostgreSQL/Redis concurrency, rollback, stale Session, redelivery/reclaim and real-ingest single-encoding regressions, plus real-model browse/detail/ranked-search/CSV workflow.
+- Rebuilt ingest/embedding images and restarted backend; verified running source hashes and health. Compose start triggered non-empty bootstrap refusal before DDL, then corrected using up -d --no-deps. All owned test resources cleaned.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `c8a21f4b` | (see git log) |
+
+### Testing
+
+- Final full backend: 677 passed, 6 external-integration skips in 45.10s.
+- Frontend: 284 passed across 36 files; ESLint, build, changed Python Ruff and diff whitespace checks passed.
+- Final focused lifecycle/Source/isolation suite: 68 passed in 17.80s before the generic-writer review fix; the final complete suite includes that fix.
+- Real-model collected workflow: 1 passed in 6.8s; desktop/narrow live navigation: 2 passed in 14.0s.
+- Verification: .trellis/tasks/archive/2026-10/10-07-collected-job-search-lifecycle/verification.md.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- This collected Description search task is complete; the broader autonomous exploration goal remains active.
+- Next confirmed gap: collected Source AI can publish old Description/title outputs after concurrent repair; Source attribute hashes omit those prompt facts and collected related snapshots bypass freshness checks.
+- Separate follow-up: Manual forms lose pending mutation idempotency keys across unmount/remount after a committed response is lost.
