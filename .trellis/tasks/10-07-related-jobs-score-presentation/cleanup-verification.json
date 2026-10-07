@@ -1,0 +1,17 @@
+{
+  "dropped_owned_databases": [
+    "related_score_lifecycle_test",
+    "related_score_browser_test"
+  ],
+  "shared_jobsdb_oid_preserved": 16384,
+  "active_owned_connections_before_drop": 0,
+  "verified_at": "2026-10-07T08:58:23.096898+00:00",
+  "removed_container": "related-score-canary",
+  "canary_shutdown": "graceful drain and exact-prefix Redis cleanup for both browser passes",
+  "redis_prefixes": [
+    "source-ai-browser-test:8df3261b-4c87-41c7-9aa7-ec7056277d42:",
+    "source-ai-browser-test:4e34b888-14e7-4642-b3f7-3219c657cd73:"
+  ],
+  "remaining_redis_keys": 0,
+  "removed_cache": "/tmp/related-score-model-cache"
+}

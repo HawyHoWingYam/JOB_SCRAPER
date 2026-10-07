@@ -1,0 +1,18 @@
+{
+  "verified_at": "2026-10-07T08:58:21.903796+00:00",
+  "module_sha256": {
+    "src/components/JobDetailModal.jsx": "075c5ee7e0a578e198a475a144a184e4b38538c6c00629e5ad0b657e466050fa",
+    "src/App.css": "7e498bfdbcb5f094b3441e93fc286581563eeb38601aee12e97e54539502d205"
+  },
+  "runtime": {
+    "frontend-ui": {
+      "state": "running",
+      "health": "healthy"
+    },
+    "backend-api": {
+      "state": "running",
+      "health": "healthy"
+    }
+  },
+  "rollout": "Restarted source-mounted frontend only; backend production/schema/ranking unchanged."
+}

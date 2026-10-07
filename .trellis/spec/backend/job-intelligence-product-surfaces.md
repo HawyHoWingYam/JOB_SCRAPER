@@ -36,6 +36,15 @@ Primary reads include `GET /api/jobs/{id}`, `POST /api/jobs/search`,
   reason or provider call.
 - The UI labels these states exactly `AI-ranked from the latest enrichment`,
   `Suggested by job similarity`, or `No related jobs available`.
+- AI-ranked results convey saved order and reasons, not a calibrated numeric
+  similarity score. The service omits score fields; the existing response schema
+  serializes optional scores as null. AI cards render no percentage or
+  missing-score badge, even if optional score fields are present.
+  Render the reason as its own paragraph, separate from spaced wrapping
+  Employment Types/location/date metadata.
+- Similarity cards format only finite numeric `combined_score` values as rounded
+  percentages. Genuine numeric zero renders `0%`; missing/null/non-numeric values
+  render `Score unavailable`. Never coerce null, blank strings or booleans to zero.
 - Product responses expose no separate provider receipt, model, request ID,
   cost, evaluation status, secondary operation state, or duplicate-vacancy
   review surface.
@@ -54,15 +63,21 @@ Primary reads include `GET /api/jobs/{id}`, `POST /api/jobs/search`,
 | Saved input differs from current title/Description/evidence, or evidence is missing | Return similarity without saved AI reasons |
 | Source snapshot contains only a historical attribute hash | Return similarity; retain historical data |
 | Source embedding is missing | Deterministic service may return an empty list |
+| Usable AI snapshot response has null optional score fields | Preserve saved order/reasons and AI label; render no score badge |
+| Similarity response has finite combined_score, including zero | Render the rounded numeric percentage |
+| Similarity combined_score is missing, null or non-numeric | Show Score unavailable without inventing a percentage |
 | Fixture copies differ | Contract test fails |
 
 ## 5. Good / Base / Bad Cases
 
 - Good: Job Detail shows governed Python and an AI-ranked related role with a
   concise reason.
+- Good: AI ranking shows its saved explanation with no numeric relevance; a
+  later stale-input similarity fallback displays its actual scored percentage.
 - Base: snapshot has no usable row, so deterministic similarity is shown.
 - Bad: issue an LLM call while opening Job Detail.
 - Bad: expose internal unresolved evidence as a review action.
+- Bad: turn schema `combined_score: null` into `0%` using numeric coercion.
 
 ## 6. Tests Required
 
@@ -74,6 +89,15 @@ Primary reads include `GET /api/jobs/{id}`, `POST /api/jobs/search`,
   resulting Summary, governed Skills and AI-ranked reason in Job Detail.
 - Frontend tests cover the three exact Related Jobs labels and absence of
   secondary operations or unresolved-evidence panels.
+- PostgreSQL snapshot regression in `test_related_jobs_service.py` reads the real
+  serialized HTTP response and asserts saved target order, exact reasons and
+  explicit null optional scores. Frontend asserts AI cards have no score badge,
+  genuine similarity zero/rounding, and missing/null/non-numeric score handling.
+- `aiOriginWorkflow.spec.js` reuses actual Source enrichment/embedding workers to
+  assert null AI HTTP scores and visible reasons without a percentage, then
+  repairs Source facts, waits for current real embeddings and verifies numeric
+  similarity fallback/UI at desktop and narrow widths. Reads create no second
+  extraction or success event; only external extraction is controlled.
 
 ## 7. Wrong vs Correct
 
@@ -88,4 +112,16 @@ return llm.rank_candidates(job_id)
 ```python
 snapshot = load_usable_snapshot(job_id)
 return snapshot or deterministic_similarity(job_id)
+```
+
+Score formatting keeps absence distinct from measured zero:
+
+```javascript
+// Wrong: schema null becomes a fabricated zero.
+return `${Math.round(Number(score) * 100)}%`;
+
+// Correct: applies only to similarity results; AI cards have no score badge.
+return typeof score === 'number' && Number.isFinite(score)
+  ? `${Math.round(score * 100)}%`
+  : 'Score unavailable';
 ```

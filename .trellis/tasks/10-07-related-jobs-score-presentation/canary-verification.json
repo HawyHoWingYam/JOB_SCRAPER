@@ -1,0 +1,41 @@
+{
+  "verified_at": "2026-10-07T08:54:56.110634+00:00",
+  "source_id": "f6f76745-89ef-451e-bf78-2e557b9e69fe",
+  "target_id": "a7ab7f69-be88-45dd-86a8-fcfdcfe862d5",
+  "embedding_current": true,
+  "target_indexed": true,
+  "prior_snapshot_hash": "47bed9ed23a7a6b065e61ae460aaf31e41ca11ebb1e196da40c5681da3c166f6",
+  "current_input_fingerprint": "f4305b6b6bb898eb5e64bdd5029cd3042018b538153071245414f2af38c26eef",
+  "extractor_calls": 1,
+  "success_events": 1,
+  "similarity_response": {
+    "source_job_id": "f6f76745-89ef-451e-bf78-2e557b9e69fe",
+    "recommendations": [
+      {
+        "id": "a7ab7f69-be88-45dd-86a8-fcfdcfe862d5",
+        "job_id": "source-ai-target",
+        "title": "Kubernetes Platform Peer",
+        "company_name": "Source AI Canary Company",
+        "location": null,
+        "employment_types": [],
+        "posted_date": null,
+        "job_intelligence_availability": {
+          "source_attributes": {
+            "available": false,
+            "unavailable_code": "SOURCE_JOB_ATTRIBUTES_NOT_PROJECTED"
+          },
+          "skills": {
+            "available": true,
+            "unavailable_code": null
+          }
+        },
+        "semantic_score": 0.8361,
+        "skill_overlap_score": 0.0,
+        "freshness_score": 0.0,
+        "combined_score": 0.6689,
+        "reason": null
+      }
+    ],
+    "result_source": "similarity"
+  }
+}

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('a pathless Source Origin supports explicit preview and a successful real worker run', async ({ page }) => {
+test('a pathless Origin runs enrichment and shows truthful AI ranking and current similarity fallback', async ({ page }) => {
   test.skip(!process.env.VITE_PROXY_TARGET, 'Requires isolated source_ai_smoke_api.py with real ML');
   test.setTimeout(120_000);
   await expect.poll(async () => {
@@ -51,6 +51,13 @@ test('a pathless Source Origin supports explicit preview and a successful real w
   expect(await (await page.request.get('/api/ai/pending/filter-options')).json()).toEqual({ sources: [] });
   const empty = await page.request.post('/api/ai/pending/preview', { data: { filters: { source_sites: ['jobsdb'] }, limit: 10 } });
   expect((await empty.json()).effective_item_count).toBe(0);
+  const rankedHttp = await page.request.get(`/api/jobs/${original.id}/similar`);
+  expect(rankedHttp.ok()).toBeTruthy();
+  const ranked = await rankedHttp.json();
+  expect(ranked.result_source).toBe('ai_ranked');
+  expect(ranked.recommendations.map((job) => job.id)).toEqual([original.target_id]);
+  expect(ranked.recommendations[0].reason).toBe('Current Python responsibilities');
+  expect(ranked.recommendations[0].combined_score).toBeNull();
   await page.goto('/#jobs');
   await page.getByRole('button', { name: 'View Source AI Platform Engineer at Source AI Canary Company', exact: true }).click();
   const dialog = page.getByRole('dialog');
@@ -58,6 +65,45 @@ test('a pathless Source Origin supports explicit preview and a successful real w
   await expect(dialog.getByRole('region', { name: 'Skills', exact: true })).toContainText('Python');
   await expect(dialog).toContainText('AI-ranked from the latest enrichment');
   await expect(dialog).toContainText('Current Python responsibilities');
-  expect(errors).toEqual([]);
+  const related = dialog.getByRole('article', { name: 'Kubernetes Platform Peer', exact: true });
+  await expect(related.locator('.related-job-score')).toHaveCount(0);
+  for (const width of [1366, 760]) {
+    await page.setViewportSize({ width, height: 900 });
+    await related.scrollIntoViewIfNeeded();
+    await expect(related).toBeVisible();
+    await expect(related).toContainText('Current Python responsibilities');
+    await page.screenshot({ path: `/tmp/job-scraper-related-ai-ranked-${width}.png` });
+  }
   await page.screenshot({ path: '/tmp/job-scraper-ai-origin-completed.png', fullPage: true });
+  await page.getByRole('button', { name: 'Close job details' }).click();
+  // Existing Source repair changes Python facts to Kubernetes after publication.
+  // The saved AI snapshot is now stale; actual embeddings must be rebuilt.
+  expect((await page.request.post('/api/test/source-ai/repair')).ok()).toBeTruthy();
+  await expect.poll(async () => {
+    const current = await state();
+    return current.embedding_current
+      && current.snapshot_hash !== current.input_fingerprint
+      && current.document_text.includes('Operate Kubernetes clusters');
+  }, { timeout: 30_000 }).toBe(true);
+  const similarityHttp = await page.request.get(`/api/jobs/${original.id}/similar`);
+  expect(similarityHttp.ok()).toBeTruthy();
+  const similarity = await similarityHttp.json();
+  expect(similarity.result_source).toBe('similarity');
+  expect(similarity.recommendations.map((job) => job.id)).toEqual([original.target_id]);
+  const score = similarity.recommendations[0].combined_score;
+  expect(typeof score).toBe('number');
+  expect(Number.isFinite(score)).toBe(true);
+  expect(similarity.recommendations[0].reason).toBeNull();
+  await page.getByRole('button', { name: 'View Source AI Platform Engineer at Source AI Canary Company', exact: true }).click();
+  await expect(dialog).toContainText('Suggested by job similarity');
+  await expect(dialog).not.toContainText('Current Python responsibilities');
+  for (const width of [1366, 760]) {
+    await page.setViewportSize({ width, height: 900 });
+    await related.scrollIntoViewIfNeeded();
+    await expect(related.locator('.related-job-score')).toHaveText(`${Math.round(score * 100)}%`);
+    await page.screenshot({ path: `/tmp/job-scraper-related-similarity-${width}.png` });
+  }
+  expect((await state()).inputs).toHaveLength(1);
+  expect((await state()).success_events).toBe(1);
+  expect(errors).toEqual([]);
 });

@@ -428,6 +428,18 @@
   white-space: nowrap;
 }
 
+.job-detail-modal .related-job-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+}
+
+.job-detail-modal .related-job-reason {
+  margin: var(--space-3) 0 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
 .skill-tags-container,
 .job-tags {
   display: flex;

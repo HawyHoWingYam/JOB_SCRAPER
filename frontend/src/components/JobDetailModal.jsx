@@ -89,12 +89,11 @@ function getExpiryLabel(job) {
 }
 
 function formatRelatedJobScore(score) {
-  const numericScore = Number(score);
-  if (!Number.isFinite(numericScore)) {
+  if (typeof score !== 'number' || !Number.isFinite(score)) {
     return 'Score unavailable';
   }
 
-  return `${Math.round(numericScore * 100)}%`;
+  return `${Math.round(score * 100)}%`;
 }
 
 function humanizeContractValue(value) {
@@ -523,17 +522,19 @@ function JobDetailModal({ jobId, apiUrl, onClose, onJobUpdated, capabilities = n
                     >
                       <div className="related-job-card-header">
                         <h4 id={`related-job-${relatedJob.id}-title`}>{relatedJob.title}</h4>
-                        <span className="related-job-score">
-                          {formatRelatedJobScore(relatedJob.combined_score)}
-                        </span>
+                        {relatedJobsResultSource !== 'ai_ranked' && (
+                          <span className="related-job-score">
+                            {formatRelatedJobScore(relatedJob.combined_score)}
+                          </span>
+                        )}
                       </div>
                       <p className="related-job-company">{relatedJob.company_name || 'Unknown company'}</p>
                       <div className="related-job-meta">
                         {relatedJob.location && <span>{relatedJob.location}</span>}
                         <span>{relatedEmploymentTypesLabel(relatedJob)}</span>
                         {relatedJob.posted_date && <span>{formatRelativePostedState(relatedJob.posted_date)}</span>}
-                        {relatedJob.reason && <span>{relatedJob.reason}</span>}
                       </div>
+                      {relatedJob.reason && <p className="related-job-reason">{relatedJob.reason}</p>}
                     </article>
                   ))}
                 </div>

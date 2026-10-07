@@ -5,9 +5,12 @@ import os
 import pytest
 from types import SimpleNamespace
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
-from app.database import Base
+from app.api.internal_recommendations import router as recommendations_router
+from app.database import Base, get_db
 from sqlalchemy.orm import sessionmaker
 
 from app.models.company import Company
@@ -129,6 +132,32 @@ def test_latest_enrichment_snapshot_returns_live_jobs_in_saved_order(
                 },
             ],
         }
+
+        # Serialize the same saved snapshot through the real HTTP response schema.
+        # Omitted service scores become null, never an invented numeric zero.
+        app = FastAPI()
+        app.include_router(recommendations_router, prefix="/api")
+
+        def existing_session():
+            yield db
+
+        app.dependency_overrides[get_db] = existing_session
+        with TestClient(app) as client:
+            response = client.get(f"/api/internal/jobs/{source.id}/similar")
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["result_source"] == "ai_ranked"
+        assert [item["id"] for item in payload["recommendations"]] == [
+            str(second.id), str(first.id),
+        ]
+        assert [item["reason"] for item in payload["recommendations"]] == [
+            "Closest API ownership.", "Similar platform work.",
+        ]
+        for item in payload["recommendations"]:
+            assert item["combined_score"] is None
+            assert item["semantic_score"] is None
+            assert item["skill_overlap_score"] is None
+            assert item["freshness_score"] is None
 
         first.is_deleted = True
         second.is_deleted = True

@@ -97,7 +97,7 @@ function renderModalWithPayload(payload) {
   );
 }
 
-function renderModalWithDetailAndRecommendations(payload, recommendations) {
+function renderModalWithDetailAndRecommendations(payload, recommendations, resultSource = 'similarity') {
   globalThis.fetch = vi.fn((input) => {
     const url = new URL(String(input), 'http://localhost');
 
@@ -108,6 +108,7 @@ function renderModalWithDetailAndRecommendations(payload, recommendations) {
     if (url.pathname === '/api/jobs/job-1/similar') {
       return mockJsonResponse({
         source_job_id: payload.id,
+        result_source: resultSource,
         recommendations,
       });
     }
@@ -424,9 +425,25 @@ describe('JobDetailModal', () => {
     expect(relatedJobCard).toHaveTextContent('Permanent');
     expect(relatedJobCard).not.toHaveTextContent('Legacy Contract');
     expect(relatedJobCard).not.toHaveTextContent('Legacy / AI / Category');
+    expect(relatedJobCard).toHaveTextContent('98%');
   });
 
-  it('does not invent a 0 percent related-job score when the recommendation score is missing', async () => {
+  it('shows saved AI order and reasons without percentage or missing-score badges', async () => {
+    renderModalWithDetailAndRecommendations(createJobPayload(), [
+      { id: 'job-2', title: 'API Engineer', company_name: 'Atlas Systems', reason: 'Closest API ownership.', combined_score: null },
+      { id: 'job-3', title: 'Platform Engineer', company_name: 'Atlas Systems', reason: 'Similar platform work.', combined_score: 0.8 },
+    ], 'ai_ranked');
+    expect(await screen.findByText('AI-ranked from the latest enrichment')).toBeInTheDocument();
+    const cards = await screen.findAllByRole('article');
+    expect(cards.map((card) => card.querySelector('h4').textContent)).toEqual(['API Engineer', 'Platform Engineer']);
+    expect(cards[0]).toHaveTextContent('Closest API ownership.');
+    expect(cards[1]).toHaveTextContent('Similar platform work.');
+    expect(screen.queryByText('0%')).not.toBeInTheDocument();
+    expect(screen.queryByText('Score unavailable')).not.toBeInTheDocument();
+    expect(cards.every((card) => card.querySelector('.related-job-score') === null)).toBe(true);
+  });
+
+  it.each([undefined, null, '', false, '0.9'])('does not coerce missing or non-numeric similarity score %s into a percentage', async (score) => {
     renderModalWithDetailAndRecommendations(
       createJobPayload(),
       [
@@ -438,6 +455,7 @@ describe('JobDetailModal', () => {
           location: 'Hong Kong',
           employment_type: 'Full-time',
           posted_date: '2026-04-15T00:00:00Z',
+          combined_score: score,
         },
       ],
     );
@@ -446,6 +464,16 @@ describe('JobDetailModal', () => {
     expect(screen.getByText('Platform Backend Engineer')).toBeInTheDocument();
     expect(screen.getByText(/score unavailable/i)).toBeInTheDocument();
     expect(screen.queryByText('0%')).not.toBeInTheDocument();
+  });
+
+  it('preserves a genuine numeric zero similarity score', async () => {
+    renderModalWithDetailAndRecommendations(createJobPayload(), [
+      { id: 'job-2', title: 'Low Similarity Engineer', combined_score: 0 },
+    ]);
+    expect(await screen.findByText('Low Similarity Engineer')).toBeInTheDocument();
+    expect(screen.getByText('Suggested by job similarity')).toBeInTheDocument();
+    expect(screen.getByText('0%')).toBeInTheDocument();
+    expect(screen.queryByText('Score unavailable')).not.toBeInTheDocument();
   });
 
   it('skips related jobs requests when similar jobs are unavailable in the runtime profile', async () => {

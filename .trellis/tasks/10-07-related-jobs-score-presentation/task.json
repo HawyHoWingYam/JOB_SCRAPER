@@ -1,0 +1,36 @@
+{
+  "id": "related-jobs-score-presentation",
+  "name": "related-jobs-score-presentation",
+  "title": "Show truthful AI-ranked Related Jobs without invented scores",
+  "description": "Distinguish saved AI ranking and reasons from deterministic similarity scores; preserve actual numeric zero and expose missing similarity score.",
+  "status": "in_progress",
+  "dev_type": "fullstack",
+  "scope": "related-jobs-presentation",
+  "package": null,
+  "priority": "P2",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-07",
+  "completedAt": null,
+  "branch": "codex/offertoday-it-coverage-20260702",
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "frontend/src/components/JobDetailModal.jsx",
+    "frontend/src/components/JobDetailModal.test.jsx",
+    "frontend/src/App.css",
+    "frontend/e2e/aiOriginWorkflow.spec.js",
+    "backend/tests/test_related_jobs_service.py",
+    ".trellis/spec/backend/job-intelligence-product-surfaces.md"
+  ],
+  "notes": "Completed strict numeric similarity presentation and saved AI order/reasons without invented scores; separated reason paragraphs and wrapping metadata. Backend 727 passed/6 skipped; frontend 314 passed/37 files; lint/build/Ruff passed; actual worker/model browser 1 passed and deployed live desktop/narrow 2 passed. Independent Standards/Spec reviews found no actionable issues. Runtime module hashes match; owned test databases, both UUID Redis prefixes, canary and model cache cleaned; shared jobsdb preserved. Separate Source freshness observation recorded for continued investigation under the active broad goal. No user manual QA verdict has been supplied for linked issue #95.",
+  "meta": {
+    "github_issue": 95,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/95"
+  }
+}

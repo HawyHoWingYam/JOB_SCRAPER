@@ -1,0 +1,29 @@
+{
+  "source_site": null,
+  "description": "<p>Operate Kubernetes clusters</p>",
+  "ai_summary": "Current Python source role.",
+  "ai_enriched_at": "2026-10-07T08:54:14.670301",
+  "job_intelligence_freshness": "current",
+  "ai_enrichment_status": null,
+  "skill_state": {
+    "job_id": "f6f76745-89ef-451e-bf78-2e557b9e69fe",
+    "skills": [
+      {
+        "code": "backend.python",
+        "name": "Python",
+        "source": "ai-extraction",
+        "confidence": 0.8,
+        "provenance": {
+          "method": "constrained-ai-extraction",
+          "model": {
+            "provider": "canary",
+            "name": "deterministic"
+          },
+          "job_evidence_hash": "47bed9ed23a7a6b065e61ae460aaf31e41ca11ebb1e196da40c5681da3c166f6"
+        },
+        "mention_count": 1
+      }
+    ]
+  },
+  "snapshot_is_stale": true
+}
