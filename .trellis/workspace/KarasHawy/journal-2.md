@@ -725,3 +725,43 @@ Manual AI captures coherent facts under a short Job lock, releases before provid
 
 - This concurrency task is complete; the autonomous exploration goal remains active.
 - Implement the confirmed Job Browser export deadline/submission-state gap next. Company soft-delete visibility is unconfirmed because no runtime writer exists; do not change its semantics without evidence.
+
+
+## Session 76: Bound CSV downloads and guard export scope
+
+**Date**: 2026-10-07
+**Task**: Bound CSV downloads and guard export scope
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Job Browser CSV uses shared monitored Blob transport, 60s fetch/body/error-body deadline, caller cancellation and current controller guards. Abort on result replacement/unmount, disable export while search commits, retain committed scope/mode for drafts and failed applies, show recoverable timeout alert. Full frontend284 tests36files; focused51; isolated browser2 actualdownloads; existingloading/live7; lint/build passed. Standards/Spec reviews pass. No backend/schema/security changes, no shared data writes. Autonomous exploration goal remains active; review further concrete product boundaries next.
+
+### Main Changes
+
+- Shared monitored apiFetch loop supports JSON and Blob while retaining JSON behavior and structured error metadata.
+- CSV has a complete 60-second deadline, abort-on-replacement/unmount, current-controller publication guard and recoverable error alert.
+- Export waits for result submission; drafts and failed applies retain committed scope/mode.
+- Client/component races and desktop/narrow actual browser downloads verify scope, retry and cancellation; executable specs updated.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `b4df3c90` | (see git log) |
+
+### Testing
+
+- Full frontend: 284 passed in 36 files; focused client/component: 51 passed.
+- Isolated export browser: 2 passed with CSV file-content checks; existing loading fixtures and live read-only navigation: 7 passed.
+- ESLint, production build, whitespace checks and independent Standards/Spec reviews passed.
+- Frontend source mount updated; API/frontend healthy, enrichment-worker running. No backend/schema/security changes or shared data writes.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- This export task is complete; the broader autonomous exploration goal remains active.
+- Continue evidence-based exploration of product boundaries; Company deletion visibility remains unconfirmed because no runtime writer exists.

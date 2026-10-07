@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 75
+- **Total Sessions**: 76
 - **Last Active**: 2026-10-07
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~727 | Active |
+| `journal-2.md` | ~767 | Active |
 | `journal-1.md` | ~1968 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 76 | 2026-10-07 | Bound CSV downloads and guard export scope | `b4df3c90` | `codex/offertoday-it-coverage-20260702` |
 | 75 | 2026-10-07 | Guard Manual AI publication against concurrent edits | `41d31199` | `codex/offertoday-it-coverage-20260702` |
 | 74 | 2026-10-07 | Align Company descriptions and recover Crawl pagination | `eb990aaf` | `codex/offertoday-it-coverage-20260702` |
 | 73 | 2026-10-07 | Complete Manual Job search and projection lifecycle | `7ceecf0f` | `codex/offertoday-it-coverage-20260702` |
