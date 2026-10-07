@@ -14,4 +14,3 @@ export function formatSalaryDisplay(job) {
   if (maximum !== null) return `Up to ${amount(maximum)}`;
   return job.origin === 'manual_entry' ? 'Salary not provided' : 'Salary not provided in this posting';
 }
-
