@@ -30,12 +30,13 @@
     "10-08-job-detail-evidence-clarity",
     "10-08-manual-product-field-ownership",
     "10-08-csv-download-request-ownership",
-    "10-08-modal-interaction-ownership"
+    "10-08-modal-interaction-ownership",
+    "10-08-keyboard-main-content"
   ],
   "parent": null,
   "relatedFiles": [
     "docs/UI_UX_IMPROVEMENT_RECOMMENDATIONS.md"
   ],
-  "notes": "Active unbounded goal; accepted851-line updated source SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20 rechecked2026-10-08 inclSection19 reconciliation. Thirteen local deliveries/twelve linked children completed. Latest modal interaction: native background/focus ownership at all3 sites; sole scrolled Close revealed; Manual dirty/unknown-result guards retained. Frontend433/45/backend786+6skip/PG7/loaded actual7+controlled2; causal unit3/browser4 and original Detail/Manual save/worker/search/CSV pass. Only frontend restarted;8 loaded source checks/11 other owners retained. Two canariesexit0/four guarded DBs0connections/exact6 UUID keys/cache copy/temp runners cleaned; shared jobsdb retained. Issue112 OPEN pending manual QA; root review/scout thread limit; parent unfinished. Next skip-link/zoom/contrast/motion and validated efficiency audits; repeated Company location is a later hierarchy candidate. Security excluded; ten unrelated tasks preserved.",
+  "notes": "Active unbounded goal; accepted851-line updated source SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20 rechecked2026-10-08 inclSection19. Fourteen local deliveries/thirteen linked children completed. Latest keyboard main entry: actual ten-Tab baseline corrected with visible native first link/stable main; accepted hash/history/search/form drafts/guards/modal exclusion preserved. Frontend436/45/lint/build/actual PG7/loaded actual9+controlled3; all9 shell views/320px100%-200% text/forced colors/reduced motion/scoped link contrast verified; original Detail/Manual save/response-loss/worker/search/CSV pass. Only frontend restarted;2 loaded source checks/11 other owners retained. Two canariesexit0/four guarded DBs0connections/exact6 UUID keys/drain0/cache copy/temp runners cleaned; shared jobsdb retained. Issue113 OPEN pending manual QA; root review/scout thread limit. Parent unfinished; next broader zoom/focus/contrast/motion, hierarchy and validated efficiency audits. Security excluded; ten unrelated tasks preserved; no new backend full-suite claim.",
   "meta": {}
 }
