@@ -1707,3 +1707,79 @@ user manual QA. Ten unrelated tasks preserved.
 - Audit Company outcome styling, dirty Manual exits, Settings readiness, detail provenance and accessibility against actual user flows.
 - Preserve actual CSV count, layered Description-only search, three modes and committed export ownership.
 - Keep recommendation revision tracking current and security implementation excluded.
+
+
+## Session 90: Protect unsaved Manual Job input and preserve save recovery
+
+**Date**: 2026-10-07
+**Task**: Protect unsaved Manual Job input and preserve save recovery
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Verified all Manual unsent exits and actual recovery/read outcomes; frontend384/backend771+6skip, actual recovery1/unsent2/loaded2/shared1; only frontend restarted, owned cleanup, broader UI UX goal remains active.
+
+### Main Changes
+
+Delivered recommendation3.5/7.1/7.4 from the accepted851-line UI/UX revision
+(SHA256 f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20).
+Loaded baseline lost an unsent Chinese Add Job title on Dashboard/return.
+
+Implemented Manual input snapshots and native discard protection for Cancel,
+edit toggle, Escape, backdrop/close, Sidebar/hash/Back and refresh. Refusal keeps
+fields/editor/URL, reverted or untouched input exits directly. Submitted unknown
+commands retain the same payload/key and explicit retry; acknowledged saves mark
+clean before owner callbacks. No production API/database/storage changes.
+
+Verification: focused67; full frontend384/39, final App2, lint/build; official
+backend771+6 skipped in backend-api against an owned test DB; changed harness
+Ruff passed. Actual PG/Redis/offline-model response-loss create/edit/approved
+replay1 passed with stable counts/events. Final actual unsent desktop/narrow2
+and loaded UI2 passed, including native Back acceptance once/Forward, declined
+Back/hash/refresh, all detail exits, long multilingual input, focus/Tab, current
+embedding/retrieval/CSV and preserved unapplied Browser text. Shared-backend
+fresh-browser check1 retained input/URL with zero Manual saves.
+
+Independent read-only review found no implementation defect; an accepted Back/
+Forward evidence gap was concretely covered. Root handled test-runner hangs from
+native navigation waits and confirmation ordering; final bounded runs passed.
+Only owned hung runner/four captured descendants were forcibly stopped; no
+shared owner was killed. Detailed verification records skipped/interrupted probes.
+
+Only frontend-ui restarted with --no-deps: healthy, four hashes match; eleven
+other owner IDs/images/start times retained. Three drains have zero unpublished/
+pending/lag. Canary exited0, both owned test DBs dropped at zero connections,
+exact UUID keys remaining0, offline cache copy removed; shared jobsdbOID16384
+preserved. Ten unrelated tasks untouched.
+
+Implementation365382e4, archived child10-07-manual-job-unsaved-exit.
+Issue103 OPEN pending explicit user manual QA. GitHub sync returned transport
+errors; read-after-write confirms one matching archive comment, without duplicates. Parent records seven selected
+local deliveries and remains planning; autonomous goal ACTIVE/unbounded.
+Remaining priorities: Company outcome styling, Settings readiness, detail
+provenance and accessibility, chosen from actual user-flow evidence. Security
+excluded. Ordinary drafts are not autosaved; native prompts are platform-dependent
+and cancelled Back replaces its visited history entry.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `365382e4` | (see git log) |
+
+### Testing
+
+- Frontend384/39; focused67 and final App2; lint/build and changed Ruff passed.
+- Backend771 passed/6 skipped; actual PG/Redis/model recovery1 and exits2.
+- Loaded1366/760 browser2, shared no-mutation check1; runtime/owned cleanup verified.
+
+### Status
+
+[OK] **Manual unsaved-exit child completed and archived**. Issue103 OPEN pending
+explicit manual QA. UI/UX parent planning; broad autonomous goal ACTIVE.
+
+### Next Steps
+
+- Continue Company outcome styling, Settings readiness, provenance and accessibility audits.
+- Preserve existing Manual recovery and search/export contracts; security remains excluded.

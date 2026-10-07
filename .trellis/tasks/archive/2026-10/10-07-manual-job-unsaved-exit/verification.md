@@ -89,3 +89,8 @@ accessibility audit candidates; this delivery is not blanket WCAG conformance.
 Issue103 remains OPEN pending explicit user manual QA. Selected child acceptance
 is complete; parent UI/UX program and unbounded goal remain active, with remaining
 Company outcome styling, Settings readiness, provenance and accessibility audits.
+
+GitHub archive hook returned GraphQL failures; the REST fallback also returned
+an error after writing. A subsequent authoritative read confirms exactly one
+matching archive-comment marker, with issue103 OPEN. No duplicate was posted.
+See github-sync-verification.json.
