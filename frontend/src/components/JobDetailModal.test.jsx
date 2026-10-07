@@ -283,7 +283,7 @@ describe('JobDetailModal', () => {
       mode: 'existing',
       company_id: payload.company_id,
     });
-    expect(patches[0].headers['Idempotency-Key']).toBeTruthy();
+    expect(new Headers(patches[0].headers).get('Idempotency-Key')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Save Job' })).not.toBeInTheDocument();
     expect(await screen.findByText('No related jobs available')).toBeInTheDocument();
     expect(screen.queryByText('Old Recommendation')).not.toBeInTheDocument();

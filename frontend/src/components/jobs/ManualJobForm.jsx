@@ -3,6 +3,7 @@ import { AlertCircle, Loader, Search } from 'lucide-react';
 
 import { apiPath } from '../../api/base';
 import { apiFetchJson } from '../../api/client';
+import { clearManualSave, manualSaveFormValue, readManualSave, retainManualSave } from './manualJobSaveRecovery';
 import './AddJobPage.css';
 
 const EMPTY_DETAILS = {
@@ -23,15 +24,18 @@ function newIdempotencyKey() {
   return `manual-job-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-function errorMessage(data, fallback) {
-  const detail = data?.detail;
-  if (typeof detail === 'string') return detail;
-  if (typeof detail?.message === 'string') return detail.message;
-  if (typeof data?.message === 'string') return data.message;
-  return fallback;
+function logicalPayload(payload) {
+  return JSON.stringify(Object.fromEntries(
+    Object.entries(payload).filter(([key]) => key !== 'duplicate_confirmation'),
+  ));
 }
 
-export default function ManualJobForm({
+export default function ManualJobForm(props) {
+  const scope = `${props.method || 'POST'}:${apiPath(props.endpoint || '/jobs/manual')}`;
+  return <ManualJobFormFields key={scope} {...props} />;
+}
+
+function ManualJobFormFields({
   endpoint = '/jobs/manual',
   method = 'POST',
   initialValue = null,
@@ -39,13 +43,24 @@ export default function ManualJobForm({
   onSuccess,
   onCancel,
 }) {
-  const [title, setTitle] = useState(initialValue?.title || '');
-  const [description, setDescription] = useState(initialValue?.description || '');
+  const url = apiPath(endpoint);
+  const [recovery] = useState(() => {
+    try {
+      return { command: readManualSave(method, url), error: '' };
+    } catch (error) {
+      return { command: null, error: error.message };
+    }
+  });
+  const formValue = recovery.command ? manualSaveFormValue(recovery.command) : initialValue;
+  const [pendingSave, setPendingSave] = useState(recovery.command);
+  const [recoveryError, setRecoveryError] = useState(recovery.error);
+  const [title, setTitle] = useState(formValue?.title || '');
+  const [description, setDescription] = useState(formValue?.description || '');
   const [companyMode, setCompanyMode] = useState(
-    initialValue?.company?.mode === 'new' ? 'new' : 'existing',
+    formValue?.company?.mode === 'new' ? 'new' : 'existing',
   );
   const [selectedCompany, setSelectedCompany] = useState(
-    initialValue?.company?.mode === 'existing' ? initialValue.company.value : null,
+    formValue?.company?.mode === 'existing' ? formValue.company.value : null,
   );
   const [companySearch, setCompanySearch] = useState(selectedCompany?.name || '');
   const [companySuggestions, setCompanySuggestions] = useState([]);
@@ -53,21 +68,29 @@ export default function ManualJobForm({
   const [isSearchingCompany, setIsSearchingCompany] = useState(false);
   const [activeSuggestion, setActiveSuggestion] = useState(-1);
   const [newCompany, setNewCompany] = useState({
-    name: initialValue?.company?.name || '',
-    website: initialValue?.company?.website || '',
-    location: initialValue?.company?.location || '',
+    name: formValue?.company?.name || '',
+    website: formValue?.company?.website || '',
+    location: formValue?.company?.location || '',
   });
   const [details, setDetails] = useState({
     ...EMPTY_DETAILS,
-    ...(initialValue?.details || {}),
+    ...(formValue?.details || {}),
   });
   const [employmentTypeOptions, setEmploymentTypeOptions] = useState([]);
   const [employmentTypesError, setEmploymentTypesError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [duplicateReview, setDuplicateReview] = useState(null);
-  const keyRef = useRef(newIdempotencyKey());
-  const attemptedPayloadRef = useRef('');
+  const keyRef = useRef(recovery.command?.key || newIdempotencyKey());
+  const attemptedPayloadRef = useRef(recovery.command
+    ? logicalPayload(recovery.command.payload)
+    : '');
+  const requestRef = useRef(null);
+
+  useEffect(() => () => {
+    requestRef.current?.abort();
+    requestRef.current = null;
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -85,7 +108,7 @@ export default function ManualJobForm({
   }, []);
 
   useEffect(() => {
-    if (companyMode !== 'existing' || selectedCompany || !companySearch.trim()) {
+    if (pendingSave || recoveryError || companyMode !== 'existing' || selectedCompany || !companySearch.trim()) {
       setCompanySuggestions([]);
       setCompanySearchError('');
       setIsSearchingCompany(false);
@@ -118,7 +141,7 @@ export default function ManualJobForm({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [companyMode, companySearch, selectedCompany]);
+  }, [companyMode, companySearch, pendingSave, recoveryError, selectedCompany]);
 
   const companyChoice = useMemo(() => {
     if (companyMode === 'existing') {
@@ -165,43 +188,106 @@ export default function ManualJobForm({
     return '';
   };
 
+  const restoreCommand = (command) => {
+    const value = manualSaveFormValue(command);
+    setTitle(value.title);
+    setDescription(value.description);
+    setCompanyMode(value.company.mode);
+    setSelectedCompany(value.company.value || null);
+    setCompanySearch(value.company.value?.name || '');
+    setNewCompany({ name: value.company.name || '', website: value.company.website || '', location: value.company.location || '' });
+    setDetails(value.details);
+    setPendingSave(command);
+    keyRef.current = command.key;
+    attemptedPayloadRef.current = logicalPayload(command.payload);
+    setDuplicateReview(null);
+  };
+
+  const checkRecovery = () => {
+    try {
+      const command = readManualSave(method, url);
+      if (command) restoreCommand(command);
+      setRecoveryError('');
+      setFormError('');
+    } catch (error) {
+      setRecoveryError(error.message);
+    }
+  };
+
   const submit = async (confirmation = null) => {
-    const payload = buildPayload(confirmation);
+    if (requestRef.current || recoveryError) return;
+    const payload = pendingSave?.payload || buildPayload(confirmation);
     const validationError = validate(payload);
     if (validationError) {
       setFormError(validationError);
       return;
     }
-    const logicalPayload = JSON.stringify(buildPayload());
-    if (attemptedPayloadRef.current && attemptedPayloadRef.current !== logicalPayload) {
-      keyRef.current = newIdempotencyKey();
+    let command = pendingSave;
+    if (!command) {
+      const attempted = logicalPayload(buildPayload());
+      if (attemptedPayloadRef.current && attemptedPayloadRef.current !== attempted) {
+        keyRef.current = newIdempotencyKey();
+      }
+      attemptedPayloadRef.current = attempted;
+      const proposed = { version: 1, method, url, key: keyRef.current, payload, companyName: selectedCompany?.name || newCompany.name.trim() };
+      try {
+        command = retainManualSave(proposed);
+        restoreCommand(command);
+        // A different form submitted first. Require explicit recovery of its save.
+        if (command.key !== proposed.key) return;
+      } catch (error) {
+        setFormError(error.message);
+        return;
+      }
     }
-    attemptedPayloadRef.current = logicalPayload;
+    const controller = new AbortController();
+    requestRef.current = controller;
+    const isCurrent = () => requestRef.current === controller && !controller.signal.aborted;
     setIsSubmitting(true);
     setFormError('');
     try {
-      const response = await fetch(apiPath(endpoint), {
+      const data = await apiFetchJson(url, {
         method,
+        signal: controller.signal,
         headers: {
           'Content-Type': 'application/json',
-          'Idempotency-Key': keyRef.current,
+          'Idempotency-Key': command.key,
         },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(command.payload),
       });
-      const data = await response.json();
-      if (!response.ok) {
-        if (response.status === 409 && data?.detail?.code === 'duplicate_candidates') {
-          setDuplicateReview(data.detail);
-          return;
-        }
-        throw new Error(errorMessage(data, `Request failed with status ${response.status}`));
+      if (!isCurrent()) return;
+      if (!data || typeof data.id !== 'string' || !data.id || typeof data.title !== 'string') {
+        throw new Error('The save response could not be confirmed. Retry previous save.');
       }
+      clearManualSave(command);
+      setPendingSave(null);
+      keyRef.current = newIdempotencyKey();
+      attemptedPayloadRef.current = '';
       setDuplicateReview(null);
       onSuccess?.(data);
     } catch (error) {
+      if (!isCurrent()) return;
+      const rejected = error.status >= 400 && error.status < 500
+        && error.status !== 408 && error.code !== 'idempotency_key_conflict';
+      if (rejected) {
+        try {
+          clearManualSave(command);
+          setPendingSave(null);
+        } catch (storageError) {
+          setFormError(storageError.message);
+          return;
+        }
+        if (error.code === 'duplicate_candidates') {
+          setDuplicateReview(error.detail);
+          return;
+        }
+      }
       setFormError(error.message || 'Failed to save Job. Please try again.');
     } finally {
-      setIsSubmitting(false);
+      if (isCurrent()) {
+        requestRef.current = null;
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -217,6 +303,17 @@ export default function ManualJobForm({
       event.preventDefault();
       submit();
     }}>
+      {(pendingSave || recoveryError) && (
+        <div className="add-job-duplicate-review" aria-label="Unconfirmed save">
+          <AlertCircle size={18} />
+          <div>
+            <strong>Confirm your previous save</strong>
+            <p>{recoveryError || 'A save was submitted from this tab. Retry previous save to confirm its result before changing these fields.'}</p>
+            {recoveryError && <button type="button" onClick={checkRecovery}>Check saved command</button>}
+          </div>
+        </div>
+      )}
+      <fieldset className="add-job-fields" disabled={isSubmitting || Boolean(pendingSave) || Boolean(recoveryError)}>
       <div className="add-job-form-section">
         <h3>Job details</h3>
         <div className="add-job-field">
@@ -337,6 +434,7 @@ export default function ManualJobForm({
               onChange={(event) => setDetails({ ...details, experienceMax: event.target.value })} /></div>
         </div>
       </details>
+      </fieldset>
 
       {duplicateReview && (
         <div className="add-job-duplicate-review" role="alert">
@@ -346,7 +444,7 @@ export default function ManualJobForm({
             <p>Review the matching Company or Job before deliberately creating another record.</p>
             {(duplicateReview.company_candidates || []).map((item) => <p key={item.id}>Company: {item.name}</p>)}
             {(duplicateReview.job_candidates || []).map((item) => <p key={item.id}>Job: {item.title}</p>)}
-            <button type="button" onClick={() => submit(duplicateReview.confirmation)} disabled={isSubmitting}>
+            <button type="button" onClick={() => submit(duplicateReview.confirmation)} disabled={isSubmitting || Boolean(pendingSave) || Boolean(recoveryError)}>
               Add anyway
             </button>
           </div>
@@ -355,8 +453,8 @@ export default function ManualJobForm({
       {formError && <p className="add-job-field-error" role="alert">{formError}</p>}
       <div className="add-job-form-actions">
         {onCancel && <button type="button" className="add-job-add-company-cancel" onClick={onCancel}>Cancel</button>}
-        <button type="submit" className="add-job-submit-button" disabled={isSubmitting}>
-          {isSubmitting ? <><Loader size={16} className="add-job-spinner" /> Saving…</> : submitLabel}
+        <button type="submit" className="add-job-submit-button" disabled={isSubmitting || Boolean(recoveryError)}>
+          {isSubmitting ? <><Loader size={16} className="add-job-spinner" /> Saving…</> : pendingSave ? 'Retry previous save' : submitLabel}
         </button>
       </div>
     </form>

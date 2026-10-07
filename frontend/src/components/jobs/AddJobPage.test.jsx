@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import productFixture from '../../fixtures/job_intelligence_product_surfaces.json';
 import AddJobPage from './AddJobPage';
@@ -32,6 +32,38 @@ function installBaseFetch(onManualSubmit) {
 }
 
 describe('AddJobPage manual persistence', () => {
+  beforeEach(() => window.sessionStorage.clear());
+
+  it('recovers the original submitted command after a lost response and form remount', async () => {
+    const submissions = [];
+    installBaseFetch((init) => {
+      submissions.push(init);
+      return submissions.length === 1
+        ? Promise.reject(new TypeError('Failed to fetch'))
+        : jsonResponse({ ...productFixture.job_detail, title: 'Recover engineer' });
+    });
+    const user = userEvent.setup();
+    const view = render(<AddJobPage />);
+    await user.type(screen.getByLabelText('Job Title *'), 'Recover engineer');
+    await user.click(screen.getByLabelText('New Company'));
+    await user.type(screen.getByLabelText('Company Name *'), 'Recover company');
+    await user.type(screen.getByLabelText('Description'), 'Original submitted evidence');
+    await user.click(screen.getByRole('button', { name: 'Add Job' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Failed to fetch');
+    view.unmount();
+    render(<AddJobPage />);
+    expect(screen.getByLabelText('Job Title *')).toHaveValue('Recover engineer');
+    expect(screen.getByLabelText('Description')).toHaveValue('Original submitted evidence');
+    expect(screen.getByLabelText('Company Name *')).toBeDisabled();
+    expect(submissions).toHaveLength(1);
+    await user.click(screen.getByRole('button', { name: 'Retry previous save' }));
+    expect(await screen.findByRole('status')).toHaveTextContent('was added successfully');
+    expect(submissions[1].body).toBe(submissions[0].body);
+    expect(new Headers(submissions[1].headers).get('Idempotency-Key'))
+      .toBe(new Headers(submissions[0].headers).get('Idempotency-Key'));
+    await user.click(screen.getByRole('button', { name: 'Add another Job' }));
+    expect(screen.getByLabelText('Job Title *')).toHaveValue('');
+  });
   it('ends a hanging company suggestion lookup without losing the job draft', async () => {
     vi.useFakeTimers();
     let signal;
@@ -106,7 +138,7 @@ describe('AddJobPage manual persistence', () => {
     }));
     expect(payload).not.toHaveProperty('salary_range');
     expect(payload).not.toHaveProperty('employment_type');
-    expect(submissions[0].headers['Idempotency-Key']).toBeTruthy();
+    expect(new Headers(submissions[0].headers).get('Idempotency-Key')).toBeTruthy();
     expect(await screen.findByRole('status')).toHaveTextContent('was added successfully');
     expect(screen.getByRole('link', { name: 'Open AI Enrichment' })).toHaveAttribute('href', '#ai');
     expect(screen.getByRole('link', { name: 'Browse jobs' })).toHaveAttribute('href', '#jobs');
@@ -149,7 +181,7 @@ describe('AddJobPage manual persistence', () => {
     const keys = [];
     const bodies = [];
     installBaseFetch((init) => {
-      keys.push(init.headers['Idempotency-Key']);
+      keys.push(new Headers(init.headers).get('Idempotency-Key'));
       bodies.push(JSON.parse(init.body));
       if (keys.length === 1) {
         return jsonResponse({
@@ -196,9 +228,9 @@ describe('AddJobPage manual persistence', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Service temporarily unavailable');
     expect(screen.getByLabelText('Job Title *')).toHaveValue('Platform Engineer');
     expect(screen.getByLabelText('Company Name *')).toHaveValue('Draft Company');
-    await user.click(screen.getByRole('button', { name: 'Add Job' }));
+    await user.click(screen.getByRole('button', { name: 'Retry previous save' }));
     expect(submissions).toHaveLength(2);
-    expect(submissions[1].headers['Idempotency-Key']).toBe(submissions[0].headers['Idempotency-Key']);
+    expect(new Headers(submissions[1].headers).get('Idempotency-Key')).toBe(new Headers(submissions[0].headers).get('Idempotency-Key'));
     finishRequest(await jsonResponse({ ...productFixture.job_detail, title: 'Platform Engineer' }));
     expect(await screen.findByRole('status')).toHaveTextContent('was added successfully');
   });

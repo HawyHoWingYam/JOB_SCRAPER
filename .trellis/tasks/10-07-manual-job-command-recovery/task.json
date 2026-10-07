@@ -1,0 +1,39 @@
+{
+  "id": "manual-job-command-recovery",
+  "name": "manual-job-command-recovery",
+  "title": "Recover Manual Job saves after lost responses",
+  "description": "Persist and explicitly replay unconfirmed Manual Job commands across remounts and same-tab reloads.",
+  "status": "in_progress",
+  "dev_type": "fullstack",
+  "scope": "manual-job-save",
+  "package": "frontend",
+  "priority": "P2",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-07",
+  "completedAt": null,
+  "branch": "codex/offertoday-it-coverage-20260702",
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "frontend/src/components/jobs/ManualJobForm.jsx",
+    "frontend/src/components/jobs/manualJobSaveRecovery.js",
+    "frontend/src/components/jobs/AddJobPage.css",
+    "frontend/src/components/jobs/AddJobPage.test.jsx",
+    "frontend/src/components/jobs/ManualJobForm.test.jsx",
+    "frontend/src/components/JobDetailModal.test.jsx",
+    "frontend/e2e/manualJobRecovery.spec.js",
+    "backend/tests/e2e/manual_recovery_smoke_api.py",
+    ".trellis/spec/frontend/manual-job-save-recovery.md"
+  ],
+  "notes": "Quality gate, independent Standards/Spec review, local UI update and isolated-resource cleanup passed; see verification.md.",
+  "meta": {
+    "github_issue": 92,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/92"
+  }
+}

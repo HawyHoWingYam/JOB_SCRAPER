@@ -1,0 +1,23 @@
+{
+  "service": "frontend-ui",
+  "files": [
+    {
+      "file": "src/components/jobs/ManualJobForm.jsx",
+      "source_sha256": "2a5870a9ae051896783ee21fb9450a2d00f87ad1ee131c937506d035118280d9",
+      "runtime_sha256": "2a5870a9ae051896783ee21fb9450a2d00f87ad1ee131c937506d035118280d9",
+      "matches": true
+    },
+    {
+      "file": "src/components/jobs/manualJobSaveRecovery.js",
+      "source_sha256": "8754d404a618c93d31f82bae224c37e4b53e2374e564a7cd5bcd0f3b4b20ef31",
+      "runtime_sha256": "8754d404a618c93d31f82bae224c37e4b53e2374e564a7cd5bcd0f3b4b20ef31",
+      "matches": true
+    },
+    {
+      "file": "src/components/jobs/AddJobPage.css",
+      "source_sha256": "8418ea42a2e9c6f8b15721d722432ce795f244752dcec6a0f5f84bc28a4354b9",
+      "runtime_sha256": "8418ea42a2e9c6f8b15721d722432ce795f244752dcec6a0f5f84bc28a4354b9",
+      "matches": true
+    }
+  ]
+}
