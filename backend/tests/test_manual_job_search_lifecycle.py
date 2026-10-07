@@ -212,6 +212,67 @@ def test_manual_entry_can_be_filtered_counted_and_exported(client, database):
     assert rows[0]["original_job_url"] == ""
 
 
+def test_public_search_counts_survivors_on_out_of_range_and_empty_pages(client, database):
+    created = _create(client)
+    with database() as db:
+        rows = [
+            Job(
+                job_id=f"page-cohort-{index}",
+                source_site="jobsdb",
+                source_job_id=f"page-cohort-{index}",
+                title=f"Page Cohort Role {index}",
+                description="Pagination survivor cohort",
+                company_id=UUID(created["company_id"]),
+            )
+            for index in range(3)
+        ]
+        db.add_all(rows)
+        db.commit()
+        identities = [row.id for row in rows]
+    request = {
+        "scope": {"layers": [{
+            "client_id": "page-cohort",
+            "text_expression": "Pagination survivor cohort",
+            "structured_filters": {"source_site": "jobsdb"},
+        }]},
+        "retrieval_mode": "lexical",
+        "page": 2,
+        "page_size": 2,
+        "include_facets": False,
+    }
+    initial = client.post("/api/jobs/search", json=request)
+    assert initial.status_code == 200, initial.text
+    assert initial.json()["total"] == 3
+    assert initial.json()["total_pages"] == 2
+    assert len(initial.json()["jobs"]) == 1
+    with database() as db:
+        for identity in identities[1:]:
+            db.get(Job, identity).is_deleted = True
+        db.commit()
+    out_of_range = client.post("/api/jobs/search", json=request)
+    assert out_of_range.status_code == 200, out_of_range.text
+    assert out_of_range.json()["jobs"] == []
+    assert out_of_range.json()["page"] == 2
+    assert out_of_range.json()["total"] == 1
+    assert out_of_range.json()["total_pages"] == 1
+    recovered = client.post("/api/jobs/search", json={**request, "page": 1})
+    assert recovered.status_code == 200, recovered.text
+    assert [row["id"] for row in recovered.json()["jobs"]] == [str(identities[0])]
+    assert recovered.json()["applied_scope"] == initial.json()["applied_scope"]
+    exported = client.post("/api/jobs/search/export", json=request)
+    assert exported.status_code == 200, exported.text
+    records = list(csv.DictReader(StringIO(exported.content.decode("utf-8-sig"))))
+    assert [row["job_id"] for row in records] == ["page-cohort-0"]
+    with database() as db:
+        db.get(Job, identities[0]).is_deleted = True
+        db.commit()
+    empty = client.post("/api/jobs/search", json=request)
+    assert empty.status_code == 200, empty.text
+    assert empty.json()["jobs"] == []
+    assert empty.json()["total"] == 0
+    assert empty.json()["total_pages"] == 0
+
+
 @pytest.mark.parametrize(
     ("source", "identity", "expected"),
     [

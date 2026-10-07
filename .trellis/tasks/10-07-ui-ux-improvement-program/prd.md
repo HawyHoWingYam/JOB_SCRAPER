@@ -56,17 +56,17 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 1.1–1.3 Dashboard | Consolidate metrics, explain terminology, show freshness and independent refresh feedback | To audit current Dashboard contract, loading behavior and truthful metrics; compare before/after information hierarchy. |
 | 2.1 Job Browser search | Clear layer actions, contextual help and layer indicators | To audit committed/draft search ownership and usability without hiding advanced controls. |
 | 2.2–2.3 Retrieval and state | Explain retrieval choices; readable, accessible state names and badges | To audit current retrieval and freshness surfaces; preserve real mode semantics. |
-| 2.4–2.5 Browser feedback | Loading/empty guidance and export progress/outcome | Confirmed candidate: out-of-range nonzero-total pages become a false empty state; details below. Audit export behavior separately. |
+| 2.4–2.5 Browser feedback | Loading/empty guidance and export progress/outcome | Delivered: out-of-range nonzero-total page recovery with loading/empty/CSV verification; details below. Audit remaining export feedback separately. |
 | 3.1–3.5 Job Detail | Tabs/accordions, plain language, consistent empty states, related-job context/actions and prominent editing state | To audit current modal and task contracts; select information architecture from actual contents and keyboard/mobile behavior. |
 | 4.1–4.3 Visual system | State colors, panel hierarchy, hover/pressed/focus behavior | Observed candidate: Company terminal failure summary uses the same green styling as success (`CompaniesPage.jsx:365`, `CompaniesPage.css:374-377`); audit status/message ownership before choosing the change. Audit remaining tokens/contrast; retain non-color cues. |
-| 5.1–5.4 Guidance | Tooltips, notifications, skeletons and actionable recovery | Company retry error recovery selected and in progress; remaining shared/page behavior to audit. Persistent actionable errors must remain reviewable. |
+| 5.1–5.4 Guidance | Tooltips, notifications, skeletons and actionable recovery | Company retry error recovery completed; Job Browser page recovery delivered. Remaining shared/page behavior to audit. Persistent actionable errors must remain reviewable. |
 | 6.1–6.5 Features | Quick filters, history, saved searches, comparison and bulk actions | Candidate features; evaluate committed scope serialization, duplicate execution, persisted selection and user value before selecting. |
 | 7.1–7.3 Accessibility | Keyboard operation, names/live regions and focus return | To audit meaningful workflows and dialogs with actual keyboard/browser checks; avoid conflicting global shortcuts. |
 | 8, 18 Roadmaps | Sequencing and phased delivery | Use evidence-based order below; original durations are not commitments. Security items excluded. |
 | 9 Metrics | Task completion/recovery/discovery/satisfaction and performance/accessibility targets | Aspirational targets; establish a reproducible baseline before claiming improvement or compliance. No fabricated usage statistics. |
 | 10–11, Appendices A–B | Shared components, tokens and examples | Reuse current components first; evaluate proposed primitives when a selected flow needs them. Examples are not copy-ready current contracts. |
 | 12 Testing | Dashboard, Browser, Detail and accessibility workflows | Incorporate relevant scenarios into each selected task's verification, with failure/recovery and narrow viewport evidence. |
-| 13.1–13.2 API contracts | Actionable errors and consistent pagination consumption | Company retry 409 reason selected. Browser page recovery confirmed candidate. Evaluate compatibility before any response-wide redesign. |
+| 13.1–13.2 API contracts | Actionable errors and consistent pagination consumption | Company retry 409 reason delivered. Browser page recovery delivered with public PG/API/browser evidence. Evaluate compatibility before any response-wide redesign. |
 | 13.3–13.4 Operations | Long-running export/task feedback and API versioning | To audit actual operation ownership, deadlines and export size/latency. Choose background execution/versioning only when measured need and compatibility justify it. |
 | 13.5 Rate limiting | Throttling/protection | Excluded by existing user security constraint; no implementation task. |
 | 14.1–14.3 Database | Indexes, N+1 and aggregation efficiency | To audit real schema and queries; require query-count/EXPLAIN/latency evidence before index or query changes. Preserve filtered totals and soft-delete semantics. |
@@ -89,15 +89,22 @@ old-state claim has been confirmed. Selected work must have a task with evidence
    post-rollout live browser2, lint/build/Ruff, independent reviews and owned
    cleanup. See its archived task `verification.md`; this delivery does not
    complete the broader recommendation coverage audit.
-2. Reconfirm and implement Job Browser collection-shrink recovery as a separate
-   task. Scout evidence at baseline `c303313c`: backend `api/jobs.py:524` returns
+2. Completed delivery `10-07-job-browser-page-recovery` revalidated the current
+   contract at `c16a9612` and implemented Job Browser collection-shrink recovery.
+   Scout evidence at baseline `c303313c`: backend `api/jobs.py:524` returns
    a truthful nonzero total for an empty out-of-range page; frontend
    `JobBrowser.jsx:312-320,885-890` commits that empty page and renders
-   `No Jobs Found`. Existing public backend regression is
+   `No Jobs Found`. Existing lower query regression uses SQLite in
    `test_job_search_facets.py:583-589`; existing frontend pagination seam is
    `JobBrowser.test.jsx:480-508`. Acceptance: refetch the last valid page using
    the same applied scope/mode, preserve request ownership, and show real empty
-   state only when total is zero. Re-read exact code before implementation.
+   state only when total is zero. Root read the exact code; component red/green,
+   public real-PG HTTP and desktop/narrow real-PG/API/browser checks now pass.
+   Final verification: backend760 passed/6 skipped, frontend330 passed, focused
+   component41/PG HTTP21, real PG/Redis/model/API/browser3, loaded-frontend live
+   navigation2, lint/build/Ruff, independent Standards/Spec0 findings and owned
+   cleanup. See the archived child verification for details; remaining coverage
+   audits and selected UI/UX deliveries keep this program unfinished.
 3. Audit the highest-impact current UI gaps in independent, narrow read-only
    explorations: terminology/loading/error recovery, Detail information/focus,
    accessibility and Dashboard metrics, including the observed Company terminal

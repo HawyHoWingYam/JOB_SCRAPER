@@ -1,0 +1,5 @@
+{"_example": "Fill with {\"file\": \"<path>\", \"reason\": \"<why>\"}. Put spec/research files only — no code paths. Run `python .trellis/scripts/get_context.py --mode packages` to list available specs. Delete this line once real entries are added."}
+{"file": ".trellis/spec/backend/job-browser-search.md", "reason": "Applied search/facet/pagination response contracts; fully read before implementation"}
+{"file": ".trellis/spec/frontend/page-loading.md", "reason": "Request ownership/deadlines/export lifecycle; fully read before implementation"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "Guarded owned PG/Redis fixture lifecycle; fully read before implementation"}
+{"file": ".trellis/spec/frontend/component-guidelines.md", "reason": "Component conventions and shared client; fully read before implementation"}

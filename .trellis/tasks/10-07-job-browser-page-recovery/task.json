@@ -1,0 +1,38 @@
+{
+  "id": "job-browser-page-recovery",
+  "name": "job-browser-page-recovery",
+  "title": "Recover Job Browser pages when results shrink",
+  "description": "Keep applied search intent and truthful result state while recovering out-of-range pages after collection shrink.",
+  "status": "in_progress",
+  "dev_type": "fullstack",
+  "scope": "job-browser-page-recovery",
+  "package": null,
+  "priority": "P2",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-07",
+  "completedAt": null,
+  "branch": "codex/offertoday-it-coverage-20260702",
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "10-07-ui-ux-improvement-program",
+  "relatedFiles": [
+    "frontend/src/components/JobBrowser.jsx",
+    "frontend/src/components/JobBrowser.test.jsx",
+    "backend/tests/test_manual_job_search_lifecycle.py",
+    "backend/tests/e2e/collected_job_smoke_api.py",
+    "frontend/e2e/collectedJobWorkflow.spec.js",
+    ".trellis/spec/backend/job-browser-search.md",
+    ".trellis/spec/frontend/page-loading.md",
+    ".trellis/tasks/10-07-ui-ux-improvement-program/prd.md"
+  ],
+  "notes": "Baseline c16a9612. Standing user autonomy authorizes planning, existing public component/PG HTTP/browser seams, implementation, owned resources, local rollout and commits; root implements/checks, scouts read-only. Security excluded; preserve ten unrelated tasks and parent UI/UX program. Verified: red/green; component41, PGHTTP21, backend760/6skip, frontend330, actual browser3, loaded live2; lint/build/Ruff and both reviews0. Only frontend restarted, owned DBs/canary/UUIDkeys/cache cleaned, shared OID16384. Issue98 remains open pending explicit manualQA.",
+  "meta": {
+    "github_issue": 98,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/98"
+  }
+}

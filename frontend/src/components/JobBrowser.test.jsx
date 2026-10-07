@@ -22,11 +22,14 @@ const { apiFetchJson: realApiFetchJson } = await vi.importActual('../api/client'
 
 function createDeferredSearchResponse() {
   let resolve;
-  const promise = new Promise((resolvePromise) => {
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => {
     resolve = resolvePromise;
+    reject = rejectPromise;
   });
   return {
     promise,
+    reject,
     resolve(payload) {
       resolve({
         ok: true,
@@ -505,6 +508,231 @@ describe('JobBrowser governed filters', () => {
     expect(request.page).toBe(2);
     expect(request.include_facets).toBe(false);
     expect(facetSearchCalls()).toHaveLength(1);
+  });
+
+  it('recovers a shrinking result page before committing empty rows', async () => {
+    const user = userEvent.setup();
+    const recovery = createDeferredSearchResponse();
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    let searches = 0;
+    globalThis.fetch.mockImplementation((input, options) => {
+      if (new URL(String(input), 'http://localhost').pathname !== '/api/jobs/search') {
+        return baseFetch(input, options);
+      }
+      searches += 1;
+      if (searches === 3) return recovery.promise;
+      return Promise.resolve({ ok: true, json: async () => jobSearchPayload(
+        searches === 1
+          ? { total: 30, total_pages: 2 }
+          : { jobs: [], total: 1, total_pages: 1 },
+      ) });
+    });
+    render(<JobBrowser />);
+    await waitFor(() => expect(facetSearchCalls()).toHaveLength(1));
+    await user.type(screen.getByPlaceholderText('Search Job Description...'), 'Unapplied draft');
+    await user.selectOptions(screen.getByLabelText('Retrieval mode'), 'semantic');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(jobSearchCalls()).toHaveLength(3));
+    const requested = JSON.parse(jobSearchCalls()[1][1].body);
+    const corrected = JSON.parse(jobSearchCalls()[2][1].body);
+    expect(corrected).toEqual({ ...requested, page: 1 });
+    expect(corrected.retrieval_mode).toBe('lexical');
+    expect(corrected.scope.layers).toEqual([]);
+    expect(facetSearchCalls()).toHaveLength(1);
+    expect(screen.getByText('Querying jobs…')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'No Jobs Found' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export 30 results' })).toBeDisabled();
+    recovery.resolve(searchPayloadWithTitle('Surviving Role'));
+    expect(await screen.findByRole('article', { name: 'Surviving Role at Fixture Company' })).toBeInTheDocument();
+    expect(screen.getByText('1 / 1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export 1 results' })).toBeEnabled();
+    expect(screen.getByPlaceholderText('Search Job Description...')).toHaveValue('Unapplied draft');
+    expect(screen.getByLabelText('Retrieval mode')).toHaveValue('semantic');
+  });
+
+  it.each(['lexical', 'semantic', 'hybrid'])('recovers repeated shrink with the applied %s scope and export', async (mode) => {
+    const user = userEvent.setup();
+    mockDownloads();
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    let searches = 0;
+    globalThis.fetch.mockImplementation((input, options) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === '/api/jobs/search/export') {
+        return Promise.resolve({ ok: true, blob: async () => new Blob(['survivor']) });
+      }
+      if (path !== '/api/jobs/search') return baseFetch(input, options);
+      searches += 1;
+      const request = JSON.parse(options.body);
+      const shrinking = searches === 5 ? { jobs: [], total: 49, total_pages: 3 }
+        : searches === 6 ? { jobs: [], total: 25, total_pages: 2 }
+          : searches === 7 ? { ...searchPayloadWithTitle('Last Valid Role'), total: 25, total_pages: 2 }
+            : { total: 73, total_pages: 4 };
+      return Promise.resolve({ ok: true, json: async () => jobSearchPayload({
+        ...shrinking, applied_scope: request.scope,
+        result_kind: mode === 'lexical' ? 'exhaustive' : 'ranked',
+      }) });
+    });
+    render(<JobBrowser />);
+    await screen.findAllByRole('article');
+    await user.type(screen.getByPlaceholderText('Search Job Description...'), 'Python');
+    await user.selectOptions(screen.getByLabelText('Retrieval mode'), mode);
+    await user.click(screen.getByRole('button', { name: 'Search all jobs', exact: true }));
+    await waitFor(() => expect(facetSearchCalls()).toHaveLength(2));
+    for (const page of [2, 3]) {
+      await user.click(screen.getByRole('button', { name: 'Next' }));
+      await screen.findByText(`${page} / 4`);
+    }
+    await user.type(screen.getByPlaceholderText('Search Job Description...'), 'Unapplied');
+    await user.selectOptions(screen.getByLabelText('Retrieval mode'), mode === 'hybrid' ? 'lexical' : 'hybrid');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    expect(await screen.findByRole('article', { name: 'Last Valid Role at Fixture Company' })).toBeInTheDocument();
+    expect(screen.getByText('2 / 2')).toBeInTheDocument();
+    const applied = JSON.parse(jobSearchCalls()[1][1].body);
+    expect(applied.scope.layers[0].text_expression).toBe('Python');
+    expect(jobSearchCalls().slice(4).map(([, init]) => JSON.parse(init.body))).toEqual(
+      [4, 3, 2].map(page => ({ ...applied, page })),
+    );
+    expect(facetSearchCalls()).toHaveLength(2);
+    await user.click(screen.getByRole('button', { name: 'Export 25 results' }));
+    const exported = JSON.parse(fetchCallsFor('/api/jobs/search/export')[0][1].body);
+    expect(exported.scope).toEqual(applied.scope);
+    expect(exported.retrieval_mode).toBe(mode);
+  });
+
+  it('normalizes a genuinely empty later page without another read', async () => {
+    const user = userEvent.setup();
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    let searches = 0;
+    globalThis.fetch.mockImplementation((input, options) => {
+      if (!String(input).endsWith('/jobs/search')) return baseFetch(input, options);
+      searches += 1;
+      return Promise.resolve({ ok: true, json: async () => jobSearchPayload(searches === 1
+        ? { total: 30, total_pages: 2 } : { jobs: [], total: 0, total_pages: 0 }) });
+    });
+    render(<JobBrowser />);
+    await user.click(await screen.findByRole('button', { name: 'Next' }));
+    expect(await screen.findByRole('heading', { name: 'No Jobs Found' })).toBeInTheDocument();
+    expect(screen.getByText('1 / 1')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export 0 results' })).toBeDisabled();
+    expect(jobSearchCalls()).toHaveLength(2);
+  });
+
+  it.each(['unavailable', 'changed'])('keeps successful rows and scope when recovery is %s', async (failure) => {
+    const user = userEvent.setup();
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    let searches = 0;
+    globalThis.fetch.mockImplementation((input, options) => {
+      if (!String(input).endsWith('/jobs/search')) return baseFetch(input, options);
+      searches += 1;
+      if (searches === 3 && failure === 'unavailable') {
+        return Promise.resolve({ ok: false, status: 503, json: async () => ({ detail: 'Search temporarily unavailable' }) });
+      }
+      return Promise.resolve({ ok: true, json: async () => jobSearchPayload(searches === 1
+        ? { total: 30, total_pages: 2 } : { jobs: [], total: 1, total_pages: 1 }) });
+    });
+    render(<JobBrowser />);
+    await screen.findAllByRole('article');
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(failure === 'unavailable'
+      ? 'Search temporarily unavailable' : 'Results changed while loading. Search again to refresh.');
+    expect(screen.getAllByRole('article')).toHaveLength(productFixture.job_search.jobs.length);
+    expect(screen.getByText('1 / 2')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export 30 results' })).toBeEnabled();
+    expect(screen.queryByRole('heading', { name: 'No Jobs Found' })).not.toBeInTheDocument();
+    expect(jobSearchCalls()).toHaveLength(3);
+    expect(facetSearchCalls()).toHaveLength(1);
+  });
+
+  it.each(['success', 'failure'])('cancels a recovery on a new route and ignores late %s', async (outcome) => {
+    const user = userEvent.setup();
+    const recovery = createDeferredSearchResponse();
+    const replacement = createDeferredSearchResponse();
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    let searches = 0;
+    globalThis.fetch.mockImplementation((input, options) => {
+      if (!String(input).endsWith('/jobs/search')) return baseFetch(input, options);
+      searches += 1;
+      if (searches === 3) return recovery.promise;
+      if (searches === 4) return replacement.promise;
+      return Promise.resolve({ ok: true, json: async () => jobSearchPayload(searches === 1
+        ? { total: 30, total_pages: 2 } : { jobs: [], total: 1, total_pages: 1 }) });
+    });
+    const view = render(<JobBrowser routeHash="#jobs" />);
+    await user.click(await screen.findByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(jobSearchCalls()).toHaveLength(3));
+    const signal = jobSearchCalls()[2][1].signal;
+    view.rerender(<JobBrowser routeHash="#jobs?skill_ids=11111111-1111-1111-1111-111111111111" />);
+    await waitFor(() => expect(jobSearchCalls()).toHaveLength(4));
+    expect(JSON.parse(jobSearchCalls()[3][1].body).scope.layers[0].structured_filters.skill_ids)
+      .toEqual(['11111111-1111-1111-1111-111111111111']);
+    expect(signal.aborted).toBe(true);
+    await act(async () => {
+      if (outcome === 'success') recovery.resolve(searchPayloadWithTitle('Stale Recovery'));
+      else recovery.reject(new Error('Stale recovery failed'));
+    });
+    expect(screen.getByText('Querying jobs…')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Export 30 results' })).toBeDisabled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    replacement.resolve(searchPayloadWithTitle('New Route Role'));
+    expect(await screen.findByRole('article', { name: 'New Route Role at Fixture Company' })).toBeInTheDocument();
+    expect(screen.queryByRole('article', { name: 'Stale Recovery at Fixture Company' })).not.toBeInTheDocument();
+    expect(jobSearchCalls()).toHaveLength(4);
+  });
+
+  it('aborts the pending recovery on unmount', async () => {
+    const user = userEvent.setup();
+    const recovery = createDeferredSearchResponse();
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    let searches = 0;
+    globalThis.fetch.mockImplementation((input, options) => {
+      if (!String(input).endsWith('/jobs/search')) return baseFetch(input, options);
+      searches += 1;
+      if (searches === 3) return recovery.promise;
+      return Promise.resolve({ ok: true, json: async () => jobSearchPayload(searches === 1
+        ? { total: 30, total_pages: 2 } : { jobs: [], total: 1, total_pages: 1 }) });
+    });
+    const view = render(<JobBrowser />);
+    await user.click(await screen.findByRole('button', { name: 'Next' }));
+    await waitFor(() => expect(jobSearchCalls()).toHaveLength(3));
+    view.unmount();
+    expect(jobSearchCalls()[2][1].signal.aborted).toBe(true);
+    await act(async () => { recovery.resolve(searchPayloadWithTitle('Unmounted Recovery')); });
+    expect(jobSearchCalls()).toHaveLength(3);
+  });
+
+  it('ends a hanging recovery with the shared deadline and preserves previous results', async () => {
+    vi.useFakeTimers();
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    let view;
+    let signal;
+    let searches = 0;
+    globalThis.fetch.mockImplementation((input, options) => {
+      if (!String(input).endsWith('/jobs/search')) return baseFetch(input, options);
+      searches += 1;
+      if (searches === 3) {
+        signal = options.signal;
+        return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError'))));
+      }
+      return Promise.resolve({ ok: true, json: async () => jobSearchPayload(searches === 1
+        ? { total: 30, total_pages: 2 } : { jobs: [], total: 1, total_pages: 1 }) });
+    });
+    try {
+      await act(async () => { view = render(<JobBrowser />); });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Next' })); });
+      expect(screen.getByText('Querying jobs…')).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+      expect(signal.aborted).toBe(true);
+      expect(screen.getByRole('alert')).toHaveTextContent(/timed out/i);
+      expect(screen.queryByText('Querying jobs…')).not.toBeInTheDocument();
+      expect(screen.getAllByRole('article')).toHaveLength(productFixture.job_search.jobs.length);
+      expect(screen.getByText('1 / 2')).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Export 30 results' })).toBeEnabled();
+      expect(jobSearchCalls()).toHaveLength(3);
+    } finally {
+      view?.unmount();
+      vi.useRealTimers();
+    }
   });
 
   it('keeps paging on the applied retrieval mode until a new search succeeds', async () => {

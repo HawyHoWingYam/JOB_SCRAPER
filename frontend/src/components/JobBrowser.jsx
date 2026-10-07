@@ -290,20 +290,35 @@ function JobBrowser({
         setExportError('');
 
         try {
-            const data = await apiFetchJson(apiPath('/jobs/search'), {
-                method: 'POST',
-                signal: controller.signal,
-                headers: {
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                    scope,
-                    retrieval_mode: requestedRetrievalMode,
-                    page,
-                    page_size: pageSize,
-                    include_facets: false,
-                }),
-            });
+            let resolvedPage = page;
+            let data;
+            while (isLatestRequest()) {
+                data = await apiFetchJson(apiPath('/jobs/search'), {
+                    method: 'POST',
+                    signal: controller.signal,
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        scope,
+                        retrieval_mode: requestedRetrievalMode,
+                        page: resolvedPage,
+                        page_size: pageSize,
+                        include_facets: false,
+                    }),
+                });
+                if (!isLatestRequest()) return false;
+
+                if (data.jobs.length === 0 && data.total > 0) {
+                    const lastPage = Math.max(1, data.total_pages);
+                    if (lastPage < resolvedPage) {
+                        resolvedPage = lastPage;
+                        continue;
+                    }
+                    throw new Error('Results changed while loading. Search again to refresh.');
+                }
+                break;
+            }
 
             if (!isLatestRequest()) {
                 return false;
@@ -313,7 +328,7 @@ function JobBrowser({
             setResultKind(data.result_kind || 'exhaustive');
             setPagination((prev) => ({
                 ...prev,
-                page,
+                page: data.total === 0 ? 1 : resolvedPage,
                 pageSize,
                 total: data.total,
                 totalPages: data.total_pages

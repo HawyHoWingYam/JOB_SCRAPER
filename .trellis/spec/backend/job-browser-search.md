@@ -107,6 +107,15 @@ readJobBrowserSession(sessionStorage) -> normalizedScope | null
 - Normal result pages obtain their total with a window count in the ordered
   page query. An out-of-range empty page may issue a fallback count so it still
   returns the true total; page-one zero results return total zero directly.
+- An empty result with `total > 0` and requested page beyond
+  `max(1, total_pages)` is an out-of-range read. Job Browser refetches that last
+  page with the captured applied scope/mode/page size and `include_facets=false`.
+  Each correction must strictly lower the page; repeat if results shrink again.
+  Commit only the final rows/page/totals. Genuine zero normalizes the UI to page
+  one without an additional read. Nonzero empty results that cannot descend
+  report `Results changed while loading. Search again to refresh.` and retain
+  prior successful rows/scope. Offset reads do not guarantee a frozen snapshot:
+  the page and fallback count may observe concurrent collection changes.
 - Use `backend/scripts/benchmark_job_search.py` for the read-only warm latency
   gate. It records lexical/semantic/hybrid cold requests, at least three warm
   samples and medians for Jobs and facets, ranked-result metadata, and exits
@@ -153,6 +162,10 @@ readJobBrowserSession(sessionStorage) -> normalizedScope | null
 | Rebuild interrupted after a committed page | Rerun; skip current rows and resume idempotently |
 | Old producer omits `document_contract` | Database marks the row `legacy`; never serve it as current |
 | Semantic/hybrid broad corpus exceeds bounds | Return bounded ranked set plus explicit ranked metadata |
+| Empty out-of-range page with nonzero total | Refetch the latest last page under the same request lifecycle; no false empty state |
+| Collection shrinks again during correction | Strictly descend again, preserving applied scope/mode/facets and drafts |
+| Empty nonzero response on a page that cannot descend | Actionable changed-result error; retain successful rows and export scope |
+| Genuine zero response on any requested page | UI page one and true empty state; no corrective read |
 
 ### 5. Good / Base / Bad Cases
 
@@ -165,6 +178,10 @@ readJobBrowserSession(sessionStorage) -> normalizedScope | null
   original semantic text remains visible in the applied layer.
 - **Good:** a fresh Layer renders Jobs and total, shows “Refreshing filter
   counts…”, then enables selectors only after the matching facet response.
+- **Good:** page 4 returns empty with total 49, page 3 then returns empty with
+  total 25, and page 2 succeeds. Commit page 2 once without refreshing facets.
+- **Bad:** commit an empty page with a nonzero total as `No Jobs Found`, or
+  always reset to page one when the latest last page is page two.
 - **Bad:** await Jobs and facets as one frontend promise, or let pagination
   launch a facet refresh for an unchanged scope.
 - **Bad:** fetch `/jobs/filters` and taxonomy routes independently, then combine
@@ -211,6 +228,19 @@ readJobBrowserSession(sessionStorage) -> normalizedScope | null
   then rerun it as `skipped=1` without a cursor/transaction failure.
 - Frontend tests assert committed-mode facet retry, no extra Jobs request,
   explicit replace/refine/edit Enter behavior, and “Ranked results” rendering.
+- `JobBrowser.test.jsx` covers strict descent across lexical/semantic/hybrid,
+  genuine zero, applied scope/mode export, unchanged drafts/facets, intermediate
+  loading, failure/deadline row retention, route cancellation and unmount.
+- `test_manual_job_search_lifecycle.py` verifies public HTTP against guarded real
+  PostgreSQL: total 3 on page 2/size 2, total 1 with empty old page after soft
+  deletion, final survivor on page 1 and in CSV, then total/total_pages zero.
+  Lower query tests in `test_job_search_facets.py` use SQLite; distinguish them
+  from this actual public PostgreSQL boundary.
+- Existing `collected_job_smoke_api.py` and `collectedJobWorkflow.spec.js` cover
+  actual PG/API/browser page 3 → 2 after 49 → 25, page 2 → 1 after 25 → 1,
+  CSV contents, retained unapplied draft/mode and independent facets, and true
+  zero at 1366px/760px. Its cohort fixtures use production intake/projection and
+  guarded test-only soft deletions; public reads/export are ordinary endpoints.
 
 ### 7. Wrong vs Correct
 

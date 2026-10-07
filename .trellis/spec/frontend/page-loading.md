@@ -41,6 +41,13 @@ disables that deadline while preserving caller cancellation.
   Successful search commits the exported scope/mode; failed search leaves the
   previous committed scope exportable. Timeout shows an alert and restores
   Export for an explicit retry; caller cancellation stays silent.
+- Job Browser page recovery belongs to the original result generation and
+  controller. Keep loading and export disabled through all strictly descending
+  corrections; do not commit intermediate empty rows or refresh facets/drafts.
+  The shared 15-second deadline applies to each corrective HTTP read. A new
+  route or unmount aborts the whole chain; late success/failure/finally cannot
+  overwrite rows, display an obsolete error, or clear newer loading. Failed
+  correction preserves prior successful rows/scope and restores export.
 - Internal timeout rejects with `ApiRequestError.code === 'REQUEST_TIMEOUT'`.
   Caller cancellation remains `AbortError` and does not log a business failure.
 - Each replaceable request has a caller-owned `AbortController`. Abort on
@@ -92,6 +99,9 @@ disables that deadline while preserving caller cancellation.
 | New results requested during export | Abort export; ignore its late completion and keep export disabled until search settles |
 | New export starts after an old one was cancelled | Old finally cannot clear the new export loading state |
 | Caller leaves page or closes modal | Abort; ignore late state changes |
+| Job Browser page becomes out of range while results shrink | Refetch last valid page under the same generation/controller; keep loading/export ownership |
+| Job Browser correction hangs or fails | Show actionable error, retain prior successful rows/scope and restore export |
+| Job Browser correction is superseded | Ignore late rows/error/finally; preserve newer loading |
 | React StrictMode starts a replacement read | Old response cannot overwrite new data |
 | Companies query changes during a slow search | Search stays usable; previous query cannot replace current results |
 | Poll period expires before response | Keep one request in that stream |
@@ -121,6 +131,15 @@ disables that deadline while preserving caller cancellation.
   Blob/error-body deadline, and silent caller cancellation.
 - Job Browser export: timeout/retry, success/failure of applying scope,
   unmount cancellation, superseded response, and preserved newer export flight.
+- Job Browser recovery: repeated strict descent, genuine-zero normalization
+  without extra read, applied lexical/semantic/hybrid mode/scope, unchanged
+  drafts/facets, export disabled until settlement, unavailable/changed-result
+  errors, deadline, actual route replacement and unmount cancellation. Search
+  actions are disabled while loading; test cancellation through reachable UI.
+- `e2e/collectedJobWorkflow.spec.js` additionally uses the guarded real
+  PostgreSQL/Redis/model canary in `collected_job_smoke_api.py` for desktop/narrow
+  pagination/CSV and existing ranked repair. Only corrective-response delivery
+  is delayed by the browser; data comes from public live test endpoints.
 - `e2e/jobExportWorkflow.spec.js` exercises real CSV download contents, timeout/
   retry, unapplied drafts, scope/mode commits and cancelled obsolete downloads at
   desktop/narrow widths. All API traffic is intercepted; no live writes.

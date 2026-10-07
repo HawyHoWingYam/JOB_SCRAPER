@@ -1,0 +1,17 @@
+{
+  "owned_connections_before_drop": {
+    "job_page_lifecycle_test": 0,
+    "job_page_browser_test": 0
+  },
+  "owned_databases_absent": [
+    "job_page_lifecycle_test",
+    "job_page_browser_test"
+  ],
+  "shared_jobsdb_oid": 16384,
+  "owned_canary_redis_keys": 0,
+  "lifecycle_redis_keys": 0,
+  "canary_exit_code": 0,
+  "owned_canary_removed": true,
+  "owned_model_cache_removed": true,
+  "wildcard_redis_deletion": false
+}

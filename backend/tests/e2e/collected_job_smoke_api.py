@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import uvicorn
 
 from manual_job_smoke_api import create_app as create_search_app
@@ -19,6 +19,15 @@ class CollectedDescription(BaseModel):
     source_job_id: str
     title: str
     description: str
+
+
+class PageCohort(BaseModel):
+    token: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9-]+$")
+    size: int = Field(ge=1, le=100)
+
+
+class PageCohortShrink(BaseModel):
+    keep: int = Field(ge=0, le=100)
 
 
 def create_app():
@@ -71,6 +80,50 @@ def create_app():
                 "job_id": job.job_id,
                 "company_name": company.name,
             }
+
+    @app.post("/api/test/collected/page-cohorts")
+    def create_page_cohort(command: PageCohort):
+        with SessionLocal() as db:
+            company = db.query(Company).filter(Company.company_id == "smoke-company").one()
+            jobs = []
+            for index in range(command.size):
+                identity = f"page-{command.token}-{index:03d}"
+                job, _ = JobRepository().upsert_source_job(
+                    db,
+                    {
+                        "job_id": identity,
+                        "source_site": "jobsdb",
+                        "source_job_id": identity,
+                        "company_id": company.id,
+                        "title": f"{command.token} Role {index:03d}",
+                        "description": f"Pagination cohort {command.token}",
+                    },
+                    auto_commit=False,
+                )
+                SourceJobAttributes(db).project(job.id, evidence())
+                jobs.append({"id": str(job.id), "title": job.title})
+            db.commit()
+            return {"jobs": jobs, "company_name": company.name}
+
+    @app.post("/api/test/collected/page-cohorts/{token}/shrink")
+    def shrink_page_cohort(token: str, command: PageCohortShrink):
+        # Simulate source removals only inside this harness's guarded test DB.
+        with SessionLocal() as db:
+            jobs = (
+                db.query(Job)
+                .filter(
+                    Job.source_site == "jobsdb",
+                    Job.source_job_id.startswith(f"page-{token}-", autoescape=True),
+                )
+                .order_by(Job.source_job_id)
+                .all()
+            )
+            if not jobs:
+                raise HTTPException(404, "Test page cohort not found")
+            for job in jobs[command.keep:]:
+                job.is_deleted = True
+            db.commit()
+            return {"remaining": sum(not job.is_deleted for job in jobs)}
 
     @app.post("/api/test/collected/jobs/{job_id}/repair")
     def repair(job_id: UUID, command: CollectedDescription):
