@@ -496,3 +496,69 @@ Next named candidate: CompaniesPage.jsx:74 clears prior Companies/total on list 
 - Continue broader hierarchy/accessibility/recovery and measured efficiency;
   parent18 code deliveries/17 linked completed children remains planning.
 - Preserve ten unrelated tasks/security exclusion; no issue closure or push.
+
+
+## Session 103: Retain Company browsing through read failures
+
+**Date**: 2026-10-08
+**Task**: Retain Company browsing through read failures
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Preserve actual Company rows and native details through failed reads; verify recovery, runtime/data and owned cleanup.
+
+### Main Changes
+
+Delivered Company list read recovery under the active UI/UX improvement goal. Work24ec1253; parent/evidence record41dec737; archive720fe134 is excluded from the session work-commit list.
+
+Accepted user source remains851 lines/SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20 including reconciledSection19; ignored/unmodified. Updated recommendations5.4/7.1/13.1/15.1 and journey coverage. Parent19 local code deliveries/18 completed linked children remains planning/unfinished; broad goal ACTIVE. Ten unrelated tasks preserved, security excluded.
+
+Original loaded706a0fa3 actual Ready25cards→controlled current list503→0 reproduced the loss. Six causal component failures plus one new named-region requirement recorded. Root confirmed both clearing row/count state and hiding the grid on pending/error; existing current-controller guard was already correct. The exact original loop now25→25 with no false-empty message. Full raw logs local; durable research stores relevant outputs/observations and condensed suite/red verbosity.
+
+Successful Company rows/total/query/status/page now commit as one snapshot, retained through pending/failure. Showing/Requested distinguish old/new scope; mismatched pagination disabled; initial unknown, actual zero and prior-zero/new-failed scope distinct. Retry uses applied query/status/page while preserving a later input draft and remains available during active runs. Successful run POST preserves list error; a subsequent actual list read clears it while pending then reports its outcome. Obsolete200/503 cannot replace current data or clear newer loading.
+
+Selected native detail retains DOM identity/saved Description/latest item failure with inside pending/stale/GET retry; native Tab/background exclusion/Escape/same-card opener return preserved. Public actual query/page retry/detail/Close/zero and owned terminal-run-triggered background list failure pass. Root inspected320px200% retained-scope/focused-retry default and forced-color images; label Range bounds/main/modal scroll fit. Scoped Chromium/text sizing, no blanket AT/browser-zoom/WCAG claim.
+
+Final frontend446/46files, full ESLint/production build pass; no standalone TypeScript command or new full backend suite claim. Actual guarded PostgreSQL Company lifecycle23pass/0skip. Original owned Vite/API Company browser3 verifies blank/Unicode/BOM GenerateReady, failed replacement preserves saved text/time, actionable409/no extraction, new-ID retry/item isolation/replacement and partial2success1failure/read503 recovery. Deterministic LLM7calls/2WebSearch options, no external provider/search.
+
+Loaded frontend browser10pass: original public browsing/reflow3+saved partial forced1+run-read recovery1+new list-recovery5. Final new5 rerun adds label Range and representative screenshots;13 distinct cases across original3/loaded10, reruns not extra coverage. Selected delivery503 controlled; PostgreSQL/API/routes/services and retry reads actual. Harness cwd/parenthesis corrections happened before browser execution; opener assertion corrected to existing same-key DOM identity, excluded from causal product failures.
+
+Actual shared Company/run/item/runtime-settings/outbox5-table REPEATABLE READ/READ ONLY counts and sorted full-row digests identical. Frontend-only restart;3changed local/container/served source-map/CSS sources and backend-api:8000 proxy match, other11owner IDs/images/StartedAt retained, running health checks healthy/frontendHTTP200. Existing db-bootstrapexited1 retained, no whole-database guarantee.
+
+Owned browser44tables/3Companies/4runs/7items/active0; contract0tables after actual per-test PG teardown. Canaryexit0 removed; company_list_contract_test/company_list_browser_test0connections before DROP, both absent, shared jobsdbOID16384retained. Two exact configs removed/owned Vite5178absent; no model copies/rootRedis mutation or deletion/external provider/security change. Exact target guards precede connections/DDL; adminpostgresautocommitTrue. Durable cleanup/runtime/shared JSON and reproduction helpers committed.
+
+Root reviewed exact source/PRD/design/plan/contracts/request ownership/visuals/runtime/cleanup; one-shot read-only scout failed at cumulative thread limit, no independent-review claim. Child archived; one existing issue118 completion comment6048878404 patched with evidence, issueOPEN for explicit manual QA, no duplicate/closure/push. trellis-finish-work applied for archive/journal; current task pointer cleared. Broader hierarchy/focus/reflow/contrast/touch and measured efficiency remain; prior actual query audit retained implementation, not another code delivery.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `24ec1253` | (see git log) |
+| `41dec737` | (see git log) |
+
+### Testing
+
+- Original loaded failure reproduced25→0; same loop now retains25/25.
+- Frontend446/46, full ESLint/production build and actual PostgreSQL23/0skip pass.
+- Original Company browser3 plus loaded10 pass; final new5 Range/visual rerun
+  passes without counting repeated executions as extra distinct scenarios.
+- Query/page/draft/read ownership, native saved detail/focus/return and actual
+  generation/failure409/new-ID/partial/recovery flows pass; delivery failures
+  and external LLM outputs controlled, database/routes/services actual.
+- Scoped shared five-table row digests match, three changed frontend sources/
+  proxy/eleven retained runtime owners/health verified; owned resources cleaned.
+
+### Status
+
+[OK] **Selected child complete; broad goal ACTIVE and unfinished.**
+
+### Next Steps
+
+- Continue broader hierarchy/focus/reflow/contrast/touch and validated efficiency
+  audits; Company refresh loss resolved, existing measured queries retained.
+- Parent planning/unfinished with19 local code deliveries/18 completed linked
+  children. Issue118 OPEN for explicit manual QA; ten unrelated tasks preserved.
+- Preserve security exclusion and existing provider/AT/zoom evidence boundaries;
+  no issue closure or push.

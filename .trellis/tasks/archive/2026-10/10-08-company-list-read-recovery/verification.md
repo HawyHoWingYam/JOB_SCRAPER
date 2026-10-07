@@ -118,8 +118,8 @@ logs keep relevant outputs/results, with full-suite/red verbosity condensed.
 
 Issue118 remains OPEN for explicit manual QA. Work24ec1253/archive720fe134;
 one existing completion comment6048878404 was updated with scoped evidence,
-without creating a duplicate. Final session record follows in the developer
-journal. Source851-line SHA unchanged; parent now19 code deliveries/18 completed
+without creating a duplicate. Session103 is recorded in `.trellis/workspace/KarasHawy/journal-3.md`
+with work24ec1253 and parent41dec737. Source851-line SHA unchanged; parent now19 code deliveries/18 completed
 linked children and broad goal remain unfinished, with security excluded and
 ten unrelated tasks preserved. Branch has not been pushed.
 
