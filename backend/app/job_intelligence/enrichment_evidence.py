@@ -5,12 +5,15 @@ from typing import Literal
 
 from sqlalchemy.orm import Session
 
+from app.job_intelligence.foundation.hashing import normalized_content_hash
+
 from app.job_intelligence.source_attributes import (
     EmploymentTypeView,
     SourceJobAttributes,
     SourceJobAttributesView,
 )
 from app.models.job import Job
+from app.models.manual_job import ManualJobEvidence
 
 
 MANUAL_ORIGIN = "manual"
@@ -21,6 +24,23 @@ class JobEnrichmentInput:
     origin: str
     evidence: SourceJobAttributesView
     operator_authored_fields: frozenset[str]
+    input_fingerprint: str
+
+
+def source_enrichment_input_fingerprint(job: Job, source_evidence_hash: str) -> str:
+    """Fingerprint Source-owned facts used by one AI request, not search text."""
+    return normalized_content_hash(
+        {
+            "contract": "source-job-enrichment-input-v1",
+            "source_site": str(job.source_site or "").strip().lower(),
+            "source_job_id": job.source_job_id,
+            "title": job.title,
+            "description": job.description or "",
+            "source_classification_name": job.source_classification_name or "",
+            "source_subclassification_name": job.source_subclassification_name or "",
+            "source_attribute_evidence_hash": source_evidence_hash,
+        }
+    )
 
 
 @dataclass(frozen=True)
@@ -46,7 +66,7 @@ class JobEnrichmentEvidence:
         return self._inspect_source(job)
 
     def _inspect_manual(self, job: Job) -> JobEnrichmentInspection:
-        evidence = job.manual_evidence
+        evidence = self.db.get(ManualJobEvidence, job.id, populate_existing=True)
         if evidence is None:
             return JobEnrichmentInspection(
                 status="excluded",
@@ -81,6 +101,7 @@ class JobEnrichmentEvidence:
                 operator_authored_fields=frozenset(
                     str(field) for field in (evidence.operator_authored_fields or [])
                 ),
+                input_fingerprint=evidence.evidence_hash,
             ),
         )
 
@@ -98,6 +119,9 @@ class JobEnrichmentEvidence:
                 origin=str(job.source_site or "").strip().lower(),
                 evidence=evidence,
                 operator_authored_fields=frozenset(),
+                input_fingerprint=source_enrichment_input_fingerprint(
+                    job, evidence.evidence_hash
+                ),
             ),
         )
 
@@ -107,4 +131,5 @@ __all__ = [
     "JobEnrichmentInput",
     "JobEnrichmentInspection",
     "MANUAL_ORIGIN",
+    "source_enrichment_input_fingerprint",
 ]

@@ -13,6 +13,7 @@ from sqlalchemy.orm import sessionmaker
 from app.models.company import Company
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence
+from app.models.source_job_attributes import JobSourceAttributeProjection
 from app.models.related_jobs_snapshot import (
     JobRelatedJobsSnapshot,
     JobRelatedJobsSnapshotItem,
@@ -35,6 +36,7 @@ def related_db():
         Company.__table__,
         Job.__table__,
         ManualJobEvidence.__table__,
+        JobSourceAttributeProjection.__table__,
         JobRelatedJobsSnapshot.__table__,
         JobRelatedJobsSnapshotItem.__table__,
     ]

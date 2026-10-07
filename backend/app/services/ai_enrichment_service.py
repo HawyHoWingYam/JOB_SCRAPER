@@ -10,7 +10,7 @@ import logging
 from typing import Any, Callable, Dict, List, Optional
 from uuid import UUID
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
 from app.ai.job_insight_extractor import JobInsightExtractor, get_job_insight_extractor
 from app.ai.llm_client import LLMResponseFormatError, LLMUpstreamError, get_llm_status
@@ -19,7 +19,6 @@ from app.job_intelligence.current_taxonomies.enrichment import (
 )
 from app.job_intelligence.enrichment_evidence import (
     JobEnrichmentEvidence,
-    MANUAL_ORIGIN,
 )
 from app.models.job import Job
 from app.database import SessionLocal
@@ -43,17 +42,16 @@ class AIEnrichmentService:
         results: Dict[str, Any] = {"job_id": str(job.id), "status": "success"}
 
         try:
-            is_manual = str(job.source_site or "").strip().lower() == MANUAL_ORIGIN
-            if is_manual:
-                # Capture facts and evidence together, even if the caller loaded
-                # this ORM instance before a committed operator edit.
-                self._refresh_manual_job_for_update(job, db)
+            if not self._refresh_job_for_update(
+                job, db, job_id=UUID(results["job_id"])
+            ):
+                db.rollback()
+                return self._changed_evidence_result(results["job_id"])
             inspection = JobEnrichmentEvidence(db).inspect(job)
-            if not inspection.supported:
-                if is_manual:
-                    db.rollback()
+            if not inspection.supported or job.is_deleted:
+                db.rollback()
                 return {
-                    "job_id": str(job.id),
+                    "job_id": results["job_id"],
                     "status": "excluded",
                     "error": inspection.reason or "job_enrichment_not_supported",
                     "error_code": inspection.reason or "job_enrichment_not_supported",
@@ -75,10 +73,9 @@ class AIEnrichmentService:
             )
             title = job.title
             description = job.description or ""
-            if is_manual:
-                # This transaction only read prompt inputs. Release its row lock
-                # before waiting on the provider so intake can keep accepting edits.
-                db.rollback()
+            # Release the read lock before the provider so Source repair and
+            # Manual intake can commit while generation is in flight.
+            db.rollback()
             insight = await self.insight_extractor.extract(
                 title=title,
                 description=description,
@@ -93,27 +90,27 @@ class AIEnrichmentService:
                 related_jobs_candidates=related_jobs_candidates,
             )
 
-            if is_manual:
-                # Intake takes the same lock. Hold it through the final commit so
-                # evidence cannot change between this comparison and publication.
-                self._refresh_manual_job_for_update(job, db)
-                current_input = JobEnrichmentEvidence(db).inspect(job).enrichment_input
-                if (
-                    job.is_deleted
-                    or current_input is None
-                    or current_input.origin != enrichment_input.origin
-                    or current_input.evidence.evidence_hash
-                    != enrichment_input.evidence.evidence_hash
-                    or current_input.operator_authored_fields
-                    != enrichment_input.operator_authored_fields
-                ):
-                    db.rollback()
-                    return {
-                        "job_id": results["job_id"],
-                        "status": "error",
-                        "error_code": "job_evidence_changed",
-                        "error": "Job facts changed during AI generation. Retry to use the current facts.",
-                    }
+            # Writers take the same lock. Keep it through the single publication
+            # commit so comparison cannot race with a newer Source/Manual write.
+            present = self._refresh_job_for_update(
+                job, db, job_id=UUID(results["job_id"])
+            )
+            current_input = (
+                JobEnrichmentEvidence(db).inspect(job).enrichment_input
+                if present
+                else None
+            )
+            if (
+                not present
+                or job.is_deleted
+                or current_input is None
+                or current_input.origin != enrichment_input.origin
+                or current_input.input_fingerprint != enrichment_input.input_fingerprint
+                or current_input.operator_authored_fields
+                != enrichment_input.operator_authored_fields
+            ):
+                db.rollback()
+                return self._changed_evidence_result(results["job_id"])
 
             llm_status = get_llm_status("jobs")
             extracted_skills = insight.get("skills") or []
@@ -160,14 +157,14 @@ class AIEnrichmentService:
                 provenance={
                     "method": "constrained-ai-extraction",
                     "model": model_provenance,
-                    "job_evidence_hash": enrichment_input.evidence.evidence_hash,
+                    "job_evidence_hash": enrichment_input.input_fingerprint,
                 },
                 source="ai-extraction",
             )
             related_jobs = insight.get("related_jobs") or []
             RelatedJobsService(db).replace_snapshot(
                 source_job_id=job.id,
-                source_evidence_hash=enrichment_input.evidence.evidence_hash,
+                source_evidence_hash=enrichment_input.input_fingerprint,
                 model_provenance=model_provenance,
                 selections=related_jobs,
             )
@@ -179,7 +176,9 @@ class AIEnrichmentService:
             db.commit()
 
         except LLMUpstreamError as e:
-            logger.error(f"Enrichment upstream failure for job {job.id}: {e}")
+            logger.error(
+                f"Enrichment upstream failure for job {results['job_id']}: {e}"
+            )
             results["status"] = "error"
             error_text = str(e)
             if isinstance(e, LLMResponseFormatError):
@@ -202,7 +201,7 @@ class AIEnrichmentService:
             results["error"] = error_text
             db.rollback()
         except Exception as e:
-            logger.error(f"Enrichment failed for job {job.id}: {e}")
+            logger.error(f"Enrichment failed for job {results['job_id']}: {e}")
             results["status"] = "error"
             results["error"] = str(e)
             db.rollback()
@@ -210,9 +209,28 @@ class AIEnrichmentService:
         return results
 
     @staticmethod
-    def _refresh_manual_job_for_update(job: Job, db: Session) -> None:
-        db.refresh(job, with_for_update={"of": Job})
+    def _refresh_job_for_update(job: Job, db: Session, *, job_id: UUID) -> bool:
+        current = (
+            db.query(Job)
+            .options(undefer(Job.source_site), undefer(Job.source_job_id))
+            .filter(Job.id == job_id)
+            .populate_existing()
+            .with_for_update(of=Job)
+            .one_or_none()
+        )
+        if current is None:
+            return False
         db.expire(job, ["manual_evidence", "employment_type_assignments"])
+        return True
+
+    @staticmethod
+    def _changed_evidence_result(job_id: str) -> Dict[str, Any]:
+        return {
+            "job_id": job_id,
+            "status": "error",
+            "error_code": "job_evidence_changed",
+            "error": "Job facts changed during AI generation. Retry to use the current facts.",
+        }
 
     @staticmethod
     def _experience_evidence(

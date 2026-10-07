@@ -18,6 +18,8 @@ POSTGRESQL_JOB_INTELLIGENCE_SUITES = (
     ("test_manual_job_intake.py", "JOB_INTELLIGENCE_TEST_DATABASE_URL"),
     ("test_manual_job_search_lifecycle.py", "JOB_INTELLIGENCE_TEST_DATABASE_URL"),
     ("test_collected_job_search_lifecycle.py", "JOB_INTELLIGENCE_TEST_DATABASE_URL"),
+    ("test_source_ai_lifecycle.py", "JOB_INTELLIGENCE_TEST_DATABASE_URL"),
+    ("test_unified_ai_enrichment.py", "JOB_INTELLIGENCE_TEST_DATABASE_URL"),
     ("test_related_jobs_service.py", "JOB_INTELLIGENCE_TEST_DATABASE_URL"),
     ("test_company_enrichment.py", "JOB_INTELLIGENCE_TEST_DATABASE_URL"),
     ("test_company_description_lifecycle.py", "JOB_INTELLIGENCE_TEST_DATABASE_URL"),

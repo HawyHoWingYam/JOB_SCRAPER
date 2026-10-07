@@ -296,7 +296,9 @@ class SourceJobAttributes:
         )
 
     def get(self, job_id: UUID) -> SourceJobAttributesView:
-        projection = self.db.get(JobSourceAttributeProjection, job_id)
+        projection = self.db.get(
+            JobSourceAttributeProjection, job_id, populate_existing=True,
+        )
         if projection is None:
             raise ValueError(f"Job {job_id} has no Source Job Attributes")
 

@@ -1,0 +1,662 @@
+from __future__ import annotations
+
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+import os
+from threading import Event
+import time
+
+import pytest
+from sqlalchemy import create_engine, delete, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import sessionmaker
+
+from app.database import Base
+from app.job_intelligence.current_taxonomies.enrichment import CurrentSkillEnrichment
+from app.job_intelligence.enrichment_evidence import JobEnrichmentEvidence
+from app.job_intelligence.source_attributes import (
+    EMPLOYMENT_TYPE_SEEDS,
+    SourceJobAttributeEvidence,
+    SourceJobAttributes,
+)
+from app.models import Company, Job
+from app.models.source_job_attributes import (
+    EmploymentType,
+    JobSourceAttributeProjection,
+)
+from app.models.current_taxonomy import (
+    CurrentJobSkillAssignment,
+    CurrentJobSkillMention,
+    CurrentTaxonomyNodeRecord,
+)
+from app.models.job_embedding import JobEmbedding
+from app.models.related_jobs_snapshot import (
+    JobRelatedJobsSnapshot,
+    JobRelatedJobsSnapshotItem,
+)
+from app.repositories.job_repository import JobRepository
+from app.services.ai_enrichment_service import AIEnrichmentService
+from app.services.jobsdb_detail_repair_service import JobsDBDetailRepairService
+from app.services.related_jobs_service import RelatedJobsService
+from app.services.embedding_document_builder import EmbeddingDocumentBuilder
+from app.search.embedding_contract import EMBEDDING_DIMENSIONS
+
+
+@pytest.fixture()
+def database():
+    database_url = os.getenv("JOB_INTELLIGENCE_TEST_DATABASE_URL")
+    if not database_url:
+        pytest.skip("JOB_INTELLIGENCE_TEST_DATABASE_URL is not configured")
+    if not (make_url(database_url).database or "").endswith("_test"):
+        pytest.fail("Source AI lifecycle tests require a dedicated *_test database")
+    engine = create_engine(database_url)
+    with engine.begin() as connection:
+        connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+        connection.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+    Base.metadata.drop_all(engine)
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    with factory() as db:
+        db.add_all(
+            EmploymentType(code=code, label=label, sort_order=order)
+            for code, label, order in EMPLOYMENT_TYPE_SEEDS
+        )
+        db.add_all(
+            CurrentTaxonomyNodeRecord(
+                taxonomy="skill",
+                code=code,
+                level="skill",
+                labels={"en": name},
+                sort_order=order,
+                is_active=True,
+                is_assignable=True,
+            )
+            for order, (code, name) in enumerate(
+                [
+                    ("backend.python", "Python"),
+                    ("platform.kubernetes", "Kubernetes"),
+                ]
+            )
+        )
+        db.commit()
+    try:
+        yield factory
+    finally:
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def _evidence(source_site="jobsdb", **changes):
+    return SourceJobAttributeEvidence(
+        source_site=source_site,
+        classification_paths=(),
+        employment_labels=(),
+        **changes,
+    )
+
+
+def _create(database, *, source_site="jobsdb", description="Build Python platforms"):
+    with database() as db:
+        company = Company(
+            company_id="source-ai-company",
+            source_site=source_site,
+            source_company_id="source-ai-company",
+            name="Source AI Lifecycle Company",
+        )
+        db.add(company)
+        db.flush()
+        job, _ = JobRepository().upsert_source_job(
+            db,
+            {
+                "job_id": "source-ai-job",
+                "source_site": source_site,
+                "source_job_id": "source-ai-job",
+                "company_id": company.id,
+                "title": "Source Platform Engineer",
+                "description": description,
+            },
+            auto_commit=False,
+        )
+        SourceJobAttributes(db).project(job.id, _evidence(source_site))
+        job.ai_summary = "Retained source summary"
+        job.experience_summary = "Retained source experience"
+        job.experience_evidence = ["Retained evidence"]
+        db.commit()
+        return job.id
+
+
+class _Extractor:
+    def __init__(self, entered=None, release=None):
+        self.entered, self.release = entered, release
+        self.inputs = []
+
+    async def extract(self, **inputs):
+        self.inputs.append(inputs)
+        if self.entered is not None:
+            self.entered.set()
+            if not self.release.wait(10):
+                raise RuntimeError("Test did not release the Source extractor")
+        name = "Kubernetes" if "Kubernetes" in inputs["description"] else "Python"
+        return {
+            "summary": f"Current {name} source summary",
+            "skills": [
+                {
+                    "name": name,
+                    "disposition": "match_existing",
+                    "existing_skill": "platform.kubernetes"
+                    if name == "Kubernetes"
+                    else "backend.python",
+                    "evidence": f"Requires {name}",
+                }
+            ],
+            "confidence": 0.8,
+            "experience": {
+                "experience_level": "mid_level",
+                "experience_min_years": 2,
+                "experience_max_years": 4,
+                "summary": "Two to four years",
+                "evidence": [f"Requires {name}"],
+            },
+            "related_jobs": [
+                {
+                    "job_id": str(inputs["related_jobs_candidates"][0]["id"]),
+                    "reason": f"Current {name} responsibilities",
+                }
+            ]
+            if inputs["related_jobs_candidates"]
+            else [],
+        }
+
+
+def _service(monkeypatch, database, extractor):
+    monkeypatch.setattr("app.services.ai_enrichment_service.SessionLocal", database)
+    monkeypatch.setattr(
+        "app.services.ai_enrichment_service.get_llm_status", lambda _: {}
+    )
+    service = AIEnrichmentService()
+    service.insight_extractor = extractor
+    return service
+
+
+def test_source_repair_during_generation_discards_old_description_response(
+    database, monkeypatch
+):
+    identity = _create(database)
+    entered, release = Event(), Event()
+    service = _service(monkeypatch, database, _Extractor(entered, release))
+    with database() as db:
+        original_hash = SourceJobAttributes(db).get(identity).evidence_hash
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        work = executor.submit(lambda: asyncio.run(service.enrich_job_id(identity)))
+        try:
+            assert entered.wait(5)
+            with database() as db:
+                JobsDBDetailRepairService(db).apply_parsed_detail(
+                    db.get(Job, identity),
+                    {
+                        "description_html": "Operate Kubernetes clusters",
+                        "source_attribute_evidence": _evidence().to_payload(),
+                    },
+                )
+                db.commit()
+                assert (
+                    SourceJobAttributes(db).get(identity).evidence_hash == original_hash
+                )
+        finally:
+            release.set()
+        result = work.result(timeout=5)
+    assert result["status"] == "error"
+    assert result["error_code"] == "job_evidence_changed"
+    with database() as db:
+        job = db.get(Job, identity)
+        assert job.description == "Operate Kubernetes clusters"
+        assert job.ai_summary == "Retained source summary"
+        assert job.ai_enriched_at is None
+        assert job.experience_summary == "Retained source experience"
+        assert job.experience_evidence == ["Retained evidence"]
+
+
+def _seed_related(database, identity):
+    with database() as db:
+        source = db.get(Job, identity)
+        target = Job(
+            job_id="source-ai-related",
+            source_site="jobsdb",
+            source_job_id="related",
+            company_id=source.company_id,
+            title="Related Platform Engineer",
+            description="Build Python platforms and Kubernetes clusters",
+        )
+        db.add(target)
+        db.flush()
+        for job in (source, target):
+            document = EmbeddingDocumentBuilder().build_for_job(job)
+            db.add(
+                JobEmbedding(
+                    job_id=job.id,
+                    document_text=document.document_text,
+                    document_hash=document.document_hash,
+                    embedding_dimensions=EMBEDDING_DIMENSIONS,
+                    embedding=[1.0] + [0.0] * (EMBEDDING_DIMENSIONS - 1),
+                )
+            )
+        db.commit()
+        return target.id
+
+
+def test_source_snapshot_reads_require_current_description_not_just_attributes(
+    database, monkeypatch
+):
+    identity = _create(database)
+    target = _seed_related(database, identity)
+    extractor = _Extractor()
+    service = _service(monkeypatch, database, extractor)
+    assert asyncio.run(service.enrich_job_id(identity))["status"] == "success"
+    with database() as db:
+        source_hash = SourceJobAttributes(db).get(identity).evidence_hash
+        snapshot_hash = db.get(JobRelatedJobsSnapshot, identity).source_evidence_hash
+        ranked = RelatedJobsService(db).recommend_for_job(identity)
+        assert ranked["result_source"] == "ai_ranked"
+        assert ranked["recommendations"][0]["id"] == target
+        JobRepository().upsert_source_job(
+            db,
+            {
+                "source_site": "jobsdb",
+                "source_job_id": "source-ai-job",
+                "description": "Operate Kubernetes clusters",
+            },
+            auto_commit=False,
+        )
+        db.commit()
+        assert SourceJobAttributes(db).get(identity).evidence_hash == source_hash
+    with database() as db:
+        assert (
+            db.get(JobRelatedJobsSnapshot, identity).source_evidence_hash
+            == snapshot_hash
+        )
+        assert RelatedJobsService(db).recommend_for_job(identity) == {
+            "result_source": "similarity",
+            "recommendations": [],
+        }
+    assert len(extractor.inputs) == 1
+
+
+def _intelligence(db, identity):
+    job = db.get(Job, identity)
+    snapshot = db.get(JobRelatedJobsSnapshot, identity)
+    return {
+        "summary": job.ai_summary,
+        "enriched_at": job.ai_enriched_at,
+        "experience": (
+            job.experience_level,
+            job.experience_min_years,
+            job.experience_max_years,
+            job.experience_summary,
+            job.experience_evidence,
+        ),
+        "skills": [
+            (row.skill_code, row.provenance)
+            for row in db.query(CurrentJobSkillAssignment)
+            .filter_by(job_id=identity)
+            .all()
+        ],
+        "mentions": [
+            (row.id, row.skill_code, row.status, row.provenance)
+            for row in db.query(CurrentJobSkillMention).filter_by(job_id=identity).all()
+        ],
+        "snapshot": (
+            snapshot.source_evidence_hash,
+            snapshot.updated_at,
+            snapshot.completed_at,
+            snapshot.model_provenance,
+        ),
+        "related": [
+            (row.target_job_id, row.position, row.reason)
+            for row in db.query(JobRelatedJobsSnapshotItem)
+            .filter_by(source_job_id=identity)
+            .all()
+        ],
+    }
+
+
+@pytest.mark.parametrize("source_site", ["jobsdb", "ctgoodjobs", "offertoday"])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"title": "Updated Platform Engineer"},
+        {"description": "Operate Kubernetes clusters"},
+        {"description": None},
+        {"description": "Build Python platforms"},
+        {"location": "Updated location", "salary_min": 35000},
+    ],
+)
+def test_source_upsert_fences_every_output_but_allows_current_input(
+    database,
+    monkeypatch,
+    source_site,
+    changes,
+):
+    identity = _create(database, source_site=source_site)
+    _seed_related(database, identity)
+    service = _service(monkeypatch, database, _Extractor())
+    assert asyncio.run(service.enrich_job_id(identity))["status"] == "success"
+    with database() as db:
+        prior = _intelligence(db, identity)
+        attribute_hash = SourceJobAttributes(db).get(identity).evidence_hash
+        assert prior["skills"][0][1]["job_evidence_hash"] == prior["snapshot"][0]
+        assert prior["snapshot"][0] != attribute_hash
+    entered, release = Event(), Event()
+    service.insight_extractor = _Extractor(entered, release)
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        work = executor.submit(lambda: asyncio.run(service.enrich_job_id(identity)))
+        try:
+            assert entered.wait(5)
+            with database() as db:
+                JobRepository().upsert_source_job(
+                    db,
+                    {
+                        "source_site": source_site,
+                        "source_job_id": "source-ai-job",
+                        **changes,
+                    },
+                    auto_commit=False,
+                )
+                db.commit()
+        finally:
+            release.set()
+        result = work.result(timeout=5)
+    changed_input = (
+        "title" in changes
+        or changes.get("description", "Build Python platforms")
+        != "Build Python platforms"
+    )
+    with database() as db:
+        job = db.get(Job, identity)
+        for field, value in changes.items():
+            assert getattr(job, field) == value
+        assert SourceJobAttributes(db).get(identity).evidence_hash == attribute_hash
+        if changed_input:
+            assert result["error_code"] == "job_evidence_changed"
+            assert _intelligence(db, identity) == prior
+        else:
+            assert result["status"] == "success"
+            assert job.ai_enriched_at > prior["enriched_at"]
+            assert (
+                db.get(JobRelatedJobsSnapshot, identity).source_evidence_hash
+                == prior["snapshot"][0]
+            )
+
+
+def test_source_ai_uses_full_description_beyond_search_document_limit(
+    database, monkeypatch
+):
+    description = "Build Python platforms. " * 110
+    identity = _create(database, description=description)
+    entered, release = Event(), Event()
+    service = _service(monkeypatch, database, _Extractor(entered, release))
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        work = executor.submit(lambda: asyncio.run(service.enrich_job_id(identity)))
+        try:
+            assert entered.wait(5)
+            with database() as db:
+                job = db.get(Job, identity)
+                document = EmbeddingDocumentBuilder().build_for_job(job)
+                JobRepository().upsert_source_job(
+                    db,
+                    {
+                        "source_site": "jobsdb",
+                        "source_job_id": "source-ai-job",
+                        "description": description + "Requires Kubernetes",
+                    },
+                    auto_commit=False,
+                )
+                assert (
+                    EmbeddingDocumentBuilder().build_for_job(job).document_hash
+                    == document.document_hash
+                )
+                db.commit()
+        finally:
+            release.set()
+        assert work.result(timeout=5)["error_code"] == "job_evidence_changed"
+
+
+@pytest.mark.parametrize(
+    "mutation", [
+        "attributes", "missing_attributes", "soft_delete", "physical_delete",
+        "legacy_role", "origin",
+    ]
+)
+def test_source_response_discards_changed_or_missing_evidence(
+    database, monkeypatch, mutation
+):
+    identity = _create(database)
+    entered, release = Event(), Event()
+    service = _service(monkeypatch, database, _Extractor(entered, release))
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        work = executor.submit(lambda: asyncio.run(service.enrich_job_id(identity)))
+        try:
+            assert entered.wait(5)
+            with database() as db:
+                job = db.query(Job).filter_by(id=identity).with_for_update().one()
+                if mutation == "attributes":
+                    SourceJobAttributes(db).project(
+                        identity, _evidence(work_arrangements=("Remote",))
+                    )
+                elif mutation == "missing_attributes":
+                    db.execute(
+                        delete(JobSourceAttributeProjection).where(
+                            JobSourceAttributeProjection.job_id == identity
+                        )
+                    )
+                elif mutation == "soft_delete":
+                    job.is_deleted = True
+                elif mutation == "legacy_role":
+                    # Simulate a retained legacy fact being corrected outside
+                    # the retired source-attribute scalar writer.
+                    job.source_subclassification_name = "Accounting"
+                elif mutation == "origin":
+                    job.source_site = "ctgoodjobs"
+                else:
+                    db.execute(delete(Job).where(Job.id == identity))
+                db.commit()
+        finally:
+            release.set()
+        result = work.result(timeout=5)
+    assert result["status"] == "error"
+    assert result["error_code"] == "job_evidence_changed"
+    with database() as db:
+        assert db.query(CurrentJobSkillMention).count() == 0
+        assert db.query(JobRelatedJobsSnapshot).count() == 0
+        job = db.get(Job, identity)
+        if job:
+            assert job.ai_summary == "Retained source summary"
+            assert job.ai_enriched_at is None
+
+
+def test_source_capture_and_snapshot_read_refresh_preloaded_facts_and_projection(
+    database, monkeypatch
+):
+    identity = _create(database)
+    _seed_related(database, identity)
+    extractor = _Extractor()
+    service = _service(monkeypatch, database, extractor)
+    with database() as db:
+        preloaded = db.get(Job, identity)
+        projection = db.get(JobSourceAttributeProjection, identity)
+        prior_hash = projection.evidence_hash
+        with database() as writer:
+            JobRepository().upsert_source_job(
+                writer,
+                {
+                    "source_site": "jobsdb",
+                    "source_job_id": "source-ai-job",
+                    "title": "Current Source Role",
+                    "description": "Operate Kubernetes clusters",
+                },
+                auto_commit=False,
+            )
+            SourceJobAttributes(writer).project(
+                identity, _evidence(work_arrangements=("Remote",))
+            )
+            writer.commit()
+        assert preloaded.title == "Source Platform Engineer"
+        assert projection.evidence_hash == prior_hash
+        assert asyncio.run(service.enrich_job(preloaded, db))["status"] == "success"
+        assert extractor.inputs[0]["title"] == "Current Source Role"
+        assert extractor.inputs[0]["description"] == "Operate Kubernetes clusters"
+        captured = (
+            JobEnrichmentEvidence(db)
+            .inspect(preloaded)
+            .enrichment_input.input_fingerprint
+        )
+        assert db.get(JobRelatedJobsSnapshot, identity).source_evidence_hash == captured
+        assert projection.evidence_hash != prior_hash
+        # Source repair invalidates its embedding, so rebuild a deterministic test
+        # vector for a real candidate and save a nonempty current AI snapshot.
+        document = EmbeddingDocumentBuilder().build_for_job(preloaded)
+        db.add(
+            JobEmbedding(
+                job_id=identity,
+                document_text=document.document_text,
+                document_hash=document.document_hash,
+                embedding_dimensions=EMBEDDING_DIMENSIONS,
+                embedding=[1.0] + [0.0] * (EMBEDDING_DIMENSIONS - 1),
+            )
+        )
+        db.commit()
+        assert asyncio.run(service.enrich_job(preloaded, db))["status"] == "success"
+        assert (
+            RelatedJobsService(db).recommend_for_job(identity)["result_source"]
+            == "ai_ranked"
+        )
+        with database() as writer:
+            JobRepository().upsert_source_job(
+                writer,
+                {
+                    "source_site": "jobsdb",
+                    "source_job_id": "source-ai-job",
+                    "title": "Newer title",
+                },
+                auto_commit=False,
+            )
+            writer.commit()
+        assert preloaded.title == "Current Source Role"
+        assert (
+            RelatedJobsService(db).recommend_for_job(identity)["result_source"]
+            == "similarity"
+        )
+        assert preloaded.title == "Newer title"
+
+
+@pytest.mark.parametrize(
+    "mutation", ["historical_hash", "attributes", "missing_attributes", "metadata"]
+)
+def test_source_snapshot_requires_verifiable_current_input(
+    database, monkeypatch, mutation
+):
+    identity = _create(database)
+    target = _seed_related(database, identity)
+    extractor = _Extractor()
+    service = _service(monkeypatch, database, extractor)
+    assert asyncio.run(service.enrich_job_id(identity))["status"] == "success"
+    with database() as db:
+        snapshot = db.get(JobRelatedJobsSnapshot, identity)
+        saved_time = snapshot.updated_at
+        if mutation == "historical_hash":
+            snapshot.source_evidence_hash = (
+                SourceJobAttributes(db).get(identity).evidence_hash
+            )
+        elif mutation == "attributes":
+            SourceJobAttributes(db).project(
+                identity, _evidence(work_arrangements=("Remote",))
+            )
+        elif mutation == "missing_attributes":
+            db.execute(
+                delete(JobSourceAttributeProjection).where(
+                    JobSourceAttributeProjection.job_id == identity
+                )
+            )
+        else:
+            JobRepository().upsert_source_job(
+                db,
+                {
+                    "source_site": "jobsdb",
+                    "source_job_id": "source-ai-job",
+                    "location": "New location",
+                },
+                auto_commit=False,
+            )
+        db.commit()
+        assert RelatedJobsService(db).recommend_for_job(identity)["result_source"] == (
+            "ai_ranked" if mutation == "metadata" else "similarity"
+        )
+        assert db.query(JobRelatedJobsSnapshotItem).one().target_job_id == target
+        if mutation != "historical_hash":
+            assert db.get(JobRelatedJobsSnapshot, identity).updated_at == saved_time
+    assert len(extractor.inputs) == 1
+
+
+def test_source_upsert_waits_for_guarded_ai_publication_transaction(
+    database, monkeypatch
+):
+    identity = _create(database)
+    publishing, release = Event(), Event()
+
+    class PausedSkillPublication(CurrentSkillEnrichment):
+        def replace_job_skills(self, **values):
+            publishing.set()
+            if not release.wait(10):
+                raise RuntimeError("Test did not release Source publication")
+            return super().replace_job_skills(**values)
+
+    service = _service(monkeypatch, database, _Extractor())
+    monkeypatch.setattr(
+        "app.services.ai_enrichment_service.CurrentSkillEnrichment",
+        PausedSkillPublication,
+    )
+
+    def edit():
+        with database() as db:
+            JobRepository().upsert_source_job(
+                db,
+                {
+                    "source_site": "jobsdb",
+                    "source_job_id": "source-ai-job",
+                    "description": "Operate Kubernetes clusters",
+                },
+                auto_commit=False,
+            )
+            db.commit()
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        work = executor.submit(lambda: asyncio.run(service.enrich_job_id(identity)))
+        try:
+            assert publishing.wait(5)
+            writer = executor.submit(edit)
+            deadline = time.monotonic() + 3
+            blocked = False
+            while time.monotonic() < deadline:
+                with database() as db:
+                    blocked = bool(
+                        db.execute(
+                            text(
+                                "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() "
+                                "AND wait_event_type = 'Lock' AND cardinality(pg_blocking_pids(pid)) > 0"
+                            )
+                        ).first()
+                    )
+                if blocked:
+                    break
+                time.sleep(0.02)
+            assert blocked, "Source writer did not wait for guarded AI publication"
+        finally:
+            release.set()
+        assert work.result(timeout=5)["status"] == "success"
+        writer.result(timeout=5)
+    with database() as db:
+        job = db.get(Job, identity)
+        assert job.description == "Operate Kubernetes clusters"
+        assert job.ai_summary == "Current Python source summary"
+        assert db.get(JobRelatedJobsSnapshot, identity).source_evidence_hash != (
+            JobEnrichmentEvidence(db).inspect(job).enrichment_input.input_fingerprint
+        )

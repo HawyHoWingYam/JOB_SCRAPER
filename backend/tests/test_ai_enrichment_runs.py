@@ -39,6 +39,7 @@ from app.services.enrichment_run_service import (
     PendingJobFilters,
 )
 from app.services.ai_enrichment_service import AIEnrichmentService
+from app.job_intelligence.enrichment_evidence import JobEnrichmentEvidence
 
 
 @compiles(UUID, "sqlite")
@@ -419,6 +420,7 @@ async def test_ordinary_ai_enrichment_publishes_skills_in_one_result(
         ],
     )
 
+    input_fingerprint = JobEnrichmentEvidence(db).inspect(job).enrichment_input.input_fingerprint
     result = await service.enrich_job(job, db)
 
     assert result["status"] == "success"
@@ -435,7 +437,7 @@ async def test_ordinary_ai_enrichment_publishes_skills_in_one_result(
     assert replacements[0]["provenance"] == {
         "method": "constrained-ai-extraction",
         "model": {"provider": "test", "name": "model"},
-        "job_evidence_hash": "0" * 64,
+        "job_evidence_hash": input_fingerprint,
     }
 
 

@@ -24,6 +24,13 @@ Primary reads include `GET /api/jobs/{id}`, `POST /api/jobs/search`,
   payload and is not searchable.
 - A usable current snapshot returns `result_source="ai_ranked"`, at most five
   live targets in saved order, and one concise `reason` per result.
+- Manual snapshots require current Manual evidence equality. Source snapshots
+  require the saved full AI input fingerprint to equal current Source facts and
+  attribute evidence using `source_enrichment_input_fingerprint`. Read snapshot
+  hash, source Job facts and projection hash in one SQL statement; refresh loaded
+  entities and include deferred Source identity so stale ORM values cannot pass.
+- Historical Source snapshots with attribute-only hashes are unverifiable and
+  use similarity. Retain saved rows; reads neither reset Jobs nor queue new AI.
 - Missing, empty, or unusable snapshots return
   `result_source="similarity"` from the deterministic service without an AI
   reason or provider call.
@@ -44,6 +51,8 @@ Primary reads include `GET /api/jobs/{id}`, `POST /api/jobs/search`,
 | Skill projection exists but is empty | Available empty governed Skill state |
 | Unresolved Skill evidence exists | Keep internal; omit from product response |
 | Saved target is deleted/unavailable | Omit target; fall back if no live target remains |
+| Saved input differs from current title/Description/evidence, or evidence is missing | Return similarity without saved AI reasons |
+| Source snapshot contains only a historical attribute hash | Return similarity; retain historical data |
 | Source embedding is missing | Deterministic service may return an empty list |
 | Fixture copies differ | Contract test fails |
 
@@ -59,6 +68,10 @@ Primary reads include `GET /api/jobs/{id}`, `POST /api/jobs/search`,
 
 - Backend tests cover schema/fixture parity, governed Skills, export,
   embeddings, snapshot ordering, replacement, deleted targets, and fallback.
+- Real PostgreSQL Source lifecycle tests cover title/Description and attribute
+  changes, historical hashes, missing evidence, preloaded ORM refresh, unchanged
+  metadata, and no extraction on reads. Source AI browser retry asserts the
+  resulting Summary, governed Skills and AI-ranked reason in Job Detail.
 - Frontend tests cover the three exact Related Jobs labels and absence of
   secondary operations or unresolved-evidence panels.
 

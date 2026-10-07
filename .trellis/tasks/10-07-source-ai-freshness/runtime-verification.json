@@ -1,0 +1,74 @@
+[
+  {
+    "container": "backend-api",
+    "file": "app/job_intelligence/enrichment_evidence.py",
+    "sha256": "0be6cfb285f941e55e4edefc00c040f2a2659c2bc289200e09357ecbdeefa429",
+    "matches_workspace": true
+  },
+  {
+    "container": "backend-api",
+    "file": "app/job_intelligence/source_attributes/module.py",
+    "sha256": "52633a599846ffdcc994db1d3f2a1b558199448e0178996e430aedde071cc21a",
+    "matches_workspace": true
+  },
+  {
+    "container": "backend-api",
+    "file": "app/services/ai_enrichment_service.py",
+    "sha256": "7d94a38c1a02a57c7571fd69e133db65b087b041a832ace30be567bd6a39ed31",
+    "matches_workspace": true
+  },
+  {
+    "container": "backend-api",
+    "file": "app/services/related_jobs_service.py",
+    "sha256": "2d278c1c160daa4281302bbf7c7658e73ec342f7e4f2f024f8bb9157ba048fa7",
+    "matches_workspace": true
+  },
+  {
+    "container": "job_scraper-enrichment-worker-1",
+    "file": "app/job_intelligence/enrichment_evidence.py",
+    "sha256": "0be6cfb285f941e55e4edefc00c040f2a2659c2bc289200e09357ecbdeefa429",
+    "matches_workspace": true
+  },
+  {
+    "container": "job_scraper-enrichment-worker-1",
+    "file": "app/job_intelligence/source_attributes/module.py",
+    "sha256": "52633a599846ffdcc994db1d3f2a1b558199448e0178996e430aedde071cc21a",
+    "matches_workspace": true
+  },
+  {
+    "container": "job_scraper-enrichment-worker-1",
+    "file": "app/services/ai_enrichment_service.py",
+    "sha256": "7d94a38c1a02a57c7571fd69e133db65b087b041a832ace30be567bd6a39ed31",
+    "matches_workspace": true
+  },
+  {
+    "container": "job_scraper-enrichment-worker-1",
+    "file": "app/services/related_jobs_service.py",
+    "sha256": "2d278c1c160daa4281302bbf7c7658e73ec342f7e4f2f024f8bb9157ba048fa7",
+    "matches_workspace": true
+  },
+  {
+    "container": "job_scraper-recommendation-api-1",
+    "file": "app/job_intelligence/enrichment_evidence.py",
+    "sha256": "0be6cfb285f941e55e4edefc00c040f2a2659c2bc289200e09357ecbdeefa429",
+    "matches_workspace": true
+  },
+  {
+    "container": "job_scraper-recommendation-api-1",
+    "file": "app/job_intelligence/source_attributes/module.py",
+    "sha256": "52633a599846ffdcc994db1d3f2a1b558199448e0178996e430aedde071cc21a",
+    "matches_workspace": true
+  },
+  {
+    "container": "job_scraper-recommendation-api-1",
+    "file": "app/services/ai_enrichment_service.py",
+    "sha256": "7d94a38c1a02a57c7571fd69e133db65b087b041a832ace30be567bd6a39ed31",
+    "matches_workspace": true
+  },
+  {
+    "container": "job_scraper-recommendation-api-1",
+    "file": "app/services/related_jobs_service.py",
+    "sha256": "2d278c1c160daa4281302bbf7c7658e73ec342f7e4f2f024f8bb9157ba048fa7",
+    "matches_workspace": true
+  }
+]

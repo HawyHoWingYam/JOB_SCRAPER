@@ -10,6 +10,7 @@ enrichment is separate.
 
 ```python
 AIEnrichmentService.enrich_job(job, db) -> dict
+source_enrichment_input_fingerprint(job, source_evidence_hash) -> str
 JobInsightExtractor.extract(
     title,
     description,
@@ -52,18 +53,29 @@ Persistence adds one current snapshot per source Job in
   with one final commit. Any failure rolls back all new outputs.
 - Operator-authored Job facts and operator-authored Skill decisions are
   protected from later enrichment.
-- Manual prompt capture refreshes and locks only the Job row, then inspects
-  evidence and operator authority together. Release this read transaction
-  before awaiting the provider; intake must remain available during generation.
-- After response validation and before any mutation, refresh/lock the Manual
-  Job again and reload its evidence relationships. Require the captured origin,
-  evidence hash, and operator-authored field set to match the current input.
+- Prompt capture refreshes and locks only the Job row for every supported
+  origin, then reloads evidence and operator authority. Release this read
+  transaction before awaiting the provider so Source repair/upsert and Manual
+  intake can commit during generation. Preloaded ORM objects are not authority.
+- Manual input fingerprints retain the existing Manual evidence hash. Source
+  fingerprints use `source-job-enrichment-input-v1` canonical SHA-256 over Source
+  identity, title, full untruncated Description, role-relevant legacy
+  classification labels, and Source attribute evidence hash. This does not alter
+  the Source attribute hash or reuse the truncated search-document hash.
+  Salary/location and AI-derived experience outputs are not prompt fingerprints.
+- After response validation and before any mutation, refresh/lock the Job
+  again and reload evidence. Require the captured origin, input fingerprint,
+  and operator-authored field set to match the current input.
   Changed, missing, or no-longer-eligible evidence discards the complete response
   with `status=error`, `error_code=job_evidence_changed`. Preserve prior
   intelligence; never emit a success event for that discarded response.
 - Hold the final `FOR UPDATE OF jobs` lock through the existing single commit.
-  This closes the comparison/publication race with Manual intake, which takes
-  the same lock. A new receipt with identical facts does not invalidate results.
+  This closes the comparison/publication race with Source repair/upsert and
+  Manual intake, which take the same lock. Identical facts and unrelated metadata
+  changes do not invalidate results. Deleted Jobs cannot publish new outputs.
+- Snapshot `source_evidence_hash` and Skill provenance `job_evidence_hash` store
+  the captured input fingerprint. Manual values remain compatible. Source
+  attribute-only historical snapshot hashes do not prove current prompt facts.
 - The discarded response is an ordinary failed run item. Failed-only retry
   starts a new request from current facts; do not automatically call the provider
   again in the original attempt.
@@ -87,6 +99,9 @@ Persistence adds one current snapshot per source Job in
 | Saved snapshot has no live target rows | Return deterministic similarity results |
 | Manual Job has no description | Exclude as `needs_job_description` before provider call |
 | Manual evidence changes while provider is in flight | Fail as `job_evidence_changed`; publish none of that response |
+| Source title/full Description/role facts/attribute evidence changes, disappears, or Job is deleted during generation | Fail as `job_evidence_changed`; retain newer facts and prior intelligence |
+| Source salary/location changes with identical prompt facts | Publish normally against unchanged input fingerprint |
+| Source snapshot has an old attribute-only hash or changed/missing current evidence | Return deterministic similarity without old AI reasons or a provider call |
 | Manual facts remain identical through another edit receipt | Publish normally against the unchanged evidence hash |
 | Manual edit reaches the final publication transaction | Wait for Job lock, then preserve its newer facts as stale intelligence |
 | Empty explicit filters without acknowledgement | `422` |
@@ -119,6 +134,14 @@ Persistence adds one current snapshot per source Job in
   intake/edit/run monitoring/retry plus PostgreSQL, scoped Redis and the actual
   enrichment worker. Only external extraction is controlled. The canary refuses
   non-`_test` and non-empty databases and never clears shared state.
+- `test_source_ai_lifecycle.py` uses guarded real PostgreSQL for all three
+  Sources, complete prior-output retention, full Description tail changes,
+  deleted/missing evidence, preloaded Job/projection refresh, metadata-only
+  success, observed publication locks, and current/historical snapshot reads.
+- `sourceAiWorkflow.spec.js` with `source_ai_smoke_api.py` proves real API/Redis
+  enrichment worker failure and failed-only retry, real model embedding rebuild,
+  and browser Summary, Skills and AI-ranked Related Jobs. Only external insight
+  extraction is controlled; no paid request or shared database reset is involved.
 - Assert snapshot ordering, replacement, deleted targets, empty snapshot
   fallback, and no provider call on reads.
 - Assert ordinary preview/create/retry/stop/evidence eligibility behavior and

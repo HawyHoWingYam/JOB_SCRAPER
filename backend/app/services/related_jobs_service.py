@@ -4,11 +4,17 @@ from typing import Any, Sequence
 from uuid import UUID
 
 from sqlalchemy import delete, or_, select
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import Session, aliased, undefer
+
+from app.job_intelligence.enrichment_evidence import (
+    MANUAL_ORIGIN,
+    source_enrichment_input_fingerprint,
+)
 
 from app.models.company import Company
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence
+from app.models.source_job_attributes import JobSourceAttributeProjection
 from app.models.related_jobs_snapshot import (
     JobRelatedJobsSnapshot,
     JobRelatedJobsSnapshotItem,
@@ -80,13 +86,25 @@ class RelatedJobsService:
         source_job = aliased(Job)
         rows = tuple(
             self.db.execute(
-                select(JobRelatedJobsSnapshotItem, Job, Company)
+                select(
+                    JobRelatedJobsSnapshotItem,
+                    Job,
+                    Company,
+                    source_job,
+                    JobRelatedJobsSnapshot.source_evidence_hash,
+                    JobSourceAttributeProjection.evidence_hash,
+                )
                 .join(
                     JobRelatedJobsSnapshot,
-                    JobRelatedJobsSnapshot.source_job_id == JobRelatedJobsSnapshotItem.source_job_id,
+                    JobRelatedJobsSnapshot.source_job_id
+                    == JobRelatedJobsSnapshotItem.source_job_id,
                 )
                 .join(source_job, source_job.id == JobRelatedJobsSnapshot.source_job_id)
                 .outerjoin(ManualJobEvidence, ManualJobEvidence.job_id == source_job.id)
+                .outerjoin(
+                    JobSourceAttributeProjection,
+                    JobSourceAttributeProjection.job_id == source_job.id,
+                )
                 .join(Job, Job.id == JobRelatedJobsSnapshotItem.target_job_id)
                 .join(Company, Company.id == Job.company_id)
                 .where(
@@ -94,14 +112,27 @@ class RelatedJobsService:
                     source_job.is_deleted.is_(False),
                     or_(
                         source_job.source_site != "manual",
-                        ManualJobEvidence.evidence_hash == JobRelatedJobsSnapshot.source_evidence_hash,
+                        ManualJobEvidence.evidence_hash
+                        == JobRelatedJobsSnapshot.source_evidence_hash,
                     ),
                     Job.is_deleted.is_(False),
                 )
                 .order_by(JobRelatedJobsSnapshotItem.position)
                 .limit(min(max(limit, 0), self.MAX_RESULTS))
+                .options(
+                    undefer(source_job.source_site), undefer(source_job.source_job_id)
+                )
+                .execution_options(populate_existing=True)
             )
         )
+        if rows:
+            _, _, _, source, saved_hash, attribute_hash = rows[0]
+            if source.source_site != MANUAL_ORIGIN and (
+                attribute_hash is None
+                or source_enrichment_input_fingerprint(source, attribute_hash)
+                != saved_hash
+            ):
+                rows = ()
         if rows:
             return {
                 "result_source": "ai_ranked",
@@ -117,7 +148,7 @@ class RelatedJobsService:
                         else None,
                         "reason": item.reason,
                     }
-                    for item, job, company in rows
+                    for item, job, company, _source, _snapshot_hash, _attribute_hash in rows
                 ],
             }
         return {
