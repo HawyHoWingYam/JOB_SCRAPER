@@ -91,7 +91,7 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 3.1–3.3 Detail | P1/P2 grouping/provenance/field-state proposals | Preserve Source evidence vs governed Skills vs generated interpretation, historical saved content and actual freshness. Compare anchor/disclosure/tabs using real review flows before choosing. |
 | 3.4 Related Jobs | Source observes then-local implementation; P1 regressions | Subsequently locally committed/loaded and fully verified navigation, Back/current rereads, retry and focus. Preserve AI-ranked vs similarity and reasons; similarity is not calibrated personal fit. |
 | 3.5 Manual editing | P1 unsent-exit protection locally delivered / regression scope | Child10-07-manual-job-unsaved-exit: confirmed silent Add Job input loss; guards changed unsent Cancel/toggle/Escape/backdrop/close, Sidebar/hash/Back and refresh; refusal keeps fields/editor/URL, clean/reverted input leaves directly. Submitted unknown commands retain original replay identity. Frontend384/backend771+6skip/actual recovery1/actual exits2/loaded2/shared1; real counts/events/worker/search/CSV, focus and Back/Forward passed. Only frontend restarted,11 owners retained, owned cleanup; issue103 awaits manual QA. |
-| 4.1–4.3 Visual system | P1/P2 state dimensions, hierarchy, interaction proposals | Separate posting/eligibility/freshness/execution, unknown neutral states, non-color cues. Company terminal outcome green styling remains observed candidate; tokens/contrast/motion require rendered checks. |
+| 4.1–4.3 Visual system | P1/P2 state dimensions, hierarchy, interaction proposals | Separate posting/eligibility/freshness/execution, unknown neutral states, non-color cues. Company terminal success/partial/failure/unknown tones locally delivered with readable labels and actual browser checks; broader tokens/contrast/motion remain to audit. |
 | 5.1–5.4 Guidance | P1/P2 contextual help/notification/loading/recovery proposals | Existing shared client IDs/errors and page deadlines observed. Company retry, Browser recovery, Related retry and Manual entry repair locally delivered. Further recoveries must match actual cause/replay contract. |
 | 6.1–6.5 Efficiency features | P2/P3 presets, history, named searches, comparison/bulk candidates | Define draft-vs-apply, versioned full criteria, dates/capabilities, selection scope and item eligibility. No unsupported Remote/AI-state filter or bulk-delete inferred from examples. |
 | 7.1–7.4 Accessibility / responsive | Cross-stage P1 gate plus P1/P2 touch/reflow proposals | Local keyboard Related/Manual/Filters/edit-focus and1366/1440/760/320 Browser reflow verified; Manual dirty exits and long multilingual1366/760 flows delivered. No blanket WCAG conformance. Next audit skip link, dialog background/inherited-disabled focus, zoom and contrast/motion. |
@@ -103,7 +103,7 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 13.5 / 17 Security | Excluded implementation | No authentication/throttling/security audit changes. Normal valid field/search constraints and truthful existing errors remain in UX scope. |
 | 14.1–14.4 Database | Measurement-required indexes/N+1/aggregate/cache investigations | Withdraw speculative missing-index/N+1 assumptions. Require real query counts/EXPLAIN/latency and unchanged counts; caching needs invalidation/TTL/write-read contracts. |
 | 14.5 Retention | Deferred separate lifecycle decision | No partition/archive/delete inferred or authorized by examples. |
-| 15.1 Companies | P1/P2 outcomes/read recovery; other feature demand separately | Retry ID isolation/actionable409/saved-description retention locally delivered. Outcome styling, then real supported search/sort/count/export candidates remain. |
+| 15.1 Companies | P1/P2 outcomes/read recovery; other feature demand separately | Retry ID isolation/actionable409 retained. Child10-07-company-run-outcome-feedback locally delivers persistent success/partial/fail/unknown panels, independent run/item GET errors, explicit read-only recovery and separate saved-description/failure detail. Frontend393/backend771+6skip/PG23/actual browser3/loaded1; no refresh POST or persisted changes; only frontend restarted,11 owners retained and owned cleanup. Issue106 awaits manual QA. Supported search/sort/count/export and wider detail/accessibility remain candidates. |
 | 15.2 Settings | Existing draft tests observed; P1 discoverability/readiness proposal | Audit tested/saved/configured/Jobs-vs-Companies-ready ownership. Tests may call providers; new runs/active settings and cost claims require actual contracts. |
 | 15.3 Operations | P1/P2 lifecycle/partial outcomes; P3 templates/comparison | Preserve existing source-scoped wizard, polling, cancellation acknowledgement and selected context. No second unvalidated authoring flow. |
 | 15.4 Whole journey | P2 first-use/navigation proposal | Include empty/non-AI path collect -> browse -> inspect -> analyze -> export and meaningful return context. Manual Dashboard repair is a selected first-use seam. |
@@ -213,7 +213,24 @@ old-state claim has been confirmed. Selected work must have a task with evidence
    drafts are not autosaved. Remaining competing priorities are Company outcome
    styling, Settings readiness, detail provenance and accessibility; broad goal
    and this program stay unfinished.
-8. Evaluate D efficiency features and E database/architecture work after named
+8. Completed delivery `10-07-company-run-outcome-feedback` from4.1/15.1:
+   initial and polled outcomes share persistent green/amber/red panels; unknown
+   is neutral with readable state. Command/run/item errors separated; explicit
+   GET refresh recovers while retaining known same-run items, clears new-ID
+   membership and ignores old errors. Saved descriptions remain visible during
+   running/failed replacements with separate actual failure context. Causal7
+   original failures, final Company43/frontend393/backend771+6skip/real PG23,
+   actual service/browser3 and loaded-owner read recovery1 passed. Actual
+   partial2success/1failure, controlled GET503 recovery, zero refreshPOST and
+   exact persisted snapshots verified at1366/760. Only frontend restarted;
+   eleven owners retained, source hashes/served UI/health matched. Canary
+   active0/exit0 and two owned DBs removed with0connections; no model copy,
+   test streams0 after fixture cleanup. Issue106 pending explicit manual QA.
+   Independent final review unavailable due thread limit; root review recorded.
+   Parent now records eight deliveries/seven completed linked children, remains
+   unfinished. Next evidenced audits: Settings readiness, detail provenance,
+   accessibility and valid efficiency features. Security remains excluded.
+9. Evaluate D efficiency features and E database/architecture work after named
    workflow evidence. Record deferred/declined choices; do not carry over the old
    speculative schedules/DDL/usage metrics or duplicate completed child tasks.
 
