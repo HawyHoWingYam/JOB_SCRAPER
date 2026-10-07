@@ -1435,3 +1435,90 @@ broad autonomous goal remains **ACTIVE**. Issue #99 awaits explicit user manual 
 - Validate Dashboard Manual readiness and displayed/returned Skill semantics before selecting a change.
 - Audit Company terminal failure feedback and remaining detail/accessibility proposals.
 - Preserve ten unrelated tasks and the existing security exclusion.
+
+
+## Session 87: Dashboard Manual readiness and revised UI UX goal
+
+**Date**: 2026-10-07
+**Task**: Dashboard Manual readiness and revised UI UX goal
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Delivered Manual readiness/repair navigation, updated 851-line recommendations and Section 19 goal coverage, full quality/real browser/runtime/owned cleanup; parent goal remains active.
+
+### Main Changes
+
+Completed the Dashboard Manual readiness child under the active UI/UX goal.
+Root owns scope, implementation, independent-review disposition and final checks.
+User updated the recommendation document during work; root reread all 851 lines,
+synchronized the tracked parent source hash/version boundary/coverage1–19, and
+prioritized Browser sections 2/19 clarity/prototype audit. The source remains user-owned
+and ignored by docs/*; no force-add/overwrite. Security exclusion persists.
+
+Delivered actual independently loaded Manual pending/needs-description metrics,
+loading/unavailable/stale/zero feedback and isolated retry/timestamp even stats
+fails; honest all-Manual repair entry; one normalized supported source contract
+across URL, UI submit, session, combined Skills and CSV export. Updated Section 1.1 pending
+copy distinguishes candidates from scheduled work and explicitly directs preview.
+No new production backend/schema/query, automatic AI or Manual replay behavior.
+
+Causal red/green at Dashboard region, source hash, Browser route/session precedence
+and updated pending copy. Final frontend 355/37 passed10.24s; official backend
+pytest tests -q: 761 passed/6 skipped in 103.58s; actual PG HTTP/snapshot: 21 passed in 40.14s. Lint/Ruff/
+whitespace/context pass; build 2.38s. Original fresh Standards 0/Spec 0 and fresh
+revision alignment Standards 0/Spec 0; root performed final validation.
+
+Existing real PG/Redis/EnrichmentWorker canary: 3 passed in 31.4s: original generation
+race/retry plus blank description -> Dashboard -> Manual-only browse/reload/CSV
+-> keyboard edit/save/close -> new counts -> explicit AI run -> current saved
+summary/Skills/hashes at1366/760. Source excluded, reads preserve input/events,
+no run POST before explicit action, save alone leaves AI timestamp null.
+Only external extraction controlled; ordinary HTTP/persistence/worker are real.
+
+Only frontend restarted. Six host/container hashes and served readiness/pending
+copy match; frontend/API healthy, eleven other owner IDs/images/start times
+unchanged. Loaded frontend3000 fresh real canary repair: 2 passed in 12.6s (only API
+paths forwarded); shared backend live page reads: 2 passed in 14.3s with no interception/
+writes. Actual-data laptop checks 1366x768/1440x900 show accessible repair action,
+settled metrics/no overflow and Browser initial row above fold. No blanket WCAG
+or unmeasured usage/performance improvement claimed.
+
+Three canary incarnations drained with 0 unpublished and all existing consumer groups
+pending/lag 0. Graceful exit 0; own canary removed; own contract/browser databases
+absent with 0 prior connections; exact UUID/lifecycle keys 0; own offline cache
+copy removed. Shared jobsdb OID 16384 and model caches retained.
+
+Child archived, issue 100 OPEN awaiting explicit user manual QA. Parent planning/
+broad goal active, ten unrelated tasks unchanged. Next: evidence/prototype of
+Browser sections 2/19 action hierarchy, applied/export scope and supported mode/preset
+clarity; continue residual outcome/edit-exit/Settings/export/accessibility audits.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a3325405` | (see git log) |
+
+### Testing
+
+- Frontend: 355 passed / 37 files; backend: 761 passed, 6 skipped.
+- Real PostgreSQL HTTP/snapshot: 21 passed; real worker/API/browser: 3 passed.
+- Loaded Manual repair: 2 passed; live shared-backend reads: 2 passed.
+- Actual-data laptop geometry: 1366x768 / 1440x900 passed.
+- ESLint, Ruff, build, whitespace/context and independent Standards/Spec reviews passed.
+- Eleven runtime owners preserved; exact owned resources drained/removed.
+
+### Status
+
+[OK] **Dashboard Manual child completed and archived**. UI/UX program remains
+unfinished; broad autonomous goal is **ACTIVE**. Issue #100 remains open pending
+explicit user manual QA. Ten unrelated tasks preserved.
+
+### Next Steps
+
+- Continue revised Browser sections 2/19 evidence and prototype work before selecting broad UI changes.
+- Preserve layered search, Description-only text, three retrieval modes and committed export scope.
+- Audit remaining outcome feedback, dirty edit exits, Settings readiness, export and accessibility candidates.
+- Keep source revision tracking current and the standing security exclusion in force.
