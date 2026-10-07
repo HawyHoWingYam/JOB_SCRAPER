@@ -607,7 +607,7 @@ def test_job_detail_composes_independent_governed_states_without_fabrication(
 ) -> None:
     state = _seed_summary_state(product_contract_db)
 
-    detail = asyncio.run(get_job(state["job_one_id"], product_contract_db))
+    detail = get_job(state["job_one_id"], product_contract_db)
     payload = detail.model_dump(mode="json")
 
     assert payload["job_intelligence_availability"] == {
@@ -670,7 +670,7 @@ def test_job_detail_serializes_complete_projected_source_attributes(
     )
     product_contract_db.commit()
 
-    payload = asyncio.run(get_job(state["job_one_id"], product_contract_db)).model_dump(
+    payload = get_job(state["job_one_id"], product_contract_db).model_dump(
         mode="json"
     )
 
@@ -700,7 +700,7 @@ def test_job_detail_uses_structured_governed_knowledge_over_legacy_evidence(
 ) -> None:
     state = _seed_rich_job_detail_state(product_contract_db)
 
-    payload = asyncio.run(get_job(state["job_id"], product_contract_db)).model_dump(
+    payload = get_job(state["job_id"], product_contract_db).model_dump(
         mode="json"
     )
 

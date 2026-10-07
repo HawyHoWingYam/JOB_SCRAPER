@@ -249,7 +249,7 @@ async def test_active_company_run_keeps_its_persisted_search_mode(monkeypatch):
     monkeypatch.setattr(companies_api, "ensure_profile_runtime_ready", lambda _scope: None)
     monkeypatch.setattr(companies_api, "CompanyEnrichmentRunService", StubRunService)
 
-    result = await create_company_enrichment_run(
+    result = create_company_enrichment_run(
         BackgroundTasks(),
         CompanyEnrichmentRunRequest(web_search_enabled=False, requested_limit=25),
         db=SimpleNamespace(),
@@ -283,7 +283,7 @@ async def test_company_run_rejects_unavailable_requested_search(monkeypatch):
     monkeypatch.setattr(companies_api, "AIRuntimeSettingsService", StubSettingsService)
 
     with pytest.raises(HTTPException) as raised:
-        await create_company_enrichment_run(
+        create_company_enrichment_run(
             BackgroundTasks(),
             CompanyEnrichmentRunRequest(web_search_enabled=True, requested_limit=25),
             db=SimpleNamespace(),

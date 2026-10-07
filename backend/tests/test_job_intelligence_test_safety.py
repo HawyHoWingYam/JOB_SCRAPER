@@ -6,6 +6,7 @@ from sqlalchemy.engine import make_url
 
 
 POSTGRESQL_JOB_INTELLIGENCE_SUITES = (
+    ("test_enrichment_queue_snapshot.py", "JOB_INTELLIGENCE_TEST_DATABASE_URL"),
     (
         "integration/test_sandbox_cutover_rehearsal.py",
         "SANDBOX_CUTOVER_TEST_DATABASE_URL",

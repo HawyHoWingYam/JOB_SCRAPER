@@ -966,9 +966,24 @@ def test_job_filter_options_use_stable_codes_and_source_qualified_identities(
         ),
     )
 
-    payload = asyncio.run(get_filter_options(source_attribute_db)).model_dump(
+    payload = get_filter_options(source_attribute_db).model_dump(
         mode="json"
     )
+
+    statements = []
+    def capture(_conn, _cursor, statement, _parameters, _context, _many):
+        statements.append(statement)
+    event.listen(source_attribute_db.bind, "before_cursor_execute", capture)
+    try:
+        lightweight = get_filter_options(
+            source_attribute_db, include_source_classifications=False,
+        ).model_dump(mode="json")
+    finally:
+        event.remove(source_attribute_db.bind, "before_cursor_execute", capture)
+    assert lightweight["employment_types"] == payload["employment_types"]
+    assert lightweight["locations"] == payload["locations"]
+    assert lightweight["source_classifications"] == []
+    assert not any("job_source_classification_paths" in sql for sql in statements)
 
     assert {
         "employment_types": payload["employment_types"],

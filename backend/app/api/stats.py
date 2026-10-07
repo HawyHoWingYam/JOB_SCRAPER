@@ -77,7 +77,7 @@ def _dashboard_job_population_predicate():
 
 
 @router.get("/overview")
-async def get_overview(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def get_overview(db: Session = Depends(get_db)) -> Dict[str, Any]:
     queue_counts = EnrichmentRunService(db).get_job_queue_counts()
     return {
         "total_jobs": queue_counts["total_jobs"],
@@ -90,7 +90,7 @@ async def get_overview(db: Session = Depends(get_db)) -> Dict[str, Any]:
 
 
 @router.get("/skills", response_model=DashboardSkillStatsSchema)
-async def get_skill_stats(
+def get_skill_stats(
     limit: Annotated[int, Query(ge=1, le=100)] = 20,
     category: str | None = None,
     db: Session = Depends(get_db),

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { buildCrawlTaskRoute } from '../../features/taskControl/board/boardRoute';
 import { apiPath } from '../../api/base';
+import { apiFetchJson } from '../../api/client';
 import { formatControlDateTime } from '../../features/taskControl/shared/controlTime';
 import AIEnrichmentHistory from './AIEnrichmentHistory';
 import '../Dashboard.css';
@@ -330,20 +331,6 @@ function isRetryableTerminalRun(run) {
   return Number(run?.failed_items || 0) > 0;
 }
 
-function withRequestTimeout(promise, label) {
-  let timeoutId;
-
-  const timeoutPromise = new Promise((_, reject) => {
-    timeoutId = setTimeout(() => {
-      reject(new Error(`${label} request timed out after ${REFRESH_REQUEST_TIMEOUT_MS}ms`));
-    }, REFRESH_REQUEST_TIMEOUT_MS);
-  });
-
-  return Promise.race([promise, timeoutPromise]).finally(() => {
-    clearTimeout(timeoutId);
-  });
-}
-
 export default function AIEnrichmentPage() {
   const persistedFilters = useRef(loadPersistedFilters()).current;
   const [overview, setOverview] = useState(null);
@@ -380,6 +367,7 @@ export default function AIEnrichmentPage() {
   const hasConsoleDataRef = useRef(false);
   const refreshInFlightRef = useRef(null);
   const refreshQueuedRef = useRef(false);
+  const consoleControllerRef = useRef(null);
   const mountedRef = useRef(true);
   const wasPageVisibleRef = useRef(typeof document === 'undefined' ? true : !document.hidden);
   const previewControllerRef = useRef(null);
@@ -446,6 +434,10 @@ export default function AIEnrichmentPage() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      consoleControllerRef.current?.abort();
+      consoleControllerRef.current = null;
+      refreshInFlightRef.current = null;
+      refreshQueuedRef.current = false;
     };
   }, []);
 
@@ -466,14 +458,11 @@ export default function AIEnrichmentPage() {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
     setFilterOptionsLoading(true);
     setFilterOptionsError(null);
-    fetch(apiPath('/ai/pending/filter-options'))
-      .then((response) => {
-        if (!response.ok) {
-          throw new Error(`Filter options request failed with ${response.status}`);
-        }
-        return response.json();
+    apiFetchJson(apiPath('/ai/pending/filter-options'), {
+      signal: controller.signal,
       })
       .then((payload) => {
         if (!cancelled) {
@@ -489,6 +478,7 @@ export default function AIEnrichmentPage() {
       });
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [filterRevision]);
 
@@ -507,7 +497,7 @@ export default function AIEnrichmentPage() {
     setPreviewError(null);
     const timer = setTimeout(async () => {
       try {
-        const response = await fetch(apiPath('/ai/pending/preview'), {
+        const payload = await apiFetchJson(apiPath('/ai/pending/preview'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           signal: controller.signal,
@@ -521,10 +511,6 @@ export default function AIEnrichmentPage() {
             all_pending_acknowledged: allPendingAcknowledged,
           }),
         });
-        if (!response.ok) {
-          throw new Error(`Preview request failed with ${response.status}`);
-        }
-        const payload = await response.json();
         if (!controller.signal.aborted) {
           setPreview({ ...payload, requestSignature: previewSignature });
           setPreviewLoading(false);
@@ -566,35 +552,31 @@ export default function AIEnrichmentPage() {
       return refreshInFlightRef.current;
     }
 
+    const controller = new AbortController();
+    consoleControllerRef.current = controller;
+    const isCurrent = () => mountedRef.current && !controller.signal.aborted
+      && consoleControllerRef.current === controller;
+    const fetchSection = (path, label) => apiFetchJson(apiPath(path), {
+      signal: controller.signal,
+      timeoutMs: REFRESH_REQUEST_TIMEOUT_MS,
+    }).catch((error) => {
+      if (error.code === 'REQUEST_TIMEOUT') {
+        throw new Error(`${label} request timed out after ${REFRESH_REQUEST_TIMEOUT_MS}ms`);
+      }
+      throw error;
+    });
     const refreshPromise = (async () => {
       try {
         if (!hasConsoleDataRef.current) {
           setLoadError(null);
         }
 
-        const overviewTask = withRequestTimeout(
-          fetch(apiPath('/ai/overview')).then(async (response) => {
-            if (!response.ok) {
-              throw new Error(`Overview request failed with ${response.status}`);
-            }
-            return response.json();
-          }),
-          'Overview',
-        );
-
-        const runsTask = withRequestTimeout(
-          fetch(apiPath('/ai/runs?monitor=true')).then(async (response) => {
-            if (!response.ok) {
-              throw new Error(`Runs request failed with ${response.status}`);
-            }
-            return response.json();
-          }),
-          'Runs',
-        );
+        const overviewTask = fetchSection('/ai/overview', 'Overview');
+        const runsTask = fetchSection('/ai/runs?monitor=true', 'Runs');
 
         overviewTask.then(
           (payload) => {
-            if (!mountedRef.current) {
+            if (!isCurrent()) {
               return;
             }
 
@@ -608,7 +590,7 @@ export default function AIEnrichmentPage() {
 
         runsTask.then(
           (payload) => {
-            if (!mountedRef.current) {
+            if (!isCurrent()) {
               return;
             }
 
@@ -622,7 +604,7 @@ export default function AIEnrichmentPage() {
 
         const [overviewResult, runsResult] = await Promise.allSettled([overviewTask, runsTask]);
 
-        if (!mountedRef.current) {
+        if (!isCurrent()) {
           return;
         }
 
@@ -657,7 +639,7 @@ export default function AIEnrichmentPage() {
         setLoadError(null);
         setRefreshError(`Refresh failed: ${combinedError}`);
       } catch (err) {
-        if (!mountedRef.current) {
+        if (!isCurrent()) {
           return;
         }
 
@@ -667,13 +649,15 @@ export default function AIEnrichmentPage() {
           setRefreshError(`Refresh failed: ${err.message}`);
         }
       } finally {
-        if (mountedRef.current) {
+        if (isCurrent()) {
           setLoading(false);
         }
       }
     })();
 
     refreshInFlightRef.current = refreshPromise.finally(() => {
+      if (consoleControllerRef.current !== controller) return;
+      consoleControllerRef.current = null;
       refreshInFlightRef.current = null;
       if (refreshQueuedRef.current && mountedRef.current) {
         refreshQueuedRef.current = false;

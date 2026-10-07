@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   cleanup,
   render,
   screen,
@@ -170,6 +171,39 @@ beforeEach(() => {
 });
 
 describe("CrawlTasksPage list projections", () => {
+  it("keeps slow cancelling list and detail polls single-flight and cancels both on exit", async () => {
+    vi.useFakeTimers();
+    const cancellingList = listPayload([{ ...listingTask, status: "cancelling" }]);
+    const cancellingDetail = normalizedTaskDetail({ status: "cancelling" });
+    apiFetchJson.mockImplementation(async (url) => isDetailRequest(url) ? cancellingDetail : cancellingList);
+    let view;
+    try {
+      await act(async () => { view = render(<CrawlTasksPage />); });
+      const listCalls = () => apiFetchJson.mock.calls.filter(([url]) => String(url).includes('/crawl-jobs/tasks?'));
+      const detailCalls = () => apiFetchJson.mock.calls.filter(([url]) => isDetailRequest(url));
+      const initialListCalls = listCalls().length;
+      const initialDetailCalls = detailCalls().length;
+      const resolvers = [];
+      apiFetchJson.mockImplementation((url) => new Promise((resolve) => {
+        resolvers.push(() => resolve(isDetailRequest(url) ? cancellingDetail : cancellingList));
+      }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+      expect(listCalls()).toHaveLength(initialListCalls + 1);
+      expect(detailCalls()).toHaveLength(initialDetailCalls + 1);
+      await act(async () => { resolvers.forEach((resolve) => resolve()); });
+      expect(screen.getByRole('button', { name: 'Refresh', exact: true })).toBeEnabled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(listCalls()).toHaveLength(initialListCalls + 2);
+      expect(detailCalls()).toHaveLength(initialDetailCalls + 2);
+      const signals = [listCalls().at(-1)[1].signal, detailCalls().at(-1)[1].signal];
+      view.unmount();
+      expect(signals.every((signal) => signal.aborted)).toBe(true);
+    } finally {
+      view?.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it("uses a one-minute refresh interval and keeps manual refresh", async () => {
     expect(AUTO_REFRESH_MS).toBe(60_000);
     const setIntervalSpy = vi.spyOn(window, "setInterval");

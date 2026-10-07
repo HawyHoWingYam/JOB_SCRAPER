@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { buildSettingsRoute, parseSettingsRoute } from "./settingsRoute";
 import { apiPath } from "../../api/base";
+import { apiFetchJson } from "../../api/client";
 import ScraperPacingSettings from "./ScraperPacingSettings";
 import "./AISettingsPage.css";
 
@@ -760,18 +761,14 @@ function AIRuntimeSettings({ profileFocus }) {
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
 
     async function loadSettings() {
       setLoading(true);
       setError(null);
 
       try {
-        const response = await fetch(apiPath("/settings/ai"));
-        if (!response.ok) {
-          throw new Error(`Failed to load AI settings (${response.status})`);
-        }
-
-        const payload = await response.json();
+        const payload = await apiFetchJson(apiPath("/settings/ai"), { signal: controller.signal });
         if (!cancelled) {
           setSettingsPayload(payload);
           setFormState(createFormState(payload));
@@ -779,7 +776,7 @@ function AIRuntimeSettings({ profileFocus }) {
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err.message);
+          setError(err.status ? `Failed to load AI settings (${err.status})` : err.message);
         }
       } finally {
         if (!cancelled) {
@@ -792,6 +789,7 @@ function AIRuntimeSettings({ profileFocus }) {
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [loadRevision]);
 

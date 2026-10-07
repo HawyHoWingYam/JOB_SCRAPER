@@ -1,4 +1,5 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { StrictMode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -46,7 +47,47 @@ function jsonResponse(payload) {
 
 describe("Dashboard", () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("ends a hung section with a retry action and aborts the request", async () => {
+    vi.useFakeTimers();
+    let overviewSignal;
+    globalThis.fetch = vi.fn((input, init) => {
+      if (String(input).includes("/stats/overview")) {
+        overviewSignal = init.signal;
+        return new Promise((_resolve, reject) => {
+          init.signal.addEventListener("abort", () => {
+            reject(new DOMException("Cancelled", "AbortError"));
+          });
+        });
+      }
+      return jsonResponse(String(input).includes("/ai/overview") ? aiOverview : skills);
+    });
+    render(<Dashboard />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    expect(overviewSignal.aborted).toBe(true);
+    expect(screen.getByRole("button", { name: "Retry overview" })).toBeVisible();
+    expect(screen.queryByText("Loading operational overview…")).not.toBeInTheDocument();
+    expect(screen.getByText("Python")).toBeVisible();
+  });
+
+  it("ignores a superseded response even when its transport finishes after abort", async () => {
+    let release;
+    let overviewRequests = 0;
+    const oldResponse = new Promise((resolve) => { release = resolve; });
+    globalThis.fetch = vi.fn((input) => {
+      if (String(input).includes("/stats/overview")) {
+        overviewRequests += 1;
+        return overviewRequests === 1 ? oldResponse : jsonResponse(stats);
+      }
+      return jsonResponse(String(input).includes("/ai/overview") ? aiOverview : skills);
+    });
+    render(<StrictMode><Dashboard /></StrictMode>);
+    expect(await screen.findByText("Total Jobs Acquired")).toBeVisible();
+    await act(async () => { release(await jsonResponse({ ...stats, total_jobs: 999 })); });
+    expect(screen.queryByText("999")).not.toBeInTheDocument();
   });
 
   it("distinguishes initial loading and failure from a successfully loaded empty corpus", async () => {

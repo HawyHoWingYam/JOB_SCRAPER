@@ -6,6 +6,7 @@ import PaginationControl from './PaginationControl';
 import JobDetailModal from './JobDetailModal';
 import { API_BASE_URL, apiPath } from '../api/base';
 import { formatApiErrorDetail } from '../api/errors';
+import { apiFetchJson } from '../api/client';
 import { fetchCapabilities } from '../api/capabilities';
 import { hashForJobsRoute, parseJobsRoute } from '../appRoute';
 import {
@@ -225,7 +226,7 @@ function JobBrowser({
         setFacetsError('');
 
         try {
-            const response = await fetch(apiPath('/jobs/search/facets'), {
+            const data = await apiFetchJson(apiPath('/jobs/search/facets'), {
                 method: 'POST',
                 signal: controller.signal,
                 headers: {
@@ -236,17 +237,6 @@ function JobBrowser({
                     retrieval_mode: requestedRetrievalMode,
                 }),
             });
-            if (!isLatestRequest()) return false;
-            if (!response.ok) {
-                const payload = await response.json().catch(() => null);
-                if (!isLatestRequest()) return false;
-                throw new Error(formatApiErrorDetail(
-                    payload?.detail,
-                    'Failed to refresh filter counts',
-                ));
-            }
-
-            const data = await response.json();
             if (!isLatestRequest()) return false;
             setFilterOptions(data);
             return true;
@@ -297,7 +287,7 @@ function JobBrowser({
         setExportError('');
 
         try {
-            const response = await fetch(apiPath('/jobs/search'), {
+            const data = await apiFetchJson(apiPath('/jobs/search'), {
                 method: 'POST',
                 signal: controller.signal,
                 headers: {
@@ -316,23 +306,6 @@ function JobBrowser({
                 return false;
             }
 
-            if (!response.ok) {
-                const payload = await response.json().catch(() => null);
-                if (!isLatestRequest()) {
-                    return false;
-                }
-                if (response.status === 422 && payload?.detail?.code === 'invalid_search_expression') {
-                    setSearchError(payload.detail.message || 'Search expression is invalid.');
-                    return false;
-                }
-
-                throw new Error(formatApiErrorDetail(payload?.detail, 'Failed to fetch jobs'));
-            }
-
-            const data = await response.json();
-            if (!isLatestRequest()) {
-                return false;
-            }
             setJobs(data.jobs);
             setResultKind(data.result_kind || 'exhaustive');
             setPagination((prev) => ({
@@ -365,6 +338,10 @@ function JobBrowser({
             return true;
         } catch (err) {
             if (!isLatestRequest() || err?.name === 'AbortError') {
+                return false;
+            }
+            if (err.status === 422 && err.code === 'invalid_search_expression') {
+                setSearchError(err.message || 'Search expression is invalid.');
                 return false;
             }
             setError(err.message);

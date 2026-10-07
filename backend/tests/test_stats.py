@@ -148,8 +148,7 @@ def _assign_skill(db, job: Job, code: str) -> None:
     )
 
 
-@pytest.mark.asyncio
-async def test_skill_stats_use_enriched_population_and_stable_codes(
+def test_skill_stats_use_enriched_population_and_stable_codes(
     stats_db,
 ):
     company = _company(stats_db)
@@ -194,7 +193,7 @@ async def test_skill_stats_use_enriched_population_and_stable_codes(
 
     stats_db.commit()
 
-    payload = await get_skill_stats(limit=30, category=None, db=stats_db)
+    payload = get_skill_stats(limit=30, category=None, db=stats_db)
 
     assert payload["processed_total"] == 3
     assert payload["matched_job_total"] == 2

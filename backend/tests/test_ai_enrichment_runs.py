@@ -320,8 +320,7 @@ def test_manual_jobs_use_evidence_freshness_and_description_eligibility(db, comp
     assert counts["needs_job_description"] == 1
 
 
-@pytest.mark.asyncio
-async def test_manual_filter_option_has_no_source_classification_paths(db, company):
+def test_manual_filter_option_has_no_source_classification_paths(db, company):
     make_manual_job(
         db,
         company,
@@ -329,7 +328,7 @@ async def test_manual_filter_option_has_no_source_classification_paths(db, compa
         description="Build reliable systems",
     )
 
-    payload = await get_pending_filter_options_endpoint(db)
+    payload = get_pending_filter_options_endpoint(db)
 
     manual = next(
         item for item in payload["sources"] if item["source_site"] == "manual"
@@ -877,7 +876,7 @@ def test_source_qualified_filters_and_options_do_not_merge_duplicate_names(
         limit=50,
     ) == [ctgoodjobs_job]
 
-    payload = asyncio.run(get_pending_filter_options_endpoint(db))
+    payload = get_pending_filter_options_endpoint(db)
     sources = {source["source_site"]: source for source in payload["sources"]}
     assert sources["jobsdb"]["classifications"] == [
         {

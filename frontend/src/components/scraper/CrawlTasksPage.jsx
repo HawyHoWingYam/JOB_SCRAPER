@@ -450,6 +450,8 @@ export default function CrawlTasksPage() {
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
   const latestLoadRef = useRef(0);
   const latestDetailRef = useRef(0);
+  const listControllerRef = useRef(null);
+  const detailControllerRef = useRef(null);
   const dialogTriggerRef = useRef(null);
   const pageCount = Math.max(
     1,
@@ -457,19 +459,25 @@ export default function CrawlTasksPage() {
   );
   const hasCancellingTask = tasks.some(isCancellingTask);
 
-  const loadSelectedTaskDetail = useCallback(async ({ signal } = {}) => {
+  const loadSelectedTaskDetail = useCallback(async ({ reason = "refresh" } = {}) => {
+    if (reason === "poll" && detailControllerRef.current) return;
+    detailControllerRef.current?.abort();
+    detailControllerRef.current = null;
     if (!selectedTaskId) {
       latestDetailRef.current += 1;
       setSelectedTaskDetail(null);
       setSelectedTaskDetailError(null);
+      setSelectedTaskDetailLoading(false);
       return;
     }
+    const controller = new AbortController();
+    detailControllerRef.current = controller;
     const requestVersion = ++latestDetailRef.current;
-    const isCurrent = () => !signal?.aborted && requestVersion === latestDetailRef.current;
+    const isCurrent = () => !controller.signal.aborted && requestVersion === latestDetailRef.current;
     setSelectedTaskDetail((current) => current?.run.id === selectedTaskId ? current : null);
     setSelectedTaskDetailLoading(true);
     try {
-      const value = await getCrawlTaskDetail(selectedTaskId, { signal });
+      const value = await getCrawlTaskDetail(selectedTaskId, { signal: controller.signal });
       if (isCurrent()) {
         setSelectedTaskDetail(value);
         setSelectedTaskDetailError(null);
@@ -478,16 +486,22 @@ export default function CrawlTasksPage() {
       if (isCurrent()) setSelectedTaskDetailError(extractErrorMessage(detailError, "Failed to load normalized Task Details"));
     } finally {
       if (isCurrent()) setSelectedTaskDetailLoading(false);
+      if (detailControllerRef.current === controller) detailControllerRef.current = null;
     }
   }, [selectedTaskId]);
 
   const loadTasks = useCallback(
     async ({ reason = "refresh" } = {}) => {
+      if (reason === "poll" && listControllerRef.current) return;
+      listControllerRef.current?.abort();
+      const controller = new AbortController();
+      listControllerRef.current = controller;
       const requestId = createMonitoringId("req");
       const requestVersion = latestLoadRef.current + 1;
       const url = buildTasksUrl(page, filters);
 
       latestLoadRef.current = requestVersion;
+      const isCurrent = () => !controller.signal.aborted && latestLoadRef.current === requestVersion;
       setIsLoading(true);
       setError(null);
       logInfo("crawl_tasks.load_started", {
@@ -497,8 +511,8 @@ export default function CrawlTasksPage() {
       });
 
       try {
-        const data = await apiFetchJson(url, { requestId });
-        if (latestLoadRef.current !== requestVersion) {
+        const data = await apiFetchJson(url, { requestId, signal: controller.signal });
+        if (!isCurrent()) {
           return;
         }
 
@@ -524,7 +538,7 @@ export default function CrawlTasksPage() {
           total: Number(data?.total || 0),
         });
       } catch (loadError) {
-        if (latestLoadRef.current !== requestVersion) {
+        if (!isCurrent()) {
           return;
         }
 
@@ -539,9 +553,10 @@ export default function CrawlTasksPage() {
           detail,
         });
       } finally {
-        if (latestLoadRef.current === requestVersion) {
+        if (isCurrent()) {
           setIsLoading(false);
         }
+        if (listControllerRef.current === controller) listControllerRef.current = null;
       }
     },
     [filters, page],
@@ -549,7 +564,13 @@ export default function CrawlTasksPage() {
 
   useEffect(() => {
     void loadTasks({ reason: "initial" });
+    return () => {
+      listControllerRef.current?.abort();
+      listControllerRef.current = null;
+    };
+  }, [loadTasks]);
 
+  useEffect(() => {
     const intervalId = window.setInterval(
       () => {
         void loadTasks({ reason: "poll" });
@@ -563,13 +584,18 @@ export default function CrawlTasksPage() {
   }, [hasCancellingTask, loadTasks]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void loadSelectedTaskDetail({ signal: controller.signal });
+    void loadSelectedTaskDetail();
+    return () => {
+      detailControllerRef.current?.abort();
+      detailControllerRef.current = null;
+    };
+  }, [loadSelectedTaskDetail]);
+
+  useEffect(() => {
     const intervalId = selectedTaskId ? window.setInterval(() => {
-      void loadSelectedTaskDetail({ signal: controller.signal });
+      void loadSelectedTaskDetail({ reason: "poll" });
     }, selectedTaskDetail?.run.status === "cancelling" ? CANCELLATION_REFRESH_MS : AUTO_REFRESH_MS) : null;
     return () => {
-      controller.abort();
       if (intervalId) window.clearInterval(intervalId);
     };
   }, [loadSelectedTaskDetail, selectedTaskDetail?.run.status, selectedTaskId]);

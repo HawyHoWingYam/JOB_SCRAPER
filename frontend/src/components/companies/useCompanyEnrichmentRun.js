@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { apiFetchJson } from '../../api/client';
 
 const RUN_POLL_INTERVAL_MS = 2000;
 
@@ -183,6 +184,7 @@ export default function useCompanyEnrichmentRun({
   const currentRunIdRef = useRef(null);
   const runRefreshInFlightRef = useRef(null);
   const runRefreshQueuedRef = useRef(false);
+  const runRefreshControllerRef = useRef(null);
   const latestLoadCompaniesRef = useRef({
     appliedQuery,
     statusFilter,
@@ -191,26 +193,22 @@ export default function useCompanyEnrichmentRun({
   });
 
   const updateCurrentRun = useCallback((run) => {
+    if (currentRunIdRef.current !== (run?.id || null)) {
+      runRefreshControllerRef.current?.controller.abort();
+      runRefreshInFlightRef.current = null;
+      runRefreshQueuedRef.current = false;
+    }
     currentRunIdRef.current = run?.id || null;
     setCurrentRun(run);
   }, []);
 
-  const loadRunItems = useCallback(async (runId) => {
-    const response = await fetch(`${apiUrl}/api/companies/enrichment-runs/${runId}/items`);
-    if (!response.ok) {
-      throw new Error('Failed to load company enrichment run items');
-    }
-
-    const payload = await response.json();
+  const loadRunItems = useCallback(async (runId, signal) => {
+    const payload = await apiFetchJson(`${apiUrl}/api/companies/enrichment-runs/${runId}/items`, { signal });
     return buildRunItemsByCompanyId(payload.items);
   }, [apiUrl]);
 
-  const fetchRunById = useCallback(async (runId) => {
-    const response = await fetch(`${apiUrl}/api/companies/enrichment-runs/${runId}`);
-    if (!response.ok) {
-      throw new Error('Failed to refresh company enrichment run');
-    }
-    return response.json();
+  const fetchRunById = useCallback(async (runId, signal) => {
+    return apiFetchJson(`${apiUrl}/api/companies/enrichment-runs/${runId}`, { signal });
   }, [apiUrl]);
 
   const refreshCurrentRun = useCallback(async ({ runId = null, queueAfterInFlight = false } = {}) => {
@@ -219,16 +217,22 @@ export default function useCompanyEnrichmentRun({
       return null;
     }
 
-    if (runRefreshInFlightRef.current) {
+    if (runRefreshInFlightRef.current
+      && runRefreshControllerRef.current?.runId === targetRunId
+      && !runRefreshControllerRef.current.controller.signal.aborted) {
       if (queueAfterInFlight) {
         runRefreshQueuedRef.current = true;
       }
       return runRefreshInFlightRef.current;
     }
 
+    runRefreshControllerRef.current?.controller.abort();
+    const flight = { runId: targetRunId, controller: new AbortController() };
+    runRefreshControllerRef.current = flight;
     const refreshPromise = (async () => {
-      const payload = await fetchRunById(targetRunId);
-      if (!mountedRef.current) {
+      const payload = await fetchRunById(targetRunId, flight.controller.signal);
+      if (!mountedRef.current || flight.controller.signal.aborted
+        || currentRunIdRef.current !== targetRunId) {
         return payload;
       }
 
@@ -250,10 +254,14 @@ export default function useCompanyEnrichmentRun({
     })();
 
     runRefreshInFlightRef.current = refreshPromise.finally(() => {
+      if (runRefreshControllerRef.current !== flight) return;
+      runRefreshControllerRef.current = null;
       runRefreshInFlightRef.current = null;
       if (runRefreshQueuedRef.current && mountedRef.current) {
         runRefreshQueuedRef.current = false;
-        refreshCurrentRun({ runId: currentRunIdRef.current });
+        refreshCurrentRun({ runId: currentRunIdRef.current }).catch((error) => {
+          if (mountedRef.current && error.name !== 'AbortError') setRefreshError(error.message);
+        });
       }
     });
 
@@ -264,6 +272,10 @@ export default function useCompanyEnrichmentRun({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      runRefreshControllerRef.current?.controller.abort();
+      runRefreshControllerRef.current = null;
+      runRefreshInFlightRef.current = null;
+      runRefreshQueuedRef.current = false;
     };
   }, []);
 
@@ -283,11 +295,12 @@ export default function useCompanyEnrichmentRun({
     }
 
     let cancelled = false;
+    const controller = new AbortController();
     const run = currentRun;
 
     const refreshRunItems = async () => {
       try {
-        const nextRunItemsByCompanyId = await loadRunItems(run.id);
+        const nextRunItemsByCompanyId = await loadRunItems(run.id, controller.signal);
         if (!cancelled && mountedRef.current) {
           setRunItemsByCompanyId(reconcileRunItemsByCompanyId(run, nextRunItemsByCompanyId));
         }
@@ -302,6 +315,7 @@ export default function useCompanyEnrichmentRun({
 
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [currentRun, loadRunItems]);
 
@@ -321,40 +335,40 @@ export default function useCompanyEnrichmentRun({
   }, []);
 
   useEffect(() => {
+    const controller = new AbortController();
+    const initialRunId = currentRunIdRef.current;
     const loadCurrentRun = async () => {
       try {
-        const response = await fetch(`${apiUrl}/api/companies/enrichment-runs/current`);
-        if (!response.ok) {
-          throw new Error('Failed to load company enrichment run');
-        }
-
-        const payload = await response.json();
-        if (!mountedRef.current) {
+        const payload = await apiFetchJson(`${apiUrl}/api/companies/enrichment-runs/current`, {
+          signal: controller.signal,
+        });
+        if (!mountedRef.current || controller.signal.aborted
+          || currentRunIdRef.current !== initialRunId) {
           return;
         }
 
         updateCurrentRun(payload);
         setRefreshError(null);
       } catch (error) {
-        if (mountedRef.current) {
+        if (mountedRef.current && !controller.signal.aborted) {
           setRefreshError(error.message);
         }
       }
     };
 
     loadCurrentRun();
+    return () => controller.abort();
   }, [apiUrl, updateCurrentRun]);
 
   useEffect(() => {
     let cancelled = false;
+    const controller = new AbortController();
 
     const loadWebSearchCapability = async () => {
       try {
-        const response = await fetch(`${apiUrl}/api/capabilities`);
-        if (!response.ok) {
-          throw new Error('Failed to load Company Web Search capability');
-        }
-        const payload = await response.json();
+        const payload = await apiFetchJson(`${apiUrl}/api/capabilities`, {
+          signal: controller.signal,
+        });
         const capability = payload?.ai?.companies?.web_search || {};
         if (!cancelled && mountedRef.current) {
           const available = capability.available === true;
@@ -382,6 +396,7 @@ export default function useCompanyEnrichmentRun({
     loadWebSearchCapability();
     return () => {
       cancelled = true;
+      controller.abort();
     };
   }, [apiUrl]);
 

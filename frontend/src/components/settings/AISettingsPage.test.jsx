@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -368,11 +368,31 @@ describe("AISettingsPage", () => {
     expect(screen.queryByRole('button', { name: 'Save settings' })).not.toBeInTheDocument();
   });
 
+  it('ends a hanging settings read and permits retry', async () => {
+    vi.useFakeTimers();
+    let signal;
+    globalThis.fetch.mockImplementation((_url, init = {}) => new Promise((_resolve, reject) => {
+      signal = init.signal;
+      signal?.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')));
+    }));
+    let view;
+    try {
+      await act(async () => { view = render(<AISettingsPage />); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+      expect(screen.getByRole('alert')).toHaveTextContent(/timed out/i);
+      expect(screen.getByRole('button', { name: /retry/i })).toBeEnabled();
+      expect(signal.aborted).toBe(true);
+    } finally {
+      view?.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it("loads ai runtime settings on mount and renders the shell with masked provider details", async () => {
     render(<AISettingsPage />);
 
     await waitFor(() => {
-      expect(globalThis.fetch).toHaveBeenCalledWith("/api/settings/ai");
+      expect(globalThis.fetch).toHaveBeenCalledWith("/api/settings/ai", expect.objectContaining({ signal: expect.any(AbortSignal) }));
     });
 
     await waitForSettingsLoaded();
@@ -778,7 +798,7 @@ describe("AISettingsPage", () => {
     );
 
     await waitFor(() => {
-      expect(globalThis.fetch).toHaveBeenCalledWith("/api/settings/ai");
+      expect(globalThis.fetch).toHaveBeenCalledWith("/api/settings/ai", expect.objectContaining({ signal: expect.any(AbortSignal) }));
     });
 
     await waitForSettingsLoaded();

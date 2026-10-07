@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -125,6 +125,28 @@ function renderModalWithDetailAndRecommendations(payload, recommendations) {
 }
 
 describe('JobDetailModal', () => {
+  it('ends a hanging detail read and cancels it when the modal closes', async () => {
+    vi.useFakeTimers();
+    const signals = [];
+    globalThis.fetch = vi.fn((_url, init = {}) => new Promise((_resolve, reject) => {
+      signals.push(init.signal);
+      init.signal?.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')));
+    }));
+    let view;
+    try {
+      await act(async () => { view = render(<JobDetailModal jobId="job-1" apiUrl="http://localhost:8000" onClose={vi.fn()} capabilities={{ recommendations: { similar_jobs: { available: false } } }} />); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+      expect(screen.getByRole('alert')).toHaveTextContent(/timed out/i);
+      expect(screen.queryByText('Loading job details…')).not.toBeInTheDocument();
+      view.unmount();
+      await act(async () => { view = render(<JobDetailModal jobId="job-2" apiUrl="http://localhost:8000" onClose={vi.fn()} capabilities={{ recommendations: { similar_jobs: { available: false } } }} />); });
+      view.unmount();
+      expect(signals.at(-1).aborted).toBe(true);
+    } finally {
+      view?.unmount();
+      vi.useRealTimers();
+    }
+  });
   beforeEach(() => {
     vi.spyOn(Date, 'now').mockReturnValue(new Date('2026-04-16T00:00:00Z').getTime());
   });
@@ -198,7 +220,7 @@ describe('JobDetailModal', () => {
   });
 
   it('announces a job detail request failure', async () => {
-    globalThis.fetch = vi.fn(() => Promise.resolve({ ok: false }));
+    globalThis.fetch = vi.fn(() => Promise.resolve({ ok: false, status: 404, json: async () => ({ detail: 'Job not found' }) }));
 
     render(
       <JobDetailModal

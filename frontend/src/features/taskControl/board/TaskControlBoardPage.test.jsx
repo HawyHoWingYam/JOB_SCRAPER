@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -51,6 +51,30 @@ describe('TaskControlBoardPage', () => {
     window.location.hash = '#scheduler?source=jobsdb';
   });
 
+  it('does not stack slow cancellation polls and aborts the current request on exit', async () => {
+    vi.useFakeTimers();
+    const cancellingBoard = { ...board, activeRuns: [{ ...board.activeRuns[0], run: { ...board.activeRuns[0].run, status: 'cancelling' } }] };
+    api.getTaskControlBoard.mockResolvedValue(cancellingBoard);
+    let view;
+    try {
+      await act(async () => { view = render(<TaskControlBoardPage hash="#scheduler?source=jobsdb" />); });
+      const initialCalls = api.getTaskControlBoard.mock.calls.length;
+      let resolvePoll;
+      api.getTaskControlBoard.mockImplementation(() => new Promise((resolve) => { resolvePoll = resolve; }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+      expect(api.getTaskControlBoard).toHaveBeenCalledTimes(initialCalls + 1);
+      await act(async () => { resolvePoll(cancellingBoard); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+      expect(api.getTaskControlBoard).toHaveBeenCalledTimes(initialCalls + 2);
+      const signal = api.getTaskControlBoard.mock.calls.at(-1)[1].signal;
+      view.unmount();
+      expect(signal.aborted).toBe(true);
+    } finally {
+      view?.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   it('renders backend-owned sections/source state and preserves Automation order in a semantic list', async () => {
     render(<TaskControlBoardPage hash="#scheduler?source=jobsdb" />);
     expect(await screen.findByRole('heading', { name: 'Active runs' })).toBeInTheDocument();
@@ -66,6 +90,25 @@ describe('TaskControlBoardPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Pause' }));
     await waitFor(() => expect(api.transitionAutomation).toHaveBeenCalledWith('automation-1', 'pause'));
     await waitFor(() => expect(api.getTaskControlBoard.mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it('queues one post-action refresh behind a slow poll', async () => {
+    const interval = vi.spyOn(window, 'setInterval');
+    const user = userEvent.setup();
+    let resolvePoll;
+    api.getTaskControlBoard.mockResolvedValueOnce(board)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolvePoll = resolve; }))
+      .mockResolvedValue({ ...board, activeRuns: [] });
+    render(<TaskControlBoardPage hash="#scheduler?source=jobsdb" />);
+    await screen.findByRole('heading', { name: 'Active runs' });
+    act(() => { interval.mock.calls[0][0](); });
+    await user.click(screen.getByRole('button', { name: 'Pause' }));
+    await waitFor(() => expect(api.transitionAutomation).toHaveBeenCalledWith('automation-1', 'pause'));
+    expect(api.getTaskControlBoard).toHaveBeenCalledTimes(2);
+    await act(async () => { resolvePoll(board); });
+    await waitFor(() => expect(api.getTaskControlBoard).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.queryByRole('heading', { name: 'Active runs' })).not.toBeInTheDocument());
+    interval.mockRestore();
   });
 
   it('renders repeated action descriptors without duplicate React keys', async () => {

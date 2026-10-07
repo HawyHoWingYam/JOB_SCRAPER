@@ -1,5 +1,5 @@
 import { StrictMode } from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import productFixture from '../fixtures/job_intelligence_product_surfaces.json';
@@ -16,6 +16,7 @@ vi.mock('../api/capabilities', () => ({
 
 import JobBrowser from './JobBrowser';
 import { JOB_BROWSER_SESSION_KEY } from './jobBrowserSessionStorage';
+const { apiFetchJson: realApiFetchJson } = await vi.importActual('../api/client');
 
 function createDeferredSearchResponse() {
   let resolve;
@@ -102,12 +103,12 @@ describe('JobBrowser governed filters', () => {
         hybrid: { available: true },
       },
     });
-    api.apiFetchJson.mockImplementation((url) => {
+    api.apiFetchJson.mockImplementation((url, options) => {
       const path = String(url);
       if (path.includes('/jobs/filters')) {
         return Promise.resolve(productFixture.job_filters);
       }
-      return Promise.reject(new Error(`Unexpected API read: ${path}`));
+      return realApiFetchJson(url, options);
     });
     globalThis.fetch = vi.fn((input, options) => {
       const url = new URL(String(input), 'http://localhost');
@@ -157,7 +158,7 @@ describe('JobBrowser governed filters', () => {
       name: 'JobsDB · Information Technology (3 jobs)',
     })).toBeInTheDocument();
     expect(screen.queryByText('Legacy Software evidence')).not.toBeInTheDocument();
-    expect(api.apiFetchJson).not.toHaveBeenCalled();
+    expect(api.apiFetchJson).not.toHaveBeenCalledWith(expect.stringContaining('/jobs/filters'), expect.anything());
   });
 
   it('renders governed Employment Types without legacy fallback', async () => {
@@ -807,6 +808,32 @@ describe('JobBrowser governed filters', () => {
     render(<JobBrowser />);
 
     expect(screen.getByRole('status')).toHaveTextContent('Querying jobs…');
+  });
+
+  it.each(['search', 'facets'])('ends a hanging %s read with a retryable timeout', async (kind) => {
+    vi.useFakeTimers();
+    let view;
+    let pendingSignal;
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation((url, init) => {
+      if (String(url).endsWith(kind === 'search' ? '/jobs/search' : '/jobs/search/facets')) {
+        pendingSignal = init.signal;
+        return new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError'))));
+      }
+      return baseFetch(url, init);
+    });
+    try {
+      await act(async () => { view = render(<JobBrowser />); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+      expect(pendingSignal.aborted).toBe(true);
+      expect(screen.getByRole('alert')).toHaveTextContent(/timed out/i);
+      expect(screen.queryByRole('status', { name: 'Refreshing filter counts' })).not.toBeInTheDocument();
+      expect(screen.queryByText('Querying jobs…')).not.toBeInTheDocument();
+      if (kind === 'facets') expect(screen.getByRole('button', { name: 'Retry filter counts' })).toBeEnabled();
+    } finally {
+      view?.unmount();
+      vi.useRealTimers();
+    }
   });
 
   it('announces a job result request failure', async () => {

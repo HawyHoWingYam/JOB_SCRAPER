@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Loader, Search } from 'lucide-react';
 
 import { apiPath } from '../../api/base';
+import { apiFetchJson } from '../../api/client';
 import './AddJobPage.css';
 
 const EMPTY_DETAILS = {
@@ -70,12 +71,9 @@ export default function ManualJobForm({
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(apiPath('/jobs/filters'), { signal: controller.signal })
-      .then((response) => {
-        if (!response.ok) throw new Error('Failed to load governed Employment Types');
-        return response.json();
-      })
+    apiFetchJson(apiPath('/jobs/filters?include_source_classifications=false'), { signal: controller.signal })
       .then((payload) => {
+        if (controller.signal.aborted) return;
         setEmploymentTypeOptions(
           Array.isArray(payload.employment_types) ? payload.employment_types : [],
         );
@@ -90,6 +88,7 @@ export default function ManualJobForm({
     if (companyMode !== 'existing' || selectedCompany || !companySearch.trim()) {
       setCompanySuggestions([]);
       setCompanySearchError('');
+      setIsSearchingCompany(false);
       return undefined;
     }
     const controller = new AbortController();
@@ -100,11 +99,10 @@ export default function ManualJobForm({
         const params = new URLSearchParams({
           q: companySearch.trim(), status: 'all', page_size: '10', page: '1',
         });
-        const response = await fetch(apiPath(`/companies?${params}`), {
+        const payload = await apiFetchJson(apiPath(`/companies?${params}`), {
           signal: controller.signal,
         });
-        if (!response.ok) throw new Error('Company search failed. Please try again.');
-        const payload = await response.json();
+        if (controller.signal.aborted) return;
         setCompanySuggestions(Array.isArray(payload.items) ? payload.items : []);
         setActiveSuggestion(-1);
       } catch (error) {

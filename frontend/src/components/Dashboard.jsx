@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import SkillChart from "./charts/SkillChart";
 import { apiPath } from "../api/base";
+import { apiFetchJson } from "../api/client";
 import "./Dashboard.css";
 
 const SECTION_ENDPOINTS = {
@@ -55,16 +56,11 @@ export default function Dashboard({
     }));
 
     try {
-      const response = await fetch(apiPath(SECTION_ENDPOINTS[key]), {
+      const payload = await apiFetchJson(apiPath(SECTION_ENDPOINTS[key]), {
         signal: controller.signal,
       });
-      if (!response.ok) {
-        throw new Error(
-          `HTTP ${response.status}: ${response.statusText || "Request failed"}`,
-        );
-      }
-      const payload = await response.json();
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || controller.signal.aborted
+        || controllersRef.current.get(key) !== controller) return;
       setSections((current) => ({
         ...current,
         [key]: {
@@ -75,7 +71,8 @@ export default function Dashboard({
         },
       }));
     } catch (error) {
-      if (error?.name === "AbortError" || !mountedRef.current) return;
+      if (error?.name === "AbortError" || !mountedRef.current
+        || controller.signal.aborted || controllersRef.current.get(key) !== controller) return;
       setSections((current) => ({
         ...current,
         [key]: {

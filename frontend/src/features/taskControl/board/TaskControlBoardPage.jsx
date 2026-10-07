@@ -49,33 +49,56 @@ export default function TaskControlBoardPage({ hash = window.location.hash }) {
   const sourceSite = route.kind === 'board' ? route.sourceSite : 'jobsdb';
   const [state, dispatch] = useReducer(boardReducer, sourceSite, createBoardState);
   const requestVersionRef = useRef(0);
+  const boardFlightRef = useRef(null);
   const dialogTriggerRef = useRef(null);
 
   useEffect(() => {
     if (state.sourceSite !== sourceSite) dispatch({ type: 'sourceChanged', sourceSite });
   }, [sourceSite, state.sourceSite]);
 
-  const loadBoard = useCallback(async ({ signal } = {}) => {
+  const loadBoard = useCallback(({ reason = 'refresh' } = {}) => {
+    if (boardFlightRef.current) {
+      if (reason !== 'poll') boardFlightRef.current.queued = true;
+      return boardFlightRef.current.promise;
+    }
+    const controller = new AbortController();
+    const flight = { controller, queued: false, promise: null };
+    boardFlightRef.current = flight;
     const version = requestVersionRef.current + 1;
     requestVersionRef.current = version;
     dispatch({ type: 'loadStarted', version });
-    try {
-      const value = await getTaskControlBoard(sourceSite, { signal });
-      dispatch({ type: 'loadSucceeded', version, value });
-    } catch (error) {
-      if (!signal?.aborted) dispatch({ type: 'loadFailed', version, error: controlError(error) });
-    }
+    const isCurrent = () => !controller.signal.aborted && boardFlightRef.current === flight;
+    flight.promise = (async () => {
+      try {
+        const value = await getTaskControlBoard(sourceSite, { signal: controller.signal });
+        if (isCurrent()) dispatch({ type: 'loadSucceeded', version, value });
+      } catch (error) {
+        if (isCurrent()) dispatch({ type: 'loadFailed', version, error: controlError(error) });
+      } finally {
+        if (isCurrent()) {
+          boardFlightRef.current = null;
+          if (flight.queued) void loadBoard();
+        }
+      }
+    })();
+    return flight.promise;
   }, [sourceSite]);
 
   const hasCancelling = Boolean(state.board.value?.activeRuns.some(({ run }) => run.status === 'cancelling'));
   useEffect(() => {
-    const controller = new AbortController();
-    loadBoard({ signal: controller.signal });
+    void loadBoard();
+    return () => {
+      boardFlightRef.current?.controller.abort();
+      boardFlightRef.current = null;
+    };
+  }, [loadBoard]);
+
+  useEffect(() => {
     const timer = window.setInterval(
-      () => loadBoard(),
+      () => { void loadBoard({ reason: 'poll' }); },
       hasCancelling ? 1000 : 30000,
     );
-    return () => { controller.abort(); window.clearInterval(timer); };
+    return () => window.clearInterval(timer);
   }, [hasCancelling, loadBoard]);
 
   const board = state.board.value;

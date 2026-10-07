@@ -228,13 +228,19 @@ describe('AIEnrichmentPage', () => {
 
   it('keeps partial bootstrap truthful when one console request times out', async () => {
     vi.useFakeTimers();
-    globalThis.fetch = vi.fn((input) => {
+    let overviewSignal;
+    globalThis.fetch = vi.fn((input, init = {}) => {
       const url = String(input);
       if (url.includes('/ai/pending/filter-options')) {
         return jsonResponse({ sources: [] });
       }
       if (url.includes('/ai/overview')) {
-        return new Promise(() => {});
+        overviewSignal = init.signal;
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Cancelled', 'AbortError'));
+          });
+        });
       }
       if (url.includes('/ai/runs')) {
         return jsonResponse({ runs: [] });
@@ -253,6 +259,23 @@ describe('AIEnrichmentPage', () => {
     expect(screen.getByText('Unavailable / Unavailable')).toBeInTheDocument();
     expect(screen.getAllByText('Unavailable')).toHaveLength(4);
     expect(screen.getAllByTestId('run-monitor-card')).toHaveLength(2);
+    expect(overviewSignal?.aborted).toBe(true);
+  });
+
+  it('cancels console and filter metadata reads when leaving the page', async () => {
+    const signals = [];
+    globalThis.fetch = vi.fn((_input, init = {}) => {
+      signals.push(init.signal);
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Cancelled', 'AbortError'));
+        });
+      });
+    });
+    const { unmount } = render(<AIEnrichmentPage />);
+    unmount();
+    expect(signals.length).toBeGreaterThanOrEqual(3);
+    expect(signals.every((signal) => signal?.aborted)).toBe(true);
   });
 
   it('does not fabricate queue metrics when both bootstrap requests fail', async () => {

@@ -30,6 +30,9 @@ function mergeAbortSignals(callerSignal, timeoutSignal) {
   if (!callerSignal) {
     return { signal: timeoutSignal, cleanup: () => {} };
   }
+  if (!timeoutSignal) {
+    return { signal: callerSignal, cleanup: () => {} };
+  }
 
   if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.any === 'function') {
     return { signal: AbortSignal.any([callerSignal, timeoutSignal]), cleanup: () => {} };
@@ -110,7 +113,13 @@ export async function apiFetchJson(url, options = {}) {
           headers,
           signal,
         });
-        const data = await response.json().catch(() => null);
+        const data = await response.json().catch((error) => {
+          // A cancelled body read is still a cancelled request. Swallowing it
+          // would turn a timeout into a successful null payload.
+          if (error?.name === 'AbortError' || signal?.aborted) throw error;
+          return null;
+        });
+        if (signal?.aborted) throw new DOMException('Request aborted', 'AbortError');
 
         if (!response.ok) {
           const envelope =

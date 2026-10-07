@@ -20,6 +20,8 @@ POST /api/jobs/search {
 POST /api/jobs/search/facets {
   scope, retrieval_mode
 } -> JobSearchFacetsSchema
+GET /api/jobs/filters?include_source_classifications=<bool, default true>
+  -> FilterOptionsResponse
 
 JobSearchResponse {
   jobs, total, page, page_size, total_pages,
@@ -76,6 +78,11 @@ readJobBrowserSession(sessionStorage) -> normalizedScope | null
   increasing generations. A new scope invalidates both older lifecycles. Stale
   facets remain visible only for orientation and every governed facet selector
   stays disabled until the latest facet generation succeeds.
+- Manual Job forms use the bounded shared client and request legacy filter
+  metadata with `include_source_classifications=false`. This skips corpus Source
+  path materialization, returns empty `source_classifications`, and preserves the
+  observed Employment Type/location options. Default `true` preserves the full
+  response; malformed boolean values receive `422`.
 - Facet retry, pagination, and export use the committed scope and committed
   retrieval mode. A draft mode selector change cannot reinterpret existing
   results. Outside edit mode, Enter performs the visible `Search all jobs`

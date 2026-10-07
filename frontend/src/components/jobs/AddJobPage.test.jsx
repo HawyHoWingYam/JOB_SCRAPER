@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -32,6 +32,31 @@ function installBaseFetch(onManualSubmit) {
 }
 
 describe('AddJobPage manual persistence', () => {
+  it('ends a hanging company suggestion lookup without losing the job draft', async () => {
+    vi.useFakeTimers();
+    let signal;
+    installBaseFetch(vi.fn());
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation((url, init = {}) => String(url).includes('/companies?')
+      ? new Promise((_resolve, reject) => {
+        signal = init.signal;
+        signal?.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')));
+      }) : baseFetch(url, init));
+    let view;
+    try {
+      await act(async () => { view = render(<AddJobPage />); });
+      fireEvent.change(screen.getByLabelText('Job Title *'), { target: { value: 'Draft engineer' } });
+      fireEvent.change(screen.getByLabelText('Search Company'), { target: { value: 'Slow company' } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(15300); });
+      expect(screen.getByRole('alert')).toHaveTextContent(/timed out/i);
+      expect(screen.getByLabelText('Job Title *')).toHaveValue('Draft engineer');
+      expect(signal.aborted).toBe(true);
+    } finally {
+      view?.unmount();
+      vi.useRealTimers();
+    }
+  });
+
   afterEach(() => vi.restoreAllMocks());
 
   it('explains required fields without submitting an incomplete draft', async () => {
@@ -61,6 +86,10 @@ describe('AddJobPage manual persistence', () => {
     await user.type(screen.getByLabelText('Job Title *'), 'Platform Engineer');
     await user.type(screen.getByLabelText('Search Company'), 'Fixture');
     await user.click(await screen.findByRole('button', { name: /Fixture Company/ }));
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      '/api/jobs/filters?include_source_classifications=false',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
     await user.click(screen.getByText('Optional job details'));
     const employmentTypes = await screen.findByLabelText('Employment Types');
     await user.selectOptions(employmentTypes, ['full_time', 'permanent']);

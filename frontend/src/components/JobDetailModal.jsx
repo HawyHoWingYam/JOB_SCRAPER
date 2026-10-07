@@ -4,6 +4,7 @@ import { Pencil, X } from 'lucide-react';
 import SkillTags from './SkillTags';
 import ManualJobForm from './jobs/ManualJobForm';
 import { formatExperienceDisplay } from '../utils/experienceDisplay';
+import { apiFetchJson } from '../api/client';
 
 const RELATED_JOBS_UNAVAILABLE_MESSAGE = 'Related jobs are unavailable in the current runtime profile.';
 
@@ -191,14 +192,11 @@ function JobDetailModal({ jobId, apiUrl, onClose, capabilities = null, capabilit
 
   useEffect(() => {
     let isActive = true;
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
 
-    fetch(`${apiUrl}/api/jobs/${jobId}`)
-      .then((res) => {
-        if (!res.ok) throw new Error('Job not found');
-        return res.json();
-      })
+    apiFetchJson(`${apiUrl}/api/jobs/${jobId}`, { signal: controller.signal })
       .then((data) => {
         if (!isActive) {
           return;
@@ -210,12 +208,13 @@ function JobDetailModal({ jobId, apiUrl, onClose, capabilities = null, capabilit
         if (!isActive) {
           return;
         }
-        setError(err.message);
+        setError(err.status ? 'Job not found' : err.message);
         setLoading(false);
       });
 
     return () => {
       isActive = false;
+      controller.abort();
     };
   }, [jobId, apiUrl]);
 
@@ -243,16 +242,7 @@ function JobDetailModal({ jobId, apiUrl, onClose, capabilities = null, capabilit
     setRelatedJobsLoading(true);
 
     const controller = new AbortController();
-    const TIMEOUT_MS = 10000;
-    const timeoutId = setTimeout(() => controller.abort(), TIMEOUT_MS);
-
-    fetch(`${apiUrl}/api/jobs/${jobId}/similar`, { signal: controller.signal })
-      .then((res) => {
-        if (!res.ok) {
-          throw new Error('Related jobs are unavailable right now');
-        }
-        return res.json();
-      })
+    apiFetchJson(`${apiUrl}/api/jobs/${jobId}/similar`, { signal: controller.signal, timeoutMs: 10000 })
       .then((data) => {
         if (!isActive) {
           return;
@@ -265,21 +255,17 @@ function JobDetailModal({ jobId, apiUrl, onClose, capabilities = null, capabilit
         if (!isActive) {
           return;
         }
-        if (err.name === 'AbortError') {
+        if (err.code === 'REQUEST_TIMEOUT') {
           setRelatedJobsError('Related jobs timed out. Try again later.');
         } else {
           setRelatedJobsError(err.message);
         }
         setRelatedJobsLoading(false);
-      })
-      .finally(() => {
-        clearTimeout(timeoutId);
       });
 
     return () => {
       isActive = false;
       controller.abort();
-      clearTimeout(timeoutId);
     };
   }, [jobId, apiUrl, capabilitiesLoading, recommendationsAvailable]);
 

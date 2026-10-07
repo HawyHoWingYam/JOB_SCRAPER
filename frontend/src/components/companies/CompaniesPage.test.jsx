@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import CompaniesPage from './CompaniesPage';
@@ -199,6 +200,45 @@ describe('CompaniesPage', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it('discards an obsolete list response after a newer load succeeds', async () => {
+    const originalFetch = globalThis.fetch.getMockImplementation();
+    let release;
+    let requests = 0;
+    const obsolete = new Promise((resolve) => { release = resolve; });
+    globalThis.fetch.mockImplementation((input, init) => {
+      if (new URL(String(input), 'http://localhost').pathname === '/api/companies') {
+        requests += 1;
+        if (requests === 1) return obsolete;
+      }
+      return originalFetch(input, init);
+    });
+    render(<StrictMode><CompaniesPage /></StrictMode>);
+    expect(await screen.findByText('Acme Health')).toBeVisible();
+    await act(async () => {
+      release(await mockJsonResponse(buildCompaniesPayload([
+        { id: 'obsolete', name: 'Late Company' },
+      ])));
+    });
+    expect(screen.queryByText('Late Company')).not.toBeInTheDocument();
+    expect(screen.getByText('Acme Health')).toBeVisible();
+  });
+
+  it('cancels all initial reads on navigation', () => {
+    const signals = [];
+    globalThis.fetch = vi.fn((_input, init = {}) => {
+      signals.push(init.signal);
+      return new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => {
+          reject(new DOMException('Cancelled', 'AbortError'));
+        });
+      });
+    });
+    const { unmount } = render(<CompaniesPage />);
+    unmount();
+    expect(signals).toHaveLength(3);
+    expect(signals.every((signal) => signal?.aborted)).toBe(true);
   });
 
   it('shows list loading and failure separately from an empty successful search', async () => {
@@ -514,7 +554,8 @@ describe('CompaniesPage', () => {
         if (companiesRequestCount === 1) {
           return Promise.resolve({
             ok: false,
-            json: async () => ({}),
+            status: 503,
+            json: async () => ({ detail: 'Failed to load companies' }),
           });
         }
 

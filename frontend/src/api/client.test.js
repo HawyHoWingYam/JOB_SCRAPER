@@ -304,4 +304,42 @@ describe('api client', () => {
     }
   });
 
+  it('keeps caller cancellation available when the internal timeout is disabled', async () => {
+    const controller = new AbortController();
+    globalThis.fetch = vi.fn((_url, init) => new Promise((_resolve, reject) => {
+      init.signal.addEventListener('abort', () => {
+        reject(new DOMException('Cancelled', 'AbortError'));
+      });
+    }));
+    const request = apiFetchJson('/api/companies', {
+      signal: controller.signal,
+      timeoutMs: null,
+    });
+    const result = request.catch((error) => error);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    controller.abort();
+    expect(await result).toMatchObject({ name: 'AbortError' });
+    expect(logErrorSpy).not.toHaveBeenCalled();
+  });
+
+  it('reports a timeout while reading the response body instead of returning null', async () => {
+    vi.useFakeTimers();
+    try {
+      globalThis.fetch = vi.fn((_url, init) => Promise.resolve({
+        ok: true,
+        json: () => new Promise((_resolve, reject) => {
+          init.signal.addEventListener('abort', () => {
+            reject(new DOMException('Cancelled body read', 'AbortError'));
+          });
+        }),
+      }));
+      const result = apiFetchJson('/api/stats/overview', { timeoutMs: 25 })
+        .catch((error) => error);
+      await vi.advanceTimersByTimeAsync(25);
+      expect(await result).toMatchObject({ code: 'REQUEST_TIMEOUT' });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
 });

@@ -13,6 +13,7 @@ from sqlalchemy import and_, false, func, not_, or_, select
 from typing import Annotated, Literal, Optional, List
 from fastapi import Header
 from sqlalchemy.exc import IntegrityError
+from starlette.concurrency import run_in_threadpool
 from app.database import get_db
 from app.job_intelligence.current_taxonomies import (
     CurrentTaxonomyReadError,
@@ -794,7 +795,7 @@ async def _export_via_retrieval_api(request: JobSearchRequestSchema) -> Response
 
 
 @router.get("", response_model=list[JobSchema])
-async def list_jobs(
+def list_jobs(
     skip: int = Query(0, ge=0),
     limit: int = Query(10, ge=1, le=100),
     db: Session = Depends(get_db),
@@ -812,7 +813,7 @@ async def list_jobs(
 
 
 @router.get("/search", response_model=JobSearchResponse)
-async def search_jobs(
+def search_jobs(
     q: Optional[str] = Query(None, description="Full-text search query"),
     source_site: Optional[Literal["jobsdb", "ctgoodjobs", "offertoday", ""]] = Query(
         None,
@@ -903,7 +904,8 @@ async def search_jobs_post(
         )
 
     try:
-        return RetrievalService(db).search(
+        return await run_in_threadpool(
+            RetrievalService(db).search,
             request,
             layer_summaries=layer_summaries,
         )
@@ -912,7 +914,7 @@ async def search_jobs_post(
 
 
 @router.post("/search/facets", response_model=JobSearchFacetsSchema)
-async def search_job_facets(
+def search_job_facets(
     request: JobSearchFacetsRequestSchema,
     db: Session = Depends(get_db),
 ):
@@ -929,6 +931,10 @@ async def export_jobs_search_scope(
     if request.retrieval_mode != "lexical":
         return await _export_via_retrieval_api(request)
 
+    return await run_in_threadpool(_export_lexical_scope, request, db)
+
+
+def _export_lexical_scope(request: JobSearchRequestSchema, db: Session) -> Response:
     query = _build_query_from_scope(db, request.scope)
 
     _validate_export_row_limit(query.order_by(None).count())
@@ -937,7 +943,10 @@ async def export_jobs_search_scope(
 
 
 @router.get("/filters", response_model=FilterOptionsResponse)
-async def get_filter_options(db: Session = Depends(get_db)):
+def get_filter_options(
+    db: Session = Depends(get_db),
+    include_source_classifications: bool = True,
+):
     """Get available filter options from existing jobs."""
     # Get unique locations
     locations = (
@@ -960,17 +969,19 @@ async def get_filter_options(db: Session = Depends(get_db)):
         .all()
     )
 
-    classification_paths = (
-        db.query(JobSourceClassificationPath)
-        .options(joinedload(JobSourceClassificationPath.nodes))
-        .join(Job, Job.id == JobSourceClassificationPath.job_id)
-        .filter(Job.is_deleted.is_(False))
-        .order_by(
-            JobSourceClassificationPath.source_site,
-            JobSourceClassificationPath.source_order,
+    classification_paths = []
+    if include_source_classifications:
+        classification_paths = (
+            db.query(JobSourceClassificationPath)
+            .options(joinedload(JobSourceClassificationPath.nodes))
+            .join(Job, Job.id == JobSourceClassificationPath.job_id)
+            .filter(Job.is_deleted.is_(False))
+            .order_by(
+                JobSourceClassificationPath.source_site,
+                JobSourceClassificationPath.source_order,
+            )
+            .all()
         )
-        .all()
-    )
     source_classifications: list[SourceClassificationOption] = []
     seen_classification_ids: set[str] = set()
     for path in classification_paths:
@@ -1009,7 +1020,7 @@ async def get_filter_options(db: Session = Depends(get_db)):
 
 
 @router.get("/{job_id}", response_model=JobDetailSchema)
-async def get_job(job_id: UUID, db: Session = Depends(get_db)):
+def get_job(job_id: UUID, db: Session = Depends(get_db)):
     """Get a specific job by ID."""
     job = (
         db.query(Job)
@@ -1044,7 +1055,7 @@ async def create_job(
 
 
 @router.post("/manual", response_model=JobDetailSchema)
-async def create_manual_job(
+def create_manual_job(
     job_data: ManualJobCreateSchema,
     idempotency_key: Annotated[
         str,
@@ -1062,7 +1073,7 @@ async def create_manual_job(
 
 
 @router.patch("/manual/{job_id}", response_model=JobDetailSchema)
-async def update_manual_job(
+def update_manual_job(
     job_id: UUID,
     job_data: ManualJobCreateSchema,
     idempotency_key: Annotated[

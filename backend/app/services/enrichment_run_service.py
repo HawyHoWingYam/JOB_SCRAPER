@@ -18,6 +18,7 @@ from app.models.event_outbox import EventOutbox
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence
 from app.models.source_job_attributes import (
+    JobSourceAttributeProjection,
     JobSourceClassificationPath,
     JobSourceClassificationPathNode,
 )
@@ -130,18 +131,46 @@ class EnrichmentRunService:
         self.crawl_job_repository = CrawlJobRepository()
         self.event_outbox_repository = EventOutboxRepository()
 
-    def _query_ai_actionable_jobs(self, *entities):
-        return self.db.query(*entities).filter(
-            Job.is_deleted.is_(False),
-            or_(
-                Job.source_attribute_projection.has(),
-                and_(
-                    func.lower(Job.source_site) == MANUAL_ORIGIN,
-                    Job.manual_evidence.has(),
-                    func.length(func.trim(func.coalesce(Job.description, ""))) > 0,
+    def _query_corpus_jobs(self, *entities):
+        # Both evidence tables have one row per Job. Joining them preserves
+        # cardinality and avoids expensive correlated EXISTS/JIT compilation.
+        return (
+            self.db.query(*entities)
+            .select_from(Job)
+            .outerjoin(
+                JobSourceAttributeProjection,
+                JobSourceAttributeProjection.job_id == Job.id,
+            )
+            .outerjoin(ManualJobEvidence, ManualJobEvidence.job_id == Job.id)
+            .filter(Job.is_deleted.is_(False))
+        )
+
+    def _ai_actionable_predicate(self):
+        return or_(
+            JobSourceAttributeProjection.job_id.is_not(None),
+            and_(
+                func.lower(Job.source_site) == MANUAL_ORIGIN,
+                ManualJobEvidence.job_id.is_not(None),
+                func.length(func.trim(func.coalesce(Job.description, ""))) > 0,
+            ),
+        )
+
+    def _pending_evidence_predicate(self):
+        return or_(
+            Job.ai_enriched_at.is_(None),
+            and_(
+                func.lower(Job.source_site) == MANUAL_ORIGIN,
+                ManualJobEvidence.job_id.is_not(None),
+                or_(
+                    ManualJobEvidence.enriched_evidence_hash.is_(None),
+                    ManualJobEvidence.enriched_evidence_hash
+                    != ManualJobEvidence.evidence_hash,
                 ),
             ),
         )
+
+    def _query_ai_actionable_jobs(self, *entities):
+        return self._query_corpus_jobs(*entities).filter(self._ai_actionable_predicate())
 
     def _acquire_active_slot_lock(self) -> None:
         if self.db.get_bind().dialect.name == "postgresql":
@@ -181,19 +210,7 @@ class EnrichmentRunService:
     ):
         normalized = filters or PendingJobFilters()
         query = self._query_ai_actionable_jobs(*entities).filter(
-            or_(
-                Job.ai_enriched_at.is_(None),
-                and_(
-                    func.lower(Job.source_site) == MANUAL_ORIGIN,
-                    Job.manual_evidence.has(
-                        or_(
-                            ManualJobEvidence.enriched_evidence_hash.is_(None),
-                            ManualJobEvidence.enriched_evidence_hash
-                            != ManualJobEvidence.evidence_hash,
-                        )
-                    ),
-                ),
-            ),
+            self._pending_evidence_predicate(),
             ~self._reserved_job_exists(),
         )
         manual_selected = MANUAL_ORIGIN in normalized.source_sites
@@ -395,51 +412,51 @@ class EnrichmentRunService:
         return values
 
     def get_job_queue_counts(self) -> dict[str, int]:
-        total_jobs, enriched_jobs = (
-            self.db.query(
-                func.count(Job.id),
-                func.count(Job.ai_enriched_at),
+        reserved = (
+            self.db.query(EnrichmentRunItem.job_id)
+            .join(EnrichmentRun, EnrichmentRun.id == EnrichmentRunItem.run_id)
+            .filter(
+                EnrichmentRun.status.in_(RESERVED_RUN_STATUSES),
+                EnrichmentRunItem.status.in_(("pending", "running")),
             )
-            .filter(Job.is_deleted.is_(False))
+            .distinct()
+            .subquery()
+        )
+        actionable = self._ai_actionable_predicate()
+        manual = func.lower(Job.source_site) == MANUAL_ORIGIN
+        pending = and_(
+            actionable,
+            self._pending_evidence_predicate(),
+            reserved.c.job_id.is_(None),
+        )
+        missing_description = and_(
+            manual,
+            ManualJobEvidence.job_id.is_not(None),
+            func.length(func.trim(func.coalesce(Job.description, ""))) == 0,
+        )
+        row = (
+            self._query_corpus_jobs(
+                func.count(Job.id).label("total_jobs"),
+                func.count(Job.ai_enriched_at).label("enriched_jobs"),
+                func.count(case((
+                    and_(actionable, Job.ai_enriched_at.is_not(None)), Job.id,
+                ))).label("eligible_enriched_jobs"),
+                func.count(case((actionable, Job.id))).label("ai_eligible_jobs"),
+                func.count(case((pending, Job.id))).label("pending_jobs"),
+                func.count(case((and_(manual, pending), Job.id))).label(
+                    "manual_pending_jobs"
+                ),
+                func.count(case((missing_description, Job.id))).label(
+                    "needs_job_description"
+                ),
+            )
+            .outerjoin(reserved, reserved.c.job_id == Job.id)
             .one()
         )
-        eligible_enriched_jobs = (
-            self._query_ai_actionable_jobs(func.count(Job.id))
-            .filter(Job.ai_enriched_at.is_not(None))
-            .scalar()
-        )
-        ai_eligible_jobs = self._query_ai_actionable_jobs(func.count(Job.id)).scalar()
-        pending_jobs = int(
-            self._query_pending_candidates(func.count(Job.id)).scalar() or 0
-        )
-        needs_job_description = int(
-            self.db.query(func.count(Job.id))
-            .filter(
-                Job.is_deleted.is_(False),
-                func.lower(Job.source_site) == MANUAL_ORIGIN,
-                Job.manual_evidence.has(),
-                func.length(func.trim(func.coalesce(Job.description, ""))) == 0,
-            )
-            .scalar()
-            or 0
-        )
-        manual_pending_jobs = int(
-            self._query_pending_candidates(func.count(Job.id))
-            .filter(func.lower(Job.source_site) == MANUAL_ORIGIN)
-            .scalar()
-            or 0
-        )
-        ai_eligible_jobs = int(ai_eligible_jobs or 0)
-        total_jobs = int(total_jobs or 0)
+        counts = {key: int(value or 0) for key, value in row._mapping.items()}
         return {
-            "total_jobs": total_jobs,
-            "enriched_jobs": int(enriched_jobs or 0),
-            "eligible_enriched_jobs": int(eligible_enriched_jobs or 0),
-            "ai_eligible_jobs": ai_eligible_jobs,
-            "ineligible_jobs": max(total_jobs - ai_eligible_jobs, 0),
-            "pending_jobs": int(pending_jobs or 0),
-            "manual_pending_jobs": manual_pending_jobs,
-            "needs_job_description": needs_job_description,
+            **counts,
+            "ineligible_jobs": max(counts["total_jobs"] - counts["ai_eligible_jobs"], 0),
         }
 
     def create_post_scrape_run(self, job_ids: List[str]) -> EnrichmentRun:

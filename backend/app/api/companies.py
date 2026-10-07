@@ -175,7 +175,7 @@ async def _run_persisted_company_enrichment(run_id: str) -> None:
 
 
 @router.post("/enrichment-runs")
-async def create_company_enrichment_run(
+def create_company_enrichment_run(
     background_tasks: BackgroundTasks,
     request: CompanyEnrichmentRunRequest | None = Body(default=None),
     db: Session = Depends(get_db),
@@ -221,7 +221,7 @@ async def create_company_enrichment_run(
 
 
 @router.post("/enrichment-runs/{run_id}/retry-failed")
-async def retry_failed_company_enrichment_run(
+def retry_failed_company_enrichment_run(
     run_id: str,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
@@ -243,7 +243,7 @@ async def retry_failed_company_enrichment_run(
 
 
 @router.get("/enrichment-runs/current")
-async def get_current_company_enrichment_run(db: Session = Depends(get_db)):
+def get_current_company_enrichment_run(db: Session = Depends(get_db)):
     """Return the active company enrichment run or latest terminal run."""
     run = CompanyEnrichmentRunService(db).get_current_run()
     if run is None:
@@ -252,7 +252,7 @@ async def get_current_company_enrichment_run(db: Session = Depends(get_db)):
 
 
 @router.get("/enrichment-runs/{run_id}")
-async def get_company_enrichment_run(run_id: str, db: Session = Depends(get_db)):
+def get_company_enrichment_run(run_id: str, db: Session = Depends(get_db)):
     """Get a specific company enrichment run."""
     run = CompanyEnrichmentRunService(db).get_run(run_id)
     if run is None:
@@ -261,7 +261,7 @@ async def get_company_enrichment_run(run_id: str, db: Session = Depends(get_db))
 
 
 @router.get("/enrichment-runs/{run_id}/items")
-async def get_company_enrichment_run_items(run_id: str, db: Session = Depends(get_db)):
+def get_company_enrichment_run_items(run_id: str, db: Session = Depends(get_db)):
     """Get item rows for a company enrichment run."""
     service = CompanyEnrichmentRunService(db)
     items = service.list_run_items_or_none(run_id)
@@ -286,7 +286,7 @@ async def get_company_enrichment_run_items(run_id: str, db: Session = Depends(ge
 
 
 @router.get("", response_model=CompanyListResponse)
-async def list_companies(
+def list_companies(
     q: str | None = Query(None),
     status: str = Query("pending"),
     page: int = Query(1, ge=1),
@@ -340,7 +340,7 @@ async def list_companies(
 
 
 @router.get("/{company_id}", response_model=CompanyProductSchema)
-async def get_company(company_id: UUID, db: Session = Depends(get_db)):
+def get_company(company_id: UUID, db: Session = Depends(get_db)):
     """Get a specific company by ID."""
     company = db.query(Company).filter(
         Company.id == company_id, Company.is_deleted.is_(False)
@@ -351,7 +351,7 @@ async def get_company(company_id: UUID, db: Session = Depends(get_db)):
 
 
 @router.post("", response_model=CompanySchema)
-async def create_company(company: CompanyCreateSchema, db: Session = Depends(get_db)):
+def create_company(company: CompanyCreateSchema, db: Session = Depends(get_db)):
     """Create a new company.
 
     The company_id field is optional; when omitted the server

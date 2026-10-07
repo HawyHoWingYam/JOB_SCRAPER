@@ -5,6 +5,7 @@ import CompanyDetailModal from './CompanyDetailModal';
 import CompanySummaryCard from './CompanySummaryCard';
 import useCompanyEnrichmentRun, { getRunStatusLabel } from './useCompanyEnrichmentRun';
 import { API_BASE_URL, apiPath } from '../../api/base';
+import { apiFetchJson } from '../../api/client';
 import './CompaniesPage.css';
 
 const PAGE_SIZE = 25;
@@ -24,12 +25,18 @@ function CompaniesPage() {
   const [error, setError] = useState(null);
   const [selectedCompanyId, setSelectedCompanyId] = useState(null);
   const mountedRef = useRef(true);
+  const listControllerRef = useRef(null);
 
   const loadCompanies = useCallback(async ({
     query = appliedQuery,
     status = statusFilter,
     pageNumber = page,
   } = {}) => {
+    listControllerRef.current?.abort();
+    const controller = new AbortController();
+    listControllerRef.current = controller;
+    const isCurrent = () => mountedRef.current && !controller.signal.aborted
+      && listControllerRef.current === controller;
     setIsLoading(true);
     setError(null);
 
@@ -42,13 +49,10 @@ function CompaniesPage() {
         params.append('q', query);
       }
 
-      const response = await fetch(apiPath('/companies?' + params.toString()));
-      if (!response.ok) {
-        throw new Error('Failed to load companies');
-      }
-
-      const payload = await response.json();
-      if (!mountedRef.current) {
+      const payload = await apiFetchJson(apiPath('/companies?' + params.toString()), {
+        signal: controller.signal,
+      });
+      if (!isCurrent()) {
         return;
       }
 
@@ -65,7 +69,7 @@ function CompaniesPage() {
       setTotalPages(nextTotalPages);
       setError(null);
     } catch (loadError) {
-      if (!mountedRef.current) {
+      if (!isCurrent()) {
         return;
       }
 
@@ -73,8 +77,9 @@ function CompaniesPage() {
       setTotalPages(0);
       setError(loadError.message);
     } finally {
-      if (mountedRef.current) {
+      if (isCurrent()) {
         setIsLoading(false);
+        listControllerRef.current = null;
       }
     }
   }, [appliedQuery, page, statusFilter]);
@@ -114,11 +119,13 @@ function CompaniesPage() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      listControllerRef.current?.abort();
     };
   }, []);
 
   useEffect(() => {
     loadCompanies();
+    return () => listControllerRef.current?.abort();
   }, [loadCompanies]);
 
   const selectedCompany = companies.find((company) => company.id === selectedCompanyId) || null;
@@ -248,7 +255,7 @@ function CompaniesPage() {
                 value={searchInput}
                 onChange={(event) => setSearchInput(event.target.value)}
                 placeholder="Search company names..."
-                disabled={isLoading || hasActiveRun || isCreatingRun}
+                disabled={hasActiveRun || isCreatingRun}
               />
               <div className="companies-status-filter">
                 <label htmlFor="company-status-filter">Status</label>
@@ -257,14 +264,14 @@ function CompaniesPage() {
                   aria-label="Status"
                   value={statusFilter}
                   onChange={handleStatusChange}
-                  disabled={isLoading || hasActiveRun || isCreatingRun}
+                  disabled={hasActiveRun || isCreatingRun}
                 >
                   <option value="pending">Needs AI</option>
                   <option value="ready">AI Ready</option>
                   <option value="all">All</option>
                 </select>
               </div>
-              <button className="companies-search-button" type="submit" disabled={isLoading || hasActiveRun || isCreatingRun}>
+              <button className="companies-search-button" type="submit" disabled={hasActiveRun || isCreatingRun}>
                 Search
               </button>
             </div>

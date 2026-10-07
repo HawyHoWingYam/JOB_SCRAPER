@@ -21,6 +21,9 @@ Use this composition for `#scheduler` operations and `#crawl-tasks?task=<id>` de
   Automation commands or a fresh delete-review token with mutations.
 - Task Details renders normalized authority, listing/detail workload, immutable pacing, issue/guidance, recovery, actions, and an audit-events link.
 - Cancellation uses the shared focus-trapped confirmation dialog, calls the existing helper, and polls at one second while status is `cancelling`; only the backend can report `cancelled`.
+- Follow [page loading](./page-loading.md): skip poll ticks while the same read
+  is in flight, abort current list/detail/Board reads on cleanup, and queue one
+  Board refresh if an action succeeds during an existing read.
 - Manual recovery keeps polling the declared Host Helper health endpoint while it
   is offline, including when the operator starts the helper outside the copy
   button flow. The `Open Verification Browser` action appears only after a

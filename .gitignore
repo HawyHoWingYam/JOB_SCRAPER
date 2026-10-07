@@ -95,6 +95,8 @@ backend/.manual-action-venv*/
 # OfferToday auth session (contains login token — never commit)
 **/offertoday_auth_state*.json
 backend/tests/*
+!backend/tests/test_api_responsiveness.py
+!backend/tests/test_enrichment_queue_snapshot.py
 !backend/tests/conftest.py
 !backend/tests/e2e/
 !backend/tests/e2e/*.py

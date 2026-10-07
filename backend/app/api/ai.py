@@ -428,7 +428,7 @@ def _normalized_pending_payload(request: PendingSelectionRequest) -> dict:
 
 
 @router.post("/enrich")
-async def start_enrichment(
+def start_enrichment(
     request: EnrichRequest,
     db: Session = Depends(get_db),
 ):
@@ -462,7 +462,7 @@ async def start_enrichment(
 
 
 @router.get("/status/{task_id}")
-async def get_enrichment_status(task_id: str, db: Session = Depends(get_db)):
+def get_enrichment_status(task_id: str, db: Session = Depends(get_db)):
     """Get status of an enrichment task."""
     run = EnrichmentRunService(db).get_run(task_id)
     if run is None:
@@ -479,7 +479,7 @@ async def get_enrichment_status(task_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/overview")
-async def get_ai_overview(db: Session = Depends(get_db)):
+def get_ai_overview(db: Session = Depends(get_db)):
     """Get AI enrichment overview and run summary."""
     overview = EnrichmentRunService(db).get_overview()
     return {
@@ -508,7 +508,7 @@ async def get_ai_overview(db: Session = Depends(get_db)):
 
 
 @router.get("/pending/filter-options")
-async def get_pending_filter_options(db: Session = Depends(get_db)):
+def get_pending_filter_options(db: Session = Depends(get_db)):
     """Return the current pending candidate hierarchy for local cascading filters."""
     rows = EnrichmentRunService(db).get_pending_filter_options()
     hierarchy: dict[str, dict[str, object]] = {}
@@ -611,7 +611,7 @@ async def get_pending_filter_options(db: Session = Depends(get_db)):
 
 
 @router.post("/pending/preview")
-async def preview_pending_enrichment(
+def preview_pending_enrichment(
     request: PendingSelectionRequest,
     db: Session = Depends(get_db),
 ):
@@ -629,7 +629,7 @@ async def preview_pending_enrichment(
 
 
 @router.post("/runs")
-async def create_enrichment_run(
+def create_enrichment_run(
     request: CreateRunRequest,
     db: Session = Depends(get_db),
 ):
@@ -663,7 +663,7 @@ async def create_enrichment_run(
 
 
 @router.get("/runs")
-async def list_enrichment_runs(
+def list_enrichment_runs(
     status: Optional[str] = None,
     source_type: Optional[str] = None,
     limit: Optional[int] = None,
@@ -690,7 +690,7 @@ async def list_enrichment_runs(
 
 
 @router.get("/runs/{run_id}")
-async def get_enrichment_run(run_id: str, db: Session = Depends(get_db)):
+def get_enrichment_run(run_id: str, db: Session = Depends(get_db)):
     """Get a persisted enrichment run by ID."""
     run = EnrichmentRunService(db).get_run(run_id)
     if run is None:
@@ -699,7 +699,7 @@ async def get_enrichment_run(run_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/runs/{run_id}/items")
-async def get_enrichment_run_items(
+def get_enrichment_run_items(
     run_id: str,
     status: Optional[str] = None,
     db: Session = Depends(get_db),
@@ -713,7 +713,7 @@ async def get_enrichment_run_items(
 
 
 @router.post("/runs/{run_id}/retry-failed")
-async def retry_failed_enrichment_run(
+def retry_failed_enrichment_run(
     run_id: str,
     db: Session = Depends(get_db),
 ):
@@ -733,7 +733,7 @@ async def retry_failed_enrichment_run(
 
 
 @router.post("/runs/{run_id}/stop")
-async def stop_enrichment_run(run_id: str, db: Session = Depends(get_db)):
+def stop_enrichment_run(run_id: str, db: Session = Depends(get_db)):
     """Request cooperative stop and return the updated run projection."""
     service = EnrichmentRunService(db)
     run = service.request_stop(run_id)
@@ -746,7 +746,7 @@ async def stop_enrichment_run(run_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/stats")
-async def get_ai_stats(db: Session = Depends(get_db)):
+def get_ai_stats(db: Session = Depends(get_db)):
     """Get AI enrichment statistics in the legacy shape."""
     queue_counts = EnrichmentRunService(db).get_job_queue_counts()
     total = queue_counts["total_jobs"]
