@@ -10,6 +10,8 @@ Use this contract when changing `AIEnrichmentPage`, its API payloads, run cards,
   `needs_job_description`, `ai_eligible_jobs`, `active_runs`, `failed_jobs`.
 - Monitor run additions: `cancelled_items`, `excluded_items`, `excluded_details`, `stop_requested_at`; `stopping` is active.
 - Storage key: `ai-enrichment-filtered-run:v1` stores ordinary filters and limit only.
+- `Selected filters` is an always-visible named region for retained Origin,
+  Source Classification and Source Subclassification array conditions.
 
 ## 3. Contracts
 
@@ -41,6 +43,23 @@ Use this contract when changing `AIEnrichmentPage`, its API payloads, run cards,
 - All-pending acknowledgement never persists and requires a consequence-focused confirmation. Stop confirms in-flight work may finish.
 - Storage remains `ai-enrichment-filtered-run:v1`; only filters and limit persist.
   Legacy-key reads may migrate to v1, but transient acknowledgement never does.
+- Persisted filters own explicit scope; filter-option metadata owns current
+  pending choices and labels. Missing metadata does not prove an unsupported
+  Origin or invalid classification: completed/reserved work may remove choices.
+  Hydration and metadata loading/success/error must not prune explicit conditions.
+- Show every retained array condition in the Selected filters region, including
+  when a selector search hides it or Manual-only scope hides classification
+  controls. Use current qualified labels when available and raw IDs otherwise;
+  absent Manual still displays Manual Entry. Mark `Not in current choices` only
+  after successful metadata load, never while loading or showing an error.
+  Summary labels use the complete current hierarchy independently of selector
+  cascades, including retained values outside the selected Origin/parent scope.
+- Each summary Remove action removes only that value from that field, preserves
+  other conditions/dates/limit and clears transient all-pending acknowledgement.
+  Descendant conditions remain explicitly selected until separately removed.
+  Existing selector cascades still apply to authored Origin/parent changes.
+  Removing the last condition requires fresh acknowledgement before an unscoped
+  preview; old preview signatures cannot enable launch after removal.
 
 ## 4. Validation & Error Matrix
 
@@ -60,6 +79,10 @@ Use this contract when changing `AIEnrichmentPage`, its API payloads, run cards,
 - Explicit supported Source with no Source classifications -> retain that
   `source_sites` value and submit empty classification ID arrays with
   `all_pending_acknowledged: false`.
+- Stored supported-but-absent Origin -> show its retained removable selection and
+  preserve the exact scoped preview, including zero; never broaden automatically.
+- Stored unknown Origin rejected by preview -> keep the value visible/removable
+  with the API error; removing it preserves the remaining exact scope.
 
 ## 5. Good / Base / Bad Cases
 
@@ -69,6 +92,9 @@ Use this contract when changing `AIEnrichmentPage`, its API payloads, run cards,
   metrics while Source Classification controls are absent.
 - Good: JobsDB alone has no classification choices, previews one eligible Job,
   and launches that scoped Job without an all-pending confirmation.
+- Good: completed JobsDB work leaves no pending choices. Reload retains a visible
+  JobsDB selection and previews zero; explicit removal requires acknowledgement
+  before selecting all pending work.
 - Base: fewer than two qualifying runs render accessible empty slot cards.
 - Bad: a detached retry button that silently targets whichever failed run happens to be newest.
 - Bad: rendering `completed_with_exclusions` through the failure summary or offering `Retry failed jobs (2)` for two excluded items.
@@ -78,8 +104,17 @@ Use this contract when changing `AIEnrichmentPage`, its API payloads, run cards,
 - Assert compact metrics, two-slot combinations, empty slots, UUID copy, inline retry, Stop/Stopping, and cancelled summaries.
 - Assert option cascade, stale-preview cancellation, normalized create payload, persistence/Reset, all-pending safety, and 409 feedback.
 - Assert Manual Entry round-trip through v1 storage, Manual-only control hiding,
-  explicit scoped payload, invalid/stale selection cleanup, and storage
+  explicit scoped payload, user-authored cascade cleanup, and storage
   read/write failure fallback.
+- Assert supported absent/unknown Origins and both missing classification levels
+  remain visible/removable through searching, Manual-only hiding, metadata
+  loading/failure/retry and persistence. Individual removal preserves all other
+  conditions/dates/limit; final removal clears a prior acknowledgement and old
+  preview. Mixed known/missing values retain exact create payloads after recovery.
+- `aiFilterSelectionWorkflow.spec.js` uses the real Source AI canary to prove
+  persisted missing classifications keep preview empty until individually
+  removed; exact Origin-only run membership, actual worker publication, desktop/
+  narrow wrapping, completed-Origin reload and no unsolicited unscoped preview.
 - Parameterize pathless Origin launch across JobsDB, CTgoodjobs and OfferToday;
   assert explicit `source_sites`, empty classification IDs, no all-pending
   acknowledgement and no global-scope confirmation.

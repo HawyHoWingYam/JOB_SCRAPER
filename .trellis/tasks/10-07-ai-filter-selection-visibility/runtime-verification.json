@@ -1,0 +1,18 @@
+{
+  "verified_at": "2026-10-07T08:40:54.573500+00:00",
+  "module_sha256": {
+    "src/components/ai/AIEnrichmentPage.jsx": "d6305ddcff8d4fff2ea1f9d3c96200353a76b03150fd61313ea238730e336127",
+    "src/components/ai/AIEnrichmentPage.css": "56498d5756ab93f452a23c36ae490c477e29da5709a0590e5fa7e8571474c016"
+  },
+  "runtime": {
+    "frontend-ui": {
+      "state": "running",
+      "health": "healthy"
+    },
+    "backend-api": {
+      "state": "running",
+      "health": "healthy"
+    }
+  },
+  "rollout": "Restarted source-mounted frontend only. API/worker/schema unchanged."
+}

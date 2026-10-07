@@ -443,6 +443,176 @@ describe('AIEnrichmentPage', () => {
     expect(window.localStorage.getItem('ai-enrichment-filtered-run:v1')).toBeNull();
   });
 
+  it('keeps a stored absent Origin visible and requires acknowledgement after explicit removal', async () => {
+    window.localStorage.setItem('ai-enrichment-filtered-run:v1', JSON.stringify({
+      filters: { source_sites: ['jobsdb'] }, limit: 17,
+    }));
+    installFetch({
+      overviewPayload: { ...overview, active_runs: 0 }, runs: [completedRun],
+      previewCount: 0, filterOptions: { sources: [] },
+    });
+    const user = userEvent.setup();
+    render(<AIEnrichmentPage />);
+    const summary = await screen.findByRole('region', { name: 'Selected filters' });
+    const remove = within(summary).getByRole('button', { name: 'Remove jobsdb from Origins' });
+    await waitFor(() => expect(summary).toHaveTextContent('Not in current choices'));
+    await waitFor(() => {
+      const call = globalThis.fetch.mock.calls.filter(([url]) => String(url).includes('/ai/pending/preview')).at(-1);
+      expect(JSON.parse(call[1].body)).toMatchObject({
+        filters: { source_sites: ['jobsdb'] }, limit: 17, all_pending_acknowledged: false,
+      });
+    });
+    expect(screen.queryByText(/I understand this will select/i)).not.toBeInTheDocument();
+    await user.click(remove);
+    expect(screen.queryByRole('region', { name: 'Selected filters' })).not.toBeInTheDocument();
+    expect(screen.getByText(/I understand this will select/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Run 0 filtered jobs' })).toBeDisabled();
+    expect(JSON.parse(window.localStorage.getItem('ai-enrichment-filtered-run:v1'))).toMatchObject({
+      filters: { source_sites: [] }, limit: 17,
+    });
+    expect(globalThis.fetch.mock.calls.filter(([url]) => String(url).includes('/ai/pending/preview'))
+      .every(([, init]) => JSON.parse(init.body).filters.source_sites.length > 0)).toBe(true);
+  });
+
+  it('removes only the requested condition while Manual-only classification controls are hidden', async () => {
+    window.localStorage.setItem('ai-enrichment-filtered-run:v1', JSON.stringify({
+      filters: {
+        source_sites: ['manual'], source_classification_ids: ['jobsdb:999'],
+        source_subclassification_ids: ['jobsdb:9999'], posted_date_from: '2026-01-01',
+      }, limit: 17,
+    }));
+    installFetch({
+      overviewPayload: { ...overview, active_runs: 0 }, runs: [completedRun],
+      filterOptions: { sources: [{ source_site: 'manual', classifications: [] }] },
+    });
+    const user = userEvent.setup();
+    render(<AIEnrichmentPage />);
+    const summary = await screen.findByRole('region', { name: 'Selected filters' });
+    expect(screen.queryByLabelText('Search Source Classifications')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Search Source Subclassifications')).not.toBeInTheDocument();
+    await user.click(within(summary).getByRole('button', { name: 'Remove jobsdb:999 from Source Classifications' }));
+    expect(within(summary).getByRole('button', { name: 'Remove jobsdb:9999 from Source Subclassifications' })).toBeInTheDocument();
+    await waitFor(() => {
+      const call = globalThis.fetch.mock.calls.filter(([url]) => String(url).includes('/ai/pending/preview')).at(-1);
+      expect(JSON.parse(call[1].body)).toMatchObject({
+        filters: {
+          source_sites: ['manual'], source_classification_ids: [],
+          source_subclassification_ids: ['jobsdb:9999'], posted_date_from: '2026-01-01',
+        }, limit: 17,
+      });
+    });
+    expect(JSON.parse(window.localStorage.getItem('ai-enrichment-filtered-run:v1')).filters.source_subclassification_ids).toEqual(['jobsdb:9999']);
+    await user.click(within(summary).getByRole('button', { name: 'Remove jobsdb:9999 from Source Subclassifications' }));
+    await waitFor(() => {
+      const call = globalThis.fetch.mock.calls.filter(([url]) => String(url).includes('/ai/pending/preview')).at(-1);
+      expect(JSON.parse(call[1].body).filters).toMatchObject({
+        source_sites: ['manual'], source_classification_ids: [], source_subclassification_ids: [],
+        posted_date_from: '2026-01-01',
+      });
+    });
+  });
+
+  it('exposes rejected and mixed stored conditions through search and preserves exact scoped submission', async () => {
+    const filters = {
+      source_sites: ['jobsdb', 'unknown'], source_classification_ids: ['jobsdb:6281', 'jobsdb:999'],
+      source_subclassification_ids: ['jobsdb:6287', 'jobsdb:9999'],
+      posted_date_from: '2026-01-01', posted_date_to: '2026-02-01',
+    };
+    window.localStorage.setItem('ai-enrichment-filtered-run:v1', JSON.stringify({ filters, limit: 29 }));
+    installFetch({
+      overviewPayload: { ...overview, active_runs: 0 }, runs: [completedRun],
+      filterOptions: sourceQualifiedFilterOptions,
+    });
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((url, init) => (
+      String(url).includes('/ai/pending/preview') && JSON.parse(init.body).filters.source_sites.includes('unknown')
+        ? jsonResponse({ detail: 'Unknown Origin selection' }, 422)
+        : originalFetch(url, init)
+    ));
+    const user = userEvent.setup();
+    render(<AIEnrichmentPage />);
+    const summary = await screen.findByRole('region', { name: 'Selected filters' });
+    await screen.findByText(/Unknown Origin selection/);
+    await user.type(screen.getByLabelText('Search Origins'), 'no matching option');
+    await user.type(screen.getByLabelText('Search Source Classifications'), 'no matching option');
+    expect(within(summary).getByRole('button', { name: 'Remove jobsdb · Information Technology (jobsdb:6281) from Source Classifications' })).toBeInTheDocument();
+    expect(within(summary).getByRole('button', { name: 'Remove jobsdb:999 from Source Classifications' })).toBeInTheDocument();
+    expect(within(summary).getByRole('button', { name: 'Remove jobsdb:9999 from Source Subclassifications' })).toBeInTheDocument();
+    await user.click(within(summary).getByRole('button', { name: 'Remove unknown from Origins' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Run 12 filtered jobs' })).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: 'Run 12 filtered jobs' }));
+    await waitFor(() => {
+      const create = globalThis.fetch.mock.calls.find(([url, init]) => String(url).endsWith('/ai/runs') && init?.method === 'POST');
+      expect(JSON.parse(create[1].body)).toMatchObject({
+        filters: { ...filters, source_sites: ['jobsdb'] }, limit: 29, all_pending_acknowledged: false,
+      });
+    });
+    expect(window.confirm).not.toHaveBeenCalled();
+  });
+
+  it('retains selections during metadata loading and failure and marks absence only after successful retry', async () => {
+    window.localStorage.setItem('ai-enrichment-filtered-run:v1', JSON.stringify({
+      filters: { source_sites: ['manual'] }, limit: 19,
+    }));
+    installFetch({ filterOptions: { sources: [] } });
+    const originalFetch = globalThis.fetch;
+    let resolveChoices;
+    const pendingChoices = new Promise((resolve) => { resolveChoices = resolve; });
+    let pending = true;
+    globalThis.fetch = vi.fn((url, init) => String(url).endsWith('/filter-options') && pending
+      ? pendingChoices : originalFetch(url, init));
+    const user = userEvent.setup();
+    render(<AIEnrichmentPage />);
+    const summary = await screen.findByRole('region', { name: 'Selected filters' });
+    expect(within(summary).getByRole('button', { name: 'Remove Manual Entry from Origins' })).toBeInTheDocument();
+    expect(within(summary).queryByText('Not in current choices')).not.toBeInTheDocument();
+    await act(async () => { resolveChoices(await jsonResponse({}, 503)); });
+    const retry = await screen.findByRole('button', { name: 'Retry filter choices' });
+    expect(within(summary).queryByText('Not in current choices')).not.toBeInTheDocument();
+    expect(JSON.parse(window.localStorage.getItem('ai-enrichment-filtered-run:v1'))).toMatchObject({
+      filters: { source_sites: ['manual'] }, limit: 19,
+    });
+    pending = false;
+    await user.click(retry);
+    await waitFor(() => expect(summary).toHaveTextContent('Not in current choices'));
+    expect(within(summary).getByRole('button', { name: 'Remove Manual Entry from Origins' })).toBeInTheDocument();
+    expect(JSON.parse(window.localStorage.getItem('ai-enrichment-filtered-run:v1')).filters.source_sites).toEqual(['manual']);
+  });
+
+  it('clears prior all-pending acknowledgement when the final summary condition is removed', async () => {
+    installFetch({ overviewPayload: { ...overview, active_runs: 0 }, runs: [completedRun] });
+    const user = userEvent.setup();
+    render(<AIEnrichmentPage />);
+    await user.click(await screen.findByText(/I understand this will select/i));
+    await screen.findByText('12 match · 12 will run');
+    await user.click(screen.getByLabelText('jobsdb'));
+    await user.click(screen.getByRole('button', { name: 'Remove jobsdb from Origins' }));
+    expect(screen.getByLabelText('I understand this will select from all pending AI-eligible jobs.')).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Run 0 filtered jobs' })).toBeDisabled();
+    expect(screen.queryByText('12 match · 12 will run')).not.toBeInTheDocument();
+    expect(window.confirm).not.toHaveBeenCalled();
+  });
+
+  it('uses available labels for retained conditions outside the current selector cascade', async () => {
+    window.localStorage.setItem('ai-enrichment-filtered-run:v1', JSON.stringify({
+      filters: {
+        source_sites: ['manual'], source_classification_ids: ['jobsdb:6281'],
+        source_subclassification_ids: ['jobsdb:6287'],
+      }, limit: 17,
+    }));
+    installFetch({ filterOptions: {
+      sources: [...sourceQualifiedFilterOptions.sources, { source_site: 'manual', classifications: [] }],
+    } });
+    render(<AIEnrichmentPage />);
+    const summary = await screen.findByRole('region', { name: 'Selected filters' });
+    await waitFor(() => expect(screen.queryByText('Loading filter choices…')).not.toBeInTheDocument());
+    expect(within(summary).getByRole('button', { name: 'Remove jobsdb · Information Technology (jobsdb:6281) from Source Classifications' })).toBeInTheDocument();
+    expect(within(summary).getByRole('button', { name: 'Remove jobsdb · Information Technology / Security (jobsdb:6287) from Source Subclassifications' })).toBeInTheDocument();
+    expect(within(summary).queryByText('Not in current choices')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Search Source Classifications')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Search Source Subclassifications')).not.toBeInTheDocument();
+  });
+
   it('treats Manual Entry as an Origin without Source classification filters', async () => {
     installFetch({
       overviewPayload: { ...overview, active_runs: 0 },

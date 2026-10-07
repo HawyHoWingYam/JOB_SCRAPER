@@ -1,0 +1,35 @@
+{
+  "id": "ai-filter-selection-visibility",
+  "name": "ai-filter-selection-visibility",
+  "title": "Keep retained AI filter selections visible",
+  "description": "Expose all retained AI filter selections independently of current pending choices and allow exact explicit removal without widening scope.",
+  "status": "in_progress",
+  "dev_type": "frontend",
+  "scope": "ai-enrichment-filters",
+  "package": null,
+  "priority": "P2",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-07",
+  "completedAt": null,
+  "branch": "codex/offertoday-it-coverage-20260702",
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "frontend/src/components/ai/AIEnrichmentPage.jsx",
+    "frontend/src/components/ai/AIEnrichmentPage.css",
+    "frontend/src/components/ai/AIEnrichmentPage.test.jsx",
+    "frontend/e2e/aiFilterSelectionWorkflow.spec.js",
+    ".trellis/spec/frontend/ai-enrichment-console.md"
+  ],
+  "notes": "Baseline7b75d8e3. Red before green for invisible absent Origin and review-discovered cross-Origin labels. Final frontend308/37,PGHTTP20,real-worker browser1,live desktop/narrow2 plus final live cross-Origin labels pass; lint/build/whitespace pass. Independent Standards clean; Spec label finding fixed and fresh reviewed. Runtime hashes match; owned PG/Redis/canary/cache removed. Broad goal active; AI-ranked null-score issue retained as next candidate.",
+  "meta": {
+    "github_issue": 94,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/94"
+  }
+}

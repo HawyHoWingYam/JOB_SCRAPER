@@ -1,0 +1,14 @@
+{
+  "dropped_owned_databases": [
+    "ai_filter_selection_lifecycle_test",
+    "ai_filter_selection_browser_test"
+  ],
+  "shared_jobsdb_oid_preserved": 16384,
+  "active_owned_connections_before_drop": 0,
+  "verified_at": "2026-10-07T08:41:23.855988+00:00",
+  "removed_container": "ai-filter-selection-canary",
+  "canary_shutdown": "graceful with worker drain and scoped Redis cleanup",
+  "redis_prefix": "source-ai-browser-test:6231821d-8ebd-497a-85d2-23c13febfe68:",
+  "remaining_redis_keys": 0,
+  "removed_cache": "/tmp/ai-filter-selection-model-cache"
+}

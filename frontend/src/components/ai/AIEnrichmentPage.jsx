@@ -11,6 +11,7 @@ import {
   RefreshCcw,
   Sparkles,
   Square,
+  X,
 } from 'lucide-react';
 import { buildCrawlTaskRoute } from '../../features/taskControl/board/boardRoute';
 import { apiPath } from '../../api/base';
@@ -408,23 +409,37 @@ export default function AIEnrichmentPage() {
   const selectedSources = filters.source_sites.length > 0
     ? filterHierarchy.filter((source) => filters.source_sites.includes(source.source_site))
     : filterHierarchy;
-  const classificationOptions = selectedSources.flatMap((source) => (
+  const allClassificationOptions = filterHierarchy.flatMap((source) => (
     (source.classifications || [])
       .filter((item) => item.id && item.name)
       .map((item) => ({
         value: item.id,
+        source_site: source.source_site,
         label: `${source.source_site} · ${item.name} (${item.id})`,
       }))
   )).sort((left, right) => left.label.localeCompare(right.label));
-  const subclassificationOptions = selectedSources.flatMap((source) => (
+  const allSubclassificationOptions = filterHierarchy.flatMap((source) => (
     (source.classifications || [])
-      .filter((item) => filters.source_classification_ids.length === 0
-        || filters.source_classification_ids.includes(item.id))
       .flatMap((item) => (item.subclassification_options || []).map((option) => ({
         value: option.id,
+        source_site: source.source_site,
+        source_classification_id: item.id,
         label: `${source.source_site} · ${option.breadcrumb || option.name} (${option.id})`,
       })))
   )).sort((left, right) => left.label.localeCompare(right.label));
+  const classificationOptions = allClassificationOptions.filter((option) => (
+    filters.source_sites.length === 0 || filters.source_sites.includes(option.source_site)
+  ));
+  const subclassificationOptions = allSubclassificationOptions.filter((option) => (
+    (filters.source_sites.length === 0 || filters.source_sites.includes(option.source_site))
+    && (filters.source_classification_ids.length === 0
+      || filters.source_classification_ids.includes(option.source_classification_id))
+  ));
+  const selectedFilterGroups = [
+    { key: 'source_sites', label: 'Origins', options: sourceOptions },
+    { key: 'source_classification_ids', label: 'Source Classifications', options: allClassificationOptions },
+    { key: 'source_subclassification_ids', label: 'Source Subclassifications', options: allSubclassificationOptions },
+  ].filter((group) => filters[group.key].length > 0);
 
   useEffect(() => {
     hasConsoleDataRef.current = hasConsoleData;
@@ -861,6 +876,14 @@ export default function AIEnrichmentPage() {
     }
   }
 
+  function removeSelectedFilter(key, value) {
+    setAllPendingAcknowledged(false);
+    setFilters((current) => ({
+      ...current,
+      [key]: current[key].filter((selected) => selected !== value),
+    }));
+  }
+
   function updateSources(sourceSites) {
     const relevantSources = sourceSites.length > 0
       ? filterHierarchy.filter((source) => sourceSites.includes(source.source_site))
@@ -958,6 +981,37 @@ export default function AIEnrichmentPage() {
                   </p>
                 </div>
               </div>
+
+              {selectedFilterGroups.length > 0 && (
+                <section className="ai-selected-filters" aria-label="Selected filters">
+                  <strong>Selected filters</strong>
+                  <p>These selections stay in the run scope when current pending choices change. Remove a selection to change that scope.</p>
+                  {selectedFilterGroups.map((group) => (
+                    <div key={group.key}>
+                      <span className="ai-selected-filter-label">{group.label}</span>
+                      <ul aria-label={`${group.label} selections`}>
+                        {[...new Set(filters[group.key])].map((value) => {
+                          const option = group.options.find((item) => item.value === value);
+                          const label = option?.label || (group.key === 'source_sites' && value === 'manual' ? 'Manual Entry' : value);
+                          return (
+                            <li key={value}>
+                              <button
+                                type="button"
+                                aria-label={`Remove ${label} from ${group.label}`}
+                                onClick={() => removeSelectedFilter(group.key, value)}
+                              >
+                                <span>{label}</span>
+                                <X size={14} aria-hidden="true" />
+                              </button>
+                              {!option && !filterOptionsLoading && !filterOptionsError && <small>Not in current choices</small>}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ))}
+                </section>
+              )}
 
               <div className="ai-filter-grid">
                 <SearchableMultiSelect
