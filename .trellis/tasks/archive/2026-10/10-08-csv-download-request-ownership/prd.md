@@ -23,7 +23,7 @@ truthful recovery/feedback. Root owns implementation; scout spawn at thread limi
 - [x] Ranked falsifiable hypotheses tested, true request owner identified.
 - [x] Correct fix/disposition and regression at the actual seam verified.
 - [x] Appropriate checks, owned cleanup, source/runtime preservation, root review recorded.
-- [ ] Specs/parent coverage, local commits, archive and session record completed.
+- [x] Specs/parent coverage, local commits, archive and session record completed.
 
 No security changes/provider/model/cache/shared mutation. No unsupported export
 GET alias or weakening method/schema ownership just to remove a logged405.
