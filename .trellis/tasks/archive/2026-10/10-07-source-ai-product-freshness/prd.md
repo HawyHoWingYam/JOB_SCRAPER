@@ -29,7 +29,7 @@ have changed. Revalidate the current code, storage authority and affected reads.
   inventing status, or performing enrichment as a side effect of reads.
 - [x] Verify all affected product read consumers and real API/database/worker/UI
   lifecycle, independent Standards/Spec reviews, rollout and owned cleanup.
-- [ ] Persist the final contract, local work commit, task archive and session.
+- [x] Persist the final contract, local work commit, task archive and session.
 
 ## Boundaries and authority
 

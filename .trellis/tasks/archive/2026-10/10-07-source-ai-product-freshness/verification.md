@@ -57,8 +57,8 @@ cache copied before startup. Shared jobsdb was never reset.
 
 ## Remaining closure evidence
 
-Independent Standards/Spec reviews, affected runtime owner verification, deployed
-health/live browser checks and owned cleanup are recorded below when completed.
+Independent Standards/Spec reviews, runtime owner verification, deployed health/
+live browser checks and owned cleanup are recorded below.
 
 ## Completed review, rollout and cleanup
 
@@ -93,5 +93,7 @@ or flush. Canary and the exact guarded owned model-cache directory were removed.
 Shared jobsdb OID remains 16384; shared data was never reset or dropped.
 See `cleanup-verification.json`.
 
-The local work commit, task archive and Session83 journal are the remaining
-administrative closeout. The broad autonomous exploration goal stays active.
+Local work commit: `62ee80fa`. Current-task archival and Session83 journal retain
+these completed verification results. The broad autonomous exploration goal stays
+active. Linked GitHub issue #96 has no user manual-QA verdict; task archival does
+not close that issue. Ten unrelated active tasks are preserved.
