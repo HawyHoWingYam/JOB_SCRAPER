@@ -11,6 +11,7 @@ from app.models.source_job_attributes import (
     JobSourceClassificationPathNode,
 )
 from app.schemas.job_search import (
+    JOB_ORIGIN_LABELS,
     JobSearchFacetsSchema,
     JobSearchFacetOptionSchema,
     JobSearchScopeSchema,
@@ -25,11 +26,6 @@ _EMPLOYMENT_TYPE_FIELDS = frozenset(
         "employment_type",
         "employment_type_codes",
     }
-)
-_SOURCE_OPTIONS = (
-    ("jobsdb", "JobsDB"),
-    ("ctgoodjobs", "CTGoodJobs"),
-    ("offertoday", "OfferToday"),
 )
 
 
@@ -99,7 +95,7 @@ class JobSearchFacets:
                 count=counts.get(source_site, 0),
                 order=order,
             )
-            for order, (source_site, label) in enumerate(_SOURCE_OPTIONS, start=1)
+            for order, (source_site, label) in enumerate(JOB_ORIGIN_LABELS.items(), start=1)
         ]
 
     def _employment_type_options(

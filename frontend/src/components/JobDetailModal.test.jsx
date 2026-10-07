@@ -242,11 +242,16 @@ describe('JobDetailModal', () => {
       description: null,
     });
     const patches = [];
+    const onJobUpdated = vi.fn();
     globalThis.fetch = vi.fn((input, init = {}) => {
       const url = new URL(String(input), 'http://localhost');
       if (url.pathname === '/api/jobs/job-1') return mockJsonResponse(payload);
       if (url.pathname === '/api/jobs/job-1/similar') {
-        return mockJsonResponse({ recommendations: [] });
+        return mockJsonResponse(patches.length === 0
+          ? { result_source: 'ai_ranked', recommendations: [
+            { id: 'old-related', title: 'Old Recommendation', reason: 'Old evidence reason' },
+          ] }
+          : { result_source: 'similarity', recommendations: [] });
       }
       if (url.pathname === '/api/jobs/filters') {
         return mockJsonResponse(productFixture.job_filters);
@@ -263,10 +268,11 @@ describe('JobDetailModal', () => {
     });
     const user = userEvent.setup();
     render(
-      <JobDetailModal jobId="job-1" apiUrl="http://localhost:8000" onClose={vi.fn()} />,
+      <JobDetailModal jobId="job-1" apiUrl="http://localhost:8000" onClose={vi.fn()} onJobUpdated={onJobUpdated} />,
     );
 
     expect(await screen.findByText('Origin: Manual Entry')).toBeInTheDocument();
+    expect(await screen.findByText('Old Recommendation')).toBeInTheDocument();
     expect(screen.getByText(/Needs job description before AI enrichment/)).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Edit Manual Job' }));
     await user.type(screen.getByLabelText('Description'), 'Operator supplied description');
@@ -279,6 +285,11 @@ describe('JobDetailModal', () => {
     });
     expect(patches[0].headers['Idempotency-Key']).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Save Job' })).not.toBeInTheDocument();
+    expect(await screen.findByText('No related jobs available')).toBeInTheDocument();
+    expect(screen.queryByText('Old Recommendation')).not.toBeInTheDocument();
+    expect(onJobUpdated).toHaveBeenCalledWith(expect.objectContaining({
+      description: 'Operator supplied description',
+    }));
   });
 
   it('renders company name, salary range, relational skills, and ai summary from the detail API', async () => {

@@ -126,7 +126,7 @@ function relatedEmploymentTypesLabel(relatedJob) {
   return labels.length > 0 ? labels.join(', ') : 'Employment Types Unknown';
 }
 
-function JobDetailModal({ jobId, apiUrl, onClose, capabilities = null, capabilitiesLoading = false }) {
+function JobDetailModal({ jobId, apiUrl, onClose, onJobUpdated, capabilities = null, capabilitiesLoading = false }) {
   const dialogRef = useRef(null);
   const closeButtonRef = useRef(null);
   const onCloseRef = useRef(onClose);
@@ -138,6 +138,7 @@ function JobDetailModal({ jobId, apiUrl, onClose, capabilities = null, capabilit
   const [relatedJobsError, setRelatedJobsError] = useState('');
   const [relatedJobsResultSource, setRelatedJobsResultSource] = useState('similarity');
   const [isEditing, setIsEditing] = useState(false);
+  const [recommendationRevision, setRecommendationRevision] = useState(0);
   const recommendationsAvailable = capabilities?.recommendations?.similar_jobs?.available !== false;
 
   useEffect(() => {
@@ -267,7 +268,7 @@ function JobDetailModal({ jobId, apiUrl, onClose, capabilities = null, capabilit
       isActive = false;
       controller.abort();
     };
-  }, [jobId, apiUrl, capabilitiesLoading, recommendationsAvailable]);
+  }, [jobId, apiUrl, capabilitiesLoading, recommendationsAvailable, recommendationRevision]);
 
   const handleOverlayClick = (e) => {
     if (e.target === e.currentTarget) {
@@ -369,6 +370,8 @@ function JobDetailModal({ jobId, apiUrl, onClose, capabilities = null, capabilit
                 onSuccess={(updatedJob) => {
                   setJob(updatedJob);
                   setIsEditing(false);
+                  setRecommendationRevision((revision) => revision + 1);
+                  onJobUpdated?.(updatedJob);
                 }}
                 onCancel={() => setIsEditing(false)}
               />

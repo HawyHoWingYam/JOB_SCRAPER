@@ -1,7 +1,6 @@
 import re
 import csv
 import html
-import json
 from datetime import date
 from io import StringIO
 from uuid import UUID
@@ -45,6 +44,7 @@ from app.services.manual_job_intake import (
     ManualJobIntakeError,
 )
 from app.schemas.job_search import (
+    JOB_ORIGIN_LABELS,
     JobSearchFacetsRequestSchema,
     JobSearchRequestSchema,
     JobSearchFiltersSchema,
@@ -66,6 +66,7 @@ from app.services.retrieval_client import (
     RetrievalClientUnavailableError,
 )
 from app.services.retrieval_service import RetrievalService
+from app.utils.job_urls import resolve_original_job_url
 from app.utils.location_normalizer import (
     DISTRICT_TO_REGION,
     REGION_ORDER,
@@ -76,13 +77,7 @@ from app.utils.location_normalizer import (
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 JOB_SEARCH_EXPORT_MAX_ROWS = 10000
-JOBSDB_BASE_URL = "https://hk.jobsdb.com/job"
-CTGOODJOBS_BASE_URL = "https://jobs.ctgoodjobs.hk/job"
-SOURCE_SITE_LABELS = {
-    "jobsdb": "JobsDB",
-    "ctgoodjobs": "CTGoodJobs",
-    "offertoday": "OfferToday",
-}
+SOURCE_SITE_LABELS = JOB_ORIGIN_LABELS
 JOB_SEARCH_EXPORT_FIELDNAMES = [
     "job_id",
     "original_job_url",
@@ -607,42 +602,12 @@ def _build_search_response_from_results(
     )
 
 
-def _raw_data_mapping(value) -> dict:
-    if isinstance(value, dict):
-        return value
-    if isinstance(value, str):
-        try:
-            parsed = json.loads(value)
-        except json.JSONDecodeError:
-            return {}
-        return parsed if isinstance(parsed, dict) else {}
-    return {}
-
-
-def _strip_source_prefix(job_id: str, source_site: str) -> str:
-    prefix = f"{source_site}:"
-    return job_id[len(prefix) :] if job_id.startswith(prefix) else job_id
-
-
 def _build_original_job_url(job) -> str:
-    original_job_url = getattr(job, "original_job_url", None)
-    if isinstance(original_job_url, str):
-        return original_job_url
-
-    job_id = job.job_id or ""
-    if not job_id:
-        return ""
-
-    source_site = (getattr(job, "source_site", None) or "jobsdb").strip().lower()
-    raw_data = _raw_data_mapping(getattr(job, "raw_data", None))
-    for key in ("canonical_job_url", "job_url", "url"):
-        value = raw_data.get(key)
-        if isinstance(value, str) and value.startswith(("http://", "https://")):
-            return value
-
-    if source_site == "ctgoodjobs":
-        return f"{CTGOODJOBS_BASE_URL}/{_strip_source_prefix(job_id, source_site)}"
-    return f"{JOBSDB_BASE_URL}/{job_id}"
+    return resolve_original_job_url(
+        job_id=job.job_id,
+        source_site=getattr(job, "source_site", None),
+        raw_data=getattr(job, "raw_data", None),
+    ) or ""
 
 
 def _strip_html_text(value: Optional[str]) -> str:
@@ -815,7 +780,7 @@ def list_jobs(
 @router.get("/search", response_model=JobSearchResponse)
 def search_jobs(
     q: Optional[str] = Query(None, description="Full-text search query"),
-    source_site: Optional[Literal["jobsdb", "ctgoodjobs", "offertoday", ""]] = Query(
+    source_site: Optional[Literal["jobsdb", "ctgoodjobs", "offertoday", "manual", ""]] = Query(
         None,
         description="Filter by job source site",
     ),

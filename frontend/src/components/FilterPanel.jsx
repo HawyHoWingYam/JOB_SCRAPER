@@ -10,6 +10,7 @@ const SOURCE_OPTIONS = [
     { value: 'jobsdb', label: 'JobsDB' },
     { value: 'ctgoodjobs', label: 'CTGoodJobs' },
     { value: 'offertoday', label: 'OfferToday' },
+    { value: 'manual', label: 'Manual Entry' },
 ];
 
 function hasFilterValue(value) {

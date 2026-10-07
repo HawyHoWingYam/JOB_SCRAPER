@@ -11,7 +11,13 @@ from app.schemas.job import (
     SourceClassificationPathSchema,
 )
 
-SourceSiteFilter = Literal["jobsdb", "ctgoodjobs", "offertoday"]
+SourceSiteFilter = Literal["jobsdb", "ctgoodjobs", "offertoday", "manual"]
+JOB_ORIGIN_LABELS = {
+    "jobsdb": "JobsDB",
+    "ctgoodjobs": "CTGoodJobs",
+    "offertoday": "OfferToday",
+    "manual": "Manual Entry",
+}
 _EMPLOYMENT_TYPE_CODE_BY_LABEL = {
     label.casefold(): code for code, label, _sort_order in EMPLOYMENT_TYPE_SEEDS
 }

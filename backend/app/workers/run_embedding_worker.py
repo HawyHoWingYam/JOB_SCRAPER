@@ -17,7 +17,7 @@ from app.messaging.topics import (
     STREAM_JOB_INTELLIGENCE_PROJECTIONS,
     STREAM_JOB_LIFECYCLE,
 )
-from app.models import Job
+from app.models import Job, JobEmbedding
 from app.repositories.event_outbox_repository import EventOutboxRepository
 from app.repositories.job_embedding_repository import JobEmbeddingRepository
 from app.search.embedding_contract import EMBEDDING_MODEL_NAME
@@ -36,6 +36,7 @@ except Exception:  # pragma: no cover - optional import gate
 
 configure_logging(settings.log_level, settings.scraper_log_level)
 logger = logging.getLogger(__name__)
+_STALE_PENDING_RECLAIM_IDLE_MS = 60_000
 
 
 def _build_default_embedding_model():
@@ -97,6 +98,7 @@ class EmbeddingWorkerService:
                 self.consumer_name,
                 count=10,
                 block_ms=block_ms,
+                reclaim_idle_ms=_STALE_PENDING_RECLAIM_IDLE_MS,
             )
             consumed.extend((topic, message) for message in messages)
         for topic, message in consumed:
@@ -124,6 +126,7 @@ class EmbeddingWorkerService:
                     joinedload(Job.company),
                 )
                 .filter(Job.id == job_id)
+                .with_for_update(of=Job)
                 .one_or_none()
             )
             if job is None:
@@ -133,6 +136,13 @@ class EmbeddingWorkerService:
                 db,
                 job,
             )
+            if not document.document_text:
+                db.query(JobEmbedding).filter(JobEmbedding.job_id == job_id).delete(
+                    synchronize_session=False,
+                )
+                db.commit()
+                self.bus.ack(topic, self.group_name, message.message_id)
+                return
             result = self.embedding_indexer.index(
                 db,
                 job_id=job_id,
@@ -162,7 +172,11 @@ async def main() -> None:
     logger.info("Starting embedding worker")
     service = EmbeddingWorkerService()
     while True:
-        processed = await service.run_once()
+        try:
+            processed = await service.run_once()
+        except Exception:
+            logger.exception("Embedding iteration failed; pending events will be retried")
+            processed = 0
         if processed == 0:
             await asyncio.sleep(1.0)
 

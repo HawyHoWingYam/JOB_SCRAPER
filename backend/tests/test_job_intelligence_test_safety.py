@@ -16,6 +16,8 @@ POSTGRESQL_JOB_INTELLIGENCE_SUITES = (
         "JOB_INTELLIGENCE_TEST_DATABASE_URL",
     ),
     ("test_manual_job_intake.py", "JOB_INTELLIGENCE_TEST_DATABASE_URL"),
+    ("test_manual_job_search_lifecycle.py", "JOB_INTELLIGENCE_TEST_DATABASE_URL"),
+    ("test_related_jobs_service.py", "JOB_INTELLIGENCE_TEST_DATABASE_URL"),
     ("test_source_job_attribute_ingest.py", "JOB_INTELLIGENCE_TEST_DATABASE_URL"),
     ("test_source_job_attributes.py", "JOB_INTELLIGENCE_TEST_DATABASE_URL"),
 )

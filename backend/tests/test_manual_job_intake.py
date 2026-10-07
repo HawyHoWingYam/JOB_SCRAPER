@@ -11,6 +11,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.database import Base
 from app.models.company import Company
 from app.models.job import Job
+from app.models.job_embedding import JobEmbedding
+from app.models.event_outbox import EventOutbox
+from sqlalchemy import text
 from app.models.manual_job import ManualJobEvidence, ManualJobMutationReceipt
 from app.models.source_job_attributes import EmploymentType, JobEmploymentType
 from app.schemas.job import ManualJobCreateSchema
@@ -31,6 +34,8 @@ def db():
         pytest.fail("Manual Job intake tests require a dedicated *_test database")
 
     engine = create_engine(database_url)
+    with engine.begin() as connection:
+        connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     tables = (
         Company.__table__,
         EmploymentType.__table__,
@@ -38,6 +43,8 @@ def db():
         JobEmploymentType.__table__,
         ManualJobEvidence.__table__,
         ManualJobMutationReceipt.__table__,
+        JobEmbedding.__table__,
+        EventOutbox.__table__,
     )
     Base.metadata.drop_all(engine, tables=list(reversed(tables)), checkfirst=True)
     Base.metadata.create_all(engine, tables=list(tables))

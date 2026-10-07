@@ -97,6 +97,8 @@ backend/.manual-action-venv*/
 backend/tests/*
 !backend/tests/test_api_responsiveness.py
 !backend/tests/test_enrichment_queue_snapshot.py
+!backend/tests/test_manual_job_search_lifecycle.py
+!backend/tests/test_related_jobs_service.py
 !backend/tests/conftest.py
 !backend/tests/e2e/
 !backend/tests/e2e/*.py

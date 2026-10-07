@@ -3,11 +3,12 @@ from __future__ import annotations
 from typing import Any, Sequence
 from uuid import UUID
 
-from sqlalchemy import delete, select
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, or_, select
+from sqlalchemy.orm import Session, aliased
 
 from app.models.company import Company
 from app.models.job import Job
+from app.models.manual_job import ManualJobEvidence
 from app.models.related_jobs_snapshot import (
     JobRelatedJobsSnapshot,
     JobRelatedJobsSnapshotItem,
@@ -76,13 +77,25 @@ class RelatedJobsService:
         self.db.flush()
 
     def recommend_for_job(self, job_id: UUID, *, limit: int = 5) -> dict[str, Any]:
+        source_job = aliased(Job)
         rows = tuple(
             self.db.execute(
                 select(JobRelatedJobsSnapshotItem, Job, Company)
+                .join(
+                    JobRelatedJobsSnapshot,
+                    JobRelatedJobsSnapshot.source_job_id == JobRelatedJobsSnapshotItem.source_job_id,
+                )
+                .join(source_job, source_job.id == JobRelatedJobsSnapshot.source_job_id)
+                .outerjoin(ManualJobEvidence, ManualJobEvidence.job_id == source_job.id)
                 .join(Job, Job.id == JobRelatedJobsSnapshotItem.target_job_id)
                 .join(Company, Company.id == Job.company_id)
                 .where(
                     JobRelatedJobsSnapshotItem.source_job_id == job_id,
+                    source_job.is_deleted.is_(False),
+                    or_(
+                        source_job.source_site != "manual",
+                        ManualJobEvidence.evidence_hash == JobRelatedJobsSnapshot.source_evidence_hash,
+                    ),
                     Job.is_deleted.is_(False),
                 )
                 .order_by(JobRelatedJobsSnapshotItem.position)

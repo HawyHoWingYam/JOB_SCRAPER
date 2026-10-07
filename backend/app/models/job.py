@@ -18,11 +18,8 @@ import json
 from typing import Any, Optional
 from app.database import Base
 from app.utils.source_identity import derive_source_job_id, normalize_source_site
+from app.utils.job_urls import resolve_original_job_url
 import uuid
-
-JOBSDB_BASE_URL = "https://hk.jobsdb.com/job"
-CTGOODJOBS_BASE_URL = "https://jobs.ctgoodjobs.hk/job"
-OFFERTODAY_BASE_URL = "https://www.offertoday.com/hk/job"
 
 
 def _default_source_site(context) -> str:
@@ -185,10 +182,6 @@ class Job(Base):
                 return False
         return None
 
-    def _strip_source_prefix(self, job_id: str, source_site: str) -> str:
-        prefix = f"{source_site}:"
-        return job_id[len(prefix) :] if job_id.startswith(prefix) else job_id
-
     @property
     def experience_evidence(self) -> Optional[list[str]]:
         value: Any = self._experience_evidence
@@ -254,23 +247,9 @@ class Job(Base):
 
     @property
     def original_job_url(self) -> Optional[str]:
-        job_id = self.job_id or ""
-        if not job_id:
-            return None
-
-        raw_data = self._raw_data_mapping() or {}
-        for key in ("canonical_job_url", "job_url", "url"):
-            value = raw_data.get(key)
-            if isinstance(value, str) and value.startswith(("http://", "https://")):
-                return value
-
-        source_site = (self.source_site or "jobsdb").strip().lower()
-        if source_site == "offertoday":
-            return f"{OFFERTODAY_BASE_URL}/{self._strip_source_prefix(job_id, source_site)}"
-        if source_site == "ctgoodjobs":
-            raw_job_id = self._strip_source_prefix(job_id, source_site)
-            return f"{CTGOODJOBS_BASE_URL}/{raw_job_id}"
-        return f"{JOBSDB_BASE_URL}/{job_id}"
+        return resolve_original_job_url(
+            job_id=self.job_id, source_site=self.source_site, raw_data=self.raw_data,
+        )
 
     def __repr__(self):
         return f"<Job(id={self.id}, title={self.title})>"

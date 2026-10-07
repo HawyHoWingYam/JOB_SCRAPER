@@ -963,6 +963,15 @@ function JobBrowser({
                     apiUrl={API_BASE_URL}
                     capabilities={capabilities}
                     capabilitiesLoading={capabilitiesLoading}
+                    onJobUpdated={() => {
+                        void fetchJobs({
+                            scope: activeScope,
+                            page: 1,
+                            pageSize: pagination.pageSize,
+                            refreshFacets: true,
+                            requestedRetrievalMode: appliedRetrievalMode,
+                        });
+                    }}
                     onClose={() => setSelectedJobId(null)}
                 />
             )}

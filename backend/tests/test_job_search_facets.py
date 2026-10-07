@@ -202,7 +202,7 @@ def test_source_facet_excludes_source_but_respects_other_dimensions():
             option.id: option for option in JobSearchFacets(db).build(scope).sources
         }
 
-        assert list(sources) == ["jobsdb", "ctgoodjobs", "offertoday"]
+        assert list(sources) == ["jobsdb", "ctgoodjobs", "offertoday", "manual"]
         assert sources["jobsdb"].count == 1
         assert sources["ctgoodjobs"].count == 0
         assert sources["offertoday"].count == 1
@@ -673,7 +673,7 @@ def test_semantic_and_hybrid_facets_use_the_candidate_scope_without_ranking():
             counts = {
                 option["id"]: option["count"] for option in response.json()["sources"]
             }
-            assert counts == {"jobsdb": 1, "ctgoodjobs": 1, "offertoday": 0}
+            assert counts == {"jobsdb": 1, "ctgoodjobs": 1, "offertoday": 0, "manual": 0}
     finally:
         db.close()
         engine.dispose()

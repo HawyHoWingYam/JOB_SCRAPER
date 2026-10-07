@@ -30,6 +30,7 @@ This directory contains guidelines for frontend development. Fill in each file w
 | [Ordinary Current Taxonomies](../backend/ordinary-current-taxonomies.md) | Governed Skill routes, stable-code reads, Candidate evidence, and no Company Industry product path | Active |
 | [Job Intelligence Product Reads](../backend/job-intelligence-product-surfaces.md) | Source evidence, Company/Skill composition, Candidate visibility, Related Jobs, and fixture parity | Active |
 | [Dashboard Operational Statistics](../backend/dashboard-operational-stats.md) | Retained-corpus enrichment, Skill and Candidate cards with partial refresh state | Active |
+| [Manual Job Search and Projections](../backend/manual-job-search-projections.md) | Manual Entry filtering, URLs, atomic embedding invalidation, snapshot freshness, and edit refresh | Active |
 | [Job Browser Search](../backend/job-browser-search.md) | Layered scope, contextual facets, selector behavior, pagination, and same-tab restoration | Active |
 
 ---

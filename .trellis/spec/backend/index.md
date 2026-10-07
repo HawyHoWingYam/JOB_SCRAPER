@@ -36,6 +36,7 @@ This directory contains guidelines for backend development. Fill in each file wi
 | [Ordinary Current Taxonomies](./ordinary-current-taxonomies.md) | Stable current Skill assignment/evidence contracts without releases or Company Industry state | Active |
 | [Job Intelligence Product Reads](./job-intelligence-product-surfaces.md) | Ordinary current composition, safe Job Detail serialization, bulk recommendations, and fixture contracts | Active |
 | [Dashboard Operational Statistics](./dashboard-operational-stats.md) | Retained-corpus enrichment, Skill, and Candidate denominators with refresh isolation and accessibility | Active |
+| [Manual Job Search and Projections](./manual-job-search-projections.md) | Manual Entry filtering, URLs, atomic embedding invalidation, snapshot freshness, and edit refresh | Active |
 | [Job Browser Search](./job-browser-search.md) | Layered scope, contextual facets, selectors, pagination, and same-tab restoration | Active |
 | [Unversioned Sandbox Cutover](./job-intelligence-cutover.md) | Transient retention export, destructive rebuild, exact verification, and history removal | Active |
 
