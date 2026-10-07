@@ -71,6 +71,11 @@ Rechecked after reduced-motion delivery: same851-line accepted SHA. Section7.2/7
 now has measured live/lazy CSS preference and pending/progress feedback evidence;
 actual320px200% Manual Company radio crowding remains a named reflow audit.
 
+Rechecked after Manual form reflow delivery: same851-line accepted SHA. Sections7.3/7.4
+now have complete narrow/enlarged create/edit facts and recovery evidence; native
+date/calendar and long title/Close clearance pass. Broader contrast/focus/hierarchy
+and validated efficiency audits remain, without changing the user source.
+
 ## Delivery principles
 
 1. Prioritize a user being able to understand, complete and recover an actual
@@ -107,10 +112,10 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 3.1–3.3 Detail | P1 grouping/provenance/field recovery locally delivered | Child10-08-job-detail-evidence-clarity: posting/Manual facts and Description before governed Skills/generated content; named keyboard section jumps and bounded read-only refresh. Available empty Skills do not claim no extraction; unavailable fields remain distinct. Actual Manual create/GET/PATCH bug fixed to preserve types without Source projection; structured zero salary/currency preserved without invented period; Manual Source fields not applicable. Frontend420/42, backend782+6skip, actual PG4, final loaded actual browser2 at1366/760 plus320 reflow/read-only exact16-table snapshots; two changed owners/ten retained/owned cleanup. Issue109 manual QA pending. Wider metadata/cost/version proposals need existing contract reconciliation; Manual Browser/Related/pending experience consistency subsequently delivered as child10-08-manual-product-field-ownership; broader accessibility/mixed enriched provenance remain audits. |
 | 3.4 Related Jobs | Source observes then-local implementation; P1 regressions | Subsequently locally committed/loaded and fully verified navigation, Back/current rereads, retry and focus. Preserve AI-ranked vs similarity and reasons; similarity is not calibrated personal fit. |
 | 3.5 Manual editing | P1 unsent-exit protection locally delivered / regression scope | Child10-07-manual-job-unsaved-exit: confirmed silent Add Job input loss; guards changed unsent Cancel/toggle/Escape/backdrop/close, Sidebar/hash/Back and refresh; refusal keeps fields/editor/URL, clean/reverted input leaves directly. Submitted unknown commands retain original replay identity. Frontend384/backend771+6skip/actual recovery1/actual exits2/loaded2/shared1; real counts/events/worker/search/CSV, focus and Back/Forward passed. Only frontend restarted,11 owners retained, owned cleanup; issue103 awaits manual QA. |
-| 4.1–4.3 Visual system | P1/P2 state dimensions, hierarchy, interaction proposals | Separate posting/eligibility/freshness/execution, unknown neutral states, non-color cues. Company terminal success/partial/failure/unknown tones locally delivered with readable labels and actual browser checks; broader tokens/contrast/motion remain to audit. |
+| 4.1–4.3 Visual system | P1/P2 state dimensions, hierarchy, interaction proposals | Separate posting/eligibility/freshness/execution, unknown neutral states, non-color cues. Company terminal success/partial/failure/unknown tones locally delivered with readable labels and actual browser checks; broader tokens/contrast remain to audit; scoped reduced-motion support subsequently delivered. |
 | 5.1–5.4 Guidance | P1/P2 contextual help/notification/loading/recovery proposals | Existing shared client IDs/errors and page deadlines observed. Company retry, Browser recovery, Related retry and Manual entry repair locally delivered. Further recoveries must match actual cause/replay contract. |
 | 6.1–6.5 Efficiency features | P2/P3 presets, history, named searches, comparison/bulk candidates | Define draft-vs-apply, versioned full criteria, dates/capabilities, selection scope and item eligibility. No unsupported Remote/AI-state filter or bulk-delete inferred from examples. |
-| 7.1–7.4 Accessibility / responsive | Cross-stage P1 gate plus P1/P2 touch/reflow proposals | Modal/keyboard children deliver native dialog isolation/focus/guard/return, visible route-preserving first-keyboard main entry and all9 shell views. Child10-08-reduced-motion-feedback now stops decorative CSS motion for live reduce preference/later lazy styles; readable Manual lookup status and current Company/AI widths/text/aria/terminal feedback remain. Final frontend436/45/PG7/loaded16(actual9+controlled7), actual saved Detail/Manual response-loss/replay/worker/search/CSV retained. Only frontend restarted/11 owners retained/four guarded DBs/exact6 UUID keys/cache/canaries cleaned. Issues112–114 await manual QA. Scoped Chromium evidence is not blanket WCAG/AT/zoom conformity. Newly observed320px200% Manual Company radio crowding/clipping, broader contrast/focus/touch/reflow remain audits. |
+| 7.1–7.4 Accessibility / responsive | Cross-stage P1 gate plus P1/P2 touch/reflow proposals | Modal/keyboard/reduced-motion children deliver native background/focus/guard/return, route-preserving main entry and live/lazy motion preference with readable pending/progress. Child10-08-manual-form-reflow now corrects measured320px200% main overflow480→320, wrapped Company modes/native optional fields/feedback/actions and title/Close clearance. Frontend436/45/lint/build/actual PG7/final loaded20(actual11+controlled9), real all-facts create/edit/response-loss/replay/worker/search/CSV pass under reduce. Only frontend restarted/two CSS sources matched/11 owners retained; four guarded DBs/three cycles/exact9 UUID keys/cache/canaries removed. Issues112–115 await explicit manual QA. Scoped Chromium evidence is not blanket WCAG/AT/zoom conformity; wider reflow/focus/contrast/touch remain audits. |
 | 8 / 18 Prioritization | Unified A–E evidence roadmap; no fixed duration | A baseline reconciliation -> B clarity/recovery -> C information/accessibility -> D validated features -> E measured infrastructure. Cross-stage gates apply to every selected task. |
 | 9 Measurement | Baselines before numerical targets | Use named fixed datasets/environments and actual recovery/CSV/task evidence. No fabricated engagement/performance/cost/fit statistics. |
 | 10 / 11 Reuse / formatting | Reuse primitives and rendered tokens; dates/salary/count/status clarity | No mandatory new component library/tabs/toasts. Child10-08-manual-product-field-ownership preserves real types on both Related paths with explicit origin, shared Browser/detail numeric salary including zero/currency, and pending Manual experience/numeric-bound priority. Frontend425/backend786+6skip/PG7/actual2+loaded2, real filter/edit/CSV/reload/read snapshots; four owners/eight retained/owned cleanup. Issue110 manual QA pending. Subsequent CSV child proved extra GET405 comes from tracing's cross-URL body fallback, fixed shared test relay and verified real CSV/command identity with API counters; no product GET alias or export change. Broader formatting audits remain. |
@@ -378,7 +383,31 @@ old-state claim has been confirmed. Selected work must have a task with evidence
     New320px200% Manual Company radio crowding/clipping is a specific next reflow
     audit, not a conformance pass. Continue focus/contrast/hierarchy and validated
     efficiency; security excluded; no new full backend-suite claim.
-16. Evaluate D efficiency features and E database/architecture work after named
+16. Completed delivery `10-08-manual-form-reflow` from7.3/7.4:
+    loaded320px200% main480/client320, Company native min-content/nowrap and
+    nested rem padding clipped modes/fields/date. Adaptive grid/min-width0,
+    viewport-bounded spacing and wrapped labels/feedback/actions retain text and
+    native fields. Actual flow also exposed long-title modal377/client286 and
+    title/Close overlap at100%; shared wrapping and actual36px/inset reservation
+    fix both with causal Range/control/scroll assertions. Original3 browser
+    form failures plus deterministic actual title/Close failure recorded. Final
+    frontend436/45/lint/build/actual PG7; loaded20(actual11+controlled9) pass
+    after final CSS, including original Detail/modal/keyboard/reduced motion,
+    real Manual response-loss/exits and new all-facts320px200% create/edit/
+    receipt/events/current document/offline model/Redis/three modes/search/CSV.
+    Root inspects native date/calendar/Company modes/title screenshots; create
+    main320/client320/modal286/client286/horizontal position0 at100%/200%.
+    Only frontend restarted; two changed local/container/served CSS sources
+    match,11 other owners retained. Four guarded DBs0connections removed,
+    three Manual cycles/drain0/exit0 plus evidence canaryexit0, exact9 UUID keys
+    absent/rootRedisdeletes0/cache copy/temp configs/Vite removed/jobsdb retained.
+    Work2c5bc0b0/archive9fb63643; child archived; issue115 OPEN for explicit manual QA. Root final
+    review; independent scout at cumulative thread limit; no new full backend
+    suite claim for CSS-only change. Parent16 local deliveries/15 completed linked
+    children remains unfinished. Broader focus/contrast/touch/reflow/hierarchy
+    (including repeated Company location) and validated efficiency remain;
+    scoped Chromium text sizing is not blanket browser zoom/WCAG/AT compliance.
+17. Evaluate D efficiency features and E database/architecture work after named
    workflow evidence. Record deferred/declined choices; do not carry over the old
    speculative schedules/DDL/usage metrics or duplicate completed child tasks.
 
