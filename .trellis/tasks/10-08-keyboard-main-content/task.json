@@ -1,0 +1,29 @@
+{
+  "id": "keyboard-main-content",
+  "name": "keyboard-main-content",
+  "title": "Provide a route-preserving keyboard path to main content",
+  "description": "Provide visible first-keyboard main-content entry while preserving hash routes, drafts, modal isolation and Manual command/exit ownership.",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-08",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "10-07-ui-ux-improvement-program",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "github_issue": 113,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/113"
+  }
+}

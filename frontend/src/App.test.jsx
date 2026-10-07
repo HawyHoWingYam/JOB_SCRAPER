@@ -59,3 +59,60 @@ it('does not prompt for same-view selection, untouched or reverted input', async
   await screen.findByRole('heading', { name: 'Dashboard view' });
   expect(confirm).not.toHaveBeenCalled();
 });
+
+it('offers main content before repeated navigation and continues into the actual form', async () => {
+  const user = userEvent.setup();
+  render(<App />);
+  const title = await screen.findByLabelText('Job Title *');
+  const skip = screen.getByRole('link', { name: 'Skip to main content' });
+  expect(skip).toHaveAttribute('href', '#main-content');
+  await user.tab();
+  expect(skip).toHaveFocus();
+  const hash = window.location.hash;
+  const historyLength = window.history.length;
+  await user.keyboard('{Enter}');
+  expect(screen.getByRole('main')).toHaveFocus();
+  expect(window.location.hash).toBe(hash);
+  expect(window.history.length).toBe(historyLength);
+  await user.tab();
+  expect(title).toHaveFocus();
+});
+
+it('retains a dirty Manual draft and its exit guard while skipping within the view', async () => {
+  const user = userEvent.setup();
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  render(<App />);
+  const title = await screen.findByLabelText('Job Title *');
+  await user.type(title, '中文 retained unsent draft');
+  const before = globalThis.fetch.mock.calls.length;
+  const main = screen.getByRole('main');
+  main.scrollTop = 400;
+  await user.click(screen.getByRole('link', { name: 'Skip to main content' }));
+  expect(main).toHaveFocus();
+  expect(main.scrollTop).toBe(0);
+  expect(title).toHaveValue('中文 retained unsent draft');
+  expect(window.location.hash).toBe('#add-job');
+  expect(confirm).not.toHaveBeenCalled();
+  expect(globalThis.fetch.mock.calls).toHaveLength(before);
+  await user.click(screen.getByRole('button', { name: 'Dashboard', exact: true }));
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(title).toHaveValue('中文 retained unsent draft');
+  expect(window.location.hash).toBe('#add-job');
+});
+
+it('targets the stable current main after navigation without changing the accepted route', async () => {
+  const user = userEvent.setup();
+  window.history.replaceState(null, '', '#jobs?source_site=manual');
+  render(<App />);
+  await screen.findByText('Jobs view #jobs?source_site=manual');
+  const main = screen.getByRole('main');
+  await user.click(screen.getByRole('link', { name: 'Skip to main content' }));
+  expect(main).toHaveFocus();
+  expect(window.location.hash).toBe('#jobs?source_site=manual');
+  await user.click(screen.getByRole('button', { name: 'Dashboard', exact: true }));
+  await screen.findByRole('heading', { name: 'Dashboard view' });
+  await user.click(screen.getByRole('link', { name: 'Skip to main content' }));
+  expect(screen.getByRole('main')).toBe(main);
+  expect(main).toHaveFocus();
+  expect(window.location.hash).toBe('#dashboard');
+});

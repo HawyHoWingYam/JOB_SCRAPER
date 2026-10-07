@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/modal-interaction.md", "reason": "Background/native focus ownership"}
+{"file": ".trellis/spec/frontend/manual-job-save-recovery.md", "reason": "Preserve dirty and unconfirmed commands"}
+{"file": ".trellis/spec/frontend/page-loading.md", "reason": "Retain read/route lifecycles"}
+{"file": ".trellis/tasks/10-08-keyboard-main-content/research/keyboard-baseline.md", "reason": "Actual baseline and primary bypass guidance"}
+{"file": ".trellis/spec/frontend/keyboard-content-entry.md", "reason": "Current route-preserving entry and verification contract"}

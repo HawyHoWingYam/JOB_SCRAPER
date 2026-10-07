@@ -34,6 +34,7 @@ function App() {
     typeof window === 'undefined' ? '#dashboard' : window.location.hash,
   );
   const acceptedHashRef = useRef(locationHash);
+  const mainRef = useRef(null);
   const exitGuardsRef = useRef(new Set());
   const registerExitGuard = useCallback((guard) => {
     exitGuardsRef.current.add(guard);
@@ -83,9 +84,16 @@ function App() {
   return (
     <ManualJobExitContext.Provider value={registerExitGuard}>
     <div className="app-layout">
+      <a className="app-skip-link" href="#main-content" onClick={(event) => {
+        // App owns the hash as a route. Bypass navigation within this view
+        // without replacing its route, history or registered draft guards.
+        event.preventDefault();
+        mainRef.current?.focus({ preventScroll: true });
+        if (mainRef.current) mainRef.current.scrollTop = 0;
+      }}>Skip to main content</a>
       <Sidebar activeView={activeView} setActiveView={navigateToView} />
 
-      <main className="app-main">
+      <main ref={mainRef} id="main-content" className="app-main" tabIndex={-1}>
         <div className="app-content-wrapper">
           <Suspense fallback={<div className="app-view-loading">Loading view...</div>}>
             {activeView === 'dashboard' && (

@@ -1,0 +1,34 @@
+{
+  "sources": [
+    {
+      "path": "src/App.jsx",
+      "sha256": "369daaa45d4f0ced81125e68d84ea974f5c01699d452ee72b6f606662e5a1a5e",
+      "served_source_map_matches": true
+    },
+    {
+      "path": "src/App.css",
+      "sha256": "c18dba1918e9ef809bd35f8af55d57d1e3d55a58880b0707fec8e5a5b6479a2e",
+      "served_css_matches": true
+    }
+  ],
+  "retained_other_owners": [
+    "backend-api",
+    "db-bootstrap",
+    "embedding-worker",
+    "enrichment-worker",
+    "ingest-worker",
+    "recommendation-api",
+    "retrieval-api",
+    "scheduler-worker",
+    "postgres-db",
+    "redis-mq",
+    "scrapyd"
+  ],
+  "frontend_only_restart": true,
+  "untouched_bootstrap_state": {
+    "status": "exited",
+    "exit_code": 1,
+    "finished_at": "2026-10-07T06:36:11.389183137Z"
+  },
+  "frontend_health_http_200": true
+}
