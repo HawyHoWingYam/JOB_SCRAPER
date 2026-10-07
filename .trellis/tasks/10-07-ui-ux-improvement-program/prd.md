@@ -61,6 +61,9 @@ included in this goal program with the stated contract/measurement boundaries.
 Rechecked again after CSV request-owner diagnosis: same851-line SHA, with no
 source overwrite. The extra export GET405 was subsequently attributed to a
 tracing observer; selected test relay/regression correction is recorded below.
+Rechecked after modal interaction delivery: same851-line accepted SHA. Section7.1
+now has actual native background/focus ownership evidence; remaining accessibility
+and efficiency audits continue, without changing or replacing the user's document.
 
 ## Delivery principles
 
@@ -101,7 +104,7 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 4.1–4.3 Visual system | P1/P2 state dimensions, hierarchy, interaction proposals | Separate posting/eligibility/freshness/execution, unknown neutral states, non-color cues. Company terminal success/partial/failure/unknown tones locally delivered with readable labels and actual browser checks; broader tokens/contrast/motion remain to audit. |
 | 5.1–5.4 Guidance | P1/P2 contextual help/notification/loading/recovery proposals | Existing shared client IDs/errors and page deadlines observed. Company retry, Browser recovery, Related retry and Manual entry repair locally delivered. Further recoveries must match actual cause/replay contract. |
 | 6.1–6.5 Efficiency features | P2/P3 presets, history, named searches, comparison/bulk candidates | Define draft-vs-apply, versioned full criteria, dates/capabilities, selection scope and item eligibility. No unsupported Remote/AI-state filter or bulk-delete inferred from examples. |
-| 7.1–7.4 Accessibility / responsive | Cross-stage P1 gate plus P1/P2 touch/reflow proposals | Local keyboard Related/Manual/Filters/edit-focus and1366/1440/760/320 Browser reflow verified; Manual dirty exits and long multilingual1366/760 flows delivered. No blanket WCAG conformance. Next audit skip link, dialog background/inherited-disabled focus, zoom and contrast/motion. |
+| 7.1–7.4 Accessibility / responsive | Cross-stage P1 gate plus P1/P2 touch/reflow proposals | Local keyboard Related/Manual/Filters/edit-focus and1366/1440/760/320 Browser reflow verified. Child10-08-modal-interaction-ownership delivers all3 native dialogs, contained initial/wrapped/empty/static focus, actual background focus/AX exclusion, scoped close/guard/return and route release. Sole Close remains reachable after long Company content scroll. Frontend433/45/backend786+6skip/actual PG7/final loaded actual7+controlled2; original Manual response-loss and unsent save/worker/search/CSV preserved. Only frontend restarted,11 other owners retained, four owned DBs/two canaries/exact UUID keys/cache copy cleaned. Issue112 manual QA pending. No blanket WCAG conformance. Next audit skip link, zoom, contrast/motion and broader touch/reflow. |
 | 8 / 18 Prioritization | Unified A–E evidence roadmap; no fixed duration | A baseline reconciliation -> B clarity/recovery -> C information/accessibility -> D validated features -> E measured infrastructure. Cross-stage gates apply to every selected task. |
 | 9 Measurement | Baselines before numerical targets | Use named fixed datasets/environments and actual recovery/CSV/task evidence. No fabricated engagement/performance/cost/fit statistics. |
 | 10 / 11 Reuse / formatting | Reuse primitives and rendered tokens; dates/salary/count/status clarity | No mandatory new component library/tabs/toasts. Child10-08-manual-product-field-ownership preserves real types on both Related paths with explicit origin, shared Browser/detail numeric salary including zero/currency, and pending Manual experience/numeric-bound priority. Frontend425/backend786+6skip/PG7/actual2+loaded2, real filter/edit/CSV/reload/read snapshots; four owners/eight retained/owned cleanup. Issue110 manual QA pending. Subsequent CSV child proved extra GET405 comes from tracing's cross-URL body fallback, fixed shared test relay and verified real CSV/command identity with API counters; no product GET alias or export change. Broader formatting audits remain. |
@@ -308,7 +311,27 @@ old-state claim has been confirmed. Selected work must have a task with evidence
     Issue111 OPEN for explicit manual QA. Parent twelve local deliveries/eleven
     completed linked children, unfinished. Next evidenced audits: accessibility
     and validated efficiency; security remains excluded.
-13. Evaluate D efficiency features and E database/architecture work after named
+13. Completed delivery `10-08-modal-interaction-ownership` from7.1:
+    original Company lacked initial/Tab/Escape ownership, Job background could
+    receive focus and pending confirmation leaked Tab with disabled buttons.
+    Native dialog plus shared keyboard/cleanup/current owner callbacks correct
+    all3 sites. Stronger320px long Company bounds exposed/fixed offscreen sole
+    Close when repeated focus did not scroll. Original3 component/4 browser
+    causal failures; final frontend433/45, backend786+6skip, actual PG7,
+    host and loaded each actual7+controlled2. Real Detail/Manual read/write,
+    refused/accepted exits, exact response-loss replay, worker/search/CSV pass;
+    pending archive503/retry uses controlled HTTP and no real destructive command.
+    Actual Chromium AX background ignored foractiveModalDialog and restored on
+    unmount; JSDOM and DOM role selectors do not prove native inertness. Only
+    frontend restarted;8 source/served checks match,11 other owners retained.
+    Four guarded DBs0connections removed/two canariesexit0/exact6 UUID keys absent/
+    outbox/pending/lag0/cache copy and temp runners removed/jobsdb retained.
+    Work9954d607/archive123ba6d5; root review/scout thread limit; issue112 OPEN
+    pending explicit manual QA. Parent13 local deliveries/12 completed linked
+    children remains unfinished. Next skip-link, zoom, contrast/motion and
+    validated efficiency audits; repeated Company location observed as a later
+    hierarchy candidate, not fixed here. Security remains excluded.
+14. Evaluate D efficiency features and E database/architecture work after named
    workflow evidence. Record deferred/declined choices; do not carry over the old
    speculative schedules/DDL/usage metrics or duplicate completed child tasks.
 
