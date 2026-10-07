@@ -56,6 +56,11 @@ running health checks valid. Existing `db-bootstrap` exit code1 was retained.
 Runtime snapshots are in `research/runtime-before.json` and `runtime-after.json`.
 No owned canary, temporary config, model cache copy or Redis mutation remained.
 
+Implementation commit: `a81ced3d`; archive commit: `3723fee9`. The existing
+Issue119 completion comment `6049107256` records these outcomes. Research
+component/frontend/PostgreSQL logs are concise result summaries; the loaded
+browser log contains the actual observed payload/status/text records.
+
 ## Limits and review
 
 Controlled 503/delivery failures prove UI recovery, not a real provider or
@@ -75,5 +80,5 @@ npm test -- --reporter=dot
 npm run lint
 npm run build
 npx playwright test e2e/dashboardTelemetryReadState.spec.js --reporter=line
-# guarded backend command recorded in research/postgresql-contract.log
+# guarded backend test scope and result recorded in research/postgresql-contract.log
 ```

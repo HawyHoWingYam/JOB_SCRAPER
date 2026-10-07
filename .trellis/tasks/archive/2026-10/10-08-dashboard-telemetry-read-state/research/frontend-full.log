@@ -1,0 +1,4 @@
+Full frontend: `npm test -- --reporter=dot` — 448 tests passed / 46 files.
+`npm run lint` passed.
+`npm run build` passed (Vite 5.4.21; 1,827 modules).
+`npx playwright test e2e/dashboardTelemetryReadState.spec.js --reporter=line` — 4 passed at 1366/760/320 and stats-failure recovery.
