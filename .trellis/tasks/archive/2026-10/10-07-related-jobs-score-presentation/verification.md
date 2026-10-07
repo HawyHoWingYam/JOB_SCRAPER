@@ -67,6 +67,7 @@ from both browser passes contain zero keys; related-score-canary and the owned
 `/tmp/related-score-model-cache` were removed. Shared jobsdb OID 16384 was preserved;
 shared data was never reset or dropped. See `cleanup-verification.json`.
 
-The task is ready for its authorized local work commit, archive and session record.
+Local work commit: `c7d3e9d8`. Archive and session records retain the final
+verification and commit references.
 The broader exploration goal remains active. The separate Source AI freshness
 observation is recorded in research and requires its own investigation.
