@@ -286,6 +286,8 @@ def create_app():
     from app.services.manual_job_intake import ManualJobIntake
 
     identities = {}
+    export_requests = []
+    manual_requests = []
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -306,6 +308,24 @@ def create_app():
             engine.dispose()
 
     app = FastAPI(lifespan=lifespan)
+
+    @app.middleware("http")
+    async def observe_owned_request_methods(request, call_next):
+        response = await call_next(request)
+        path = request.url.path
+        record = {
+            "method": request.method,
+            "path": path,
+            "status": response.status_code,
+        }
+        if path == "/api/jobs/search/export":
+            export_requests.append(record)
+        elif path.startswith("/api/jobs/manual"):
+            manual_requests.append(
+                {**record, "idempotency_key": request.headers.get("Idempotency-Key")}
+            )
+        return response
+
     app.include_router(jobs_api.router, prefix="/api")
     app.add_api_route(
         "/api/jobs/{job_id}/similar", get_similar_jobs_internal, methods=["GET"]
@@ -326,7 +346,12 @@ def create_app():
     @app.get("/api/test/evidence-state")
     def state():
         with SessionLocal() as db:
-            return {"identities": identities, "snapshot": evidence_snapshot(db)}
+            return {
+                "identities": identities,
+                "snapshot": evidence_snapshot(db),
+                "export_requests": list(export_requests),
+                "manual_requests": list(manual_requests),
+            }
 
     @app.post("/api/test/evidence-reset")
     def reset():

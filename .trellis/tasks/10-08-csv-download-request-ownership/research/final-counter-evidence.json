@@ -1,0 +1,81 @@
+{
+  "final_four_exports": [
+    {
+      "method": "POST",
+      "path": "/api/jobs/search/export",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/jobs/search/export",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/jobs/search/export",
+      "status": 200
+    },
+    {
+      "method": "POST",
+      "path": "/api/jobs/search/export",
+      "status": 200
+    }
+  ],
+  "final_csv_commands": [
+    {
+      "method": "POST",
+      "path": "/api/jobs/manual",
+      "status": 200,
+      "idempotency_key": "csv-owned-1366-1791397279102"
+    },
+    {
+      "method": "POST",
+      "path": "/api/jobs/manual",
+      "status": 422,
+      "idempotency_key": "csv-owned-1366-1791397279102-rejected"
+    },
+    {
+      "method": "POST",
+      "path": "/api/jobs/manual",
+      "status": 200,
+      "idempotency_key": "csv-owned-760-1791397280353"
+    },
+    {
+      "method": "POST",
+      "path": "/api/jobs/manual",
+      "status": 422,
+      "idempotency_key": "csv-owned-760-1791397280353-rejected"
+    }
+  ],
+  "explicit_traces": [
+    {
+      "width": 1366,
+      "bytes": 329692,
+      "valid_zip": true
+    },
+    {
+      "width": 760,
+      "bytes": 330764,
+      "valid_zip": true
+    }
+  ],
+  "owned_evidence_counts_before_cleanup": {
+    "jobs": 9,
+    "companies": 2,
+    "job_source_attribute_projections": 4,
+    "job_source_classification_paths": 1,
+    "job_source_classification_path_nodes": 2,
+    "job_source_employment_labels": 1,
+    "job_employment_types": 7,
+    "current_job_skill_assignments": 2,
+    "current_skill_candidates": 1,
+    "current_job_skill_mentions": 1,
+    "job_related_jobs_snapshots": 3,
+    "job_related_jobs_snapshot_items": 1,
+    "manual_job_evidence": 5,
+    "manual_job_mutation_receipts": 22,
+    "event_outbox": 21,
+    "job_embeddings": 1
+  },
+  "controlled_red_api_extra_get_present": true
+}

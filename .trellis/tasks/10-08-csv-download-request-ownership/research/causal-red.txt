@@ -1,0 +1,48 @@
+(node:6159) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+
+Running 1 test using 1 worker
+
+(node:6161) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:6161) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:6161) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[1/1] e2e/csvDownloadOwnership.spec.js:9:3 › tracing preserves one actual CSV POST and Manual command identity at 1366px
+  1) e2e/csvDownloadOwnership.spec.js:9:3 › tracing preserves one actual CSV POST and Manual command identity at 1366px
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 0
+    + Received  + 5
+
+    @@ -2,6 +2,11 @@
+        Object {
+          "method": "POST",
+          "path": "/api/jobs/search/export",
+          "status": 200,
+        },
+    +   Object {
+    +     "method": "GET",
+    +     "path": "/api/jobs/search/export",
+    +     "status": 405,
+    +   },
+      ]
+
+      41 |       const afterExport = await state();
+      42 |       expect(pageRequests).toEqual(['POST']);
+    > 43 |       expect(afterExport.export_requests.slice(before.export_requests.length)).toEqual([
+         |                                                                                ^
+      44 |         { method: 'POST', path: '/api/jobs/search/export', status: 200 },
+      45 |       ]);
+      46 |       expect(afterExport.snapshot).toEqual(before.snapshot);
+        at /Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/csvDownloadOwnership.spec.js:43:80
+
+
+  1 failed
+    e2e/csvDownloadOwnership.spec.js:9:3 › tracing preserves one actual CSV POST and Manual command identity at 1366px

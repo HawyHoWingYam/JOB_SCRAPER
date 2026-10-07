@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { forwardCanaryApi } from './liveCanaryRoutes';
 
 for (const width of [1366, 760]) {
   test(`reviews actual Job Detail evidence, edits and recovers reads at ${width}px`, async ({ page }) => {
@@ -15,10 +16,7 @@ for (const width of [1366, 760]) {
     };
     const { identities: ids } = await state();
     if (process.env.LIVE_BROWSER_CANARY === '1') {
-      await page.route(/^https?:\/\/[^/]+\/api\//, route => {
-        const url = new URL(route.request().url());
-        return route.continue({ url: `${api}${url.pathname}${url.search}` });
-      });
+      await forwardCanaryApi(page, api);
     }
     const errors = [];
     const requests = [];

@@ -167,6 +167,24 @@ disables that deadline while preserving caller cancellation.
   enrichment-run contract for that isolated flow.
 - Browser: desktop/narrow navigation, detail close, timeout/retry, and query races.
   Isolated fixtures must intercept all `/api/` requests and use no live writes.
+- Live canary relays reuse `e2e/liveCanaryRoutes.js`: `route.fetch` the actual
+  owned API response with `maxRetries: 0`, then `route.fulfill({ response })` at
+  the original browser URL. Preserve method, body, headers, status and bytes.
+  Match absolute HTTP `/api/` paths so Vite's `/src/api/client.js` is not relayed.
+  Avoid cross-URL `route.continue` for these flows: the locally verified Chromium
+  adapter returned an empty POST body to tracing, whose response-body fallback
+  issued `Network.loadNetworkResource` and an extra GET to the export endpoint.
+  A page request listener cannot observe that tracing-side GET. Do not add a
+  product GET export alias to silence a test observer's request.
+- `csvDownloadOwnership.spec.js` uses the guarded actual evidence API at
+  `VITE_PROXY_TARGET`, real CSV downloads at1366/760, API-side method counters,
+  exact read-only row snapshots and actual Manual POST/body/idempotency receipts.
+  It owns tracing with `test.use({ trace: 'off' })` plus explicit context
+  start/stop; flush tracing before checking counters. This enables a regression
+  that fails with the original relay even though the page reports only one POST.
+  Keep existing full-flow runner trace retention at `retain-on-failure`; a forced
+  `trace: 'on'` experiment hung during archive teardown locally despite completed
+  body assertions. That interrupted experiment is not a passing test result.
 - Crawl component tests cover shrinking totals, empty totals, audit view/history
   preservation, and late-response races. `e2e/scheduler/crawlWorkflow.spec.js`
   verifies desktop/narrow correction, reload, filters, and retained audit events.

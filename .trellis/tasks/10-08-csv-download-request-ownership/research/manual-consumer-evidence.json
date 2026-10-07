@@ -1,0 +1,14 @@
+{
+  "actual_manual_counts_before_cleanup": {
+    "jobs": 5,
+    "companies": 5,
+    "manual_job_mutation_receipts": 8,
+    "event_outbox": 16,
+    "job_embeddings": 4,
+    "outbox_statuses": {
+      "published": 16
+    }
+  },
+  "export_posts": 4,
+  "export_gets": 0
+}
