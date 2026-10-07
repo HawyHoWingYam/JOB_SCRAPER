@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-3.md`
-- **Total Sessions**: 97
+- **Total Sessions**: 98
 - **Last Active**: 2026-10-08
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-3.md` | ~187 | Active |
+| `journal-3.md` | ~248 | Active |
 | `journal-2.md` | ~1972 | Archived |
 | `journal-1.md` | ~1968 | Archived |
 <!-- @@@/auto:active-documents -->
@@ -31,6 +31,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 98 | 2026-10-08 | Reduced motion feedback and actual consumer verification | `024f0546`, `c86dc552` | `codex/offertoday-it-coverage-20260702` |
 | 97 | 2026-10-08 | Keyboard main entry without route or draft loss | `3cd898ee`, `8b961b7b` | `codex/offertoday-it-coverage-20260702` |
 | 96 | 2026-10-08 | Native modal interaction and actual consumer verification | `9954d607`, `6af0d0ae` | `codex/offertoday-it-coverage-20260702` |
 | 95 | 2026-10-08 | CSV tracing ownership and actual consumer regression | `132b6da8`, `d947cddd` | `codex/offertoday-it-coverage-20260702` |

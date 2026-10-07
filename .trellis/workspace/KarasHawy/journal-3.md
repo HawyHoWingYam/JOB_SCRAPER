@@ -185,3 +185,64 @@ Parent UI/UX program unfinished; autonomous goal ACTIVE.
 - Continue broader zoom/focus/contrast/motion, hierarchy and validated efficiency audits
   under accepted851-line source/current contracts; preserve security exclusion.
 - Preserve ten unrelated tasks and explicit manual-QA issue policy; no push asserted.
+
+
+## Session 98: Reduced motion feedback and actual consumer verification
+
+**Date**: 2026-10-08
+**Task**: Reduced motion feedback and actual consumer verification
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Delivered live/lazy reduced-motion support with readable lookup status, verified real saved flows, recorded next Manual reflow audit and retained active goal.
+
+### Main Changes
+
+Completed reduced-motion delivery under the active autonomous goal; broad program remains unfinished.
+
+Accepted recommendation remains851 lines, SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20. Updated sections1–18 and reconciled mixed-revision19 remain in parent. Parent now15 local deliveries/14 completed linked children, planning/unfinished; ten unrelated tasks preserved. Security excluded; no push or issue closure.
+
+Actual loaded reduce-preference baseline still rotated Dashboard1.1s/Manual1s, with transform change180ms and no readable lookup state. Global index.css policy now suppresses decorative animation/transitions across live preference changes and later lazy styles. ManualJobForm reuses existing pending flag for readable role=status and decorative aria-hidden SVG. Request/poll/command/focus ownership stays intact. Current25→50→completed Company/AI widths/aria/text/terminal feedback updates under reduce; default motion restored when preference changes.
+
+Original pending-status component regression fails once; four distinct browser failures cover Dashboard spin, missing Manual text and Company0.28s/AI0.7s transitions. Initial weak checks waiting until transition end were strengthened/excluded. Final target7/full frontend436/45/lint/build/actual PostgreSQL7 pass. No new full backend suite rerun for CSS/JSX only; previous786+6skip is a separate baseline.
+
+Host16 and final loaded16 browser cases pass. Loaded globally reduce: actual9 Detail2/modal2/keyboard2/original Manual response-loss1 and unsent2, plus controlled7 lazy/all-view1/pending confirmation2/new motion4. Actual native AX/modal/keyboard, dirty exits/Back/drafts, exact19-table read snapshots, Manual PATCH/duplicate/response-loss payload/key/receipt/event replay, real offline model/UUID Redis worker/current document/lexical/semantic/hybrid/CSV pass. Controlled motion API reads do not imply real provider/run execution.
+
+First loaded main12/13 excluded: keyboard Manual relay GET still fetching during context close at760px. afterEach now awaits page.unrouteAll(behavior:wait), preserving errors rather than hiding them; final main13/13 pass. Temporary config/helper path mistakes corrected before positive checks. Root final review; independent scout unavailable at cumulative thread limit.
+
+Only frontend restarted; two changed local/container/served sources match; other11 IDs/images/StartedAt retained. Actual frontendHTTP200 and health-checked running owners healthy; untouched one-shotbootstrap exited1 recorded. Both Manual cycles drain unpublished/pending/lag0 and exit0; evidence canaryexit0. Four guarded DBs dropped with0connections/shared jobsdb OID16384 retained; exact6 UUID keys absent/test-key scan0/rootRedisdeletes0. Owned offline cache copy/canaries/tempconfigs/Vite listeners removed; original cache retained.
+
+New pending status bounds pass320px200% text, but screenshot exposes existing Manual Company radio crowding/clipping. Next named reflow audit plus broader focus/contrast/hierarchy and validated efficiency; scoped Chromium evidence is not whole-page WCAG/AT/zoom conformance.
+
+Work024f0546, archive6d0a65f5, parentc86dc552. Child archived; existing issue114 comment6046724299 updated once with final evidence; issue OPEN for explicit manual QA. Journal/child final AC metadata are committed at wrap-up. Broad goal remains ACTIVE, no blocker or completion declaration.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `024f0546` | (see git log) |
+| `c86dc552` | (see git log) |
+
+### Testing
+
+- Frontend436/45, target7, final ESLint and Vite build pass.
+- Current actual PostgreSQL lifecycle7 passes; previous full backend baseline is
+  separate, with no new full-suite claim for this frontend-only change.
+- Host16 and final loaded16(actual9+controlled7) pass; loaded actual consumers
+  enable reduced motion and retain saved/recovery/worker/search/CSV outcomes.
+- Original1 component and4 distinct browser motion regressions fail causally.
+  First loaded relay teardown failure excluded; corrected final main13/13 pass.
+- Two loaded source checks/other11 runtime owners retained/owned cleanup verified.
+
+### Status
+
+[OK] **Selected child complete; broad goal ACTIVE and unfinished.**
+
+### Next Steps
+
+- Continue named Manual320px200% Company radio/input reflow audit, then broader
+  focus/contrast/hierarchy and validated efficiency; preserve security exclusion.
+- Parent remains planning/unfinished with15 local deliveries/14 completed linked
+  children. Issue114 remains OPEN for explicit manual QA; no push asserted.

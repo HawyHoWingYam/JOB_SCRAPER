@@ -30,7 +30,7 @@ reads were intercepted; no live commands/data writes. Recorded baseline JSON.
   pass browser verification with readable unchanged state.
 - [x] Actual original consumers, desktop/narrow, frontend checks and PG contracts
   pass; loaded sources match and other runtime owners remain unchanged.
-- [ ] Root review/spec, cleanup, commits, issue evidence, parent and journal done.
+- [x] Root review/spec, cleanup, commits, issue evidence, parent and journal done.
 
 Standing autonomous authorization covers planning review/start/implementation,
 testing and local commits. Security excluded. Parent and broad goal stay active.
