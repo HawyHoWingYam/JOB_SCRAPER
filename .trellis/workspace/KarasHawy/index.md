@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 93
+- **Total Sessions**: 94
 - **Last Active**: 2026-10-08
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~1924 | Active |
+| `journal-2.md` | ~1972 | Active |
 | `journal-1.md` | ~1968 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 94 | 2026-10-08 | Manual product fields across Browser and Related Jobs | `ce71c31c`, `61e32257`, `ddb2a207` | `codex/offertoday-it-coverage-20260702` |
 | 93 | 2026-10-08 | Job Detail evidence and Manual field ownership | `344bbd74`, `277581e7` | `codex/offertoday-it-coverage-20260702` |
 | 92 | 2026-10-08 | Settings saved readiness and draft test recovery | `18b1f6ea`, `203763d0`, `37775e08` | `codex/offertoday-it-coverage-20260702` |
 | 91 | 2026-10-07 | Company outcomes and read recovery | `db28d840` | `codex/offertoday-it-coverage-20260702` |

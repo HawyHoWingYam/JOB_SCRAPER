@@ -1922,3 +1922,51 @@ Accepted851-line updated recommendation SHA f1e00c8427d157c0be7220dc185df352bc26
 - Audit Manual Browser/Related/experience field ownership, accessibility and validated efficiency flows.
 - Keep issue109 open until explicit user manual QA; preserve ten unrelated tasks.
 - Continue accepted updated UI/UX recommendations and Section19 reconciliation; security excluded.
+
+
+## Session 94: Manual product fields across Browser and Related Jobs
+
+**Date**: 2026-10-08
+**Task**: Manual product fields across Browser and Related Jobs
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Preserved Manual types/origin, numeric salary and pending experience; frontend425/backend786 and actual PG/loaded browser verified, export GET405 audit pending.
+
+### Main Changes
+
+Delivered revised UI/UX3/11/19 Manual field consistency: both Related paths expose real target origin/types without pretending Manual has Source projections; schema still rejects Source conflicts. Browser/search include structured salary and reuse detail formatter preserving zero/currency/genuine units. Pending Manual experience is entered facts before AI; numeric bounds override not_specified while existing AI operator protections remain. No DB schema/security work or new provenance/cost system.
+
+Causal public PG3 failures, pending experience/numeric-level2 and corrected Related label2 red regressions. Final frontend425/42 (evidence17/Browser61/experience8), lint/build/Ruff/diff; official backend786+6skip and final actual PG7 pass. Initial full assertions retained numeric experience despite empty-state intent and expected old recommendation fields; updated fixtures/expected metadata. Original Related mock timing corrected before causal old-guard verification. Actual API/PG browser2 and final loaded2 at1366/760 plus320 multilingual reflow pass: both recommendation types, actual pay0–10000->0–20000/experience0–2->1–3 edit, filter/CSV/reload, draft/Back/focus, GET503 recovery and exact16-table read snapshots. Fixed vector fixtures exercise actual pgvector metadata only, no model/quality claim; owned reset restores only controlled vectors, real save invalidates changed embeddings.
+
+Loaded verification caught old worker image code after restart; retrieval/recommendation rebuilt/recreated --no-deps, backend/frontend restarted. Final20 source hashes/four health checks match, eight other owners retained. Shared read-only public lexical salary fields and five similarity targets with explicit real origins verified. Final canary exit0 and two guarded DBs dropped with0connections; jobsdb OID16384 preserved/no provider/model/Redis worker/cache copies/Redis cleanup deletes/test streams. First owned browser cycle separately exited0/recreated only its DB with0connections after fixture/selector correction. Final5Jobs/2Companies/1candidate/3snapshots/9receipts/11unpublished outbox/1fixture vector, no external-drain claim. Root review/screenshot; scout thread limit, no independent signoff.
+
+Correct CSV downloaded, extra canary GET search/export405 observed: recorded for actual request-initiator investigation, not claimed fixed/live defect. Final staged check found salary formatter blank EOF; corrected in61e32257 and reran clean diff/loaded hashes. Main workce71c31c, archive8eb83ecd, parentddb2a207; no push. Accepted851-line source SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20 unchanged. Parent eleven local deliveries/ten completed linked children, planning/unfinished; only child archived, issue110 OPEN with one evidence comment6043542464 for manual QA. Broad goal ACTIVE/security excluded/ten unrelated tasks preserved. Next extra export GET405 investigation, accessibility and validated efficiency workflows.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ce71c31c` | (see git log) |
+| `61e32257` | (see git log) |
+| `ddb2a207` | (see git log) |
+
+### Testing
+
+- Frontend425/42, ESLint/build, targeted Ruff and final diff/context checks pass.
+- Official backend786 passed/6 skipped; actual PostgreSQL/public API7 pass.
+- Actual browser2 and loaded browser2 at1366/760 plus320 reflow pass.
+- Real edit/filter/CSV/reload, both Related paths and exact16-table reads verified.
+- Four owners/20 loaded hashes/health, eight retained owners and owned cleanup pass.
+
+### Status
+
+[OK] **Manual field child completed and archived; manual QA pending. UI/UX parent and autonomous goal remain active and unfinished.**
+
+### Next Steps
+
+- Trace the extra canary export GET405 request, then accessibility/validated efficiency.
+- Keep issue110 open until explicit manual QA; preserve ten unrelated tasks.
+- Continue accepted UI/UX/Section19 reconciliation; security remains excluded.
