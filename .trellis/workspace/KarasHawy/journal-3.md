@@ -68,3 +68,61 @@ broader autonomous goal ACTIVE. Issue111 OPEN pending explicit manual QA.
   current contracts and accepted851-line recommendation; keep security excluded.
 - Retain all12 production owners and ten unrelated tasks. No push/issue closure
   asserted, and no blanket completion of the broader goal.
+
+
+## Session 96: Native modal interaction and actual consumer verification
+
+**Date**: 2026-10-08
+**Task**: Native modal interaction and actual consumer verification
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Verified modal focus/background ownership, retained Manual command and dirty-exit flows, recorded actual rollout/cleanup and active UI goal.
+
+### Main Changes
+
+Completed modal interaction child under the active autonomous UI/UX goal; security remains excluded. The accepted updated recommendation remains851 lines/SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20, including reconciled Section19. Parent now13 local deliveries/12 completed linked children and remains unfinished; ten unrelated tasks preserved.
+
+Original loaded Company left focus outside, Tab reached BODY and Escape did not close. Exact original component substitution caused3 unit and4 browser failures; current bytes restored in finally. Native showModal owns dynamic background inertness, while shared useModalDialog contains last/empty/static focus, honors current owner callbacks/composition/child handling, cleans up and restores connected opener or owner refs. All3 dialog sites migrated; inner Job scrolling remains distinct. Manual dirty/unknown-result guard and confirmation pending/error/explicit retry preserved.
+
+Actual320px long Company scroll exposed sole Close at y=-4036 while still focused; repeated focus did not reveal it. Shared same-target Tab now scrolls into view and final bounds checks pass. Native background verification uses actual CDP AX ignored reasonactiveModalDialog and restored Main navigation; Playwright DOM role counts/JSDOM do not prove inertness. Lifecycle shim is narrow. New modal executable spec and related/Manual references recorded.
+
+Final frontend433/45, lint/build; changed private evidence harness Ruff/format; actual PG7; official backend786 passed/6 skipped with owned integration env. Earlier unconfigured564/228 is not the final integration result. Host and loaded each9 browser cases: actual7 (Job/Company/Detail desktop/narrow plus original Manual response-loss and unsent desktop/narrow) and controlled2 pending archive503/error/explicit retry. Actual saved19-table read snapshots, Manual PATCH/Back/draft, exact submitted body/key/receipts/events, real Redis/model worker/current documents/semantic/hybrid/CSV pass. No real archive/delete/cancel.
+
+Only frontend-ui restarted. Eight product local/container/served checks match;11 other owners retain IDs/images/start times. Untouched one-shot db-bootstrap exited1 is recorded, not repaired or claimed healthy. Application health forfrontend/canaries200; inherited canary image health port is not evidence. Both canariesexit0/four guarded owned DBs dropped with0connections/jobsdb OID16384 retained. Both Manual cycles unpublished/pending/lag0; exact6 UUID keys absent/root Redis deletes0. Owned offline model copy/two Vite processes/temp configs removed. macOS /tmp alias guard corrected after partial cleanup; final absences rechecked.
+
+Startup fixture os-scope failure, inaccurate AX selector checks, initial offscreen bounds failure, failed trace teardown timeout and interrupted runner are excluded from passes. Root final standards/spec review completed; independent scout unavailable at cumulative thread limit. Chromium-only accessibility evidence, no blanket WCAG/AT claim.
+
+Work9954d607; parent6af0d0ae; archive123ba6d5. Current child archived; existing archive comment6045824451 updated on OPEN issue112 with concrete evidence. No push or manual-QA closure asserted. Continue skip-link/zoom/contrast/motion and validated efficiency audits; preexisting repeated Company location is a later hierarchy candidate. Broad goal stays ACTIVE and unfinished.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `9954d607` | (see git log) |
+| `6af0d0ae` | (see git log) |
+
+### Testing
+
+- Final frontend433/45, ESLint and Vite build passed; changed harness Ruff/format passed.
+- Configured full backend786 passed/6 skipped; actual dedicated PostgreSQL lifecycle7 passed.
+- Host and final loaded frontend each actual7 plus controlled2 passed; desktop/narrow
+  and320px long multilingual reflow/visible Close verified.
+- Original3 unit/4 browser causal failures reproduced; current components restored exactly.
+- Actual dirty/native/history exits, response-loss payload/key replay, real worker/
+  current document/search/CSV and nineteen-table read snapshots verified.
+- Eight loaded source checks, eleven retained owners and owned resource cleanup passed.
+- Startup/selector/bounds/trace interruption failures excluded from passing results.
+
+### Status
+
+Selected modal child completed and archived; issue112 OPEN pending explicit manual QA.
+Parent UI/UX program unfinished; autonomous goal ACTIVE.
+
+### Next Steps
+
+- Continue accepted851-line recommendation audits: skip-link/zoom/contrast/motion,
+  validated efficiency and the observed repeated Company location hierarchy candidate.
+- Preserve security exclusion, ten unrelated tasks and explicit manual-QA issue policy.

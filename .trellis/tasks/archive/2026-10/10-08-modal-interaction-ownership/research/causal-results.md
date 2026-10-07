@@ -9,8 +9,6 @@ Component output:
 ```text
  ❯ src/features/taskControl/shared/ConfirmActionDialog.test.jsx (1 test | 1 failed) 96ms
  ❯ src/components/companies/CompanyDetailModal.test.jsx (2 tests | 2 failed) 93ms
-      Latest attempt failed
-      Latest attempt failed
  Test Files  2 failed (2)
       Tests  3 failed (3)
 ```
