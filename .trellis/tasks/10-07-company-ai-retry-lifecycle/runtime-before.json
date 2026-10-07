@@ -1,0 +1,51 @@
+{
+  "backend-api": {
+    "id": "ede94a4b7b3dc0f92625734028fd5bd6322429dca31ca2a79c90d672d5ff31c6",
+    "image": "sha256:a02c3d396c7c6e3cfa8bd6e9c6e90849a6f33f98b6a7142226c4ca788f9a08c0",
+    "started": "2026-10-07T09:46:41.067259761Z",
+    "running": true,
+    "health": "healthy"
+  },
+  "frontend-ui": {
+    "id": "6ce292dbc8b12ae7dbdd98a529ff1ebee71e6cb1c88172cdc5e04ac51d2b659f",
+    "image": "sha256:e3c5c531b4af91f32c7015ec8d6dd4b6be495c23383466c6c06c9693ee30a3a3",
+    "started": "2026-10-07T09:46:41.434563303Z",
+    "running": true,
+    "health": "healthy"
+  },
+  "db-bootstrap": {
+    "id": "e508bab2bc527b54924a8256754cfbfbbd1b0a51cea370e58188b9a5ae87f960",
+    "image": "sha256:8093deb9c8a39645b4307454d5a83b6f1426192d8cfb744c5841d9f0ea8967d9",
+    "started": "2026-10-07T06:36:10.792511345Z",
+    "running": false,
+    "health": null
+  },
+  "embedding-worker": {
+    "id": "1cb434a02243901ae9a35e7899c12dfc06ed5cc02a93f27ae871f9df2411a032",
+    "image": "sha256:2d25b4cc521d3ecba044139d56437915546b90dddee13cd3581331df16b80cd6",
+    "started": "2026-10-07T06:36:23.678970629Z",
+    "running": true,
+    "health": null
+  },
+  "enrichment-worker": {
+    "id": "0e3bca2fc8cbe50565a77462177d0bc5041a2c6c4bbe4040cdb0bd21955b321b",
+    "image": "sha256:969f47262abbf5fd3296457c4c5ac528c83ca128a74cb4c9259025cc414cb03a",
+    "started": "2026-10-07T09:46:39.966011219Z",
+    "running": true,
+    "health": null
+  },
+  "recommendation-api": {
+    "id": "3720b5b9697e86243e4327e0ed821142c49c74534c040b2bbb895c3f10ac0345",
+    "image": "sha256:f1ebd0a69c549a1debc0fe6c06e23ca6e21d2229fa6bb9643a88de084ee0976b",
+    "started": "2026-10-07T09:46:39.977942094Z",
+    "running": true,
+    "health": "healthy"
+  },
+  "retrieval-api": {
+    "id": "08bd5763ca75713d6ed041ee1ee08d2b23e02adf47ec1c530ba0d08a7464eb07",
+    "image": "sha256:ef572964a4634220a34b582750c0b50768c88b0fd6e651ac700228f68a780a24",
+    "started": "2026-10-07T05:09:37.037826385Z",
+    "running": true,
+    "health": "healthy"
+  }
+}

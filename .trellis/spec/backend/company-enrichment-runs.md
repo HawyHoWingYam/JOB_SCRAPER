@@ -32,6 +32,10 @@ LLMClient.probe_web_search(prompt) -> {ok, output_types}
 Company run API and service:
 
 ```http
+POST /api/companies/enrichment-runs/{run_id}/retry-failed
+```
+
+```http
 POST /api/companies/enrichment-runs
 Content-Type: application/json
 
@@ -111,6 +115,13 @@ app_runtime_settings.companies_web_search_last_test_fingerprint VARCHAR(128) NUL
   mode.
 - A new `web_search_enabled=true` request returns HTTP 409 unless the current
   Company capability is available.
+- A newly created failed-item retry also checks current Company profile
+  readiness and the original run's persisted Web Search intent. If readiness
+  or requested search capability is unavailable, return actionable HTTP 409
+  before creating, committing or scheduling a retry. Preserve source run/items
+  and Company description/timestamp. An existing active run takes precedence
+  and is returned unchanged before these new-retry checks. Ordinary retry does
+  not require a successful search probe.
 - Execution reads the persisted run flag. Disabled runs use ordinary
   generation; enabled runs search. Search failure fails the item and never
   falls back to an unlabeled ordinary description.
@@ -167,6 +178,9 @@ app_runtime_settings.companies_web_search_last_test_fingerprint VARCHAR(128) NUL
 | Company run omits `web_search_enabled` | Persist and return `false` |
 | Company run requests search with current passed probe | Persist `true`; use Responses search during execution |
 | Company search probe is absent, failed, unsupported, or stale | Capability unavailable; requested run returns 409 |
+| Failed-item retry requests search but the current probe is absent, failed, unsupported, or stale | HTTP 409 with the current capability reason; no new run or extraction; retained source results unchanged |
+| Failed-item retry has changed/failed ordinary Company readiness | HTTP 409 with actionable readiness reason before persistence/scheduling |
+| Active run exists while retry of an older run is requested | Return active run unchanged; do not schedule a second operation |
 | Company ordinary probe passes but search probe fails | Ordinary Company generation remains ready |
 | AI profile configuration probe rejects an incomplete draft | Return 422 with a bounded actionable `detail.error_message`; do not replace it with a generic exception-type summary |
 | Active run exists and new request uses a different mode | Return active run's persisted mode unchanged |
@@ -179,7 +193,7 @@ app_runtime_settings.companies_web_search_last_test_fingerprint VARCHAR(128) NUL
 | Regenerate omits confirmation | HTTP/Pydantic 422; create no run |
 | Requested quantity exceeds eligible count | Freeze every eligible Company; do not reject or cap to a product constant |
 | Generate has no blank descriptions / Regenerate has no existing descriptions | Return `{status: "empty", run: null}` |
-| Retry source run has no failed items | HTTP 400 |
+| Retry source run has no failed items and current execution gates pass | HTTP 400 |
 | Regenerate item fails | Mark item failed; preserve its prior description and timestamp |
 
 ## 5. Good / Base / Bad Cases
@@ -226,15 +240,29 @@ app_runtime_settings.companies_web_search_last_test_fingerprint VARCHAR(128) NUL
   POST, Mode and Run size payloads, no input maximum, Regenerate cancellation
   and confirmation, retry-failed action, and persisted active-run intent. Job
   surfaces must contain no Web Search control.
+- Retry UI uses `apiFetchJson` for the bounded explicit POST and preserves the
+  backend rejection reason. A rejected retry keeps the failed source reviewable,
+  releases action state and allows a later explicit click; never automatically
+  repeat a mutation. Item outcomes belong to a run ID: clear them synchronously
+  when that ID changes, reject late old responses, and retain same-ID outcomes
+  during a refresh. Until the retry's own items arrive, do not infer membership
+  from the original failure.
 - `test_company_description_lifecycle.py` exercises real PostgreSQL through
   list/detail/run/item/legacy batch HTTP routes, replacing only external LLM and
   profile readiness boundaries. Verify whitespace partitions, deleted exclusion,
   frozen ordering, description/timestamp writes, and failed regeneration
-  preservation. Company persistence fixtures require guarded `_test` URLs.
+  preservation. Retry regressions additionally verify actual saved runtime
+  metadata/fingerprint rejection, ordinary/search intent, exact frozen cohort,
+  active reuse and retained source results. Company persistence fixtures require
+  guarded `_test` URLs.
 - `frontend/e2e/companyDescriptionWorkflow.spec.js` uses the isolated
   `tests/e2e/company_description_smoke_api.py` and real production routes/services
   with a deterministic LLM. Verify Needs AI -> Generate -> AI Ready and saved
-  details. Startup refuses non-`_test`/nonempty databases; no live provider calls.
+  details and failed Regenerate -> stale-capability rejection -> explicit
+  accepted retry -> successful replacement. Hold the retry's real item response
+  to verify old failure disappears before new items arrive; verify descriptions
+  remain saved until replacement and source-run results remain unchanged.
+  Startup refuses non-`_test`/nonempty databases; no live provider calls.
 - Company detail text uses the same usable-description check as its status;
   whitespace-only content shows the missing-description message.
 - Empty-schema bootstrap tests assert the Company enrichment tables and current

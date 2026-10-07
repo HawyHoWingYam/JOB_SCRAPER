@@ -58,6 +58,15 @@ disables that deadline while preserving caller cancellation.
   settles. A new Source/unmount aborts the current read and discards its queue.
 - Company run polling shares one flight for a run ID. Switching run IDs aborts
   the old flight; its late response/finally cannot overwrite or clear the new one.
+- Company item outcomes also belong to their run ID. Clear the item projection
+  synchronously on a new ID, before its item request resolves. Late old item
+  success/failure cannot commit or clear the current projection. Same-ID polling
+  keeps its existing outcomes while refreshing. Do not infer new retry membership
+  from failed items in the older run.
+- Company retry uses the shared bounded JSON client for one explicit POST.
+  Surface the backend readiness/capability reason, release the action state,
+  retain the rejected source run and permit a later explicit retry. Do not opt
+  into automatic command retries.
 - Keep mutation retry/idempotency semantics separate from page reads. Changing a
   read transport does not authorize automatic retries of commands.
 - Crawl Tasks recovers when the requested page exceeds the latest
@@ -89,6 +98,9 @@ disables that deadline while preserving caller cancellation.
 | Board mutation succeeds during a poll | Refresh again once after the poll settles |
 | Same run poll is requested twice | Share the current flight |
 | New run replaces old run | Abort old run; preserve new run state |
+| Company retry returns a new ID while its items are slow | Discard old failed items immediately; show only the new run's own outcomes when read |
+| Old Company item success/failure arrives after retry ID changes | Ignore it; retain the current run's projection |
+| Company retry receives actionable 409 | Display actual reason, retain source review, reenable explicit retry; one POST per click |
 | Crawl total shrinks below the requested page | Replace hash/page and fetch the latest last page; retain detail/filter context |
 | Crawl total becomes zero on page > 1 | Canonical page 1; remove page parameter and show true empty state after refetch |
 | Superseded Crawl response arrives with a smaller total | Ignore it; never redirect the newer route |
@@ -116,6 +128,11 @@ disables that deadline while preserving caller cancellation.
   late data; cleanup aborts the actual signal passed to fetch.
 - Deferred polling: advance multiple cancellation ticks and assert one pending
   read per stream; settle it and assert a subsequent tick starts a new read.
+- Companies tests cover deferred retry items, same-ID refresh, late old item
+  completion, actionable rejected POST and explicit recovery. The existing
+  Company database/API browser canary verifies saved-output preservation and
+  actual replacement without external provider calls; see the backend Company
+  enrichment-run contract for that isolated flow.
 - Browser: desktop/narrow navigation, detail close, timeout/retry, and query races.
   Isolated fixtures must intercept all `/api/` requests and use no live writes.
 - Crawl component tests cover shrinking totals, empty totals, audit view/history

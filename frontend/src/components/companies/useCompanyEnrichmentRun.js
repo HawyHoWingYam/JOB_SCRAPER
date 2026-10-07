@@ -197,6 +197,7 @@ export default function useCompanyEnrichmentRun({
       runRefreshControllerRef.current?.controller.abort();
       runRefreshInFlightRef.current = null;
       runRefreshQueuedRef.current = false;
+      setRunItemsByCompanyId({});
     }
     currentRunIdRef.current = run?.id || null;
     setCurrentRun(run);
@@ -301,11 +302,13 @@ export default function useCompanyEnrichmentRun({
     const refreshRunItems = async () => {
       try {
         const nextRunItemsByCompanyId = await loadRunItems(run.id, controller.signal);
-        if (!cancelled && mountedRef.current) {
+        if (!cancelled && mountedRef.current && !controller.signal.aborted
+          && currentRunIdRef.current === run.id) {
           setRunItemsByCompanyId(reconcileRunItemsByCompanyId(run, nextRunItemsByCompanyId));
         }
       } catch {
-        if (!cancelled && mountedRef.current) {
+        if (!cancelled && mountedRef.current && !controller.signal.aborted
+          && currentRunIdRef.current === run.id) {
           setRunItemsByCompanyId({});
         }
       }
@@ -550,12 +553,10 @@ export default function useCompanyEnrichmentRun({
     setIsCreatingRun(true);
     setRefreshError(null);
     try {
-      const response = await fetch(
+      const payload = await apiFetchJson(
         `${apiUrl}/api/companies/enrichment-runs/${currentRun.id}/retry-failed`,
         { method: 'POST' },
       );
-      if (!response.ok) throw new Error('Failed to retry Company enrichment items');
-      const payload = await response.json();
       updateCurrentRun(payload);
       setActionMessage(`Retrying ${payload.total_items} failed Company item(s).`);
       return true;

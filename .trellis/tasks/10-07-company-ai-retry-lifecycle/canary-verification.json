@@ -1,0 +1,64 @@
+{
+  "state": {
+    "company_id": "c816b958-8f48-4b11-a8df-6d8f95fe0292",
+    "extraction_calls": [
+      {
+        "web_search": false
+      },
+      {
+        "web_search": false
+      },
+      {
+        "web_search": true
+      },
+      {
+        "web_search": true
+      }
+    ],
+    "replacement_started": true
+  },
+  "current": {
+    "id": "e6b79fbe-6bcd-4ece-be21-e11e37140e40",
+    "status": "completed",
+    "total_items": 1,
+    "pending_items": 0,
+    "completed_items": 1,
+    "failed_items": 0,
+    "mode": "regenerate_existing",
+    "requested_limit": 1,
+    "web_search_enabled": true,
+    "started_at": "2026-10-07T10:25:36.050279",
+    "completed_at": "2026-10-07T10:25:36.265040",
+    "current_company_id": null,
+    "current_company_name": null,
+    "error_message": null,
+    "created_at": "2026-10-07T10:25:36.043026"
+  },
+  "items": {
+    "items": [
+      {
+        "id": "afc7442f-0698-4d72-905d-47b78fa02828",
+        "run_id": "e6b79fbe-6bcd-4ece-be21-e11e37140e40",
+        "company_id": "c816b958-8f48-4b11-a8df-6d8f95fe0292",
+        "position": 0,
+        "status": "completed",
+        "error_message": null,
+        "started_at": "2026-10-07T10:25:36.053106",
+        "completed_at": "2026-10-07T10:25:36.257895",
+        "created_at": "2026-10-07T10:25:36.043964"
+      }
+    ]
+  },
+  "company": {
+    "company_id": "Ready Company",
+    "name": "Ready Company",
+    "website": null,
+    "industry": null,
+    "location": null,
+    "id": "c816b958-8f48-4b11-a8df-6d8f95fe0292",
+    "ai_description": "A successfully retried factual Company description.",
+    "ai_description_updated_at": "2026-10-07T10:25:36.255316Z",
+    "created_at": "2026-10-07T10:25:12.098767",
+    "updated_at": "2026-10-07T10:25:36.255539"
+  }
+}

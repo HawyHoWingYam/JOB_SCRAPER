@@ -46,3 +46,122 @@ test('blank Company descriptions flow from Needs AI through generation to AI Rea
   expect(errors).toEqual([]);
   await page.screenshot({ path: '/tmp/job-scraper-company-description-workflow.png', fullPage: true });
 });
+
+test('Company failed retry rejects stale capability then replaces only its own result', async ({ page }) => {
+  test.skip(!process.env.VITE_PROXY_TARGET, 'Requires company_description_smoke_api.py');
+  const control = async (searchAvailable, releaseReplacement = false) => {
+    const response = await page.request.post('/api/test/company-retry', {
+      data: { search_available: searchAvailable, release_replacement: releaseReplacement },
+    });
+    expect(response.ok()).toBeTruthy();
+    return response.json();
+  };
+  const initialState = await control(true);
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  let unblockItems;
+  const itemsGate = new Promise(resolve => { unblockItems = resolve; });
+  try {
+    await page.setViewportSize({ width: 1366, height: 900 });
+    await page.goto('/#companies');
+    await page.getByLabel('Status', { exact: true }).selectOption('all');
+    const card = page.getByRole('button', { name: 'Open details for Ready Company', exact: true });
+    await expect(card).toContainText('AI Ready');
+    await page.getByRole('combobox', { name: 'Mode', exact: true }).selectOption('regenerate_existing');
+    await page.getByLabel('Run size', { exact: true }).fill('1');
+    await page.getByLabel('Use Web Search for this run', { exact: true }).check();
+    page.once('dialog', dialog => dialog.accept());
+    const originalResponse = page.waitForResponse(response => response.url().endsWith('/api/companies/enrichment-runs') && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Regenerate Existing Descriptions', exact: true }).click();
+    const original = await (await originalResponse).json();
+    expect(original.web_search_enabled).toBe(true);
+    await expect(card).toContainText('Failed');
+    const failedRun = await (await page.request.get(`/api/companies/enrichment-runs/${original.id}`)).json();
+    const failedItems = await (await page.request.get(`/api/companies/enrichment-runs/${original.id}/items`)).json();
+    const retained = await (await page.request.get(`/api/companies/${initialState.company_id}`)).json();
+    expect(retained.ai_description).toBe('An existing useful company description.');
+    expect(retained.ai_description_updated_at).toBeNull();
+    expect(failedRun.status).toBe('failed');
+    expect(failedItems.items.map(item => item.company_id)).toEqual([initialState.company_id]);
+    expect(failedItems.items[0].status).toBe('failed');
+
+    await control(false);
+    const rejectionResponse = page.waitForResponse(response => response.url().endsWith(`/api/companies/enrichment-runs/${original.id}/retry-failed`));
+    await page.getByRole('button', { name: 'Retry failed items', exact: true }).click();
+    const rejected = await rejectionResponse;
+    expect(rejected.status()).toBe(409);
+    const reason = 'Test the current Company profile to verify Web Search support.';
+    await expect(page.getByRole('alert')).toContainText(reason);
+    await expect(card).toContainText('Failed');
+    await expect(page.getByRole('button', { name: 'Retry failed items', exact: true })).toBeEnabled();
+    expect(await (await page.request.get('/api/companies/enrichment-runs/current')).json()).toEqual(failedRun);
+    expect(await (await page.request.get(`/api/companies/enrichment-runs/${original.id}/items`)).json()).toEqual(failedItems);
+    expect(await (await page.request.get(`/api/companies/${initialState.company_id}`)).json()).toEqual(retained);
+    const rejectedState = await (await page.request.get('/api/test/company-retry')).json();
+    expect(rejectedState.extraction_calls.length).toBe(initialState.extraction_calls.length + 1);
+    for (const width of [1366, 760]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(page.getByRole('alert')).toContainText(reason);
+      await page.screenshot({ path: `/tmp/job-scraper-company-retry-rejected-${width}.png`, fullPage: true });
+    }
+
+    await control(true);
+    let interceptedItems = false;
+    await page.route('**/api/companies/enrichment-runs/*/items', async route => {
+      if (route.request().url().includes(`/enrichment-runs/${original.id}/items`)) {
+        await route.continue();
+        return;
+      }
+      const response = await route.fetch();
+      interceptedItems = true;
+      await itemsGate;
+      await route.fulfill({ response });
+    });
+    const retryResponse = page.waitForResponse(response => response.url().endsWith(`/api/companies/enrichment-runs/${original.id}/retry-failed`));
+    await page.getByRole('button', { name: 'Retry failed items', exact: true }).click();
+    const accepted = await retryResponse;
+    expect(accepted.ok()).toBeTruthy();
+    const retry = await accepted.json();
+    expect(retry.id).not.toBe(original.id);
+    expect(retry.mode).toBe('regenerate_existing');
+    expect(retry.requested_limit).toBe(1);
+    expect(retry.web_search_enabled).toBe(true);
+    expect(retry.total_items).toBe(1);
+    await expect.poll(() => interceptedItems).toBe(true);
+    await expect(card).not.toContainText('Failed');
+    await expect(page.getByRole('alert')).toHaveCount(0);
+    await card.click();
+    await expect(page.getByRole('dialog')).toContainText(retained.ai_description);
+    await page.getByRole('button', { name: 'Close company details', exact: true }).click();
+    const beforeReplacement = await (await page.request.get(`/api/companies/${initialState.company_id}`)).json();
+    expect(beforeReplacement).toEqual(retained);
+    unblockItems();
+    await expect.poll(async () => (await (await page.request.get('/api/test/company-retry')).json()).replacement_started).toBe(true);
+    await control(true, true);
+    await expect(page.getByText('Finished regenerating descriptions for 1 companies. 1 succeeded, 0 failed.', { exact: true })).toBeVisible();
+    await expect(card).toContainText('AI Ready');
+    await card.click();
+    await expect(page.getByRole('dialog')).toContainText('A successfully retried factual Company description.');
+    await page.getByRole('button', { name: 'Close company details', exact: true }).click();
+    const finalItems = await (await page.request.get(`/api/companies/enrichment-runs/${retry.id}/items`)).json();
+    expect(finalItems.items.map(item => item.company_id)).toEqual([initialState.company_id]);
+    expect(finalItems.items[0].status).toBe('completed');
+    const finalCompany = await (await page.request.get(`/api/companies/${initialState.company_id}`)).json();
+    expect(finalCompany.ai_description_updated_at).toBeTruthy();
+    const finalState = await (await page.request.get('/api/test/company-retry')).json();
+    expect(finalState.extraction_calls.length).toBe(initialState.extraction_calls.length + 2);
+    expect(finalState.extraction_calls.slice(-2)).toEqual([{ web_search: true }, { web_search: true }]);
+    expect(await (await page.request.get(`/api/companies/enrichment-runs/${original.id}`)).json()).toEqual(failedRun);
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: '/tmp/job-scraper-company-retry-completed-760.png', fullPage: true });
+  } finally {
+    unblockItems();
+    const release = await fetch(`${process.env.VITE_PROXY_TARGET}/api/test/company-retry`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ search_available: true, release_replacement: true }),
+      signal: AbortSignal.timeout(5000),
+    });
+    expect(release.ok).toBeTruthy();
+  }
+});

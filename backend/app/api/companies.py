@@ -178,6 +178,18 @@ async def _run_persisted_company_enrichment(run_id: str) -> None:
         db.close()
 
 
+def _ensure_company_web_search_available(db: Session, enabled: bool) -> None:
+    if not enabled:
+        return
+    metadata = AIRuntimeSettingsService(db).get_profile_runtime_metadata("companies")
+    if not metadata.web_search_available:
+        raise HTTPException(
+            status_code=409,
+            detail=metadata.web_search_reason
+            or "Company Web Search is unavailable for this profile.",
+        )
+
+
 @router.post("/enrichment-runs")
 def create_company_enrichment_run(
     background_tasks: BackgroundTasks,
@@ -198,16 +210,7 @@ def create_company_enrichment_run(
     if request is None:
         raise HTTPException(status_code=422, detail="Company Enrichment run options are required")
     web_search_enabled = bool(request.web_search_enabled)
-    if web_search_enabled:
-        metadata = AIRuntimeSettingsService(db).get_profile_runtime_metadata(
-            "companies"
-        )
-        if not metadata.web_search_available:
-            raise HTTPException(
-                status_code=409,
-                detail=metadata.web_search_reason
-                or "Company Web Search is unavailable for this profile.",
-            )
+    _ensure_company_web_search_available(db, web_search_enabled)
 
     run = service.create_pending_run(
         mode=request.mode,
@@ -234,6 +237,14 @@ def retry_failed_company_enrichment_run(
     active_run = service.get_active_run()
     if active_run is not None:
         return _serialize_run(active_run, db)
+    original = service.get_run(run_id)
+    if original is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    try:
+        ensure_profile_runtime_ready("companies")
+    except ProfileRuntimeNotReadyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _ensure_company_web_search_available(db, bool(original.web_search_enabled))
     try:
         run = service.create_retry_run_from_failed_items(run_id)
     except ValueError as exc:

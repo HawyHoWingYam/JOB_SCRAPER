@@ -1,0 +1,38 @@
+{
+  "id": "company-ai-retry-lifecycle",
+  "name": "company-ai-retry-lifecycle",
+  "title": "Make Company AI retry readiness and item state truthful",
+  "description": "Validate current Company retry readiness/search intent and isolate displayed outcomes by run ID.",
+  "status": "in_progress",
+  "dev_type": "fullstack",
+  "scope": "company-ai-retry-lifecycle",
+  "package": null,
+  "priority": "P2",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-07",
+  "completedAt": null,
+  "branch": "codex/offertoday-it-coverage-20260702",
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "backend/app/api/companies.py",
+    "backend/tests/test_company_description_lifecycle.py",
+    "backend/tests/e2e/company_description_smoke_api.py",
+    "frontend/src/components/companies/useCompanyEnrichmentRun.js",
+    "frontend/src/components/companies/CompaniesPage.test.jsx",
+    "frontend/e2e/companyDescriptionWorkflow.spec.js",
+    ".trellis/spec/backend/company-enrichment-runs.md",
+    ".trellis/spec/frontend/page-loading.md"
+  ],
+  "notes": "Standing broad user authority covers planning, selected PG HTTP/component/existing browser test seams, implementation, owned resources, local rollout and local commits. Root writes; scouts read-only. Baseline c303313c; preserve ten unrelated tasks. Latest user goal extension is tracked in .trellis/tasks/10-07-ui-ux-improvement-program/prd.md; this retry task maps to recommendations 5.4/13.1/15.1 and remains current. All local acceptance, independent reviews, full gates, actual canary/live browser, runtime ownership/hash/health and cleanup completed. Issue #97 has no user manual-QA verdict and remains open. UI/UX program is planning; broad goal active.",
+  "meta": {
+    "github_issue": 97,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/97"
+  }
+}

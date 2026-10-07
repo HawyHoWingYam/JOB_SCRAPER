@@ -13,6 +13,9 @@ from sqlalchemy.orm import sessionmaker
 from app.api import companies as companies_api
 from app.database import Base, get_db
 from app.models import Company
+from app.models.app_runtime_settings import AppRuntimeSettings
+from app.services.ai_runtime_settings_service import AIRuntimeSettingsService
+from app.services.company_enrichment_run_service import CompanyEnrichmentRunService
 from app.services import company_enrichment_service
 
 
@@ -97,6 +100,218 @@ class RecordingLLM:
     async def generate(self, prompt, **options):
         self.calls.append(options)
         return self.output
+
+
+def configure_company_runtime(factory):
+    with factory() as db:
+        row = AppRuntimeSettings(
+            id=1,
+            company_llm_provider="custom",
+            company_custom_api_key="isolated-company-test-key",
+            company_custom_base_url="https://company.example.test/v1",
+            company_custom_model="company-test-model",
+            company_custom_api_format="openai_chat_completions",
+        )
+        db.add(row)
+        db.flush()
+        fingerprint = AIRuntimeSettingsService(db).get_profile_runtime_metadata(
+            "companies"
+        ).config_fingerprint
+        row.companies_last_test_status = "passed"
+        row.companies_last_successful_test_fingerprint = fingerprint
+        row.companies_web_search_last_test_status = "passed"
+        row.companies_web_search_last_test_fingerprint = fingerprint
+        db.commit()
+
+
+@pytest.mark.parametrize("capability", ["stale", "missing", "failed", "unsupported"])
+def test_search_retry_rejects_unavailable_capability_and_preserves_the_failed_attempt(
+    company_client, company_database, monkeypatch, capability
+):
+    identity = store_company(
+        company_database, "Retry target", "Existing company description"
+    )
+    configure_company_runtime(company_database)
+    llm = RecordingLLM(" ")
+    monkeypatch.setattr(
+        company_enrichment_service, "get_llm_client", lambda _scope: llm
+    )
+    initial = company_client.post(
+        "/api/companies/enrichment-runs",
+        json={
+            "mode": "regenerate_existing",
+            "requested_limit": 7,
+            "regenerate_confirmed": True,
+            "web_search_enabled": True,
+        },
+    )
+    assert initial.status_code == 200
+    run_id = initial.json()["id"]
+    run = company_client.get(f"/api/companies/enrichment-runs/{run_id}").json()
+    items = company_client.get(f"/api/companies/enrichment-runs/{run_id}/items").json()
+    company = company_client.get(f"/api/companies/{identity}").json()
+    assert run["status"] == "failed"
+    assert run["failed_items"] == 1
+    assert llm.calls == [{"web_search": True}]
+
+    with company_database() as db:
+        row = db.get(AppRuntimeSettings, 1)
+        if capability == "stale":
+            row.companies_web_search_last_test_fingerprint = "historical-search-profile"
+        elif capability == "missing":
+            row.companies_web_search_last_test_fingerprint = None
+            row.companies_web_search_last_test_status = None
+        else:
+            row.companies_web_search_last_test_status = capability
+            row.companies_web_search_last_test_error = "Company Web Search probe is unavailable."
+        db.commit()
+    llm.output = "A successfully replaced company description."
+    create_response = company_client.post(
+        "/api/companies/enrichment-runs",
+        json={
+            "mode": "regenerate_existing",
+            "requested_limit": 7,
+            "regenerate_confirmed": True,
+            "web_search_enabled": True,
+        },
+    )
+    assert create_response.status_code == 409
+    response = company_client.post(
+        f"/api/companies/enrichment-runs/{run_id}/retry-failed"
+    )
+    assert response.status_code == 409
+    assert response.json()["detail"] == (
+        "Test the current Company profile to verify Web Search support."
+        if capability in {"stale", "missing"}
+        else "Company Web Search probe is unavailable."
+    )
+    assert company_client.get("/api/companies/enrichment-runs/current").json() == run
+    assert company_client.get(
+        f"/api/companies/enrichment-runs/{run_id}/items"
+    ).json() == items
+    assert company_client.get(f"/api/companies/{identity}").json() == company
+    assert llm.calls == [{"web_search": True}]
+
+
+@pytest.mark.parametrize("readiness", ["changed_profile", "failed_probe"])
+def test_retry_rejects_unready_runtime_without_replacing_the_failed_run(
+    company_client, company_database, monkeypatch, readiness
+):
+    identity = store_company(
+        company_database, "Runtime retry target", "Retained description"
+    )
+    configure_company_runtime(company_database)
+
+    def ensure_local_runtime(scope):
+        with company_database() as db:
+            return AIRuntimeSettingsService(db).ensure_profile_runtime_ready(scope)
+
+    monkeypatch.setattr(companies_api, "ensure_profile_runtime_ready", ensure_local_runtime)
+    llm = RecordingLLM(" ")
+    monkeypatch.setattr(company_enrichment_service, "get_llm_client", lambda _scope: llm)
+    response = company_client.post(
+        "/api/companies/enrichment-runs",
+        json={"mode": "regenerate_existing", "requested_limit": 7,
+              "regenerate_confirmed": True},
+    )
+    assert response.status_code == 200
+    run_id = response.json()["id"]
+    original = company_client.get("/api/companies/enrichment-runs/current").json()
+    detail = company_client.get(f"/api/companies/{identity}").json()
+    assert original["status"] == "failed"
+    with company_database() as db:
+        row = db.get(AppRuntimeSettings, 1)
+        if readiness == "changed_profile":
+            row.company_custom_model = "changed-company-model"
+        else:
+            row.companies_last_test_status = "failed"
+        db.commit()
+    rejected = company_client.post(f"/api/companies/enrichment-runs/{run_id}/retry-failed")
+    assert rejected.status_code == 409
+    assert rejected.json()["detail"] == (
+        "companies profile must be tested before running"
+        if readiness == "changed_profile"
+        else "companies profile is blocked by the last failed test"
+    )
+    assert company_client.get("/api/companies/enrichment-runs/current").json() == original
+    assert company_client.get(f"/api/companies/{identity}").json() == detail
+    assert llm.calls == [{"web_search": False}]
+
+
+@pytest.mark.parametrize("search_enabled", [False, True])
+def test_retry_preserves_failed_cohort_and_intent_then_replaces_saved_description(
+    company_client, company_database, monkeypatch, search_enabled
+):
+    identity = store_company(company_database, "Retry target", "Retained description")
+    configure_company_runtime(company_database)
+    llm = RecordingLLM(" ")
+    monkeypatch.setattr(company_enrichment_service, "get_llm_client", lambda _scope: llm)
+    initial = company_client.post(
+        "/api/companies/enrichment-runs",
+        json={"mode": "regenerate_existing", "requested_limit": 7,
+              "regenerate_confirmed": True, "web_search_enabled": search_enabled},
+    )
+    assert initial.status_code == 200
+    original_id = initial.json()["id"]
+    original = company_client.get("/api/companies/enrichment-runs/current").json()
+    original_items = company_client.get(
+        f"/api/companies/enrichment-runs/{original_id}/items"
+    ).json()
+    assert original["status"] == "failed"
+    other = store_company(company_database, "Later company", "Unrelated description", day=1)
+    if not search_enabled:
+        with company_database() as db:
+            row = db.get(AppRuntimeSettings, 1)
+            row.companies_web_search_last_test_status = None
+            row.companies_web_search_last_test_fingerprint = None
+            db.commit()
+    llm.output = "A successfully replaced company description."
+    response = company_client.post(f"/api/companies/enrichment-runs/{original_id}/retry-failed")
+    assert response.status_code == 200
+    retry = response.json()
+    assert retry["id"] != original_id
+    assert retry["mode"] == "regenerate_existing"
+    assert retry["requested_limit"] == 7
+    assert retry["web_search_enabled"] is search_enabled
+    assert retry["total_items"] == 1
+    items = company_client.get(
+        f"/api/companies/enrichment-runs/{retry['id']}/items"
+    ).json()["items"]
+    assert [item["company_id"] for item in items] == [identity]
+    assert [item["status"] for item in items] == ["completed"]
+    current = company_client.get("/api/companies/enrichment-runs/current").json()
+    assert current["id"] == retry["id"]
+    assert current["status"] == "completed"
+    detail = company_client.get(f"/api/companies/{identity}").json()
+    assert detail["ai_description"] == llm.output
+    assert detail["ai_description_updated_at"] is not None
+    assert company_client.get(f"/api/companies/{other}").json()["ai_description"] == "Unrelated description"
+    assert company_client.get(f"/api/companies/enrichment-runs/{original_id}").json() == original
+    assert company_client.get(f"/api/companies/enrichment-runs/{original_id}/items").json() == original_items
+    assert llm.calls == [{"web_search": search_enabled}] * 2
+
+
+def test_retry_returns_the_existing_active_run_without_creating_another_operation(
+    company_client, company_database, monkeypatch
+):
+    identity = store_company(company_database, "Active run company", None)
+    with company_database() as db:
+        run = CompanyEnrichmentRunService(db).create_pending_run(
+            mode="generate_missing", requested_limit=3, web_search_enabled=True
+        )
+        db.commit()
+        active_id = run.id
+    llm = RecordingLLM()
+    monkeypatch.setattr(company_enrichment_service, "get_llm_client", lambda _scope: llm)
+    original = company_client.get("/api/companies/enrichment-runs/current").json()
+    response = company_client.post("/api/companies/enrichment-runs/older-run/retry-failed")
+    assert response.status_code == 200
+    assert response.json() == original
+    assert response.json()["id"] == active_id
+    assert response.json()["web_search_enabled"] is True
+    assert company_client.get("/api/companies/enrichment-runs/current").json() == original
+    assert company_client.get(f"/api/companies/{identity}").json()["ai_description"] is None
+    assert llm.calls == []
 
 
 @pytest.mark.parametrize("output", ["\u0085", "\u001c", "\u200b"])

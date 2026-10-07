@@ -1,0 +1,17 @@
+{
+  "canary_exit": 0,
+  "canary_removed": true,
+  "owned_databases": {
+    "company_retry_lifecycle_test": {
+      "connections_before_drop": 0,
+      "absent": true
+    },
+    "company_retry_browser_test": {
+      "connections_before_drop": 0,
+      "absent": true
+    }
+  },
+  "shared_jobsdb_oid": 16384,
+  "manual_lifecycle_test_keys": 0,
+  "canary_redis_keys_created": 0
+}

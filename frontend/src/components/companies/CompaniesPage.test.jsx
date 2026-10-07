@@ -831,6 +831,171 @@ describe('CompaniesPage', () => {
     expect(within(screen.getByRole('button', { name: /open details for beta logistics/i })).queryByText('Queued')).not.toBeInTheDocument();
   });
 
+  it('discards the previous failed outcomes while retry items are loading', async () => {
+    const oldRun = {
+      id: 'failed-run', status: 'failed', mode: 'generate_missing',
+      total_items: 1, pending_items: 0, completed_items: 0, failed_items: 1,
+      current_company_id: null, current_company_name: null,
+      error_message: 'Previous attempt failed.',
+    };
+    const retryRun = {
+      ...oldRun, id: 'retry-run', status: 'pending', pending_items: 1,
+      failed_items: 0, error_message: null,
+    };
+    currentRunResponses = [oldRun];
+    runResponsesById['retry-run'] = [retryRun];
+    runItemsById['failed-run'] = [{
+      id: 'failed-item', run_id: 'failed-run', company_id: 'company-1',
+      status: 'failed', error_message: 'Previous attempt failed.',
+    }];
+    let releaseItems;
+    const pendingItems = new Promise((resolve) => { releaseItems = resolve; });
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((input, init = {}) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === '/api/companies/enrichment-runs/failed-run/retry-failed') {
+        return mockJsonResponse(retryRun);
+      }
+      if (path === '/api/companies/enrichment-runs/retry-run/items') {
+        return pendingItems;
+      }
+      return baseFetch(input, init);
+    });
+    const user = userEvent.setup();
+    render(<CompaniesPage />);
+    const card = await screen.findByRole('button', { name: /open details for acme health/i });
+    expect(await within(card).findByText('Failed')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /retry failed items/i }));
+    expect(await screen.findByText(/queued for execution/i)).toBeVisible();
+    expect(within(card).queryByText('Failed')).not.toBeInTheDocument();
+    expect(within(card).queryByText('Previous attempt failed.')).not.toBeInTheDocument();
+    expect(within(card).getByText('Awaiting AI')).toBeVisible();
+    await user.click(card);
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByText('Previous attempt failed.')).not.toBeInTheDocument();
+    expect(within(dialog).getByText('No AI description yet. Generate one for this company.')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Close company details' }));
+
+    await act(async () => {
+      releaseItems(await mockJsonResponse({ items: [{
+        id: 'retry-item', run_id: 'retry-run', company_id: 'company-1',
+        status: 'pending', error_message: null,
+      }] }));
+    });
+    expect(await within(card).findByText('Queued')).toBeVisible();
+  });
+
+  it('shows why retry was rejected and allows a later explicit retry', async () => {
+    const oldRun = {
+      id: 'failed-run', status: 'failed', mode: 'generate_missing',
+      total_items: 1, pending_items: 0, completed_items: 0, failed_items: 1,
+      error_message: 'Previous attempt failed.',
+    };
+    const retryRun = {
+      ...oldRun, id: 'retry-run', status: 'pending', pending_items: 1,
+      failed_items: 0, error_message: null,
+    };
+    currentRunResponses = [oldRun];
+    runResponsesById['retry-run'] = [retryRun];
+    runItemsById['failed-run'] = [{
+      id: 'failed-item', run_id: 'failed-run', company_id: 'company-1',
+      status: 'failed', error_message: 'Previous attempt failed.',
+    }];
+    let retryCalls = 0;
+    const reason = 'Test the current Company profile to verify Web Search support.';
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((input, init = {}) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === '/api/companies/enrichment-runs/failed-run/retry-failed') {
+        retryCalls += 1;
+        return retryCalls === 1
+          ? Promise.resolve({ ok: false, status: 409, json: async () => ({ detail: reason }) })
+          : mockJsonResponse(retryRun);
+      }
+      return baseFetch(input, init);
+    });
+    const user = userEvent.setup();
+    render(<CompaniesPage />);
+    const card = await screen.findByRole('button', { name: /open details for acme health/i });
+    expect(await within(card).findByText('Failed')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /retry failed items/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(reason);
+    expect(retryCalls).toBe(1);
+    expect(within(card).getByText('Failed')).toBeVisible();
+    const retryButton = screen.getByRole('button', { name: /retry failed items/i });
+    expect(retryButton).toBeEnabled();
+    await user.click(retryButton);
+    expect(await screen.findByText(/queued for execution/i)).toBeVisible();
+    expect(retryCalls).toBe(2);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(within(card).queryByText('Failed')).not.toBeInTheDocument();
+  });
+
+  it('retains same-run outcomes while refreshing and ignores late items after retry', async () => {
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    const running = {
+      id: 'old-run', status: 'running', mode: 'generate_missing',
+      total_items: 2, pending_items: 1, completed_items: 0, failed_items: 1,
+      current_company_id: 'company-3', current_company_name: 'Cyan Retail',
+    };
+    const finished = {
+      ...running, status: 'completed_with_failures', pending_items: 0,
+      completed_items: 1, current_company_id: null, current_company_name: null,
+    };
+    const retry = {
+      ...running, id: 'retry-run', status: 'pending', total_items: 1,
+      failed_items: 0, current_company_id: null, current_company_name: null,
+    };
+    const failedItem = {
+      id: 'old-item', run_id: 'old-run', company_id: 'company-1',
+      status: 'failed', error_message: 'Old attempt failure.',
+    };
+    currentRunResponses = [running];
+    runResponsesById['old-run'] = [finished];
+    runResponsesById['retry-run'] = [retry];
+    let oldItemsReads = 0;
+    let releaseOldItems;
+    let oldItemsSignal;
+    const oldItems = new Promise((resolve) => { releaseOldItems = resolve; });
+    const baseFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn((input, init = {}) => {
+      const path = new URL(String(input), 'http://localhost').pathname;
+      if (path === '/api/companies/enrichment-runs/old-run/items') {
+        oldItemsReads += 1;
+        if (oldItemsReads === 1) return mockJsonResponse({ items: [failedItem] });
+        oldItemsSignal = init.signal;
+        return oldItems;
+      }
+      if (path === '/api/companies/enrichment-runs/old-run/retry-failed') {
+        return mockJsonResponse(retry);
+      }
+      if (path === '/api/companies/enrichment-runs/retry-run/items') {
+        return mockJsonResponse({ items: [{
+          ...failedItem, id: 'retry-item', run_id: 'retry-run',
+          status: 'pending', error_message: null,
+        }] });
+      }
+      return baseFetch(input, init);
+    });
+    const user = userEvent.setup();
+    render(<CompaniesPage />);
+    const card = await screen.findByRole('button', { name: /open details for acme health/i });
+    expect(await within(card).findByText('Failed')).toBeVisible();
+    hidden.mockReturnValue(false);
+    fireEvent(document, new Event('visibilitychange'));
+    expect(await screen.findByRole('button', { name: /retry failed items/i })).toBeEnabled();
+    await waitFor(() => expect(oldItemsReads).toBe(2));
+    expect(within(card).getByText('Failed')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: /retry failed items/i }));
+    expect(await within(card).findByText('Queued')).toBeVisible();
+    expect(oldItemsSignal.aborted).toBe(true);
+    await act(async () => {
+      releaseOldItems(await mockJsonResponse({ items: [failedItem] }));
+    });
+    expect(within(card).getByText('Queued')).toBeVisible();
+    expect(within(card).queryByText('Failed')).not.toBeInTheDocument();
+  });
+
   it('describes pending company runs as queued before the first company starts', async () => {
     currentRunResponses = [
       {
