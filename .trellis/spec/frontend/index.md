@@ -22,6 +22,7 @@ This directory contains guidelines for frontend development. Fill in each file w
 | [Type Safety](./type-safety.md) | Type patterns, validation | To fill |
 | [Page Loading](./page-loading.md) | JSON/Blob deadlines, cancellation, export lifecycle, stale responses, and non-overlapping polls | Active |
 | [Settings Profile Readiness](./settings-profile-readiness.md) | Independent saved/draft/test state, probe metadata, bounded requests and GET-only recovery | Active |
+| [Company Browse Reflow](./company-browse-reflow.md) | Native search/card/page/detail readability at narrow enlarged text with real return context | Active |
 | [Company Run Outcomes](./company-run-outcomes.md) | Truthful terminal tones, separate read recovery, retained descriptions and run-ID item isolation | Active |
 | [Scraper Pacing Settings UI](./scraper-pacing-settings-ui.md) | Settings cards, future-plan-only pacing, and active-task warning | Active |
 | [Crawl Task Pacing Snapshot UI](./crawl-task-pacing-snapshot-ui.md) | Finite detail snapshot/pacing rendering and cancellation lifecycle controls | Active |

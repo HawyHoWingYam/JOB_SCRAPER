@@ -34,12 +34,13 @@
     "10-08-keyboard-main-content",
     "10-08-reduced-motion-feedback",
     "10-08-manual-form-reflow",
-    "10-08-crawl-recovery-contrast"
+    "10-08-crawl-recovery-contrast",
+    "10-08-company-browse-reflow"
   ],
   "parent": null,
   "relatedFiles": [
     "docs/UI_UX_IMPROVEMENT_RECOMMENDATIONS.md"
   ],
-  "notes": "Active unbounded goal; accepted851-line updated source SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20 rechecked2026-10-08 inclSection19. Seventeen local deliveries/sixteen completed linked children. Latest Crawl recovery: default/focus2.488\u21927.587:1, explicit hover9.333:1; narrow320200 clipping/known-word splitting fixed with bounded nested spacing. Frontend436/45/lint/build/backend25 HTTP-SQLite/final loaded24(actual4+controlled20); complete helper/retry/pending and explicit reviewed continuation plus original consumers pass. Actual shared8-table readonly rows/digests unchanged. Only frontend restarted/1 CSS hash match/11 other owners retained/health. Two guarded DBs0connections/canaryexit0/config cleaned; contract DB unused; no model/Redis writes/Vite listener. Workbf481f67/archive09d2adc8; issue116 OPEN for explicit manual QA; root review/scout thread limit. Parent unfinished; wider focus/reflow/touch/contrast/hierarchy incl repeated Company location and validated efficiency audits continue. Security excluded; ten unrelated tasks preserved; no new full backend suite, PG-contract, actual helper/crawl or blanket WCAG/AT/zoom claim.",
+  "notes": "Active unbounded goal; accepted851-line updated source SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20 rechecked2026-10-08 inclSection19. Seventeen local deliveries/sixteen completed linked children. Latest Crawl recovery: default/focus2.488→7.587:1, explicit hover9.333:1; narrow320200 clipping/known-word splitting fixed with bounded nested spacing. Frontend436/45/lint/build/backend25 HTTP-SQLite/final loaded24(actual4+controlled20); complete helper/retry/pending and explicit reviewed continuation plus original consumers pass. Actual shared8-table readonly rows/digests unchanged. Only frontend restarted/1 CSS hash match/11 other owners retained/health. Two guarded DBs0connections/canaryexit0/config cleaned; contract DB unused; no model/Redis writes/Vite listener. Workbf481f67/archive09d2adc8; issue116 OPEN for explicit manual QA; root review/scout thread limit. Parent unfinished; wider focus/reflow/touch/contrast/hierarchy incl repeated Company location and validated efficiency audits continue. Security excluded; ten unrelated tasks preserved; no new full backend suite, PG-contract, actual helper/crawl or blanket WCAG/AT/zoom claim.",
   "meta": {}
 }

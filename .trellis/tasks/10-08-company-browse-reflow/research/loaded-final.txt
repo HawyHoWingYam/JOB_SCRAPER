@@ -1,0 +1,12 @@
+(node:43195) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:43195) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[1/5] e2e/companyBrowseReflow.spec.js:63:3 › actual public Company browsing preserves page filters and detail return at 1366px
+[2/5] e2e/companyBrowseReflow.spec.js:63:3 › actual public Company browsing preserves page filters and detail return at 760px
+[3/5] e2e/companyBrowseReflow.spec.js:63:3 › actual public Company browsing preserves page filters and detail return at 320px
+[4/5] e2e/companyBrowseReflow.spec.js:110:1 › actual owned saved Company failure and native detail remain readable at320px enlarged forced colors
+[5/5] e2e/companyRunLoadedReadRecovery.spec.js:3:1 › loaded Company page recovers run reads and retains actual saved outcomes
+  5 passed (13.5s)

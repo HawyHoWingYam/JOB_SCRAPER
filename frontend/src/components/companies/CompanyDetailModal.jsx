@@ -25,7 +25,6 @@ function CompanyDetailModal({ company, statusLabel, statusClassName, description
 
                 <div className="modal-header">
                     <h2 id="company-detail-title">{company.name}</h2>
-                    <p className="modal-company">{company.location || 'Location unavailable'}</p>
                     <p className="modal-location">{company.location || 'Location unavailable'}</p>
                 </div>
 

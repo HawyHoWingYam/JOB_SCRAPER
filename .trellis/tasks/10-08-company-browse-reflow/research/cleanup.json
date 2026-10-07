@@ -1,0 +1,38 @@
+{
+  "temp_configs_removed": 2,
+  "owned_vite_5178_absent": true,
+  "pre_cleanup_databases": {
+    "company_browse_contract_test": {
+      "table_count": 0,
+      "active_company_runs": 0,
+      "counts": {}
+    },
+    "company_browse_browser_test": {
+      "table_count": 44,
+      "active_company_runs": 0,
+      "counts": {
+        "companies": 3,
+        "company_enrichment_runs": 4,
+        "company_enrichment_run_items": 7
+      }
+    }
+  },
+  "canary_extraction_calls": 7,
+  "canary_exit_code": 0,
+  "canary_removed": true,
+  "dropped_databases": [
+    "company_browse_contract_test",
+    "company_browse_browser_test"
+  ],
+  "connections_before_drop": {
+    "company_browse_contract_test": 0,
+    "company_browse_browser_test": 0
+  },
+  "shared_jobsdb_oid": 16384,
+  "remaining_test_stream_keys": {
+    "manual-lifecycle-test:*": [],
+    "manual-browser-test:*": []
+  },
+  "redis_deletes_by_cleanup": 0,
+  "model_cache_copies_created": 0
+}

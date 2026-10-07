@@ -1,0 +1,515 @@
+{
+  "rows": [
+    {
+      "width": 1366,
+      "font": "100%",
+      "main": {
+        "client": 1138,
+        "scroll": 1138
+      },
+      "elements": [
+        {
+          "selector": ".companies-hero",
+          "client": 1088,
+          "scroll": 1088,
+          "x": 252,
+          "right": 1342
+        },
+        {
+          "selector": ".companies-filter-row",
+          "client": 437,
+          "scroll": 437,
+          "x": 884.09375,
+          "right": 1321
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 437,
+          "scroll": 437,
+          "x": 884.09375,
+          "right": 1321
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 437,
+          "scroll": 437,
+          "x": 884.09375,
+          "right": 1321
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 437,
+          "scroll": 437,
+          "x": 884.09375,
+          "right": 1321
+        },
+        {
+          "selector": ".companies-grid",
+          "client": 1090,
+          "scroll": 1090,
+          "x": 252,
+          "right": 1342
+        },
+        {
+          "selector": ".company-card",
+          "client": 351,
+          "scroll": 351,
+          "x": 252,
+          "right": 604.65625
+        },
+        {
+          "selector": ".company-card",
+          "client": 351,
+          "scroll": 351,
+          "x": 620.65625,
+          "right": 973.328125
+        },
+        {
+          "selector": ".company-card",
+          "client": 351,
+          "scroll": 351,
+          "x": 989.328125,
+          "right": 1341.984375
+        },
+        {
+          "selector": ".pagination",
+          "client": 1088,
+          "scroll": 1088,
+          "x": 252,
+          "right": 1342
+        }
+      ],
+      "header": "Sure Care Management Ltd\n\nLocation unavailable\n\nLocation unavailable",
+      "dialogBounds": {
+        "client": 718,
+        "scroll": 718
+      }
+    },
+    {
+      "width": 1366,
+      "font": "200%",
+      "main": {
+        "client": 1138,
+        "scroll": 1265
+      },
+      "elements": [
+        {
+          "selector": ".companies-hero",
+          "client": 1040,
+          "scroll": 1040,
+          "x": 276,
+          "right": 1318
+        },
+        {
+          "selector": ".companies-filter-row",
+          "client": 391,
+          "scroll": 404,
+          "x": 886,
+          "right": 1277
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 391,
+          "scroll": 391,
+          "x": 886,
+          "right": 1277
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 391,
+          "scroll": 391,
+          "x": 886,
+          "right": 1277
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 391,
+          "scroll": 391,
+          "x": 886,
+          "right": 1277
+        },
+        {
+          "selector": ".companies-grid",
+          "client": 1042,
+          "scroll": 1217,
+          "x": 276,
+          "right": 1318
+        },
+        {
+          "selector": ".company-card",
+          "client": 324,
+          "scroll": 463,
+          "x": 276,
+          "right": 602
+        },
+        {
+          "selector": ".company-card",
+          "client": 324,
+          "scroll": 388,
+          "x": 634,
+          "right": 960
+        },
+        {
+          "selector": ".company-card",
+          "client": 324,
+          "scroll": 388,
+          "x": 992,
+          "right": 1318
+        },
+        {
+          "selector": ".pagination",
+          "client": 1040,
+          "scroll": 1040,
+          "x": 276,
+          "right": 1318
+        }
+      ],
+      "header": "Sure Care Management Ltd\n\nLocation unavailable\n\nLocation unavailable",
+      "dialogBounds": {
+        "client": 718,
+        "scroll": 718
+      }
+    },
+    {
+      "width": 760,
+      "font": "100%",
+      "main": {
+        "client": 760,
+        "scroll": 760
+      },
+      "elements": [
+        {
+          "selector": ".companies-hero",
+          "client": 726,
+          "scroll": 726,
+          "x": 16,
+          "right": 744
+        },
+        {
+          "selector": ".companies-filter-row",
+          "client": 686,
+          "scroll": 686,
+          "x": 37,
+          "right": 723
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 686,
+          "scroll": 686,
+          "x": 37,
+          "right": 723
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 686,
+          "scroll": 686,
+          "x": 37,
+          "right": 723
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 686,
+          "scroll": 686,
+          "x": 37,
+          "right": 723
+        },
+        {
+          "selector": ".companies-grid",
+          "client": 728,
+          "scroll": 728,
+          "x": 16,
+          "right": 744
+        },
+        {
+          "selector": ".company-card",
+          "client": 354,
+          "scroll": 354,
+          "x": 16,
+          "right": 372
+        },
+        {
+          "selector": ".company-card",
+          "client": 354,
+          "scroll": 354,
+          "x": 388,
+          "right": 744
+        },
+        {
+          "selector": ".company-card",
+          "client": 354,
+          "scroll": 354,
+          "x": 16,
+          "right": 372
+        },
+        {
+          "selector": ".pagination",
+          "client": 726,
+          "scroll": 726,
+          "x": 16,
+          "right": 744
+        }
+      ],
+      "header": "Sure Care Management Ltd\n\nLocation unavailable\n\nLocation unavailable",
+      "dialogBounds": {
+        "client": 682,
+        "scroll": 682
+      }
+    },
+    {
+      "width": 760,
+      "font": "200%",
+      "main": {
+        "client": 760,
+        "scroll": 897
+      },
+      "elements": [
+        {
+          "selector": ".companies-hero",
+          "client": 697,
+          "scroll": 697,
+          "x": 30.390625,
+          "right": 729.609375
+        },
+        {
+          "selector": ".companies-filter-row",
+          "client": 617,
+          "scroll": 617,
+          "x": 71.390625,
+          "right": 688.609375
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 617,
+          "scroll": 617,
+          "x": 71.390625,
+          "right": 688.609375
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 617,
+          "scroll": 617,
+          "x": 71.390625,
+          "right": 688.609375
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 617,
+          "scroll": 617,
+          "x": 71.390625,
+          "right": 688.609375
+        },
+        {
+          "selector": ".companies-grid",
+          "client": 699,
+          "scroll": 867,
+          "x": 30.390625,
+          "right": 729.609375
+        },
+        {
+          "selector": ".company-card",
+          "client": 332,
+          "scroll": 463,
+          "x": 30.390625,
+          "right": 364
+        },
+        {
+          "selector": ".company-card",
+          "client": 332,
+          "scroll": 388,
+          "x": 396,
+          "right": 729.609375
+        },
+        {
+          "selector": ".company-card",
+          "client": 332,
+          "scroll": 388,
+          "x": 30.390625,
+          "right": 364
+        },
+        {
+          "selector": ".pagination",
+          "client": 697,
+          "scroll": 697,
+          "x": 30.390625,
+          "right": 729.609375
+        }
+      ],
+      "header": "Sure Care Management Ltd\n\nLocation unavailable\n\nLocation unavailable",
+      "dialogBounds": {
+        "client": 682,
+        "scroll": 682
+      }
+    },
+    {
+      "width": 320,
+      "font": "100%",
+      "main": {
+        "client": 320,
+        "scroll": 396
+      },
+      "elements": [
+        {
+          "selector": ".companies-hero",
+          "client": 292,
+          "scroll": 292,
+          "x": 12.796875,
+          "right": 307.203125
+        },
+        {
+          "selector": ".companies-filter-row",
+          "client": 252,
+          "scroll": 252,
+          "x": 33.796875,
+          "right": 286.203125
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 252,
+          "scroll": 252,
+          "x": 33.796875,
+          "right": 286.203125
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 252,
+          "scroll": 252,
+          "x": 33.796875,
+          "right": 286.203125
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 252,
+          "scroll": 252,
+          "x": 33.796875,
+          "right": 286.203125
+        },
+        {
+          "selector": ".companies-grid",
+          "client": 294,
+          "scroll": 300,
+          "x": 12.796875,
+          "right": 307.203125
+        },
+        {
+          "selector": ".company-card",
+          "client": 298,
+          "scroll": 298,
+          "x": 12.796875,
+          "right": 312.796875
+        },
+        {
+          "selector": ".company-card",
+          "client": 298,
+          "scroll": 298,
+          "x": 12.796875,
+          "right": 312.796875
+        },
+        {
+          "selector": ".company-card",
+          "client": 298,
+          "scroll": 298,
+          "x": 12.796875,
+          "right": 312.796875
+        },
+        {
+          "selector": ".pagination",
+          "client": 292,
+          "scroll": 382,
+          "x": 12.796875,
+          "right": 307.203125
+        }
+      ],
+      "header": "Sure Care Management Ltd\n\nLocation unavailable\n\nLocation unavailable",
+      "dialogBounds": {
+        "client": 286,
+        "scroll": 286
+      }
+    },
+    {
+      "width": 320,
+      "font": "200%",
+      "main": {
+        "client": 320,
+        "scroll": 459
+      },
+      "elements": [
+        {
+          "selector": ".companies-hero",
+          "client": 292,
+          "scroll": 396,
+          "x": 12.796875,
+          "right": 307.203125
+        },
+        {
+          "selector": ".companies-filter-row",
+          "client": 356,
+          "scroll": 356,
+          "x": 53.796875,
+          "right": 409.90625
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 356,
+          "scroll": 356,
+          "x": 53.796875,
+          "right": 409.90625
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 356,
+          "scroll": 356,
+          "x": 53.796875,
+          "right": 409.90625
+        },
+        {
+          "selector": ".companies-web-search-option",
+          "client": 356,
+          "scroll": 356,
+          "x": 53.796875,
+          "right": 409.90625
+        },
+        {
+          "selector": ".companies-grid",
+          "client": 294,
+          "scroll": 300,
+          "x": 12.796875,
+          "right": 307.203125
+        },
+        {
+          "selector": ".company-card",
+          "client": 298,
+          "scroll": 298,
+          "x": 12.796875,
+          "right": 312.796875
+        },
+        {
+          "selector": ".company-card",
+          "client": 298,
+          "scroll": 298,
+          "x": 12.796875,
+          "right": 312.796875
+        },
+        {
+          "selector": ".company-card",
+          "client": 298,
+          "scroll": 298,
+          "x": 12.796875,
+          "right": 312.796875
+        },
+        {
+          "selector": ".pagination",
+          "client": 292,
+          "scroll": 446,
+          "x": 12.796875,
+          "right": 307.203125
+        }
+      ],
+      "header": "Sure Care Management Ltd\n\nLocation unavailable\n\nLocation unavailable",
+      "dialogBounds": {
+        "client": 286,
+        "scroll": 286
+      }
+    }
+  ],
+  "readOnlyRequests": 42
+}

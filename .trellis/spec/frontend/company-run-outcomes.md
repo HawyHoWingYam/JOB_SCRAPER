@@ -53,3 +53,7 @@ LLM responses: success, failure/capability rejection/accepted retry, partial
 outcome, controlled read delivery failures, no POST during refresh, and exact
 persisted-state equality. Loaded-owner read recovery is separate and checks
 desktop/narrow detail rendering. Smoke startup requires empty `_test` databases.
+
+Company card/control/one-location detail presentation follows
+[Company browse reflow](./company-browse-reflow.md). Keep readable narrow text
+and scoped pagination without changing these run/Description ownership rules.

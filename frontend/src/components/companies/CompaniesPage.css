@@ -2,6 +2,8 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
+    min-width: 0;
+    overflow-wrap: anywhere;
 }
 
 .companies-hero {
@@ -9,7 +11,7 @@
     grid-template-columns: minmax(0, 1.15fr) minmax(360px, 0.85fr);
     gap: var(--space-5);
     align-items: stretch;
-    padding: var(--space-5);
+    padding: min(var(--space-5), 3vw);
     background: var(--color-bg-secondary);
 }
 
@@ -20,6 +22,7 @@
 .companies-progress {
     display: flex;
     flex-direction: column;
+    min-width: 0;
 }
 
 .companies-hero-copy,
@@ -59,6 +62,9 @@
     display: inline-flex;
     align-items: center;
     gap: var(--space-2);
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
     color: var(--color-text-primary);
     font-size: var(--text-sm);
     font-weight: 700;
@@ -68,12 +74,21 @@
     width: 18px;
     height: 18px;
     accent-color: var(--color-primary);
+    flex-shrink: 0;
+}
+
+.companies-web-search-option select {
+    flex: 1 1 min(14rem, 100%);
+    min-width: 0;
+    max-width: 100%;
+    padding-inline: min(var(--space-3), 12px);
 }
 
 .companies-run-size-input {
-    width: 9rem;
+    width: min(9rem, 100%);
+    min-width: 0;
     min-height: 40px;
-    padding: 0 var(--space-3);
+    padding: 0 min(var(--space-3), 12px);
 }
 
 .companies-web-search-help.unavailable {
@@ -87,7 +102,7 @@
 
 .companies-hero-stats {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 180px));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
     gap: var(--space-3);
 }
 
@@ -171,25 +186,27 @@
     display: flex;
     align-items: end;
     gap: var(--space-3);
+    flex-wrap: wrap;
 }
 
 .companies-search-input {
     min-height: 42px;
-    flex: 1;
+    flex: 1 1 min(12rem, 100%);
     min-width: 0;
-    padding: 0 var(--space-3);
+    padding: 0 min(var(--space-3), 12px);
 }
 
 .companies-status-filter {
     display: flex;
-    min-width: 150px;
+    min-width: 0;
+    flex: 1 1 min(9rem, 100%);
     flex-direction: column;
     gap: var(--space-2);
 }
 
 .companies-status-filter select {
     min-height: 42px;
-    padding: 0 var(--space-3);
+    padding: 0 min(var(--space-3), 12px);
 }
 
 .companies-search-button,
@@ -217,7 +234,7 @@
 
 .companies-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr));
     gap: var(--space-4);
 }
 
@@ -228,7 +245,8 @@
     flex-direction: column;
     align-items: stretch;
     gap: var(--space-4);
-    padding: var(--space-4);
+    padding: min(var(--space-4), 3vw);
+    min-width: 0;
     background: var(--color-bg-secondary);
     color: inherit;
     text-align: left;
@@ -244,6 +262,12 @@
     align-items: flex-start;
     justify-content: space-between;
     gap: var(--space-3);
+    flex-wrap: wrap;
+}
+
+.company-card-header > div {
+    min-width: 0;
+    flex: 1 1 min(12rem, 100%);
 }
 
 .company-card-header h3 {
@@ -272,7 +296,8 @@
     font-weight: 800;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    white-space: nowrap;
+    max-width: 100%;
+    white-space: normal;
 }
 
 .company-status-pill.ready {
@@ -488,8 +513,27 @@
 
 @media (max-width: 1040px) {
     .companies-hero {
-        grid-template-columns: 1fr;
+        grid-template-columns: minmax(0, 1fr);
     }
+}
+
+.companies-page .pagination {
+    flex-wrap: wrap;
+    padding: min(var(--space-4), 3vw);
+}
+
+.companies-page .pagination-controls,
+.companies-page .pagination-jump {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
+}
+
+.companies-page .pagination-jump input {
+    width: 5.25rem;
+    min-width: 0;
+    max-width: 100%;
+    padding-inline: min(var(--space-2), 6px);
 }
 
 @media (max-width: 640px) {
@@ -502,6 +546,29 @@
     .companies-progress-meta {
         flex-direction: column;
         align-items: stretch;
+    }
+
+    .companies-page .pagination-controls {
+        flex-direction: column;
+        flex-wrap: nowrap;
+        align-items: stretch;
+        width: 100%;
+    }
+
+    .companies-filter-row,
+    .company-card-header {
+        flex-wrap: nowrap;
+    }
+
+    .companies-search-input,
+    .companies-status-filter,
+    .company-card-header > div {
+        flex: 0 1 auto;
+        width: 100%;
+    }
+
+    .companies-page .pagination-jump input {
+        flex: 1;
     }
 
     .companies-hero-stats,

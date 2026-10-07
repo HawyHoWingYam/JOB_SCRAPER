@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/company-run-outcomes.md", "reason": "Saved descriptions and distinct run/item/command ownership"}
+{"file": ".trellis/spec/frontend/modal-interaction.md", "reason": "Native focus/background/Close/return invariants"}
+{"file": ".trellis/spec/frontend/page-loading.md", "reason": "Bounded actual read/relay/polling contracts"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Reuse native controls/pagination and real canary workflows"}
+{"file": ".trellis/spec/frontend/company-browse-reflow.md", "reason": "Actual scroll/text/native field/page/modal/return and full consumer validation"}

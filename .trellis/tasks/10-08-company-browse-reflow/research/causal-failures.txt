@@ -1,0 +1,70 @@
+      - Expect "toHaveCount" with timeout 10000ms
+      - waiting for getByRole('dialog').getByText('Location unavailable', { exact: true })
+        14 × locator resolved to 2 elements
+           - unexpected value "2"
+
+
+      43 |   await expect(close).toBeFocused();
+      44 |   await expect(dialog.getByRole('heading', { name: company.name, exact: true })).toBeVisible();
+    > 45 |   await expect(dialog.getByText(company.location || 'Location unavailable', { exact: true })).toHaveCount(1);
+         |                                                                                               ^
+      46 |   await expect(dialog).toContainText(company.company_id);
+      47 |   await expect(dialog).toContainText(company.ai_description?.trim() || 'No AI description yet. Generate one for this company.');
+      48 |   expect(await dialog.locator('.modal-content').evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+        at inspectAndReturn (/Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/companyBrowseReflow.spec.js:45:95)
+        at /Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/companyBrowseReflow.spec.js:85:7
+
+    Error Context: ../../../../../../tmp/company-browse-loaded-playwright/companyBrowseReflow-actual-5588a--and-detail-return-at-760px/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../../../../../tmp/company-browse-loaded-playwright/companyBrowseReflow-actual-5588a--and-detail-return-at-760px/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../../../../../tmp/company-browse-loaded-playwright/companyBrowseReflow-actual-5588a--and-detail-return-at-760px/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+(node:42122) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:42122) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:42122) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[3/3] e2e/companyBrowseReflow.spec.js:59:3 › actual public Company browsing preserves page filters and detail return at 320px
+  3) e2e/companyBrowseReflow.spec.js:59:3 › actual public Company browsing preserves page filters and detail return at 320px 
+
+    Error: expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 321
+    Received:    396
+
+      15 |       })) };
+      16 |   });
+    > 17 |   expect(geometry.scroll).toBeLessThanOrEqual(geometry.client + 1);
+         |                           ^
+      18 |   expect(geometry.left).toBe(0);
+      19 |   for (const element of geometry.elements) {
+      20 |     expect(element.scroll, element.selector).toBeLessThanOrEqual(element.client + 1);
+        at expectCompanyReflow (/Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/companyBrowseReflow.spec.js:17:27)
+        at /Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/companyBrowseReflow.spec.js:77:7
+
+    Error Context: ../../../../../../tmp/company-browse-loaded-playwright/companyBrowseReflow-actual-53ae1--and-detail-return-at-320px/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../../../../../tmp/company-browse-loaded-playwright/companyBrowseReflow-actual-53ae1--and-detail-return-at-320px/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../../../../../tmp/company-browse-loaded-playwright/companyBrowseReflow-actual-53ae1--and-detail-return-at-320px/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+  3 failed
+    e2e/companyBrowseReflow.spec.js:59:3 › actual public Company browsing preserves page filters and detail return at 1366px 
+    e2e/companyBrowseReflow.spec.js:59:3 › actual public Company browsing preserves page filters and detail return at 760px 
+    e2e/companyBrowseReflow.spec.js:59:3 › actual public Company browsing preserves page filters and detail return at 320px 
