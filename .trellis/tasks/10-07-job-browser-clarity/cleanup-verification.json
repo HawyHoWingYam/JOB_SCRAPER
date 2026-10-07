@@ -1,0 +1,76 @@
+{
+  "owned_database_connections_before_drop": {
+    "browser_clarity_contract_test": 0,
+    "browser_clarity_browser_test": 0
+  },
+  "owned_databases_absent": true,
+  "shared_jobsdb_oid": 16384,
+  "exact_canary_keys_remaining": 0,
+  "lifecycle_test_keys_remaining": 0,
+  "canary_exit_code": 0,
+  "canary_removed": true,
+  "owned_cache_copy_removed": true,
+  "drains": [
+    {
+      "prefix": "manual-browser-test:1243cc58-de77-44b4-bbb1-fb366dccb1aa:",
+      "unpublished": 0,
+      "groups": {
+        "manual-browser-test:1243cc58-de77-44b4-bbb1-fb366dccb1aa:stream.job.lifecycle": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "1791379121949-0",
+            "entries-read": 260,
+            "lag": 0
+          }
+        ],
+        "manual-browser-test:1243cc58-de77-44b4-bbb1-fb366dccb1aa:job-intelligence-projections": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "1791379121951-0",
+            "entries-read": 258,
+            "lag": 0
+          }
+        ],
+        "manual-browser-test:1243cc58-de77-44b4-bbb1-fb366dccb1aa:stream.job.embedding": []
+      }
+    },
+    {
+      "prefix": "manual-browser-test:51aa4831-ceab-4099-8022-b059b1268b84:",
+      "unpublished": 0,
+      "groups": {
+        "manual-browser-test:51aa4831-ceab-4099-8022-b059b1268b84:stream.job.lifecycle": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "1791380304148-0",
+            "entries-read": 122,
+            "lag": 0
+          }
+        ],
+        "manual-browser-test:51aa4831-ceab-4099-8022-b059b1268b84:job-intelligence-projections": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "1791380242795-0",
+            "entries-read": 119,
+            "lag": 0
+          }
+        ],
+        "manual-browser-test:51aa4831-ceab-4099-8022-b059b1268b84:stream.job.embedding": []
+      }
+    }
+  ],
+  "task_owned_vite_ports_stopped": [
+    5187,
+    5188
+  ],
+  "prototype_worktree_removed": true,
+  "prototype_branch_retained": "codex/prototype-job-browser-clarity",
+  "prototype_commit": "f04be908"
+}

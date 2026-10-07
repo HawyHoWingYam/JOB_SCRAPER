@@ -71,14 +71,14 @@ for (const width of [1366, 760]) {
     expect(downloads).toHaveLength(0);
     // Draft changes do not alter the committed export scope or mode.
     await page.getByPlaceholder('Search Job Description...').fill('Kubernetes');
-    await page.getByLabel('Retrieval mode', { exact: true }).selectOption('semantic');
+    await page.getByLabel('Search mode', { exact: true }).selectOption('semantic');
     state.hangExport = false;
     const retryDownload = page.waitForEvent('download');
     await exportButton.click();
     expect(await readFile(await (await retryDownload).path(), 'utf8')).toContain('All jobs,lexical');
     await expect(page.getByRole('alert')).toHaveCount(0);
     state.hangSearch = true;
-    await page.getByRole('button', { name: 'Search all jobs', exact: true }).click();
+    await page.getByRole('button', { name: 'New search', exact: true }).click();
     await expect.poll(() => Boolean(state.pendingSearch)).toBe(true);
     await expect(exportButton).toBeDisabled();
     expect(state.exports).toHaveLength(2);
@@ -92,7 +92,7 @@ for (const width of [1366, 760]) {
     await expect.poll(() => state.exports.length).toBe(3);
     const oldExport = state.pendingExport;
     await page.getByPlaceholder('Search Job Description...').fill('Rust');
-    await page.getByRole('button', { name: 'Search all jobs', exact: true }).click();
+    await page.getByRole('button', { name: 'New search', exact: true }).click();
     await expect(page.getByRole('article', { name: 'Rust at Fixture Company' })).toBeVisible();
     await oldExport.fulfill({ contentType: 'text/csv', body: 'Old Kubernetes export' }).catch(() => {});
     state.hangExport = false;

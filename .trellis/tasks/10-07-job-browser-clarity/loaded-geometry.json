@@ -1,0 +1,66 @@
+[
+  {
+    "width": 1366,
+    "height": 768,
+    "first_card": {
+      "x": 252,
+      "y": 497.5625,
+      "width": 1090,
+      "height": 218
+    },
+    "query_height": 255.375,
+    "initial_overflow": false,
+    "expanded_overflow": false,
+    "collapsed_invalid_overflow": false,
+    "validation_visible": true,
+    "page_errors": []
+  },
+  {
+    "width": 1440,
+    "height": 900,
+    "first_card": {
+      "x": 252,
+      "y": 497.5625,
+      "width": 1164,
+      "height": 218
+    },
+    "query_height": 255.375,
+    "initial_overflow": false,
+    "expanded_overflow": false,
+    "collapsed_invalid_overflow": false,
+    "validation_visible": true,
+    "page_errors": []
+  },
+  {
+    "width": 760,
+    "height": 900,
+    "first_card": {
+      "x": 16,
+      "y": 584.75,
+      "width": 728,
+      "height": 218
+    },
+    "query_height": 274.5625,
+    "initial_overflow": false,
+    "expanded_overflow": false,
+    "collapsed_invalid_overflow": false,
+    "validation_visible": true,
+    "page_errors": []
+  },
+  {
+    "width": 320,
+    "height": 900,
+    "first_card": {
+      "x": 16,
+      "y": 883.5,
+      "width": 288,
+      "height": 270.59375
+    },
+    "query_height": 469.125,
+    "initial_overflow": false,
+    "expanded_overflow": false,
+    "collapsed_invalid_overflow": false,
+    "validation_visible": true,
+    "page_errors": []
+  }
+]

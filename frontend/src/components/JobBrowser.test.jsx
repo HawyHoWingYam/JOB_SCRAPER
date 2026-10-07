@@ -108,6 +108,14 @@ function mockDownloads() {
   return download;
 }
 
+// Existing filter regressions explicitly open the disclosed editing controls.
+function renderWithFilters(ui) {
+  const result = render(ui);
+  const toggle = screen.queryByRole('button', { name: 'Filters', exact: true });
+  if (toggle) fireEvent.click(toggle);
+  return result;
+}
+
 describe('JobBrowser governed filters', () => {
   beforeEach(() => {
     window.location.hash = '#jobs';
@@ -157,9 +165,91 @@ describe('JobBrowser governed filters', () => {
     vi.unstubAllGlobals();
   });
 
-  it('uses progressively loaded search facets for governed selectors', async () => {
+  it('keeps filters discoverable, keyboard operable and draft-only when collapsed', async () => {
     const user = userEvent.setup();
     render(<JobBrowser />);
+    const toggle = screen.getByRole('button', { name: 'Filters', exact: true });
+    await screen.findByRole('article', { name: 'Platform Engineer at Fixture Company' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('combobox', { name: 'Source', exact: true })).not.toBeInTheDocument();
+    const reads = jobSearchCalls().length;
+    toggle.focus();
+    await user.keyboard('{Enter}');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await user.selectOptions(screen.getByLabelText('Source'), 'manual');
+    await user.type(screen.getByPlaceholderText('Search Job Description...'), 'Python');
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(jobSearchCalls()).toHaveLength(reads);
+    await user.click(toggle);
+    expect(screen.getByLabelText('Source')).toHaveValue('manual');
+    await user.click(screen.getByRole('button', { name: 'Reset filters', exact: true }));
+    expect(screen.getByPlaceholderText('Search Job Description...')).toHaveValue('Python');
+    expect(screen.getByLabelText('Source')).toHaveValue('');
+    expect(jobSearchCalls()).toHaveLength(reads);
+  });
+
+  it('reports and discards a mode-only draft without changing results or export mode', async () => {
+    const user = userEvent.setup();
+    render(<JobBrowser />);
+    await screen.findByRole('article', { name: 'Platform Engineer at Fixture Company' });
+    await user.selectOptions(screen.getByLabelText('Search mode'), 'semantic');
+    expect(screen.getByRole('status', { name: 'Search draft' })).toHaveTextContent('1 unapplied change');
+    expect(screen.getByText('Keyword search')).toBeInTheDocument();
+    expect(screen.getByText(/Export uses current results/)).toBeInTheDocument();
+    const reads = jobSearchCalls().length;
+    await user.click(screen.getByRole('button', { name: 'Discard draft', exact: true }));
+    expect(screen.getByLabelText('Search mode')).toHaveValue('lexical');
+    expect(screen.getByRole('status', { name: 'Search draft' })).toHaveTextContent('No unapplied changes');
+    expect(jobSearchCalls()).toHaveLength(reads);
+  });
+
+  it('opens and focuses the editor for a layer and keeps validation visible when filters close', async () => {
+    const user = userEvent.setup();
+    render(<JobBrowser />);
+    await screen.findByRole('article', { name: 'Platform Engineer at Fixture Company' });
+    const input = screen.getByPlaceholderText('Search Job Description...');
+    await user.type(input, 'Python');
+    await user.click(screen.getByRole('button', { name: 'New search', exact: true }));
+    await screen.findByRole('region', { name: 'Applied layers' });
+    await user.click(screen.getByRole('button', { name: 'Edit layer', exact: true }));
+    expect(input).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Filters', exact: true })).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText(/Enter applies changes to layer 1/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Job experience from'), '5');
+    await user.type(screen.getByLabelText('Job experience to'), '2');
+    await user.click(screen.getByRole('button', { name: 'Filters', exact: true }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Experience from must be on or before experience to.');
+    expect(screen.getByRole('button', { name: 'Apply layer changes', exact: true })).toBeDisabled();
+  });
+
+  it('recovers facet counts while filters are closed without resubmitting Jobs or the draft mode', async () => {
+    const user = userEvent.setup();
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    let reads = 0;
+    globalThis.fetch.mockImplementation((input, options) => {
+      if (String(input).endsWith('/jobs/search/facets') && ++reads === 1) {
+        return Promise.resolve({ ok: false, status: 503, json: async () => ({ detail: 'Counts unavailable' }) });
+      }
+      return baseFetch(input, options);
+    });
+    render(<JobBrowser />);
+    await screen.findByRole('article', { name: 'Platform Engineer at Fixture Company' });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Counts unavailable');
+    expect(screen.getByRole('button', { name: 'Filters', exact: true })).toHaveAttribute('aria-expanded', 'false');
+    await user.selectOptions(screen.getByLabelText('Search mode'), 'semantic');
+    const searches = jobSearchCalls().length;
+    await user.click(screen.getByRole('button', { name: 'Retry filter counts' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(jobSearchCalls()).toHaveLength(searches);
+    expect(JSON.parse(facetSearchCalls().at(-1)[1].body).retrieval_mode).toBe('lexical');
+    await user.click(screen.getByRole('button', { name: 'Filters', exact: true }));
+    expect(screen.getByLabelText('Source')).toBeEnabled();
+  });
+
+  it('uses progressively loaded search facets for governed selectors', async () => {
+    const user = userEvent.setup();
+    renderWithFilters(<JobBrowser />);
 
     const employmentTypes = await screen.findByRole('button', {
       name: 'Employment Type, 0 selected',
@@ -180,7 +270,7 @@ describe('JobBrowser governed filters', () => {
   });
 
   it('renders governed Employment Types without legacy fallback', async () => {
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
 
     const assignedCard = await screen.findByRole('article', {
       name: 'Platform Engineer at Fixture Company',
@@ -230,7 +320,7 @@ describe('JobBrowser governed filters', () => {
       });
     });
 
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
 
     const card = await screen.findByRole('article', {
       name: 'Platform Engineer at Fixture Company',
@@ -241,7 +331,7 @@ describe('JobBrowser governed filters', () => {
 
   it('opens job details only through the keyboard-operable View control', async () => {
     const user = userEvent.setup();
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
 
     const card = await screen.findByRole('article', {
       name: 'Platform Engineer at Fixture Company',
@@ -283,7 +373,7 @@ describe('JobBrowser governed filters', () => {
       }
       return baseFetch(input, init);
     });
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
     await user.click(await screen.findByRole('button', { name: `View ${first.title} at ${first.company_name}` }));
     await user.click(await screen.findByRole('button', { name: 'Edit Manual Job' }));
     await user.click(screen.getByRole('button', { name: 'Save Job' }));
@@ -322,18 +412,18 @@ describe('JobBrowser governed filters', () => {
       if (path === '/api/jobs/search/export') return Promise.resolve({ ok: true, blob: async () => new Blob(['current applied scope']) });
       return baseFetch(input, init);
     });
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
     const search = screen.getByPlaceholderText('Search Job Description...');
     await waitFor(() => expect(search).toBeEnabled());
     await user.type(search, 'Applied Python');
-    await user.selectOptions(screen.getByLabelText('Retrieval mode'), 'semantic');
-    await user.click(screen.getByRole('button', { name: 'Search all jobs' }));
-    await screen.findByText('Semantic retrieval');
+    await user.selectOptions(screen.getByLabelText('Search mode'), 'semantic');
+    await user.click(screen.getByRole('button', { name: 'New search' }));
+    await screen.findByText('Meaning search');
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await screen.findByText('2 / 2');
     await user.clear(search);
     await user.type(search, 'Unsubmitted Kubernetes');
-    await user.selectOptions(screen.getByLabelText('Retrieval mode'), 'hybrid');
+    await user.selectOptions(screen.getByLabelText('Search mode'), 'hybrid');
     const searches = jobSearchCalls().length;
     const facets = facetSearchCalls().length;
     const applied = JSON.parse(jobSearchCalls().at(-1)[1].body);
@@ -347,8 +437,8 @@ describe('JobBrowser governed filters', () => {
     await user.keyboard('{Escape}');
     expect(opener).toHaveFocus();
     expect(search).toHaveValue('Unsubmitted Kubernetes');
-    expect(screen.getByLabelText('Retrieval mode')).toHaveValue('hybrid');
-    expect(screen.getByText('Semantic retrieval')).toBeInTheDocument();
+    expect(screen.getByLabelText('Search mode')).toHaveValue('hybrid');
+    expect(screen.getByText('Meaning search')).toBeInTheDocument();
     expect(screen.getByText('2 / 2')).toBeInTheDocument();
     expect(window.location.hash).toBe(hash);
     expect(jobSearchCalls()).toHaveLength(searches);
@@ -363,7 +453,7 @@ describe('JobBrowser governed filters', () => {
   it('submits governed multi-value filters through the Job Browser scope', async () => {
     const user = userEvent.setup();
 
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
 
     const employmentTypes = await screen.findByRole('button', {
       name: 'Employment Type, 0 selected',
@@ -378,7 +468,7 @@ describe('JobBrowser governed filters', () => {
     await user.click(screen.getByRole('checkbox', {
       name: 'JobsDB · Information Technology (3 jobs)',
     }));
-    await user.click(screen.getByRole('button', { name: 'Search all jobs' }));
+    await user.click(screen.getByRole('button', { name: 'New search' }));
 
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(2));
     const submitted = JSON.parse(jobSearchCalls()[1][1].body);
@@ -425,7 +515,7 @@ describe('JobBrowser governed filters', () => {
       });
     });
 
-    const { rerender } = render(
+    const { rerender } = renderWithFilters(
       <JobBrowser routeHash="#jobs?skill_ids=python" />,
     );
 
@@ -455,7 +545,7 @@ describe('JobBrowser governed filters', () => {
     window.sessionStorage.setItem(JOB_BROWSER_SESSION_KEY, JSON.stringify({
       version: 1, scope: { layers: [{ client_id: 'old', text_expression: 'old draft', structured_filters: { source_site: 'jobsdb' } }] },
     }));
-    const { rerender } = render(<JobBrowser routeHash="#jobs?source_site=manual" />);
+    const { rerender } = renderWithFilters(<JobBrowser routeHash="#jobs?source_site=manual" />);
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(1));
     expect(JSON.parse(jobSearchCalls()[0][1].body).scope.layers[0]).toMatchObject({
       text_expression: '', structured_filters: { source_site: 'manual', skill_ids: [] },
@@ -474,11 +564,11 @@ describe('JobBrowser governed filters', () => {
     const baseFetch = globalThis.fetch.getMockImplementation();
     globalThis.fetch.mockImplementation((input, init) => String(input).includes('/search/export')
       ? Promise.resolve({ ok: true, blob: async () => new Blob(['Manual CSV']) }) : baseFetch(input, init));
-    const { unmount } = render(<JobBrowser routeHash="#jobs" />);
+    const { unmount } = renderWithFilters(<JobBrowser routeHash="#jobs" />);
     const source = screen.getByLabelText('Source');
     await waitFor(() => expect(source).toBeEnabled());
     await user.selectOptions(source, 'manual');
-    await user.click(screen.getByRole('button', { name: 'Search all jobs' }));
+    await user.click(screen.getByRole('button', { name: 'New search' }));
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(2));
     const applied = JSON.parse(jobSearchCalls()[1][1].body);
     expect(applied.scope.layers[0].structured_filters.source_site).toBe('manual');
@@ -487,7 +577,7 @@ describe('JobBrowser governed filters', () => {
     await waitFor(() => expect(download).toHaveBeenCalled());
     expect(JSON.parse(fetchCallsFor('/api/jobs/search/export')[0][1].body).scope).toEqual(applied.scope);
     unmount();
-    render(<JobBrowser routeHash="#jobs" />);
+    renderWithFilters(<JobBrowser routeHash="#jobs" />);
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(3));
     expect(JSON.parse(jobSearchCalls()[2][1].body).scope).toEqual(applied.scope);
   });
@@ -511,7 +601,7 @@ describe('JobBrowser governed filters', () => {
       },
     }));
 
-    render(<JobBrowser routeHash="#jobs" />);
+    renderWithFilters(<JobBrowser routeHash="#jobs" />);
 
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(1));
     const request = JSON.parse(jobSearchCalls()[0][1].body);
@@ -527,14 +617,14 @@ describe('JobBrowser governed filters', () => {
 
   it('adds, edits, removes, and clears applied layers in place', async () => {
     const user = userEvent.setup();
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(1));
 
     const searchInput = screen.getByPlaceholderText(
       'Search Job Description...',
     );
     await user.type(searchInput, 'platform');
-    await user.click(screen.getByRole('button', { name: 'Search all jobs' }));
+    await user.click(screen.getByRole('button', { name: 'New search' }));
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(2));
     expect(await screen.findByText('Text: platform')).toBeInTheDocument();
     const appliedLayers = screen.getByRole('region', { name: 'Applied layers' });
@@ -549,7 +639,7 @@ describe('JobBrowser governed filters', () => {
       .toBeInTheDocument();
 
     await user.type(searchInput, 'remote');
-    await user.click(screen.getByRole('button', { name: 'Refine current results' }));
+    await user.click(screen.getByRole('button', { name: 'Narrow current results' }));
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(3));
     expect(screen.getByText('Layer 2')).toBeInTheDocument();
 
@@ -557,7 +647,7 @@ describe('JobBrowser governed filters', () => {
     expect(searchInput).toHaveValue('platform');
     await user.clear(searchInput);
     await user.type(searchInput, 'senior platform');
-    await user.click(screen.getByRole('button', { name: 'Save layer' }));
+    await user.click(screen.getByRole('button', { name: 'Apply layer changes' }));
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(4));
     let request = JSON.parse(jobSearchCalls()[3][1].body);
     expect(request.scope.layers.map((layer) => layer.client_id)).toEqual([
@@ -580,7 +670,7 @@ describe('JobBrowser governed filters', () => {
 
   it('makes Enter follow the visible replace action while edit Enter saves in place', async () => {
     const user = userEvent.setup();
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(1));
 
     const searchInput = screen.getByPlaceholderText('Search Job Description...');
@@ -597,7 +687,7 @@ describe('JobBrowser governed filters', () => {
     expect(request.scope.layers).toEqual([
       expect.objectContaining({ client_id: 'root', text_expression: 'replacement description' }),
     ]);
-    expect(screen.getByText(/Use Refine current results to add another AND layer/))
+    expect(screen.getByText(/Narrow current results keeps every layer and adds an AND layer/))
       .toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Edit layer' }));
@@ -612,14 +702,14 @@ describe('JobBrowser governed filters', () => {
 
   it('discards a pending refinement without requesting jobs', async () => {
     const user = userEvent.setup();
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(1));
 
     const searchInput = screen.getByPlaceholderText(
       'Search Job Description...',
     );
     await user.type(searchInput, 'unapplied');
-    await user.click(screen.getByRole('button', { name: 'Discard changes' }));
+    await user.click(screen.getByRole('button', { name: 'Discard draft' }));
 
     expect(searchInput).toHaveValue('');
     expect(jobSearchCalls()).toHaveLength(1);
@@ -645,7 +735,7 @@ describe('JobBrowser governed filters', () => {
         })),
       });
     });
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
     await waitFor(() => expect(facetSearchCalls()).toHaveLength(1));
     await user.click(await screen.findByRole('button', { name: 'Next' }));
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(2));
@@ -672,10 +762,10 @@ describe('JobBrowser governed filters', () => {
           : { jobs: [], total: 1, total_pages: 1 },
       ) });
     });
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
     await waitFor(() => expect(facetSearchCalls()).toHaveLength(1));
     await user.type(screen.getByPlaceholderText('Search Job Description...'), 'Unapplied draft');
-    await user.selectOptions(screen.getByLabelText('Retrieval mode'), 'semantic');
+    await user.selectOptions(screen.getByLabelText('Search mode'), 'semantic');
     await user.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(3));
     const requested = JSON.parse(jobSearchCalls()[1][1].body);
@@ -692,7 +782,7 @@ describe('JobBrowser governed filters', () => {
     expect(screen.getByText('1 / 1')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Export 1 results' })).toBeEnabled();
     expect(screen.getByPlaceholderText('Search Job Description...')).toHaveValue('Unapplied draft');
-    expect(screen.getByLabelText('Retrieval mode')).toHaveValue('semantic');
+    expect(screen.getByLabelText('Search mode')).toHaveValue('semantic');
   });
 
   it.each(['lexical', 'semantic', 'hybrid'])('recovers repeated shrink with the applied %s scope and export', async (mode) => {
@@ -717,18 +807,18 @@ describe('JobBrowser governed filters', () => {
         result_kind: mode === 'lexical' ? 'exhaustive' : 'ranked',
       }) });
     });
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
     await screen.findAllByRole('article');
     await user.type(screen.getByPlaceholderText('Search Job Description...'), 'Python');
-    await user.selectOptions(screen.getByLabelText('Retrieval mode'), mode);
-    await user.click(screen.getByRole('button', { name: 'Search all jobs', exact: true }));
+    await user.selectOptions(screen.getByLabelText('Search mode'), mode);
+    await user.click(screen.getByRole('button', { name: 'New search', exact: true }));
     await waitFor(() => expect(facetSearchCalls()).toHaveLength(2));
     for (const page of [2, 3]) {
       await user.click(screen.getByRole('button', { name: 'Next' }));
       await screen.findByText(`${page} / 4`);
     }
     await user.type(screen.getByPlaceholderText('Search Job Description...'), 'Unapplied');
-    await user.selectOptions(screen.getByLabelText('Retrieval mode'), mode === 'hybrid' ? 'lexical' : 'hybrid');
+    await user.selectOptions(screen.getByLabelText('Search mode'), mode === 'hybrid' ? 'lexical' : 'hybrid');
     await user.click(screen.getByRole('button', { name: 'Next' }));
     expect(await screen.findByRole('article', { name: 'Last Valid Role at Fixture Company' })).toBeInTheDocument();
     expect(screen.getByText('2 / 2')).toBeInTheDocument();
@@ -754,7 +844,7 @@ describe('JobBrowser governed filters', () => {
       return Promise.resolve({ ok: true, json: async () => jobSearchPayload(searches === 1
         ? { total: 30, total_pages: 2 } : { jobs: [], total: 0, total_pages: 0 }) });
     });
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
     await user.click(await screen.findByRole('button', { name: 'Next' }));
     expect(await screen.findByRole('heading', { name: 'No Jobs Found' })).toBeInTheDocument();
     expect(screen.getByText('1 / 1')).toBeInTheDocument();
@@ -775,7 +865,7 @@ describe('JobBrowser governed filters', () => {
       return Promise.resolve({ ok: true, json: async () => jobSearchPayload(searches === 1
         ? { total: 30, total_pages: 2 } : { jobs: [], total: 1, total_pages: 1 }) });
     });
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
     await screen.findAllByRole('article');
     await user.click(screen.getByRole('button', { name: 'Next' }));
     const alert = await screen.findByRole('alert');
@@ -803,7 +893,7 @@ describe('JobBrowser governed filters', () => {
       return Promise.resolve({ ok: true, json: async () => jobSearchPayload(searches === 1
         ? { total: 30, total_pages: 2 } : { jobs: [], total: 1, total_pages: 1 }) });
     });
-    const view = render(<JobBrowser routeHash="#jobs" />);
+    const view = renderWithFilters(<JobBrowser routeHash="#jobs" />);
     await user.click(await screen.findByRole('button', { name: 'Next' }));
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(3));
     const signal = jobSearchCalls()[2][1].signal;
@@ -837,7 +927,7 @@ describe('JobBrowser governed filters', () => {
       return Promise.resolve({ ok: true, json: async () => jobSearchPayload(searches === 1
         ? { total: 30, total_pages: 2 } : { jobs: [], total: 1, total_pages: 1 }) });
     });
-    const view = render(<JobBrowser />);
+    const view = renderWithFilters(<JobBrowser />);
     await user.click(await screen.findByRole('button', { name: 'Next' }));
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(3));
     view.unmount();
@@ -863,7 +953,7 @@ describe('JobBrowser governed filters', () => {
         ? { total: 30, total_pages: 2 } : { jobs: [], total: 1, total_pages: 1 }) });
     });
     try {
-      await act(async () => { view = render(<JobBrowser />); });
+      await act(async () => { view = renderWithFilters(<JobBrowser />); });
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Next' })); });
       expect(screen.getByText('Querying jobs…')).toBeInTheDocument();
       await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
@@ -897,12 +987,12 @@ describe('JobBrowser governed filters', () => {
         })),
       });
     });
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(1));
-    await waitFor(() => expect(screen.getByLabelText('Retrieval mode')).toBeEnabled());
+    await waitFor(() => expect(screen.getByLabelText('Search mode')).toBeEnabled());
 
-    await user.selectOptions(screen.getByLabelText('Retrieval mode'), 'semantic');
-    expect(screen.getByText('Lexical retrieval')).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Search mode'), 'semantic');
+    expect(screen.getByText('Keyword search')).toBeInTheDocument();
     expect(screen.getByText(/Apply the search to use this mode/)).toBeInTheDocument();
     expect(jobSearchCalls()).toHaveLength(1);
 
@@ -910,22 +1000,92 @@ describe('JobBrowser governed filters', () => {
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(2));
     expect(JSON.parse(jobSearchCalls()[1][1].body).retrieval_mode).toBe('lexical');
 
-    await user.click(screen.getByRole('button', { name: 'Search all jobs' }));
+    await user.click(screen.getByRole('button', { name: 'New search' }));
     await waitFor(() => expect(jobSearchCalls()).toHaveLength(3));
     expect(JSON.parse(jobSearchCalls()[2][1].body).retrieval_mode).toBe('semantic');
-    expect(await screen.findByText('Semantic retrieval')).toBeInTheDocument();
+    expect(await screen.findByText('Meaning search')).toBeInTheDocument();
   });
 
   it('disables unverified semantic modes when capabilities cannot load', async () => {
     api.fetchCapabilities.mockRejectedValueOnce(new Error('capabilities offline'));
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
 
-    const mode = await screen.findByLabelText('Retrieval mode');
+    const mode = await screen.findByLabelText('Search mode');
     await waitFor(() => {
-      expect(within(mode).getByRole('option', { name: 'Semantic' })).toBeDisabled();
-      expect(within(mode).getByRole('option', { name: 'Hybrid' })).toBeDisabled();
+      expect(within(mode).getByRole('option', { name: 'Meaning' })).toBeDisabled();
+      expect(within(mode).getByRole('option', { name: 'Combined' })).toBeDisabled();
     });
     expect(mode).toHaveValue('lexical');
+  });
+
+  it('explains unavailable search modes and retries only availability with retained draft and rows', async () => {
+    const user = userEvent.setup();
+    api.fetchCapabilities.mockRejectedValueOnce(new Error('Capabilities offline'));
+    const pending = {};
+    api.fetchCapabilities.mockImplementationOnce(({ signal }) => {
+      pending.signal = signal;
+      return new Promise(resolve => { pending.resolve = resolve; });
+    });
+    const view = render(<JobBrowser />);
+    await screen.findByRole('article', { name: 'Platform Engineer at Fixture Company' });
+    expect(screen.getByRole('alert', { name: 'Search availability' })).toHaveTextContent('Capabilities offline');
+    const input = screen.getByPlaceholderText('Search Job Description...');
+    await user.type(input, 'Unapplied Python');
+    const reads = jobSearchCalls().length;
+    await user.click(screen.getByRole('button', { name: 'Retry search availability' }));
+    expect(screen.getByRole('status', { name: 'Search availability' })).toHaveTextContent('Checking');
+    await act(async () => pending.resolve({ search: { semantic: { available: true }, hybrid: { available: true } } }));
+    expect(within(screen.getByLabelText('Search mode')).getByRole('option', { name: 'Meaning' })).toBeEnabled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(input).toHaveValue('Unapplied Python');
+    expect(jobSearchCalls()).toHaveLength(reads);
+    view.unmount();
+    expect(pending.signal.aborted).toBe(true);
+  });
+
+  it('shows runtime search reasons and retains applied Meaning results when a capability retry fails', async () => {
+    const user = userEvent.setup();
+    api.fetchCapabilities.mockResolvedValueOnce({ search: {
+      semantic: { available: true }, hybrid: { available: false, reason: 'retrieval_api_url_not_configured' },
+    } });
+    const view = render(<JobBrowser />);
+    await screen.findByRole('article', { name: 'Platform Engineer at Fixture Company' });
+    expect(screen.getByRole('status', { name: 'Search availability' })).toHaveTextContent('Combined unavailable: The search service is not configured.');
+    expect(screen.getByRole('status', { name: 'Search availability' })).toHaveTextContent('Configure the retrieval service URL in the backend deployment');
+    await user.selectOptions(screen.getByLabelText('Search mode'), 'semantic');
+    await user.type(screen.getByPlaceholderText('Search Job Description...'), 'Python');
+    await user.click(screen.getByRole('button', { name: 'New search', exact: true }));
+    await screen.findByText('Meaning search');
+    const input = screen.getByPlaceholderText('Search Job Description...');
+    await user.type(input, 'Unapplied Rust');
+    api.fetchCapabilities.mockRejectedValueOnce(new Error('Availability read failed'));
+    const reads = jobSearchCalls().length;
+    const facetReads = facetSearchCalls().length;
+    await user.click(screen.getByRole('button', { name: 'Retry search availability' }));
+    await screen.findByRole('alert', { name: 'Search availability' });
+    expect(screen.getByText('Meaning search')).toBeInTheDocument();
+    expect(screen.getByLabelText('Search mode')).toHaveValue('semantic');
+    expect(input).toHaveValue('Unapplied Rust');
+    expect(screen.getByRole('button', { name: 'New search', exact: true })).toBeDisabled();
+    await user.type(input, '{enter}');
+    expect(jobSearchCalls()).toHaveLength(reads);
+    api.fetchCapabilities.mockResolvedValueOnce({ search: {
+      semantic: { available: false, reason: 'retrieval_api_url_not_configured' },
+      hybrid: { available: false, reason: 'retrieval_api_url_not_configured' },
+    } });
+    await user.click(screen.getByRole('button', { name: 'Retry search availability' }));
+    await screen.findByRole('status', { name: 'Search availability' });
+    expect(screen.getByLabelText('Search mode')).toHaveValue('semantic');
+    expect(input).toHaveValue('Unapplied Rust');
+    expect(screen.getByRole('button', { name: 'New search', exact: true })).toBeDisabled();
+    api.fetchCapabilities.mockResolvedValueOnce({ search: { semantic: { available: true }, hybrid: { available: true } } });
+    await user.click(screen.getByRole('button', { name: 'Retry search availability' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'New search', exact: true })).toBeEnabled());
+    expect(screen.getByLabelText('Search mode')).toHaveValue('semantic');
+    expect(input).toHaveValue('Unapplied Rust');
+    expect(jobSearchCalls()).toHaveLength(reads);
+    expect(facetSearchCalls()).toHaveLength(facetReads);
+    view.unmount();
   });
 
   it('labels bounded semantic and hybrid totals as ranked results', async () => {
@@ -946,7 +1106,7 @@ describe('JobBrowser governed filters', () => {
       });
     });
 
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
 
     expect(await screen.findByText('Ranked results')).toBeInTheDocument();
     expect(screen.queryByText('Matched jobs')).not.toBeInTheDocument();
@@ -972,7 +1132,7 @@ describe('JobBrowser governed filters', () => {
       });
     });
 
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
 
     await waitFor(() => expect(facetSearchCalls()).toHaveLength(1));
     expect(screen.getByRole('status', { name: 'Refreshing filter counts' }))
@@ -1012,7 +1172,7 @@ describe('JobBrowser governed filters', () => {
       });
     });
 
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
 
     expect(await screen.findByRole('article', {
       name: 'Fresh Platform Result at Fixture Company',
@@ -1064,7 +1224,7 @@ describe('JobBrowser governed filters', () => {
       });
     });
 
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
 
     expect(await screen.findByRole('article', {
       name: 'Durable Platform Result at Fixture Company',
@@ -1074,7 +1234,7 @@ describe('JobBrowser governed filters', () => {
       name: 'Employment Type, 0 selected',
     })).toBeDisabled();
 
-    await user.selectOptions(screen.getByLabelText('Retrieval mode'), 'semantic');
+    await user.selectOptions(screen.getByLabelText('Search mode'), 'semantic');
     const jobsCallsBeforeRetry = jobSearchCalls().length;
 
     await user.click(screen.getByRole('button', { name: 'Retry filter counts' }));
@@ -1122,7 +1282,7 @@ describe('JobBrowser governed filters', () => {
       });
     });
 
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
     await screen.findByRole('article', {
       name: 'Result Scope 1 at Fixture Company',
     });
@@ -1131,7 +1291,7 @@ describe('JobBrowser governed filters', () => {
       'Search Job Description...',
     );
     await user.type(searchInput, 'new scope');
-    await user.click(screen.getByRole('button', { name: 'Search all jobs' }));
+    await user.click(screen.getByRole('button', { name: 'New search' }));
 
     await screen.findByRole('article', {
       name: 'Result Scope 2 at Fixture Company',
@@ -1164,7 +1324,7 @@ describe('JobBrowser governed filters', () => {
       .mockImplementationOnce(() => olderRequest.promise)
       .mockImplementationOnce(() => latestRequest.promise);
 
-    render(
+    renderWithFilters(
       <StrictMode>
         <JobBrowser />
       </StrictMode>,
@@ -1193,9 +1353,9 @@ describe('JobBrowser governed filters', () => {
     api.fetchCapabilities.mockImplementation(() => new Promise(() => {}));
     globalThis.fetch = vi.fn(() => request.promise);
 
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
 
-    expect(screen.getByRole('status')).toHaveTextContent('Querying jobs…');
+    expect(screen.getByRole('status', { name: 'Loading job results' })).toHaveTextContent('Querying jobs…');
   });
 
   it.each(['search', 'facets'])('ends a hanging %s read with a retryable timeout', async (kind) => {
@@ -1211,7 +1371,7 @@ describe('JobBrowser governed filters', () => {
       return baseFetch(url, init);
     });
     try {
-      await act(async () => { view = render(<JobBrowser />); });
+      await act(async () => { view = renderWithFilters(<JobBrowser />); });
       await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
       expect(pendingSignal.aborted).toBe(true);
       expect(screen.getByRole('alert')).toHaveTextContent(/timed out/i);
@@ -1242,7 +1402,7 @@ describe('JobBrowser governed filters', () => {
       return kind === 'headers' ? pending() : Promise.resolve({ ok: true, blob: pending });
     });
     try {
-      await act(async () => { view = render(<JobBrowser />); });
+      await act(async () => { view = renderWithFilters(<JobBrowser />); });
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Export \d+ results$/ })); });
       await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
       expect(pendingSignal?.aborted).toBe(true);
@@ -1278,10 +1438,10 @@ describe('JobBrowser governed filters', () => {
       }
       return baseFetch(url, init);
     });
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
     await screen.findAllByRole('article');
     await user.type(screen.getByPlaceholderText('Search Job Description...'), 'Kubernetes');
-    await user.click(screen.getByRole('button', { name: 'Search all jobs', exact: true }));
+    await user.click(screen.getByRole('button', { name: 'New search', exact: true }));
     const exportButton = screen.getByRole('button', { name: /^Export \d+ results$/ });
     expect(exportButton).toBeDisabled();
     await act(async () => { resolveSearch(outcome === 'success'
@@ -1305,7 +1465,7 @@ describe('JobBrowser governed filters', () => {
       signal = init.signal;
       return new Promise(resolve => { resolveExport = resolve; });
     });
-    const view = render(<JobBrowser />);
+    const view = renderWithFilters(<JobBrowser />);
     await screen.findAllByRole('article');
     await user.click(screen.getByRole('button', { name: /^Export \d+ results$/ }));
     view.unmount();
@@ -1323,12 +1483,12 @@ describe('JobBrowser governed filters', () => {
       if (!String(url).endsWith('/jobs/search/export')) return baseFetch(url, init);
       return new Promise(resolve => { flights.push({ resolve, signal: init.signal, request: JSON.parse(init.body) }); });
     });
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
     await screen.findAllByRole('article');
     await user.click(screen.getByRole('button', { name: /^Export \d+ results$/ }));
     await user.type(screen.getByPlaceholderText('Search Job Description...'), 'Kubernetes');
-    await user.selectOptions(screen.getByLabelText('Retrieval mode'), 'semantic');
-    await user.click(screen.getByRole('button', { name: 'Search all jobs', exact: true }));
+    await user.selectOptions(screen.getByLabelText('Search mode'), 'semantic');
+    await user.click(screen.getByRole('button', { name: 'New search', exact: true }));
     expect(flights[0].signal.aborted).toBe(true);
     await user.click(screen.getByRole('button', { name: /^Export \d+ results$/ }));
     expect(flights).toHaveLength(2);
@@ -1345,7 +1505,7 @@ describe('JobBrowser governed filters', () => {
   it('announces a job result request failure', async () => {
     globalThis.fetch = vi.fn(() => Promise.reject(new Error('Search service offline')));
 
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Could not update results: Search service offline',
@@ -1363,9 +1523,9 @@ describe('JobBrowser governed filters', () => {
       }),
     }));
 
-    render(<JobBrowser />);
+    renderWithFilters(<JobBrowser />);
 
     await screen.findByRole('heading', { name: 'No Jobs Found' });
-    expect(screen.getByRole('status')).toHaveTextContent('No Jobs Found');
+    expect(screen.getByRole('status', { name: 'Empty job results' })).toHaveTextContent('No Jobs Found');
   });
 });

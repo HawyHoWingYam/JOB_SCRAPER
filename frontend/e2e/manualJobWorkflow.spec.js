@@ -4,10 +4,19 @@ import { readFile } from 'node:fs/promises';
 test('manual intake stays current through browse, export, edit and ranked retrieval', async ({ page }) => {
   test.skip(!process.env.VITE_PROXY_TARGET, 'Requires the isolated manual_job_smoke_api.py service');
   test.setTimeout(120_000);
+  const canaryOrigin = process.env.VITE_PROXY_TARGET;
   // The Vite proxy only forwards /api; check the dedicated service directly.
-  const apiHealth = await page.request.get(`${process.env.VITE_PROXY_TARGET}/health`);
+  const apiHealth = await page.request.get(`${canaryOrigin}/health`);
   expect(apiHealth.ok()).toBeTruthy();
-  expect((await apiHealth.json()).service).toBe('manual-job-smoke-api');
+  // The collected harness extends the same guarded Manual/real-model app.
+  expect(['manual-job-smoke-api', 'collected-job-smoke-api']).toContain((await apiHealth.json()).service);
+  if (process.env.LIVE_BROWSER_CANARY === '1') {
+    await page.route(/^https?:\/\/[^/]+\/api\//, async route => {
+      const url = new URL(route.request().url());
+      const response = await route.fetch({ url: `${canaryOrigin}${url.pathname}${url.search}` });
+      await route.fulfill({ response });
+    });
+  }
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const token = `Manual-${Date.now()}`;
@@ -31,10 +40,11 @@ test('manual intake stays current through browse, export, edit and ranked retrie
   expect(created.ai_enriched_at).toBeNull();
   await expect(page.getByRole('status')).toContainText('was added successfully');
   await page.getByRole('link', { name: 'Browse jobs' }).click();
+  if (await page.getByRole('button', { name: 'Filters', exact: true }).getAttribute('aria-expanded') === 'false') await page.getByRole('button', { name: 'Filters', exact: true }).click();
   await expect(page.getByRole('combobox', { name: 'Source', exact: true })).toBeEnabled();
   await page.getByRole('combobox', { name: 'Source', exact: true }).selectOption('manual');
   await page.getByPlaceholder('Search Job Description...').fill(`${token} Build Python`);
-  await page.getByRole('button', { name: 'Search all jobs', exact: true }).click();
+  await page.getByRole('button', { name: 'New search', exact: true }).click();
   await expect(page.getByRole('article', { name: `${originalTitle} at ${token} Company` })).toBeVisible();
   await expect(page.getByRole('article', { name: /Collected Control/ })).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: 'Source', exact: true })).toBeEnabled();
@@ -64,14 +74,15 @@ test('manual intake stays current through browse, export, edit and ranked retrie
   // The saved description no longer matches the committed Python scope.
   await expect(page.getByRole('heading', { name: 'No Jobs Found' })).toBeVisible();
   await expect(page.getByRole('article', { name: `${originalTitle} at ${token} Company` })).toHaveCount(0);
+  if (await page.getByRole('button', { name: 'Filters', exact: true }).getAttribute('aria-expanded') === 'false') await page.getByRole('button', { name: 'Filters', exact: true }).click();
   await page.getByRole('combobox', { name: 'Source', exact: true }).selectOption('manual');
   await page.getByPlaceholder('Search Job Description...').fill(`${token} Operate Kubernetes`);
-  await page.getByRole('button', { name: 'Search all jobs', exact: true }).click();
+  await page.getByRole('button', { name: 'New search', exact: true }).click();
   await expect(page.getByRole('article', { name: `${editedTitle} at ${token} Company` })).toBeVisible();
   // Real worker + real model must make the edited Job searchable without enrichment.
   for (const retrievalMode of ['semantic', 'hybrid']) {
     await expect.poll(async () => {
-      const response = await page.request.post('/api/jobs/search', { data: {
+      const response = await page.request.post(`${canaryOrigin}/api/jobs/search`, { data: {
         scope: { layers: [{ client_id: 'manual', text_expression: 'Kubernetes',
           structured_filters: { source_site: 'manual' } }] },
         retrieval_mode: retrievalMode, include_facets: false,
@@ -82,7 +93,7 @@ test('manual intake stays current through browse, export, edit and ranked retrie
   }
   await page.reload();
   await expect(page.getByRole('article', { name: `${editedTitle} at ${token} Company` })).toBeVisible();
-  const current = await page.request.get(`/api/jobs/${created.id}`);
+  const current = await page.request.get(`${canaryOrigin}/api/jobs/${created.id}`);
   expect((await current.json()).ai_enriched_at).toBeNull();
   expect(errors).toEqual([]);
   await page.screenshot({ path: '/tmp/job-scraper-manual-workflow.png', fullPage: true });

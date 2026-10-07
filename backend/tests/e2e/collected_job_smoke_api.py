@@ -19,6 +19,9 @@ class CollectedDescription(BaseModel):
     source_job_id: str
     title: str
     description: str
+    posted_date: datetime | None = None
+    experience_min_years: int | None = Field(default=None, ge=0)
+    experience_max_years: int | None = Field(default=None, ge=0)
 
 
 class PageCohort(BaseModel):
@@ -70,6 +73,9 @@ def create_app():
                     "company_id": company.id,
                     "title": command.title,
                     "description": command.description,
+                    "posted_date": command.posted_date,
+                    "experience_min_years": command.experience_min_years,
+                    "experience_max_years": command.experience_max_years,
                 },
                 auto_commit=False,
             )
@@ -165,6 +171,10 @@ def create_app():
         with SessionLocal() as db:
             row = db.get(JobEmbedding, job_id)
             return {"document_text": row.document_text if row else None}
+
+    @app.get("/api/test/collected/state")
+    def state():
+        return {"redis_prefix": app.state.redis_prefix}
 
     return app
 

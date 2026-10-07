@@ -91,7 +91,7 @@ test('recovers committed create, edit and duplicate approval after dropped respo
   expect((await state()).document_text).toContain('Operate Kubernetes clusters');
   await page.getByRole('button', { name: 'Close job details' }).click();
   await page.getByPlaceholder('Search Job Description...').fill(`${token} Operate Kubernetes`);
-  await page.getByRole('button', { name: 'Search all jobs', exact: true }).click();
+  await page.getByRole('button', { name: 'New search', exact: true }).click();
   await expect(page.getByRole('article', { name: `${editedTitle} at ${company}` })).toBeVisible();
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('button', { name: /^Export \d+ results$/ }).click();

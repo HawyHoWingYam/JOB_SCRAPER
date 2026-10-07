@@ -85,7 +85,7 @@ readJobBrowserSession(sessionStorage) -> normalizedScope | null
   response; malformed boolean values receive `422`.
 - Facet retry, pagination, and export use the committed scope and committed
   retrieval mode. A draft mode selector change cannot reinterpret existing
-  results. Outside edit mode, Enter performs the visible `Search all jobs`
+  results. Outside edit mode, Enter performs the visible `New search`
   replacement action; refinement remains an explicit button. In edit mode,
   Enter saves that layer in place.
 - Facet failure keeps the successful Jobs and applied scope, reports a local
@@ -303,8 +303,10 @@ query.join(
 
 ## Laptop presentation and failed application
 
-- Job Browser places search/actions above a visible filter column and results.
-  At 1366×768 and 1440×900, a populated initial result row must be visible
+- Job Browser places compact search/actions above an explicit Filters disclosure
+  and a full-width result list. The filter editor initially collapses at every
+  width; its named expansion control and supported dimensions stay visible.
+  At 1366×768, 1440×900 and760×900, a populated initial result row must be visible
   without scrolling. Secondary advisory controls must not precede the primary list.
 - Draft edits require explicit submission. Keep replace, refine, and edit
   semantics distinct; an unapplied draft never changes the export scope.
@@ -316,3 +318,53 @@ query.join(
   Keeping rows in state while an error conditional hides them is insufficient.
 - `frontend/e2e/usability.spec.js` verifies viewport geometry, explicit apply,
   failed-apply row retention, and export availability against an isolated API.
+
+
+## Browser draft editor and responsive disclosure
+
+- Visible labels map Keyword→`lexical`, Meaning→`semantic`, Combined→`hybrid`.
+  Keep capability gates and always-visible Job Description-only guidance. Mode
+  changes alone count as unapplied; results/export show committed mode and scope.
+- `New search` replaces all layers; `Narrow current results` explicitly appends
+  an AND intersection layer and is disabled without an applied layer/nonempty
+  draft. `Apply layer changes` replaces the existing client ID. Enter matches
+  replacement or editing guidance. Terms within a text expression retain their
+  parser semantics; the AND explanation concerns layers.
+- The controlled Filters button exposes `aria-expanded`/`aria-controls` and
+  retains its mounted hidden fields when closed. Collapse never submits or
+  discards draft criteria. Editing a layer opens filters and focuses Description.
+- Draft filter chips describe selected draft values, not applied result scope.
+  Reset filters clears structured fields only, retaining text and edit identity.
+  Discard draft exits editing and resets criteria and mode to committed mode
+  without any read. Applied layers remain beside results with edit/remove/clear.
+- Range validation, facet loading/failure and its explicit retry remain outside
+  collapsed fields. Invalid ranges disable submission and point to Filters;
+  retry uses committed scope/mode and never resubmits Jobs or applies draft mode.
+- At320px, closed and expanded controls and validation reflow without document
+  horizontal overflow; keyboard expansion/edit focus remain available. These
+  checks do not constitute WCAG certification or a user usability study.
+- `JobBrowser.test.jsx` covers disclosure retention/keyboard, text-preserving
+  filter reset, mode-only discard, edit focus/guidance, visible collapsed errors
+  and facet-only retry. Existing layered/lifecycle regressions explicitly open
+  their filter editor. `scheduler/loadingWorkflow.spec.js` verifies1366/1440/760/
+  320 geometry and range recovery with isolated HTTP fixtures.
+- `collectedJobWorkflow.spec.js` adds actual guarded PostgreSQL/Redis/model/API/
+  browser checks at1366/760: distinct Description vs title-only rows, last7days,
+  inclusive experience overlap, refine/edit ID retention, remove/clear, tab reload,
+  lexical/semantic/hybrid and committed CSV despite pending criteria/mode.
+  Test harness optional posting/experience fields enter through production intake;
+  test-only state exposes its UUID stream prefix for exact drain/cleanup.
+
+- Search availability is an independent8-second capability read with caller
+  cancellation on retry/unmount. Show loading, actual unavailable reasons and a
+  local Retry search availability action next to the mode explanation. Known
+  `retrieval_api_url_not_configured` means the search service is not configured;
+  do not send users to AI provider settings for this retrieval configuration.
+  Keyword remains available. Retry never searches/applies criteria or relabels
+  existing results. Keep the draft mode through loading, unavailability and read
+  failures; disable submission/Enter for unverified draft modes until the user
+  chooses Keyword or a recheck succeeds. Retain committed mode/scope. A missing
+  retrieval URL requires backend deployment configuration before rechecking;
+  configured URL availability is not a service health probe.
+  Tests cover initial failure/retry, partial runtime reason, applied Meaning
+  preservation after failed retry and actual signal cancellation on unmount.

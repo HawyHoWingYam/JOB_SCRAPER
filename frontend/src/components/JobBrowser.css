@@ -6,7 +6,7 @@
 
 .browser-controls {
     display: grid;
-    grid-template-columns: minmax(0, 1.1fr) minmax(360px, 0.9fr);
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
     align-items: start;
 }
@@ -19,18 +19,69 @@
 
 .query-console {
     display: grid;
-    gap: var(--space-5);
+    gap: var(--space-3);
+    padding: var(--space-4);
 }
 
-.query-console-top,
+.query-console-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
 .query-console-main {
     display: grid;
-    gap: var(--space-4);
+    grid-template-columns: minmax(0, 1fr) 200px;
+    align-items: end;
+    gap: var(--space-2) var(--space-3);
 }
 
+.query-draft-status {
+    margin: 0;
+    color: var(--color-accent-hover);
+    font-size: var(--text-sm);
+}
+
+.query-search-help, .query-action-help, .query-action-row,
+.query-validation-message { grid-column: 1 / -1; }
+
+.query-mode-note { overflow-wrap: anywhere; }
+
+.query-mode-availability {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    color: var(--color-text-secondary);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
+}
+.query-mode-availability p, .query-mode-availability ul { margin: 0; }
+.query-mode-availability button { min-height: 40px; }
+
+.query-mode-row { grid-column: 2; grid-row: 1; }
+
+.filter-draft-fields { display: grid; gap: var(--space-4); }
+.filter-draft-fields[hidden], .filter-deck-actions[hidden] { display: none; }
+
+.filter-deck-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 40px;
+    padding: 0 var(--space-2);
+    color: var(--color-text-primary);
+}
+.filter-deck-toggle[aria-expanded='false'] svg { transform: rotate(-90deg); }
+.filter-deck-toggle span { color: var(--color-accent-hover); font-size: var(--text-sm); }
+
+
 .query-console-copy h2 {
-    margin: var(--space-1) 0 var(--space-2);
-    font-size: var(--text-3xl);
+    margin: 0;
+    font-size: var(--text-2xl);
 }
 
 .console-eyebrow,
@@ -257,6 +308,9 @@
 }
 
 .filter-chip {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     border-radius: var(--radius-sm);
     text-transform: none;
     letter-spacing: 0;
@@ -270,9 +324,9 @@
 
 .filter-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: var(--space-4);
-    align-items: end;
+    align-items: start;
 }
 
 .filter-field {
@@ -283,7 +337,7 @@
 }
 
 .filter-field-wide {
-    grid-column: span 2;
+    grid-column: 1 / -1;
 }
 
 .filter-selector-card {
@@ -529,6 +583,7 @@
 }
 
 .job-results-area {
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: var(--space-4);
@@ -623,7 +678,7 @@
 
 .job-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-4);
 }
 
@@ -783,17 +838,10 @@
         padding: var(--space-4);
     }
 
-    .query-console-results,
-    .filter-grid {
-        grid-template-columns: 1fr;
-    }
+    .filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
-    .filter-field-wide {
-        grid-column: span 1;
-    }
 
-    .filter-deck-header,
-    .results-summary-bar,
+
     .pagination {
         flex-direction: column;
         align-items: stretch;
@@ -816,39 +864,23 @@
         flex: 1 1 9rem;
     }
 
-    .clear-filters-btn,
-    .apply-filters-btn {
-        width: 100%;
-    }
+
 }
 
-/* Search stays above a visible filter column and the result list. */
-.browser-controls { grid-template-columns: 280px minmax(0, 1fr); }
-.query-console { grid-column: 1 / -1; gap: 12px; padding: 16px; }
-.query-console-top { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
-.query-console-copy h2 { font-size: 24px; }
-.query-console-status { justify-content: flex-end; max-width: 400px; }
-.query-console-main { grid-template-columns: minmax(0, 1fr) 220px; align-items: start; gap: 12px; }
-.query-action-row, .query-validation-message { grid-column: 1 / -1; }
-.query-mode-row { gap: 4px; }
-.query-mode-note { font-size: 12px; }
-.console-pill, .tag { text-transform: none; letter-spacing: 0; font-weight: 600; }
-.filter-deck { padding: 16px; }
-.filter-grid { grid-template-columns: minmax(0, 1fr); }
-.filter-field-wide { grid-column: auto; }
-.job-results-area { min-width: 0; }
-.browser-result-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.browser-result-toolbar .query-console-results { display: flex; gap: 24px; flex: 1; }
+
+.browser-result-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
+.browser-result-toolbar .query-console-results { display: flex; gap: var(--space-5); flex: 1; }
 .browser-result-toolbar .query-console-results > div { padding: 0; border: 0; background: transparent; }
-.browser-result-toolbar .query-export-note { flex-basis: 100%; }
-.job-results-area .job-grid { grid-template-columns: minmax(0, 1fr); }
-@media (max-width: 1000px) {
-    .browser-controls { grid-template-columns: minmax(0, 1fr); }
-    .query-console-top, .query-console-main { grid-template-columns: minmax(0, 1fr); }
-    .query-console-status { justify-content: flex-start; max-width: none; }
-}
-
-@media (min-width: 1001px) {
-    .query-console-main .query-mode-row { grid-column: 2; grid-row: 1 / span 2; }
-    .query-console-main .query-action-row { grid-column: 1; }
+.query-result-scope { display: flex; flex-wrap: wrap; gap: var(--space-3); flex-basis: 100%; margin: 0; color: var(--color-text-secondary); font-size: var(--text-sm); }
+.browser-result-toolbar .query-export-note, .browser-result-toolbar .query-validation-message { flex-basis: 100%; }
+.query-console .query-mode-note { font-size: var(--text-xs); }
+.console-pill, .tag { text-transform: none; letter-spacing: 0; font-weight: 600; }
+.filter-deck { gap: var(--space-3); padding: var(--space-3); }
+.filter-deck-header { align-items: center; }
+.filter-deck-header .filter-card-hint { font-size: var(--text-xs); }
+@media (max-width: 540px) {
+    .query-console-main, .filter-grid { grid-template-columns: minmax(0, 1fr); }
+    .query-mode-row { grid-column: auto; grid-row: auto; }
+    .filter-deck-header { flex-wrap: wrap; }
+    .query-action-row > button { flex: 1 1 10rem; }
 }

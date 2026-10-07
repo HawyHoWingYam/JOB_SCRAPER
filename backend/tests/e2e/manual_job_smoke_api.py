@@ -88,6 +88,7 @@ def create_app(*, service_name="manual-job-smoke-api"):
             db.commit()
         connection = redis.Redis.from_url(settings.redis_url, decode_responses=True)
         prefix = f"manual-browser-test:{uuid4()}:"
+        app.state.redis_prefix = prefix
         bus = RedisStreamBus(PrefixedRedis(connection, prefix))
         publisher = OutboxPublisher(stream_bus=bus)
         worker = EmbeddingWorkerService(bus=bus, outbox_publisher=publisher)

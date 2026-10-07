@@ -84,9 +84,9 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | Reference | Revised recommendation / disposition | Current evidence and selected work |
 | --- | --- | --- |
 | 1.1–1.3 Dashboard | P1/P2 clarity/hierarchy proposals; independent refresh already observed | Manual readiness/navigation locally delivered with real counts. Pending candidates must not be described as scheduled runs; stale/zero/unavailable tested. Further duplicated-metric hierarchy and named stale summary remain candidates. |
-| 2.1–2.3 Browser | P1 clearer replace/refine/edit wording, mode labels, applied/draft visibility | Preserve layered AND intersection, parser rules, Description-only text and committed retrieval/export ownership. Prototype new wording before broad replacement; Section19 supplies layout hypotheses. |
+| 2.1–2.3 Browser | P1 clearer replace/refine/edit wording, mode labels, applied/draft visibility | Preserve layered AND intersection, parser rules, Description-only text and committed retrieval/export ownership. Selected10-07-job-browser-clarity: three real-data same-route prototypes captured atf04be908; root chose compact search/disclosure/full-width results. Locally delivered/loaded: compact search, Filters disclosure, explicit replace/refine/edit, unapplied mode/draft, committed scope/export and independent capability recovery. Frontend361/backend761+6skip/PG21/actual browser5/loaded3/intercepted11; final narrow first-card584.8,320px no overflow. Child verification records limits/cleanup; issue101 awaits manual QA. |
 | 2.4 Browser recovery | Observed behavior / P1 regression gate | Locally delivered collection-shrink recovery, public PG/browser desktop/narrow checks and retained failure context. Loading/no-data guidance remains an incremental audit. |
-| 2.5 Export | Existing scope/deadline/cancellation; P1 feedback proposal | Preserve10,000-row cap/ranked bounds. Next audit: oversized-scope action, download-request wording, actual CSV non-ASCII/multiline/quoting/counts. No disk-save or snapshot guarantee. |
+| 2.5 Export | Existing scope/deadline/cancellation; P1 feedback proposal | Preserve10,000-row cap/ranked bounds. Current Browser child verifies actual non-ASCII/quoted title CSV and committed scope across three modes. Next audit: oversized-scope action, download-request wording and multiline/count boundary cases. No disk-save or snapshot guarantee. |
 | 2.6 Navigation | P1/P2 proposal | Same-tab applied layers already restore. Manual source URL/submit/export selected; history/named searches/full mode/page/scroll persistence remain separate features. |
 | 3.1–3.3 Detail | P1/P2 grouping/provenance/field-state proposals | Preserve Source evidence vs governed Skills vs generated interpretation, historical saved content and actual freshness. Compare anchor/disclosure/tabs using real review flows before choosing. |
 | 3.4 Related Jobs | Source observes then-local implementation; P1 regressions | Subsequently locally committed/loaded and fully verified navigation, Back/current rereads, retry and focus. Preserve AI-ranked vs similarity and reasons; similarity is not calibrated personal fit. |
@@ -94,7 +94,7 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 4.1–4.3 Visual system | P1/P2 state dimensions, hierarchy, interaction proposals | Separate posting/eligibility/freshness/execution, unknown neutral states, non-color cues. Company terminal outcome green styling remains observed candidate; tokens/contrast/motion require rendered checks. |
 | 5.1–5.4 Guidance | P1/P2 contextual help/notification/loading/recovery proposals | Existing shared client IDs/errors and page deadlines observed. Company retry, Browser recovery, Related retry and Manual entry repair locally delivered. Further recoveries must match actual cause/replay contract. |
 | 6.1–6.5 Efficiency features | P2/P3 presets, history, named searches, comparison/bulk candidates | Define draft-vs-apply, versioned full criteria, dates/capabilities, selection scope and item eligibility. No unsupported Remote/AI-state filter or bulk-delete inferred from examples. |
-| 7.1–7.4 Accessibility / responsive | Cross-stage P1 gate plus P1/P2 touch/reflow proposals | Local keyboard Related/Manual flows and1366/760 verified; no blanket WCAG conformance. Next audit skip link, dirty dialog exits/trap/background,320px/zoom, contrast/motion/long multilingual content. |
+| 7.1–7.4 Accessibility / responsive | Cross-stage P1 gate plus P1/P2 touch/reflow proposals | Local keyboard Related/Manual/Filters/edit-focus and1366/1440/760/320 Browser reflow verified; no blanket WCAG conformance. Next audit skip link, dirty dialog exits/trap/background, zoom, contrast/motion/long multilingual content. |
 | 8 / 18 Prioritization | Unified A–E evidence roadmap; no fixed duration | A baseline reconciliation -> B clarity/recovery -> C information/accessibility -> D validated features -> E measured infrastructure. Cross-stage gates apply to every selected task. |
 | 9 Measurement | Baselines before numerical targets | Use named fixed datasets/environments and actual recovery/CSV/task evidence. No fabricated engagement/performance/cost/fit statistics. |
 | 10 / 11 Reuse / formatting | Reuse primitives and rendered tokens; dates/salary/count/status clarity | No mandatory new component library/tabs/toasts. Audit timezone distinctions, intact salary units, unavailable vs zero and long/unknown values. |
@@ -108,7 +108,7 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 15.3 Operations | P1/P2 lifecycle/partial outcomes; P3 templates/comparison | Preserve existing source-scoped wizard, polling, cancellation acknowledgement and selected context. No second unvalidated authoring flow. |
 | 15.4 Whole journey | P2 first-use/navigation proposal | Include empty/non-AI path collect -> browse -> inspect -> analyze -> export and meaningful return context. Manual Dashboard repair is a selected first-use seam. |
 | 16.1–16.3 Architecture | P2/P3 measured transport/offline/monitoring options | Existing non-overlapping polls/request IDs first. No blanket WebSockets/service-worker/analytics rewrite; cached reads and unknown offline must be distinguished. |
-| 19.1–19.3 Browser redesign | Accepted for a prioritized evidence/prototype audit | Compare compact search/control hierarchy, visible results/applied filters, accessible filters/cards and discoverable supported presets. Preserve distinct actions/three modes/current API data; optional history/save/bookmark/share/comparison have independent contracts. |
+| 19.1–19.3 Browser redesign | Accepted for a prioritized evidence/prototype audit | Selected Browser child measures narrow first-card y1828.2 at baseline vs chosen prototype562.2 and final loaded584.8; delivered explicit Filters disclosure, compact search/actions and applied scope. Other card/preset efficiency proposals remain to audit. Preserve distinct actions/three modes/current API data; optional history/save/bookmark/share/comparison have independent contracts. |
 | 19.4–19.7 Plan and targets | Unmeasured hypotheses; reconciled with8/9/18 | Measure the proposed Python/date/experience task before claiming3 clicks,70% reduction or usage gains. Five-week effort/15–20 components not commitments. Accessibility starts with core changes. |
 
 ## Initial execution order
@@ -161,14 +161,26 @@ old-state claim has been confirmed. Selected work must have a task with evidence
    revision Standards0/Spec0. Only frontend restarted; eleven owners preserved;
    owned DB/streams/cache copy drained/removed, jobsdb retained. Archived child
    verification records full evidence. Issue100 awaits explicit user manual QA.
-5. Prioritize the revised Section2/19 Browser clarity audit next: current
-   terminology/action/layout evidence, actual dataset and representative laptop/
-   narrow/keyboard tasks, then prototype wording/hierarchy before implementation.
-   Preserve search semantics, applied/export ownership, current mode capabilities
-   and accessibility. Keep Company outcome styling, dirty Manual exits, Settings
-   readiness, field/provenance and export recovery as competing evidenced items.
-   Skills null-bucket/returned naming remains a candidate, not a demonstrated
-   current canonical production omission; current catalog has no Other root.
+5. Completed delivery `10-07-job-browser-clarity` from revised Section2/19:
+   three actual-data same-route prototypes captured atf04be908; chosen compact
+   editor/disclosed filters/full-width results. Explicit new/refine/edit/Enter,
+   unapplied mode/draft and committed scope/export; independent capability
+   explanation/configuration recovery preserves chosen draft and current results.
+   Final frontend361/37, Browser53, backend761+6 skipped, actual PG HTTP21;
+   actual collected PG/Redis/model/API/browser5, final loaded criteria2+Manual1,
+   intercepted timeout/races/export/geometry11. Loaded actual firstcard497.6 at
+   desktop1366/1440 and584.8 at760;320px initial/expanded/invalid no overflow.
+   Only frontend restarted; eleven owners preserved; two guarded owned databases,
+   exact UUID streams, offline cache copy and temporary runners/worktree removed.
+   Standards0, missing explanation and two focused revision findings fixed and
+   independently confirmed0. Issue101 open pending explicit user manual QA.
+   This completes selected Browser clarity, not all Section19 features or program.
+   Next audit oversized export scope: actual loaded initial scope22,772 exceeds
+   the existing10,000-row cap; inspect recovery/copy before choosing a change.
+   Keep Company outcome styling, dirty Manual exits, Settings readiness,
+   field/provenance and accessibility as competing evidenced candidates. Skills
+   null-bucket/returned naming remains a candidate, not a demonstrated current
+   canonical production omission; current catalog has no Other root.
 6. Evaluate D efficiency features and E database/architecture work after named
    workflow evidence. Record deferred/declined choices; do not carry over the old
    speculative schedules/DDL/usage metrics or duplicate completed child tasks.

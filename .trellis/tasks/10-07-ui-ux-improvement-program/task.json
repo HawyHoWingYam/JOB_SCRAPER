@@ -21,12 +21,13 @@
   "children": [
     "10-07-job-browser-page-recovery",
     "10-07-related-job-detail-navigation",
-    "10-07-dashboard-manual-readiness"
+    "10-07-dashboard-manual-readiness",
+    "10-07-job-browser-clarity"
   ],
   "parent": null,
   "relatedFiles": [
     "docs/UI_UX_IMPROVEMENT_RECOMMENDATIONS.md"
   ],
-  "notes": "Active unbounded goal; root read original2867 and updated851-line UI/UX source. Revised coverage1\u201319, SHA256 and v3/legacy19 boundary recorded. Four local deliveries recorded, current Manual child verified. Parent remains planning/unfinished; next prioritize current Browser2/19 clarity prototype/evidence and residual candidates. Security excluded; preserve ten unrelated tasks.",
+  "notes": "Active unbounded goal; root read original2867 and updated851-line UI/UX source. Revised coverage1–19, SHA256 and v3/legacy19 boundary recorded. Four local deliveries recorded, current Manual child verified. Parent remains planning/unfinished; next prioritize current Browser2/19 clarity prototype/evidence and residual candidates. Security excluded; preserve ten unrelated tasks.",
   "meta": {}
 }

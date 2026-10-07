@@ -40,33 +40,6 @@ function hasQueryValue(value) {
     return value !== '' && value != null;
 }
 
-function formatFilterDate(value) {
-    if (!value) {
-        return '';
-    }
-
-    return new Date(`${value}T00:00:00`).toLocaleDateString('en-GB', {
-        day: 'numeric',
-        month: 'short',
-    });
-}
-
-function describePostingWindow(filters) {
-    if (filters.posted_date_from && filters.posted_date_to) {
-        return `Posting window ${formatFilterDate(filters.posted_date_from)} to ${formatFilterDate(filters.posted_date_to)}`;
-    }
-
-    if (filters.posted_date_from) {
-        return `Posted since ${formatFilterDate(filters.posted_date_from)}`;
-    }
-
-    if (filters.posted_date_to) {
-        return `Posted through ${formatFilterDate(filters.posted_date_to)}`;
-    }
-
-    return 'All posting windows';
-}
-
 function formatPostedDate(value) {
     if (!value) {
         return null;
@@ -94,14 +67,6 @@ function downloadBlob(blob, filename) {
     link.click();
     link.remove();
     URL.revokeObjectURL(objectUrl);
-}
-
-function formatPendingChangesLabel(count) {
-    if (!count) {
-        return 'All jobs' ;
-    }
-
-    return `${count} pending change${count === 1 ? '' : 's'} armed`;
 }
 
 function createScopeFromRouteHash(routeHash) {
@@ -170,6 +135,7 @@ function JobBrowser({
     const [draftLayer, setDraftLayer] = useState(createEmptyJobBrowserLayer);
     const [activeScope, setActiveScope] = useState(createEmptyJobBrowserScope);
     const [editingLayerId, setEditingLayerId] = useState(null);
+    const [filtersExpanded, setFiltersExpanded] = useState(false);
     const [filterOptions, setFilterOptions] = useState({
         sources: [],
         employment_types: [],
@@ -189,6 +155,8 @@ function JobBrowser({
     const [resultKind, setResultKind] = useState('exhaustive');
     const [capabilities, setCapabilities] = useState(null);
     const [capabilitiesLoading, setCapabilitiesLoading] = useState(true);
+    const [capabilitiesError, setCapabilitiesError] = useState('');
+    const [capabilitiesRevision, setCapabilitiesRevision] = useState(0);
 
     const draftBaselineLayer = editingLayerId
         ? activeScope.layers.find((layer) => layer.client_id === editingLayerId)
@@ -202,10 +170,23 @@ function JobBrowser({
         search_query: draftLayer.text_expression,
         ...draftLayer.structured_filters,
     });
+    const hasModeChanges = retrievalMode !== appliedRetrievalMode;
+    const unappliedChangeCount = pendingChangeCount + Number(hasModeChanges);
+    const editingLayerNumber = activeScope.layers.findIndex((layer) => layer.client_id === editingLayerId) + 1;
+    const appliedModeLabel = { lexical: 'Keyword', semantic: 'Meaning', hybrid: 'Combined' }[appliedRetrievalMode];
     const draftDatePreset = getDatePresetForQuery(draftLayer.structured_filters);
     const dateValidationError = getDateValidationError(draftLayer.structured_filters);
     const semanticAvailable = !capabilitiesLoading && capabilities?.search?.semantic?.available === true;
     const hybridAvailable = !capabilitiesLoading && capabilities?.search?.hybrid?.available === true;
+    const draftModeUnavailable = (retrievalMode === 'semantic' && !semanticAvailable)
+        || (retrievalMode === 'hybrid' && !hybridAvailable);
+    const unavailableModes = [
+        ['semantic', 'Meaning', semanticAvailable],
+        ['hybrid', 'Combined', hybridAvailable],
+    ].filter(([, , available]) => !available);
+    const retrievalConfigurationMissing = unavailableModes.some(([mode]) => (
+        capabilities?.search?.[mode]?.reason === 'retrieval_api_url_not_configured'
+    ));
 
     const syncRouteToScope = (scope) => {
         if (typeof window === 'undefined') return;
@@ -420,31 +401,30 @@ function JobBrowser({
 
     useEffect(() => {
         let cancelled = false;
+        const controller = new AbortController();
+        setCapabilitiesLoading(true);
+        setCapabilitiesError('');
 
-        fetchCapabilities()
+        fetchCapabilities({ signal: controller.signal })
             .then((payload) => {
                 if (!cancelled) {
                     setCapabilities(payload);
                     setCapabilitiesLoading(false);
                 }
             })
-            .catch(() => {
+            .catch((err) => {
                 if (!cancelled) {
                     setCapabilities(null);
+                    setCapabilitiesError(err.message || 'Search availability could not be checked.');
                     setCapabilitiesLoading(false);
                 }
             });
 
         return () => {
             cancelled = true;
+            controller.abort();
         };
-    }, []);
-
-    useEffect(() => {
-        if ((retrievalMode === 'semantic' && !semanticAvailable) || (retrievalMode === 'hybrid' && !hybridAvailable)) {
-            setRetrievalMode('lexical');
-        }
-    }, [hybridAvailable, retrievalMode, semanticAvailable]);
+    }, [capabilitiesRevision]);
 
     const handleSearchChange = (query) => {
         setDraftLayer((prev) => ({
@@ -461,11 +441,14 @@ function JobBrowser({
     };
 
     const handleResetDraft = () => {
-        setDraftLayer(createEmptyJobBrowserLayer());
+        setDraftLayer((prev) => ({
+            ...prev, structured_filters: createEmptyJobBrowserLayer().structured_filters,
+        }));
         setSearchError('');
     };
 
     const handleDiscardDraft = () => {
+        setRetrievalMode(appliedRetrievalMode);
         setDraftLayer(createEmptyJobBrowserLayer());
         setEditingLayerId(null);
         setSearchError('');
@@ -486,7 +469,7 @@ function JobBrowser({
     };
 
     const handleSearchAllJobs = async () => {
-        if (dateValidationError) {
+        if (dateValidationError || draftModeUnavailable) {
             return;
         }
 
@@ -508,7 +491,7 @@ function JobBrowser({
     };
 
     const handleSearchWithinResults = async () => {
-        if (dateValidationError || isLayerEmpty(draftLayer)) {
+        if (dateValidationError || draftModeUnavailable || isLayerEmpty(draftLayer)) {
             return;
         }
 
@@ -557,12 +540,19 @@ function JobBrowser({
         );
         if (!layer) return;
         setDraftLayer(normalizeLayerForSubmit(layer));
+        setFiltersExpanded(true);
         setEditingLayerId(clientId);
         setSearchError('');
     };
 
+    useEffect(() => {
+        if (!editingLayerId) return;
+        queryConsoleRef.current?.scrollIntoView?.({ block: 'start' });
+        queryConsoleRef.current?.querySelector('input:not(:disabled)')?.focus();
+    }, [editingLayerId]);
+
     const handleSaveLayer = async () => {
-        if (!editingLayerId || dateValidationError || isLayerEmpty(draftLayer)) {
+        if (!editingLayerId || dateValidationError || draftModeUnavailable || isLayerEmpty(draftLayer)) {
             return;
         }
         const nextScope = replaceLayerInScope(
@@ -660,33 +650,14 @@ function JobBrowser({
                 <section className="query-console glass-panel">
                     <div className="query-console-top">
                         <div className="query-console-copy">
-                            <p className="console-eyebrow">Find opportunities</p>
                             <h2 ref={browserHeadingRef} tabIndex={-1}>Job Browser</h2>
-                            <p className="subtitle">Choose your search and filters, then apply them to see matching jobs.</p>
                         </div>
-
-                        <div className="query-console-status">
-                            <span className="console-pill console-pill-primary">
-                                {describePostingWindow(draftLayer.structured_filters)}
-                            </span>
-                            <span className="console-pill">
-                                {activeScope.layers.length > 0 ? 'Layered scope active' : 'Open query scope'}
-                            </span>
-                            <span className="console-pill">
-                                {appliedRetrievalMode === 'lexical'
-                                    ? 'Lexical retrieval'
-                                    : appliedRetrievalMode === 'hybrid'
-                                        ? 'Hybrid retrieval'
-                                        : 'Semantic retrieval'}
-                            </span>
-                            <span className="console-pill console-pill-muted">
-                                {hasPendingChanges
-                                    ? formatPendingChangesLabel(pendingChangeCount)
-                                    : activeScope.layers.length === 0
-                                        ? 'All jobs'
-                                        : `${activeScope.layers.length} applied layers`}
-                            </span>
-                        </div>
+                        <p className="query-draft-status" role="status" aria-label="Search draft">
+                            {editingLayerId && `Editing layer ${editingLayerNumber} · `}
+                            {unappliedChangeCount > 0
+                                ? `${unappliedChangeCount} unapplied change${unappliedChangeCount === 1 ? '' : 's'}`
+                                : 'No unapplied changes'}
+                        </p>
                     </div>
 
                     <div ref={queryConsoleRef} className="query-console-main">
@@ -700,7 +671,7 @@ function JobBrowser({
 
                         <div className="query-mode-row">
                             <label className="filter-label" htmlFor="job-browser-retrieval-mode">
-                                Retrieval mode
+                                Search mode
                             </label>
                             <select
                                 id="job-browser-retrieval-mode"
@@ -711,16 +682,42 @@ function JobBrowser({
                                 }}
                                 disabled={isLoading}
                             >
-                                <option value="lexical">Lexical</option>
-                                <option value="hybrid" disabled={!hybridAvailable}>Hybrid</option>
-                                <option value="semantic" disabled={!semanticAvailable}>Semantic</option>
+                                <option value="lexical">Keyword</option>
+                                <option value="hybrid" disabled={!hybridAvailable}>Combined</option>
+                                <option value="semantic" disabled={!semanticAvailable}>Meaning</option>
                             </select>
-                            <p className="query-mode-note">
-                                Lexical matches words; semantic matches meaning; hybrid combines both.
-                                {' All modes search Job Description only.'}
-                                {retrievalMode !== appliedRetrievalMode && ' Apply the search to use this mode.'}
-                            </p>
                         </div>
+                        <p className="query-mode-note query-search-help">
+                            All modes search Job Description only. Keyword (lexical) matches words;
+                            Meaning (semantic) matches meaning; Combined (hybrid) uses both.
+                            {hasModeChanges && ' Apply the search to use this mode.'}
+                        </p>
+
+                        {capabilitiesLoading ? (
+                            <p className="query-mode-note query-search-help" role="status" aria-label="Search availability">Checking search availability…</p>
+                        ) : unavailableModes.length > 0 && (
+                            <div className="query-mode-availability" role={capabilitiesError ? 'alert' : 'status'} aria-label="Search availability">
+                                {capabilitiesError ? <p>Search availability could not be checked: {capabilitiesError}</p> : (
+                                    <ul>
+                                        {unavailableModes.map(([mode, label]) => (
+                                            <li key={mode}>
+                                                {label} unavailable: {capabilities?.search?.[mode]?.reason === 'retrieval_api_url_not_configured'
+                                                    ? 'The search service is not configured.'
+                                                    : capabilities?.search?.[mode]?.reason || 'Availability has not been verified.'}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                )}
+                                <p>Keyword search remains available. {capabilitiesError
+                                    ? 'Retry the availability check.'
+                                    : retrievalConfigurationMissing
+                                        ? 'Configure the retrieval service URL in the backend deployment, then retry availability.'
+                                        : 'Check search availability and retry.'}
+                                    {draftModeUnavailable && ' Your selected mode is retained; choose Keyword or retry before applying.'}
+                                </p>
+                                <button type="button" onClick={() => setCapabilitiesRevision((revision) => revision + 1)}>Retry search availability</button>
+                            </div>
+                        )}
 
                         <div className="query-action-row">
                             {editingLayerId ? (
@@ -728,56 +725,61 @@ function JobBrowser({
                                     type="button"
                                     className="apply-filters-btn"
                                     onClick={handleSaveLayer}
-                                    disabled={isLoading || Boolean(dateValidationError) || isLayerEmpty(draftLayer)}
+                                    disabled={isLoading || Boolean(dateValidationError) || draftModeUnavailable || isLayerEmpty(draftLayer)}
                                 >
-                                    Save layer
+                                    Apply layer changes
                                 </button>
                             ) : (
                                 <button
                                     type="button"
                                     className="apply-filters-btn"
                                     onClick={handleSearchAllJobs}
-                                    disabled={isLoading || Boolean(dateValidationError)}
+                                    disabled={isLoading || Boolean(dateValidationError) || draftModeUnavailable}
                                 >
-                                    Search all jobs
+                                    New search
                                 </button>
                             )}
-                            {!editingLayerId && activeScope.layers.length > 0 && (
+                            {!editingLayerId && (
                                 <button
                                     type="button"
                                     className="apply-filters-btn secondary"
                                     onClick={handleSearchWithinResults}
-                                    disabled={isLoading || Boolean(dateValidationError) || isLayerEmpty(draftLayer)}
+                                    disabled={isLoading || Boolean(dateValidationError) || draftModeUnavailable || activeScope.layers.length === 0 || isLayerEmpty(draftLayer)}
+                                    title={activeScope.layers.length === 0 ? 'Start a new search before narrowing its results' : 'Keep every current layer and intersect these criteria'}
                                 >
-                                    Refine current results
+                                    Narrow current results
                                 </button>
                             )}
-                            {(editingLayerId || hasPendingChanges) && (
+                            {(editingLayerId || hasPendingChanges || hasModeChanges) && (
                                 <button
                                     type="button"
                                     className="apply-filters-btn secondary"
                                     onClick={handleDiscardDraft}
                                     disabled={isLoading}
                                 >
-                                    Discard changes
+                                    Discard draft
                                 </button>
                             )}
                         </div>
 
-                        <p className="query-mode-note">
-                            Press Enter to search all jobs and replace the current layers.
-                            {activeScope.layers.length > 0
-                                && ' Use Refine current results to add another AND layer.'}
+                        <p className="query-mode-note query-action-help">
+                            {editingLayerId
+                                ? `Enter applies changes to layer ${editingLayerNumber}; other layers stay in place.`
+                                : 'Enter starts a new search and replaces all applied layers.'}
+                            {!editingLayerId && activeScope.layers.length > 0
+                                && ' Narrow current results keeps every layer and adds an AND layer.'}
                         </p>
 
                         {searchError && (
-                            <p className="filter-validation-message query-validation-message">{searchError}</p>
+                            <p className="filter-validation-message query-validation-message" role="alert">{searchError}</p>
                         )}
 
                     </div>
                 </section>
 
                 <FilterPanel
+                    expanded={filtersExpanded}
+                    onToggle={() => setFiltersExpanded((value) => !value)}
                     filters={draftLayer.structured_filters}
                     onFilterChange={handleFilterChange}
                     onReset={handleResetDraft}
@@ -822,9 +824,14 @@ function JobBrowser({
                             </button>
                         </div>
 
-                        {hasPendingChanges && (
+                        {(hasPendingChanges || hasModeChanges) && (
                             <p className="query-export-note" role="status">Unapplied changes. Export uses current results, not pending edits.</p>
                         )}
+                        <p className="query-result-scope">
+                            <strong>{appliedModeLabel} search</strong>
+                            <span>{activeScope.layers.length > 0 ? `${activeScope.layers.length} applied layers` : 'All jobs'}</span>
+                            <span>{jobs.length} jobs on this page</span>
+                        </p>
                         {exportError && (
                             <p className="filter-validation-message query-validation-message" role="alert">{exportError}</p>
                         )}
@@ -846,6 +853,7 @@ function JobBrowser({
                                 Clear all layers
                             </button>
                         </div>
+                        <p className="query-mode-note">Results match every layer. Editing changes one layer; removing it broadens the search.</p>
                         <div className="scope-trail-list">
                             {activeScope.layers.map((layer, index) => {
                                 const layerTitleId = `applied-layer-${index + 1}-title`;
@@ -898,29 +906,18 @@ function JobBrowser({
                     </div>
                 )}
                 {isLoading ? (
-                    <div className="loading-state" role="status" aria-live="polite">
+                    <div className="loading-state" role="status" aria-label="Loading job results" aria-live="polite">
                         <Activity className="spinner" size={32} aria-hidden="true" />
                         <p>Querying jobs…</p>
                     </div>
                 ) : jobs.length === 0 && !error ? (
-                    <div className="no-results glass-panel" role="status" aria-live="polite">
+                    <div className="no-results glass-panel" role="status" aria-label="Empty job results" aria-live="polite">
                         <BrainCircuit size={48} className="empty-icon" aria-hidden="true" />
                         <h3>No Jobs Found</h3>
                         <p>Try a broader search or remove an applied filter.</p>
                     </div>
                 ) : jobs.length > 0 ? (
                     <>
-                        <div className="results-summary-bar glass-panel">
-                            <div>
-                                <span className="results-summary-label">Showing</span>
-                                <strong>{jobs.length} jobs on this page</strong>
-                            </div>
-                            <div>
-                                <span className="results-summary-label">Scope</span>
-                                <strong>{activeScope.layers.length > 0 ? `${activeScope.layers.length} applied layers` : 'All jobs'}</strong>
-                            </div>
-                        </div>
-
                         <div className="job-grid">
                             {jobs.map((job) => (
                                 <article

@@ -18,6 +18,7 @@ function SearchBar({ value, onChange, onSubmit, isLoading, placeholder }) {
             <Search className="search-icon" size={20} />
             <input
                 type="text"
+                aria-label="Search Job Description"
                 placeholder={placeholder || 'Search Job Description...'}
                 value={value || ''}
                 onChange={(e) => onChange(e.target.value)}

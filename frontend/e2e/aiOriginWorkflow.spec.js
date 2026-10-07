@@ -190,7 +190,7 @@ for (const width of [1366, 760]) {
     const search = page.getByPlaceholder('Search Job Description...');
     await expect(search).toBeEnabled();
     await search.fill('Kubernetes');
-    await page.getByRole('button', { name: 'Search all jobs', exact: true }).click();
+    await page.getByRole('button', { name: 'New search', exact: true }).click();
     const opener = page.getByRole('button', { name: 'View Source AI Platform Engineer at Source AI Canary Company', exact: true });
     await expect(opener).toBeVisible();
     await search.fill('Unsubmitted Python');

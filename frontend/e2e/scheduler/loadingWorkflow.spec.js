@@ -170,7 +170,7 @@ for (const width of [1366, 760]) {
     ).toBeVisible();
     await page.getByPlaceholder("Search Job Description...").fill("Python");
     await page
-      .getByRole("button", { name: "Search all jobs", exact: true })
+      .getByRole("button", { name: "New search", exact: true })
       .click();
     await expect(
       page.getByRole("article", {
@@ -277,7 +277,7 @@ for (const section of ["Search", "Facets"]) {
     state[`hang${section}`] = false;
     await page
       .getByRole("button", {
-        name: section === "Facets" ? "Retry filter counts" : "Search all jobs",
+        name: section === "Facets" ? "Retry filter counts" : "New search",
         exact: true,
       })
       .click();
@@ -287,6 +287,35 @@ for (const section of ["Search", "Facets"]) {
         name: "Platform Engineer at Fixture Company",
       }),
     ).toBeVisible();
+    expect(state.unexpected).toEqual([]);
+  });
+}
+
+for (const [width, height] of [[1366, 768], [1440, 900], [760, 900], [320, 900]]) {
+  test(`${width >= 760 ? 'Browser keeps the initial result reachable and filters reflow' : 'Browser filters reflow without horizontal overflow'} at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const state = await interceptLoadingPages(page);
+    await page.goto('/#jobs');
+    const card = page.getByRole('article', { name: 'Platform Engineer at Fixture Company' });
+    await expect(card).toBeVisible();
+    await expect(page.getByRole('status', { name: 'Refreshing filter counts' })).toHaveCount(0);
+    // First-screen results are required for desktop and 760px. At 320px the
+    // capability explanation and recovery must remain readable without overflow.
+    if (width >= 760) expect(await card.evaluate(element => element.getBoundingClientRect().top)).toBeLessThan(height);
+    const overflow = () => page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(await overflow()).toBe(false);
+    const toggle = page.getByRole('button', { name: 'Filters', exact: true });
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole('combobox', { name: 'Source', exact: true })).toBeVisible();
+    expect(await overflow()).toBe(false);
+    await page.getByLabel('Job experience from', { exact: true }).fill('5');
+    await page.getByLabel('Job experience to', { exact: true }).fill('2');
+    await toggle.click();
+    await expect(page.getByRole('alert')).toContainText('Open Filters to correct the range.');
+    await expect(page.getByRole('button', { name: 'New search', exact: true })).toBeDisabled();
+    expect(await overflow()).toBe(false);
     expect(state.unexpected).toEqual([]);
   });
 }
