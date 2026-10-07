@@ -1873,3 +1873,52 @@ User-updated851-line recommendation SHA f1e00c8427d157c0be7220dc185df352bc260175
 - Audit detail provenance, accessibility and valid efficiency workflows using actual evidence.
 - Keep issue108 open until explicit user manual QA; preserve ten unrelated tasks.
 - Continue the accepted updated UI/UX input and Section19 contract/measurement reconciliation; security remains excluded.
+
+
+## Session 93: Job Detail evidence and Manual field ownership
+
+**Date**: 2026-10-08
+**Task**: Job Detail evidence and Manual field ownership
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Updated UI UX goal: posting-first detail evidence, honest field recovery and preserved Manual types/salary; frontend420/backend782 and actual PG/loaded browser verified.
+
+### Main Changes
+
+Delivered revised UI/UX3.1–3.3/7/11: saved posting/Manual facts and Description now precede governed Skills/AI/shared Company content. Named native section jumps move focus without reads/routes; bounded explicit current refresh preserves hop path/Browser draft and stays disabled while editing. Empty governed Skills no longer claim no technical extraction; unavailable Source/Skills states remain distinct, candidates hidden and stale saved outputs retained. Missing Description/salary/location have concrete field copy.
+
+Actual owned PostgreSQL/public Manual POST reproduced persisted types being overwritten by the unavailable Source detail payload. Production composition now preserves Manual-owned Employment Types across create/GET/PATCH, with no fake Source projection. Manual Source classification/labels are explicitly not applicable. Structured salary preserves numeric zero, actual currency and one-sided/equal bounds without fabricated periods; genuine Source salary text/units remain exact. Browser/Related/Manual experience field ownership is recorded as the next audit, not claimed complete.
+
+Causal original component10+Manual1 and actual PG1 failures; final complete frontend420/42 (evidence14), ESLint/build/Ruff/diff checks, official backend782+6skip and dedicated real PostgreSQL4 passed. Actual API/PG browser2 and final loaded browser2 at1366/760 plus320px long multilingual reflow passed. Exact sixteen-table rows remain unchanged across pure jumps/GET refresh/Related reads; actual Manual PATCH preserves types/zero/currency, Description, Back focus and unapplied Browser draft. Controlled GET503/retry and explicit owned Source projection recovery distinguish failure from available empty. Initial browser selector used the wrong existing Related accessible name; corrected test and terminated only its owned run/dev server. Root inspected exact implementation/specs and 320px screenshot; independent scout unavailable at thread limit, no independent signoff claimed.
+
+Only backend-api/frontend-ui restarted with --no-deps; ten other compose IDs/images/start times preserved. Three source hashes, served controls and health matched. Owned canary exit0/removed and exactly two guarded DBs dropped with0connections; shared jobsdb OID16384 retained. Final owned browser5Jobs/2Companies/1 internal candidate/3snapshots/11receipts/11outbox; no provider/model/Redis worker or publishing, no externally drained claim. No cache copy/Redis cleanup delete; zero test streams after fixture cleanup. Runtime/cleanup JSON and verification archived with child.
+
+Accepted851-line updated recommendation SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20 rechecked unchanged, including Section19 reconciliation. Parent records10 local deliveries/9 completed linked children and remains planning/unfinished. Only current child archived; issue109 OPEN with one updated evidence comment6043019025, awaiting explicit manual QA. Work344bbd74, archive3f9bb419, parent277581e7; no push. Broad autonomous goal ACTIVE; security excluded; ten unrelated tasks preserved. Next Manual Browser/Related/experience ownership, accessibility and validated efficiency workflows.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `344bbd74` | (see git log) |
+| `277581e7` | (see git log) |
+
+### Testing
+
+- Complete frontend420/42 (evidence14), ESLint/build and targeted backend Ruff passed.
+- Official backend782 passed/6 skipped; dedicated actual PostgreSQL4 passed.
+- Actual API/PG browser2 and final loaded browser2 at1366/760 plus320px reflow passed.
+- Exact16-table read-only snapshots, Manual save/Back/draft and GET503 retry passed.
+- Loaded source/health, ten retained owners and exact owned cleanup verified.
+
+### Status
+
+[OK] **Job Detail child completed and archived; manual QA pending. UI/UX parent and autonomous goal remain active and unfinished.**
+
+### Next Steps
+
+- Audit Manual Browser/Related/experience field ownership, accessibility and validated efficiency flows.
+- Keep issue109 open until explicit user manual QA; preserve ten unrelated tasks.
+- Continue accepted updated UI/UX recommendations and Section19 reconciliation; security excluded.
