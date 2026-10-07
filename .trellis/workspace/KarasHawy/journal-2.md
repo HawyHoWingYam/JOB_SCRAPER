@@ -644,3 +644,43 @@ Completed Manual Entry filtering and original URL contracts, atomic embedding in
 
 - This Manual Job task is complete. The broader exploration goal remains active.
 - Investigate Crawl Tasks page clamping and whitespace-only Company AI eligibility; references are in the archived task's exploration-findings.md.
+
+
+## Session 74: Align Company descriptions and recover Crawl pagination
+
+**Date**: 2026-10-07
+**Task**: Align Company descriptions and recover Crawl pagination
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Unified Company list, run eligibility, generation skip, output normalization and UI fallback using ECMAScript trim semantics. Added route-aware Crawl last-page recovery with synchronous request invalidation and current context. Verified 640 backend tests (6 skipped), 272 frontend tests, lint/build/Ruff, 8 isolated browser flows and 2 live desktop/narrow reads. Independent reviews led to tested normalization and route-boundary fixes. Restarted the local API; Pending 777 plus Ready 3460 exactly matches All 4237. Cleaned the three isolated test databases.
+
+### Main Changes
+
+- Shared NULL-safe SQL/Python Company description predicates, normalization and UI fallback; retained stored text and run semantics.
+- Canonical Crawl pagination preserves hash/filter/task/audit context and invalidates superseded requests synchronously.
+- Guarded real-PostgreSQL Company fixtures and deterministic-LLM browser canary; documented contracts and review outcomes.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `eb990aaf` | (see git log) |
+
+### Testing
+
+- Backend full suite: 640 passed, 6 skipped; frontend full suite: 272 passed in 36 files.
+- Frontend lint/build, Python Ruff and whitespace checks passed.
+- Isolated browser: Company workflow 1 passed and Crawl workflows 7 passed; shared-app desktop/narrow navigation 2 passed.
+- Regression evidence includes whitespace/normalization failures, missing-detail fallback, shrinking pages and synchronous route cancellation; independent review findings were addressed.
+- Local API healthy; Pending 777 + Ready 3460 = All 4237. Temporary API and three test databases removed; no external provider/search calls or schema changes.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- This operator consistency task is complete; the broader autonomous exploration goal remains active.
+- Reassess other opportunities from authoritative state; Company soft-deletion visibility remains an unconfirmed candidate, requiring contract evidence before a change.
