@@ -566,3 +566,36 @@ Removed Jev and manual Classification product surfaces end to end; restored Skil
 ### Next Steps
 
 - None - task complete
+
+
+## Session 72: Fix page loading stalls
+
+**Date**: 2026-10-07
+**Task**: Fix page loading stalls
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Offloaded synchronous ORM reads; consolidated queue counts into one SQL snapshot; bounded and cancelled page reads; prevented overlapping cancellation polls; added lightweight Manual Job metadata. Verified 616 backend tests with isolated PostgreSQL/Redis, 263 frontend tests, 27 browser cases, lint/build, and localhost:3000 acceptance. Concurrent overview latency improved from 1.7 seconds to 49-83 ms with unchanged corpus counts. Report: docs/reports/page-loading-2026-10-07.md. No Trellis task created.
+
+### Main Changes
+
+- Detailed change bullets were not supplied; see the summary above.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `6fc791f9` | (see git log) |
+
+### Testing
+
+- Validation was not recorded for this session.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- None - task complete
