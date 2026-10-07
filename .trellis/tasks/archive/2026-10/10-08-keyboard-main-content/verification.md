@@ -113,3 +113,8 @@ Root reviewed code/spec/evidence. Read-only scout hit cumulative thread limit, s
 no independent review claim. Remaining parent audits include broader zoom, focus,
 contrast/motion, hierarchy and validated efficiency. Issue113 remains OPEN pending
 explicit user manual QA; no push or security work.
+
+Local work3cd898ee, archive345b8ef9 and parent coverage8b961b7b are recorded.
+Session97 records validation/limits and ongoing ACTIVE goal. Existing archive
+comment6046355438 patched on OPEN issue113; exactly one comment remains.
+All selected child ACs are satisfied; broad recommendation coverage remains unfinished.

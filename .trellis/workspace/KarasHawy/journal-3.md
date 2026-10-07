@@ -126,3 +126,62 @@ Parent UI/UX program unfinished; autonomous goal ACTIVE.
 - Continue accepted851-line recommendation audits: skip-link/zoom/contrast/motion,
   validated efficiency and the observed repeated Company location hierarchy candidate.
 - Preserve security exclusion, ten unrelated tasks and explicit manual-QA issue policy.
+
+
+## Session 97: Keyboard main entry without route or draft loss
+
+**Date**: 2026-10-08
+**Task**: Keyboard main entry without route or draft loss
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Delivered direct keyboard content entry and verified actual/controlled consumers, accessibility presentation, final rollout and owned cleanup while retaining active goal.
+
+### Main Changes
+
+Completed direct keyboard main-entry child under the autonomous UI/UX goal. Accepted user source remains851 lines/SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20, including reconciled Section19. Parent14 local deliveries/13 completed linked children remains unfinished; broad goal ACTIVE, security excluded, ten unrelated tasks preserved.
+
+Loaded1366/760 Job Browser baseline had no skip link and required10 Tabs through9 repeated Sidebar buttons before Filters. First native link now reveals on focus; Enter focuses stable main and resets scroll without fragment/history/navigation/guard/data changes. Main remains through lazy/error/route states; native modal excludes outer link. Actual dirty title/partial Company/optional location preserved, skip raises no prompt, later real refused discard still protects exact draft/route.
+
+Causal pre-implementation App3 failures/2 original passes; exact original App substitution also fails3 new browser tests. Current bytes restored in finally. Final fullfrontend436/45/lint/build, actual guarded PG7. Host and final loaded12 browser contracts:actual9 pluscontrolled3; original Detail/modal and real Manual response-loss/unsent desktop+narrow save/worker/current document/semantic/hybrid/CSV retained. Actual nineteen-table read snapshots and route/draft/request identity pass.
+
+Controlled actual lazy Dashboard module/503 reads retain focused main on settlement and cover all9 Sidebar views.320px100%/200% text, forced colors/reduced motion, full bounds/hit testing/solid outline/scoped computed link text>=4.5 and outline>=3 contrast pass. Root reviewed screenshots and current W3C primary guidance. Text enlargement is not blanket browser zoom; Chromium/link checks are not WCAG/AT certification. Remaining broad zoom/focus/contrast/motion/hierarchy/efficiency audits continue.
+
+Only App.jsx/App.css product changes; no backend/API/schema/provider/security change and no new backend full-suite claim. Frontend only restarted;2 local/container/served source checks match,11 other IDs/images/start times retained; existing one-shot bootstrapexited1 recorded untouched. Initial source observation during restart transiently reset, same readiness/source check subsequentlypassed without another restart. Earlier controlled wrong-heading selector failed1/8passes; corrected Command Center and final all12 passed, early failure excluded.
+
+Both canaries application-health200/shutdownexit0. Four guarded test DBs dropped with0connections/jobsdb OID16384 retained; both Manual cycles outbox unpublished/pending/lag0; exact6 UUID keys absent/root Redis deletes0. Owned copied offline model/cache, two Vite processes/temp configs removed. Root final review; independent CSS scout unable at cumulative thread limit.
+
+Work3cd898ee, archive345b8ef9, parent8b961b7b. Existing issue113 archive comment6046355438 updated with evidence; issue OPEN for explicit manual QA, no push. Current child complete; parent/goal remain unfinished. Continue broader accessibility/hierarchy and validated efficiency under accepted source/current contracts.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `3cd898ee` | (see git log) |
+| `8b961b7b` | (see git log) |
+
+### Testing
+
+- Full frontend436/45, final ESLint and Vite build passed; actual guarded PostgreSQL7 passed.
+- Final loaded12 browser cases passed:actual9 pluscontrolled3; host equivalent contracts passed.
+- First Tab/Enter/main continuation, accepted route/history/draft/request/nineteen-table
+  snapshots and real subsequent refused Manual discard prompt retained.
+- All9 controlled shell views/loading,320px100%/200% text, forced colors/reduced motion,
+  visible bounds/hit-testing and scoped computed text/outline contrast passed.
+- Original Detail/modal plus real Manual response-loss/unsent/save/worker/search/CSV passed.
+- Original App3 unit/3 browser causal failures reproduced; current bytes restored exactly.
+- Two loaded product source checks, eleven retained owners and owned cleanup passed.
+- Backend unchanged; prior full-suite baseline is not a newly rerun claim.
+
+### Status
+
+Selected keyboard entry child completed and archived; issue113 OPEN for explicit manual QA.
+Parent UI/UX program unfinished; autonomous goal ACTIVE.
+
+### Next Steps
+
+- Continue broader zoom/focus/contrast/motion, hierarchy and validated efficiency audits
+  under accepted851-line source/current contracts; preserve security exclusion.
+- Preserve ten unrelated tasks and explicit manual-QA issue policy; no push asserted.

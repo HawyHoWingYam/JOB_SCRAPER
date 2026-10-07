@@ -35,7 +35,7 @@ so ungoverned fragment navigation could switch views and discard route context.
   draft/history/request changes; next Tab enters main controls or safely waits.
 - [x] Loading/route/dirty form/modal/scroll/reflow/enlarged-text/forced-color paths
   and original actual consumer workflows pass appropriate verification.
-- [ ] Final full frontend checks, loaded source/runtime preservation, owned
+- [x] Final full frontend checks, loaded source/runtime preservation, owned
   cleanup, root review/spec and local completion records are complete.
 
 Standing autonomous authorization covers root decisions/artifact review/start,
