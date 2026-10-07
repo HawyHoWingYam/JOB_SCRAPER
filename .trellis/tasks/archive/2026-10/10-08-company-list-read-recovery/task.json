@@ -3,7 +3,7 @@
   "name": "company-list-read-recovery",
   "title": "Preserve Company browsing through list read failures",
   "description": "Retain successful Company list/detail and honest scope through bounded read failures; provide independent GET recovery and verify actual PG/API/browser outcomes.",
-  "status": "in_progress",
+  "status": "completed",
   "dev_type": "fullstack",
   "scope": "companies",
   "package": null,
@@ -11,11 +11,11 @@
   "creator": "karashawy",
   "assignee": "karashawy",
   "createdAt": "2026-10-08",
-  "completedAt": null,
+  "completedAt": "2026-10-08",
   "branch": "codex/offertoday-it-coverage-20260702",
   "base_branch": "codex/offertoday-it-coverage-20260702",
   "worktree_path": null,
-  "commit": null,
+  "commit": "24ec1253",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -28,7 +28,7 @@
     "frontend/src/components/companies/CompaniesPage.test.jsx",
     "frontend/e2e/companyListReadRecovery.spec.js"
   ],
-  "notes": "Selected Company list/detail read recovery complete and verified; original loaded25->0 becomes25->25, six causal component failures plus new region requirement, final frontend446/46/lint/build/actual PG23/original Company browser3/loaded10 and final new5 range/visual checks pass. Actual shared five-table digests unchanged; frontend only restarted/three sources/proxy/eleven other owners/health. Owned active0/canaryexit0/two exact DBs0connections/configs/Vite removed; no provider/model/Redis/security change. Root review/scout cumulative thread limit; issue118 manual QA pending. Work/archive/session metadata recorded at wrap-up; parent and broad goal unfinished.",
+  "notes": "Selected Company list/detail read recovery complete and verified; original loaded25->0 becomes25->25, six causal component failures plus new region requirement, final frontend446/46/lint/build/actual PG23/original Company browser3/loaded10 and final new5 range/visual checks pass. Actual shared five-table digests unchanged; frontend only restarted/three sources/proxy/eleven other owners/health. Owned active0/canaryexit0/two exact DBs0connections/configs/Vite removed; no provider/model/Redis/security change. Root review/scout cumulative thread limit; issue118 manual QA pending. Work24ec1253; archive/session metadata recorded at wrap-up; parent and broad goal unfinished.",
   "meta": {
     "github_issue": 118,
     "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/118"
