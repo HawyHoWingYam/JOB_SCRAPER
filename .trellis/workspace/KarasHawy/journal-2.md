@@ -1019,3 +1019,72 @@ population as preview; real scoped browser submission completes enrichment.
 - Inspect AI-ranked Related Jobs score/reason presentation against authoritative
   current API/browser behavior before choosing another implementation.
 - Preserve the ten unrelated active Trellis tasks.
+
+
+## Session 81: Retained AI filter visibility and exact removal
+
+**Date**: 2026-10-07
+**Task**: Retained AI filter visibility and exact removal
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Completed visible, individually removable retained AI selections without silently
+changing explicit run scope when pending metadata changes. Real worker flow proves
+stored conditions constrain preview until deliberately removed and remain visible
+after completion/reload with no pending Origin choice.
+
+### Main Changes
+
+- Add an always-visible Selected filters summary for Origins and both Source
+  classification levels, independent of search and Manual-only hidden controls.
+  Current full-hierarchy labels win; raw IDs remain visible when absent.
+- Treat pending choices as metadata rather than explicit-scope authority. Show
+  absence only after successful reads; loading/error/retry retain all conditions.
+- Exact per-value removal preserves other predicates/dates/limit and clears
+  transient acknowledgement. Final removal cannot preview global pending scope
+  until fresh acknowledgement; old preview identity invalidates immediately.
+- Independent Standards review clean. Spec review found cross-Origin label lookup
+  used scoped options. Root reproduced red, fixed complete-hierarchy normalization
+  and retained selector cascades; fresh focused reviewer confirms resolution.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `5ad42d56` | fix(ai): keep retained filter selections visible |
+| `f2856885` | chore(task): archive 10-07-ai-filter-selection-visibility |
+
+### Testing
+
+- Original missing-summary regression and review-discovered label regression both
+  failed before their fixes. Six meaningful added component cases cover absent/
+  unknown/mixed conditions, search, Manual hiding, metadata load/error/retry,
+  exact payload/storage preservation and acknowledgement reset.
+- Final frontend: 308 passed across37 files in20.85s. ESLint, build7.32s and
+  whitespace passed. Relevant real PostgreSQL public HTTP/queue:20 passed23.60s.
+  Backend production unchanged; prior full backend727/6skip remains baseline.
+- Real PG/Redis/enrichment+embedding worker browser:1 passed14.9s. Missing parent/
+  child IDs constrain preview0; explicit removals allow exact JobsDB run1, current
+  Summary/Skills/Related snapshot and one success event. Reload retains absent
+  JobsDB scope0; final removal produces no unacknowledged global preview.
+- Root inspected desktop/narrow images. Post-label-fix live real HTTP/browser
+  verifies qualified cross-Origin labels and unchanged Manual hiding/zero scope.
+  Final live navigation desktop/narrow:2 passed15.8s.
+- Source-mounted frontend restarted; JSX/CSS hashes match and API/frontend healthy.
+  Canary drained/removed; both owned *_test databases dropped after zero sessions;
+  exact UUID Redis prefix empty and model cache copy removed. Shared jobsdb OID
+  preserved. No schema/security change, paid AI or Source crawl.
+- Evidence: .trellis/tasks/archive/2026-10/10-07-ai-filter-selection-visibility/verification.md.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- The standing broad autonomous exploration goal remains active.
+- Fix confirmed Related Jobs presentation mismatch: AI snapshot has ordered
+  reasons without a numeric score; schema serializes combined_score:null and UI
+  Number(null) displays0%. Revalidate exact code and fix ordinal/score rendering.
+- Preserve the ten unrelated active Trellis tasks.

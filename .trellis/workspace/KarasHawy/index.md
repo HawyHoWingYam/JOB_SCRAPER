@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 80
+- **Total Sessions**: 81
 - **Last Active**: 2026-10-07
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~1021 | Active |
+| `journal-2.md` | ~1090 | Active |
 | `journal-1.md` | ~1968 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 81 | 2026-10-07 | Retained AI filter visibility and exact removal | `5ad42d56` | `codex/offertoday-it-coverage-20260702` |
 | 80 | 2026-10-07 | Pending AI Origin availability without classification paths | `13fccb4d` | `codex/offertoday-it-coverage-20260702` |
 | 79 | 2026-10-07 | Recover Manual Job saves after lost responses | `23297b33` | `codex/offertoday-it-coverage-20260702` |
 | 78 | 2026-10-07 | Source AI current-input fencing and snapshot freshness | `61abaf1b`, `104b646c` | `codex/offertoday-it-coverage-20260702` |
