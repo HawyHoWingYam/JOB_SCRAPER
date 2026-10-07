@@ -34,6 +34,7 @@ This directory contains guidelines for frontend development. Fill in each file w
 | [Ordinary Current Taxonomies](../backend/ordinary-current-taxonomies.md) | Governed Skill routes, stable-code reads, Candidate evidence, and no Company Industry product path | Active |
 | [Job Intelligence Product Reads](../backend/job-intelligence-product-surfaces.md) | Source evidence, Company/Skill composition, Candidate visibility, Related Jobs, and fixture parity | Active |
 | [Dashboard Operational Statistics](../backend/dashboard-operational-stats.md) | Retained-corpus enrichment, Skill and Candidate cards with partial refresh state | Active |
+| [Dashboard Telemetry Read State](./dashboard-telemetry-read-state.md) | Truthful independent AI telemetry, named section freshness, and retained reads | Active |
 | [Manual Job Search and Projections](../backend/manual-job-search-projections.md) | Manual Entry filtering, URLs, atomic embedding invalidation, snapshot freshness, and edit refresh | Active |
 | [Manual Job Save Recovery](./manual-job-save-recovery.md) | Same-tab submitted command retention, explicit replay, response loss, cancellation and storage failure | Active |
 | [Related Job Detail Navigation](./related-job-detail-navigation.md) | Single dialog hops, current rereads, unavailable-target recovery, Manual edit focus and Browser continuity | Active |

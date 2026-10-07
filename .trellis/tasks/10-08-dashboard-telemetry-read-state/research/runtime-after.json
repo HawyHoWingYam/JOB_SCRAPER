@@ -1,0 +1,9 @@
+{
+  "owners": 12,
+  "ids_images_startedAt_unchanged": true,
+  "running_health_ok": true,
+  "db_bootstrap_exit_unchanged": 1,
+  "frontend_changed_by_host_dev_server": true,
+  "owned_postgres_database": "dashboard_telemetry_contract_test",
+  "owned_postgres_cleanup": {"connections_before_drop": 0, "absent_after_drop": true}
+}

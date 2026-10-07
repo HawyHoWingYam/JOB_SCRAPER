@@ -1,0 +1,10 @@
+{
+  "owned_databases": ["dashboard_telemetry_contract_test"],
+  "connections_before_drop": 0,
+  "databases_absent_after_drop": true,
+  "owned_canary": null,
+  "owned_configs": [],
+  "root_redis_mutations": 0,
+  "external_provider_calls": 0,
+  "shared_jobsdb": "preserved"
+}

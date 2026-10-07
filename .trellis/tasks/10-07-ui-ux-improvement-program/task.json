@@ -36,7 +36,8 @@
     "10-08-manual-form-reflow",
     "10-08-crawl-recovery-contrast",
     "10-08-company-browse-reflow",
-    "10-08-company-list-read-recovery"
+    "10-08-company-list-read-recovery",
+    "10-08-dashboard-telemetry-read-state"
   ],
   "parent": null,
   "relatedFiles": [

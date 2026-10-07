@@ -1,0 +1,35 @@
+{
+  "id": "dashboard-telemetry-read-state",
+  "name": "dashboard-telemetry-read-state",
+  "title": "Make Dashboard telemetry availability and refresh scope explicit",
+  "description": "Expose truthful independent AI run telemetry and named Dashboard section freshness with actual read recovery verification.",
+  "status": "in_progress",
+  "dev_type": "frontend",
+  "scope": "dashboard",
+  "package": null,
+  "priority": "P1",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-08",
+  "completedAt": null,
+  "branch": "codex/offertoday-it-coverage-20260702",
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "10-07-ui-ux-improvement-program",
+  "relatedFiles": [
+    "frontend/src/components/Dashboard.jsx",
+    "frontend/src/components/Dashboard.css",
+    "frontend/src/components/Dashboard.test.jsx",
+    "frontend/e2e/dashboardTelemetryReadState.spec.js",
+    ".trellis/spec/frontend/dashboard-telemetry-read-state.md"
+  ],
+  "notes": "Causal loaded baseline reproduced actual AI overview200 then controlled503: UI reported Active runs0/No completed run yet. Implemented independent AI telemetry panel with truthful unavailable/null/zero/history handling, named per-section Loading/Refreshing/Current/Stale/Unavailable states, stats-failure independence and section-only retry. Component12/fullfrontend448/46/lint/build/browser4 at1366/760/320/overview-failure pass; guarded PG queue/origin21 pass. Actual API reads, selected delivery failures controlled; shared runtime/data preserved and owned DB0 connections before drop. Specs/research/runtime/cleanup recorded. Root review/scout thread limit; issue119 manual QA pending; broad goal/parent unfinished.",
+  "meta": {
+    "github_issue": 119,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/119"
+  }
+}

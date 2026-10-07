@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
-  AlertTriangle,
   BrainCircuit,
   Clock3,
   Database,
@@ -16,6 +15,12 @@ const SECTION_ENDPOINTS = {
   overview: "/stats/overview",
   aiOverview: "/ai/overview",
   skills: "/stats/skills?limit=30",
+};
+
+const SECTION_LABELS = {
+  overview: "Operational overview",
+  aiOverview: "AI run telemetry",
+  skills: "Skills",
 };
 
 function initialSections() {
@@ -120,6 +125,25 @@ export default function Dashboard({
     return values.length > 0 ? Math.max(...values) : null;
   }, [sections]);
 
+  const sectionStatus = (section) => {
+    if (section.loading && section.data) return "Refreshing";
+    if (section.loading) return "Loading";
+    if (section.error && section.data) return "Stale";
+    if (section.error) return "Unavailable";
+    return section.data ? "Current" : "Unavailable";
+  };
+
+  const sectionStatusDescription = (section) => {
+    const status = sectionStatus(section);
+    if (status === "Refreshing") return "Updating; last successful data remains visible.";
+    if (status === "Stale") return "Last successful data remains visible.";
+    if (status === "Unavailable") return "No successful read is available.";
+    if (status === "Loading") return "Waiting for the first successful read.";
+    return section.lastUpdated
+      ? `Updated at ${formatUpdatedAt(section.lastUpdated)}.`
+      : "Successfully loaded.";
+  };
+
   const statsSection = sections.overview;
   const aiSection = sections.aiOverview;
   const stats = statsSection.data;
@@ -141,9 +165,8 @@ export default function Dashboard({
   const ineligibleJobs = Number(
     stats?.ineligible_jobs || Math.max(totalJobs - aiEligibleJobs, 0),
   );
-  const activeRunsCount = Number(
-    aiOverview?.active_runs ?? aiOverview?.running_runs ?? 0,
-  );
+  const activeRunsRaw = aiOverview?.active_runs ?? aiOverview?.running_runs;
+  const activeRunsCount = activeRunsRaw == null ? null : Number(activeRunsRaw);
   const manualPendingJobs = aiOverview.manual_pending_jobs == null
     ? null : Number(aiOverview.manual_pending_jobs);
   const needsJobDescription = aiOverview.needs_job_description == null
@@ -155,6 +178,33 @@ export default function Dashboard({
   const pendingShare = hasAiEligibleCohort
     ? Math.round((pendingEnrichment / aiEligibleJobs) * 100)
     : null;
+  const hasLastCompletedRun = Boolean(aiSection.data)
+    && Object.prototype.hasOwnProperty.call(aiSection.data, "last_completed_run");
+  const lastCompletedRun = aiOverview.last_completed_run;
+  const lastCompletedRunLabel = !hasLastCompletedRun
+    ? "Unavailable"
+    : lastCompletedRun == null
+      ? "No completed run yet"
+      : lastCompletedRun.id || "Unavailable";
+  const lastCompletedRunDescription = !hasLastCompletedRun
+    ? "Completion history is unavailable."
+    : lastCompletedRun == null
+      ? "No completed run has been recorded."
+      : lastCompletedRun.id
+        ? "Most recently completed enrichment run."
+        : "Completion history is unavailable.";
+  const activeRunsLabel = activeRunsCount == null ? "Unavailable" : activeRunsCount.toLocaleString();
+  const activeRunsDescription = activeRunsCount == null
+    ? "Active run count is unavailable."
+    : activeRunsCount === 0
+      ? "No active AI runs."
+      : "AI runs currently in progress.";
+  const failedJobsLabel = failedJobsValue == null ? "Unavailable" : failedJobsValue.toLocaleString();
+  const failedJobsDescription = failedJobsValue == null
+    ? "Failure telemetry is unavailable."
+    : failedJobsValue === 0
+      ? "No failed Jobs currently open."
+      : "Failed Jobs require attention.";
 
   return (
     <div className="dashboard-container" aria-busy={isRefreshing}>
@@ -170,9 +220,18 @@ export default function Dashboard({
               : hasSectionError
                 ? "Refresh completed with stale sections."
                 : latestSuccessfulUpdate
-                  ? `Last refreshed at ${formatUpdatedAt(latestSuccessfulUpdate)}`
+                  ? `Latest section update at ${formatUpdatedAt(latestSuccessfulUpdate)}`
                   : "Dashboard has not loaded yet."}
           </p>
+          <ul className="dashboard-section-status-list" aria-label="Dashboard data status">
+            {Object.keys(SECTION_ENDPOINTS).map((key) => (
+              <li key={key}>
+                <span className="dashboard-section-status-label">{SECTION_LABELS[key]}</span>
+                <strong>{sectionStatus(sections[key])}</strong>
+                <small>{sectionStatusDescription(sections[key])}</small>
+              </li>
+            ))}
+          </ul>
         </div>
         <div className="dashboard-header-actions">
           <button
@@ -266,23 +325,6 @@ export default function Dashboard({
                       : "Pending share is unavailable until AI-eligible Jobs appear."}
                   </small>
                 </div>
-                <div className="dashboard-signal-item">
-                  <span>Failure watch</span>
-                  <strong>
-                    {failedJobsValue == null
-                      ? "N/A"
-                      : failedJobsValue === 0
-                        ? "Clear"
-                        : failedJobsValue.toLocaleString()}
-                  </strong>
-                  <small>
-                    {failedJobsValue == null
-                      ? "AI failure telemetry is unavailable"
-                      : failedJobsValue === 0
-                        ? "No failed Jobs currently open"
-                        : "Queue attention required"}
-                  </small>
-                </div>
               </div>
             </article>
 
@@ -300,19 +342,6 @@ export default function Dashboard({
                 </p>
               ) : null}
 
-              <div className="dashboard-action-meta">
-                <div>
-                  <span>Last completed run</span>
-                  <strong>
-                    {aiOverview.last_completed_run?.id ||
-                      "No completed run yet"}
-                  </strong>
-                </div>
-                <div>
-                  <span>Active runs</span>
-                  <strong>{activeRunsCount.toLocaleString()}</strong>
-                </div>
-              </div>
             </article>
           </section>
 
@@ -348,26 +377,52 @@ export default function Dashboard({
                 <div className="stat-label">Pending AI-Eligible Jobs</div>
               </div>
             </div>
-            <div className="stat-card glass-panel">
-              <div className="stat-icon-wrapper green-glow">
-                <AlertTriangle size={24} className="stat-icon" />
-              </div>
-              <div className="stat-info">
-                <div className="stat-value">
-                  {failedJobsValue == null
-                    ? "N/A"
-                    : failedJobsValue.toLocaleString()}
-                </div>
-                <div className="stat-label">
-                  {failedJobsValue == null
-                    ? "Failed Jobs Unavailable"
-                    : "Failed Jobs"}
-                </div>
-              </div>
-            </div>
           </div>
         </>
       ) : null}
+
+      <section className="dashboard-telemetry-panel glass-panel" aria-labelledby="ai-telemetry-heading">
+        <div className="dashboard-chart-heading">
+          <div>
+            <h3 id="ai-telemetry-heading">AI run telemetry</h3>
+            <p>Run activity and completion history from the independent AI overview read.</p>
+          </div>
+        </div>
+        {aiSection.loading ? (
+          <p className="dashboard-action-copy" role="status">
+            {aiSection.data ? "Refreshing AI run telemetry. Last successful values remain visible." : "Loading AI run telemetry…"}
+          </p>
+        ) : null}
+        {aiSection.error ? (
+          <div className="dashboard-compact-error" role="alert">
+            <strong>AI run telemetry {aiSection.data ? "is stale" : "is unavailable"}.</strong>
+            <span>{aiSection.error}</span>
+            {aiSection.lastUpdated ? (
+              <span>Last successful update: {formatUpdatedAt(aiSection.lastUpdated)}</span>
+            ) : null}
+            <button type="button" className="dashboard-inline-button" onClick={() => loadSection("aiOverview")}>
+              Retry AI telemetry
+            </button>
+          </div>
+        ) : null}
+        <div className="dashboard-telemetry-grid">
+          <article className="category-chart-summary-card" aria-label="Active AI runs">
+            <span>Active runs</span>
+            <strong>{activeRunsLabel}</strong>
+            <small>{activeRunsDescription}</small>
+          </article>
+          <article className="category-chart-summary-card" aria-label="Last completed AI run">
+            <span>Last completed run</span>
+            <strong>{lastCompletedRunLabel}</strong>
+            <small>{lastCompletedRunDescription}</small>
+          </article>
+          <article className="category-chart-summary-card" aria-label="Failed AI Jobs">
+            <span>Failed Jobs</span>
+            <strong>{failedJobsLabel}</strong>
+            <small>{failedJobsDescription}</small>
+          </article>
+        </div>
+      </section>
 
       <section className="dashboard-manual-panel glass-panel" aria-labelledby="manual-readiness-heading">
         <div className="dashboard-chart-heading">
@@ -385,20 +440,15 @@ export default function Dashboard({
         </div>
         {aiSection.loading ? (
           <p className="dashboard-action-copy" role="status">
-            {aiSection.data ? "Refreshing AI telemetry…" : "Loading AI telemetry…"}
+            {aiSection.data ? "Refreshing AI readiness values…" : "Waiting for AI readiness values…"}
           </p>
         ) : null}
         {aiSection.error ? (
-          <div className="dashboard-compact-error" role="alert">
-            <strong>AI run telemetry {aiSection.data ? "is stale" : "failed to load"}.</strong>
-            <span>{aiSection.error}</span>
-            {aiSection.lastUpdated ? (
-              <span>Last successful update: {formatUpdatedAt(aiSection.lastUpdated)}</span>
-            ) : null}
-            <button type="button" className="dashboard-inline-button" onClick={() => loadSection("aiOverview")}>
-              Retry AI telemetry
-            </button>
-          </div>
+          <p className="dashboard-action-copy dashboard-retained-readiness">
+            {aiSection.data
+              ? "Manual readiness values are retained while AI telemetry refreshes."
+              : "Manual readiness is unavailable until AI telemetry loads."}
+          </p>
         ) : null}
         <div className="dashboard-manual-grid">
           <article className="category-chart-summary-card" aria-label="Manual Jobs awaiting AI">

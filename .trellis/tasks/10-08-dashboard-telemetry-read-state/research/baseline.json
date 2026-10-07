@@ -1,0 +1,12 @@
+{
+  "baseline": "2b238ce6",
+  "actualRead": {
+    "active_runs": 0,
+    "last_completed_run": null,
+    "failed_jobs": 272
+  },
+  "controlledFailure": 503,
+  "rows": "LAST COMPLETED RUN\nNo completed run yet\nACTIVE RUNS\n0",
+  "summary": "Refresh completed with stale sections.",
+  "truthfulUnknown": false
+}

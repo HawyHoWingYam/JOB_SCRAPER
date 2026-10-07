@@ -85,10 +85,11 @@ describe("Dashboard", () => {
     });
     render(<Dashboard />);
     const readiness = screen.getByRole("region", { name: "Manual Job readiness" });
-    expect(within(readiness).getByText("Loading AI telemetry…")).toBeVisible();
+    const telemetry = screen.getByRole("region", { name: "AI run telemetry" });
+    expect(within(telemetry).getByText("Loading AI run telemetry…")).toBeVisible();
     await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
     expect(aiSignal.aborted).toBe(true);
-    expect(within(readiness).getByRole("button", { name: "Retry AI telemetry" })).toBeEnabled();
+    expect(within(telemetry).getByRole("button", { name: "Retry AI telemetry" })).toBeEnabled();
     expect(within(readiness).getAllByText("Unavailable")).toHaveLength(2);
     expect(within(readiness).queryByText("No Manual Jobs need a description.")).not.toBeInTheDocument();
     expect(screen.getByText("Python")).toBeVisible();
@@ -132,6 +133,46 @@ describe("Dashboard", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("does not present missing AI telemetry as zero activity or empty history", async () => {
+    globalThis.fetch = vi.fn((input) => {
+      if (String(input).includes("/stats/overview")) return jsonResponse(stats);
+      if (String(input).includes("/ai/overview")) return Promise.reject(new Error("AI overview offline"));
+      return jsonResponse(skills);
+    });
+    render(<Dashboard />);
+    const telemetry = await screen.findByRole("region", { name: "AI run telemetry" });
+    await waitFor(() => expect(within(telemetry).getByRole("alert")).toBeVisible());
+    expect(within(telemetry).getByRole("article", { name: "Active AI runs" })).toHaveTextContent("Unavailable");
+    expect(within(telemetry).getByRole("article", { name: "Last completed AI run" })).toHaveTextContent("Unavailable");
+    expect(within(telemetry).getByRole("article", { name: "Failed AI Jobs" })).toHaveTextContent("Unavailable");
+    expect(within(telemetry).queryByText("No completed run yet")).not.toBeInTheDocument();
+    const status = screen.getByRole("list", { name: "Dashboard data status" });
+    expect(within(status).getByText("AI run telemetry").parentElement).toHaveTextContent("Unavailable");
+  });
+
+  it("keeps AI telemetry readable when the operational overview fails", async () => {
+    globalThis.fetch = vi.fn((input) => {
+      const url = String(input);
+      if (url.includes("/stats/overview")) return Promise.reject(new Error("Corpus offline"));
+      if (url.includes("/ai/overview")) return jsonResponse({
+        ...aiOverview,
+        active_runs: 2,
+        failed_jobs: 4,
+        last_completed_run: { id: "run-42" },
+        manual_pending_jobs: 3,
+        needs_job_description: 1,
+      });
+      return jsonResponse(skills);
+    });
+    render(<Dashboard />);
+    const telemetry = await screen.findByRole("region", { name: "AI run telemetry" });
+    await waitFor(() => expect(within(telemetry).getByRole("article", { name: "Active AI runs" })).toHaveTextContent("2"));
+    expect(within(telemetry).getByRole("article", { name: "Last completed AI run" })).toHaveTextContent("run-42");
+    expect(within(telemetry).getByRole("article", { name: "Failed AI Jobs" })).toHaveTextContent("4");
+    expect(screen.getByRole("button", { name: "Retry overview" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Manual Job readiness" })).toHaveTextContent("3");
+  });
+
   it("renders real chart contracts and all three independently fetched sections", async () => {
     const user = userEvent.setup();
     const onNavigateToJobs = vi.fn();
@@ -159,7 +200,7 @@ describe("Dashboard", () => {
       screen.queryByRole("region", { name: "Job Intelligence Governance" }),
     ).not.toBeInTheDocument();
     expect(globalThis.fetch).toHaveBeenCalledTimes(3);
-    expect(await screen.findByText(/last refreshed at/i)).toBeInTheDocument();
+    expect(await screen.findByText(/latest section update at/i)).toBeInTheDocument();
     await user.click(
       screen.getByRole("button", { name: "View 4 Jobs matched to Python" }),
     );
@@ -217,12 +258,13 @@ describe("Dashboard", () => {
     const needs = within(readiness).getByRole("article", { name: "Needs job description" });
     await waitFor(() => expect(pending).toHaveTextContent("2"));
     await user.click(screen.getByRole("button", { name: "Refresh", exact: true }));
-    expect(within(readiness).getByRole("alert")).toHaveTextContent("AI run telemetry is stale.");
-    expect(within(readiness).getByRole("alert")).toHaveTextContent("Last successful update:");
+    const telemetry = screen.getByRole("region", { name: "AI run telemetry" });
+    expect(within(telemetry).getByRole("alert")).toHaveTextContent("AI run telemetry is stale.");
+    expect(within(telemetry).getByRole("alert")).toHaveTextContent("Last successful update:");
     expect(pending).toHaveTextContent("2");
     expect(needs).toHaveTextContent("1");
-    await user.click(within(readiness).getByRole("button", { name: "Retry AI telemetry" }));
-    expect(within(readiness).queryByRole("alert")).not.toBeInTheDocument();
+    await user.click(within(telemetry).getByRole("button", { name: "Retry AI telemetry" }));
+    expect(within(telemetry).queryByRole("alert")).not.toBeInTheDocument();
     expect(needs).toHaveTextContent("No Manual Jobs need a description.");
     expect(pending.querySelector("strong")).toHaveTextContent(/^0$/);
     expect(globalThis.fetch.mock.calls.slice(6).map(([input]) => String(input))).toEqual(["/api/ai/overview"]);
