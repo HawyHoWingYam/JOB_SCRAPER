@@ -91,3 +91,6 @@ of claiming no results. Real browser shrink tests use lexical public search;
 component tests cover generic semantic/hybrid consumption and the existing
 browser verifies actual ranked repair/CSV. No schema/migration/security change.
 This child delivery does not complete the parent UI/UX program or broad goal.
+
+Local work commit: `ee3474f4`. Only this child is archived; parent program
+and ten unrelated tasks remain active. Journal finalization follows archival.
