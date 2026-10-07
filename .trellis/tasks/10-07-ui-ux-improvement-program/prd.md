@@ -67,6 +67,9 @@ and efficiency audits continue, without changing or replacing the user's documen
 Rechecked after keyboard main-entry delivery: same851-line SHA. The measured
 ten-Tab repeated-navigation path now has an explicit route-preserving bypass;
 all-nine-view shell and actual saved/dirty consumer evidence are recorded below.
+Rechecked after reduced-motion delivery: same851-line accepted SHA. Section7.2/7.3
+now has measured live/lazy CSS preference and pending/progress feedback evidence;
+actual320px200% Manual Company radio crowding remains a named reflow audit.
 
 ## Delivery principles
 
@@ -107,7 +110,7 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 4.1–4.3 Visual system | P1/P2 state dimensions, hierarchy, interaction proposals | Separate posting/eligibility/freshness/execution, unknown neutral states, non-color cues. Company terminal success/partial/failure/unknown tones locally delivered with readable labels and actual browser checks; broader tokens/contrast/motion remain to audit. |
 | 5.1–5.4 Guidance | P1/P2 contextual help/notification/loading/recovery proposals | Existing shared client IDs/errors and page deadlines observed. Company retry, Browser recovery, Related retry and Manual entry repair locally delivered. Further recoveries must match actual cause/replay contract. |
 | 6.1–6.5 Efficiency features | P2/P3 presets, history, named searches, comparison/bulk candidates | Define draft-vs-apply, versioned full criteria, dates/capabilities, selection scope and item eligibility. No unsupported Remote/AI-state filter or bulk-delete inferred from examples. |
-| 7.1–7.4 Accessibility / responsive | Cross-stage P1 gate plus P1/P2 touch/reflow proposals | Child10-08-modal-interaction-ownership delivers all3 native dialogs, contained initial/wrapped/empty/static focus, actual background focus/AX exclusion, scoped close/guard/return and route release; sole scrolled Close remains reachable. Subsequent child10-08-keyboard-main-content delivers visible first-keyboard skip entry after actual ten-Tab baseline, preserving hash/history/drafts/guards and modal exclusion. Final frontend436/45/PG7/loaded actual9+controlled3, all9 shell views,320px100%/200% text, forced colors/reduced motion and scoped link contrast verified; original Detail/Manual save/recovery/worker/search/CSV retained. Only frontend restarted/11 owners retained/four guarded DBs/two canaries/exact UUID keys/cache copy cleaned. Issues112/113 manual QA pending. No blanket WCAG conformance. Next broader zoom, focus, contrast/motion and touch/reflow audits. |
+| 7.1–7.4 Accessibility / responsive | Cross-stage P1 gate plus P1/P2 touch/reflow proposals | Modal/keyboard children deliver native dialog isolation/focus/guard/return, visible route-preserving first-keyboard main entry and all9 shell views. Child10-08-reduced-motion-feedback now stops decorative CSS motion for live reduce preference/later lazy styles; readable Manual lookup status and current Company/AI widths/text/aria/terminal feedback remain. Final frontend436/45/PG7/loaded16(actual9+controlled7), actual saved Detail/Manual response-loss/replay/worker/search/CSV retained. Only frontend restarted/11 owners retained/four guarded DBs/exact6 UUID keys/cache/canaries cleaned. Issues112–114 await manual QA. Scoped Chromium evidence is not blanket WCAG/AT/zoom conformity. Newly observed320px200% Manual Company radio crowding/clipping, broader contrast/focus/touch/reflow remain audits. |
 | 8 / 18 Prioritization | Unified A–E evidence roadmap; no fixed duration | A baseline reconciliation -> B clarity/recovery -> C information/accessibility -> D validated features -> E measured infrastructure. Cross-stage gates apply to every selected task. |
 | 9 Measurement | Baselines before numerical targets | Use named fixed datasets/environments and actual recovery/CSV/task evidence. No fabricated engagement/performance/cost/fit statistics. |
 | 10 / 11 Reuse / formatting | Reuse primitives and rendered tokens; dates/salary/count/status clarity | No mandatory new component library/tabs/toasts. Child10-08-manual-product-field-ownership preserves real types on both Related paths with explicit origin, shared Browser/detail numeric salary including zero/currency, and pending Manual experience/numeric-bound priority. Frontend425/backend786+6skip/PG7/actual2+loaded2, real filter/edit/CSV/reload/read snapshots; four owners/eight retained/owned cleanup. Issue110 manual QA pending. Subsequent CSV child proved extra GET405 comes from tracing's cross-URL body fallback, fixed shared test relay and verified real CSV/command identity with API counters; no product GET alias or export change. Broader formatting audits remain. |
@@ -354,7 +357,28 @@ old-state claim has been confirmed. Selected work must have a task with evidence
     Parent14 local deliveries/13 completed linked children remains unfinished.
     Continue broader zoom/focus/contrast/motion, hierarchy and validated efficiency
     audits; no security work or new backend full-suite claim.
-15. Evaluate D efficiency features and E database/architecture work after named
+15. Completed delivery `10-08-reduced-motion-feedback` from7.2/7.3:
+    loaded reduce preference still spun Dashboard1.1s/Manual1s; lookup had no
+    readable pending cue. Global CSS now suppresses decorative animation/transition
+    across lazy styles and live preference changes; Manual existing state renders
+    readable status. Progress25→50→completed still updates widths/aria/text and
+    terminal feedback; no polling/command lifecycle change. Original1 component
+    and4 distinct browser causal failures; final frontend436/45/lint/build/PG7,
+    loaded16(actual9+controlled7) plus host16 pass. Original native modal/keyboard,
+    dirty exits/Back/drafts, actual19-table snapshots, exact Manual response-loss
+    replay/worker/current document/lexical/semantic/hybrid/CSV pass under reduce.
+    Loaded teardown relay failure excluded; keyboard afterEach waits for active
+    handlers without swallowing errors and final group13/13 passes. Only frontend
+    restarted/two changed local/container/served sources match/11 owners retained.
+    Four guarded DBs0connections removed; canariesexit0/exact6 UUID keys absent/
+    drain0/owned cache copy/temp configs/Vite removed/jobsdb OID16384 retained.
+    Work024f0546/archive6d0a65f5; root review/scout thread limit; issue114 OPEN for
+    explicit manual QA. Parent
+    fifteen local deliveries/fourteen completed linked children remains unfinished.
+    New320px200% Manual Company radio crowding/clipping is a specific next reflow
+    audit, not a conformance pass. Continue focus/contrast/hierarchy and validated
+    efficiency; security excluded; no new full backend-suite claim.
+16. Evaluate D efficiency features and E database/architecture work after named
    workflow evidence. Record deferred/declined choices; do not carry over the old
    speculative schedules/DDL/usage metrics or duplicate completed child tasks.
 
