@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/backend/dashboard-operational-stats.md", "reason": "Independent real metrics and refresh state"}
+{"file": ".trellis/spec/backend/manual-job-search-projections.md", "reason": "Manual source and editor mutation authority"}
+{"file": ".trellis/spec/backend/job-browser-search.md", "reason": "Normalized applied scopes, routes/session/export"}
+{"file": ".trellis/spec/frontend/page-loading.md", "reason": "Read ownership and bounded retry"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "Guarded owned real PostgreSQL tests"}

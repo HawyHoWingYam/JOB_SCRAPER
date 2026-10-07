@@ -18,6 +18,7 @@ GET /api/stats/skills?limit=<1..100>&category=<optional>
 
 ```js
 onSelectSkill(skill) -> #jobs?skill_ids=<stable-code>
+onNavigateToJobs({sourceSite: "manual"}) -> #jobs?source_site=manual
 ```
 
 ```python
@@ -34,6 +35,23 @@ EnrichmentRunService.get_job_queue_counts() -> dict[str, int]
   aborts superseded requests, retains prior successful data on partial failure,
   and marks only the failed section stale.
 - Skill drill-down serializes stable Skill codes through the shared Jobs route.
+- Manual readiness uses AI overview's `manual_pending_jobs` and
+  `needs_job_description`, not the stats backlog or `ineligible_jobs` as a proxy.
+  The Manual pending subset has evidence, nonblank descriptions and pending
+  freshness, excluding reserved Jobs. Needs-description counts retained Manual
+  Jobs with evidence and trimmed blank descriptions; it does not exclude
+  reservations or require a never-enriched timestamp. These populations are
+  disjoint. Preview may further exclude pending candidates before a run.
+- Render Manual readiness independently of stats overview success. Initial
+  loading has a status; absent/null fields or failed initial reads are unavailable,
+  never zero. Retain counts on refresh failure with the AI telemetry alert,
+  last successful timestamp and an AI-only retry. Genuine zero is an actual
+  successful response. AI telemetry feedback also governs run/failure signals.
+- `Review Manual Jobs` explicitly opens all Manual Entry Jobs using the public
+  source filter. Search has no missing-description filter; do not imply an exact
+  repair cohort. The existing detail editor saves Description and the existing
+  AI console starts enrichment explicitly. Dashboard reads/navigation/export and
+  Manual save do not start AI enrichment.
 - Queue counts are one SQL aggregate snapshot. Join Source projection and Manual
   evidence by their unique `job_id`; deduplicate reserved Job IDs before joining.
   Reservations belong to waiting/pending/running/stopping runs with pending/running
@@ -80,6 +98,19 @@ EnrichmentRunService.get_job_queue_counts() -> dict[str, int]
 - Dashboard tests assert exactly three independent endpoints, unified Refresh,
   stale retention, request cleanup, and Skill drill-down.
 - Route tests cover stable Skill codes.
+- Route tests also cover normalized supported source codes and combined Skills.
+- Dashboard tests cover readiness when stats fails, real zero vs unavailable,
+  stale retention/timestamp/AI-only retry, hung telemetry and late replacement.
+- `test_ai_origin_filter_options.py` verifies both public overviews against real
+  PostgreSQL before/after full Manual PATCH: Source pending1, Manual pending1,
+  blank Manual1 => total3/pending2/Manualpending1/missing1; repaired description
+  gives pending3/Manualpending2/missing0 with no AI timestamp.
+- `manualAIWorkflow.spec.js` extends the existing guarded real PG/Redis/worker
+  canary with Dashboard -> all Manual Jobs -> reload/CSV -> keyboard edit ->
+  refreshed counts -> explicit AI run -> current public saved detail, at
+  1366px/760px. Source controls must be excluded; input/event counts and run POSTs
+  prove the read workflow and save do not automatically enrich. Only external
+  extraction is controlled; the public routes and EnrichmentWorker are real.
 - `test_enrichment_queue_snapshot.py` uses real PostgreSQL and asserts literal
   counts for retained/deleted/evidence freshness/duplicate reservations, empty
   zero counts, and exactly one SQL statement.

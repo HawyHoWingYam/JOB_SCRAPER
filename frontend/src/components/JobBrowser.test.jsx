@@ -66,6 +66,7 @@ function searchFacets() {
       { id: 'jobsdb', label: 'JobsDB', count: 3 },
       { id: 'ctgoodjobs', label: 'CTGoodJobs', count: 0 },
       { id: 'offertoday', label: 'OfferToday', count: 0 },
+      { id: 'manual', label: 'Manual Entry', count: 2 },
     ],
     employment_types: productFixture.job_filters.employment_types.map(
       (option) => ({ ...option, id: option.code, count: 2 }),
@@ -448,6 +449,47 @@ describe('JobBrowser governed filters', () => {
         skill_ids: ['docker'],
       }),
     );
+  });
+
+  it('hydrates Manual source routes ahead of session and keeps source with Skills on route changes', async () => {
+    window.sessionStorage.setItem(JOB_BROWSER_SESSION_KEY, JSON.stringify({
+      version: 1, scope: { layers: [{ client_id: 'old', text_expression: 'old draft', structured_filters: { source_site: 'jobsdb' } }] },
+    }));
+    const { rerender } = render(<JobBrowser routeHash="#jobs?source_site=manual" />);
+    await waitFor(() => expect(jobSearchCalls()).toHaveLength(1));
+    expect(JSON.parse(jobSearchCalls()[0][1].body).scope.layers[0]).toMatchObject({
+      text_expression: '', structured_filters: { source_site: 'manual', skill_ids: [] },
+    });
+    rerender(<JobBrowser routeHash="#jobs?skill_ids=python&source_site=manual" />);
+    await waitFor(() => expect(jobSearchCalls()).toHaveLength(2));
+    expect(JSON.parse(jobSearchCalls()[1][1].body).scope.layers[0].structured_filters).toMatchObject({
+      source_site: 'manual', skill_ids: ['python'],
+    });
+    expect(JSON.parse(window.sessionStorage.getItem(JOB_BROWSER_SESSION_KEY)).scope.layers[0].structured_filters.source_site).toBe('manual');
+  });
+
+  it('applies Manual Entry selection to search, hash, export and same-tab restoration', async () => {
+    const user = userEvent.setup();
+    const download = mockDownloads();
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation((input, init) => String(input).includes('/search/export')
+      ? Promise.resolve({ ok: true, blob: async () => new Blob(['Manual CSV']) }) : baseFetch(input, init));
+    const { unmount } = render(<JobBrowser routeHash="#jobs" />);
+    const source = screen.getByLabelText('Source');
+    await waitFor(() => expect(source).toBeEnabled());
+    await user.selectOptions(source, 'manual');
+    await user.click(screen.getByRole('button', { name: 'Search all jobs' }));
+    await waitFor(() => expect(jobSearchCalls()).toHaveLength(2));
+    const applied = JSON.parse(jobSearchCalls()[1][1].body);
+    expect(applied.scope.layers[0].structured_filters.source_site).toBe('manual');
+    expect(window.location.hash).toBe('#jobs?source_site=manual');
+    await user.click(screen.getByRole('button', { name: 'Export 3 results' }));
+    await waitFor(() => expect(download).toHaveBeenCalled());
+    expect(JSON.parse(fetchCallsFor('/api/jobs/search/export')[0][1].body).scope).toEqual(applied.scope);
+    unmount();
+    render(<JobBrowser routeHash="#jobs" />);
+    await waitFor(() => expect(jobSearchCalls()).toHaveLength(3));
+    expect(JSON.parse(jobSearchCalls()[2][1].body).scope).toEqual(applied.scope);
   });
 
   it('restores the applied layered scope from the current tab at page one', async () => {

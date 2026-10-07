@@ -106,7 +106,7 @@ function formatPendingChangesLabel(count) {
 
 function createScopeFromRouteHash(routeHash) {
     const route = parseJobsRoute(routeHash);
-    if (route.skillIds.length === 0) {
+    if (route.skillIds.length === 0 && !route.sourceSite) {
         return createEmptyJobBrowserScope();
     }
 
@@ -114,6 +114,7 @@ function createScopeFromRouteHash(routeHash) {
     layer.structured_filters = {
         ...layer.structured_filters,
         skill_ids: route.skillIds,
+        source_site: route.sourceSite,
     };
     return replaceScopeWithLayer(createEmptyJobBrowserScope(), layer);
 }
@@ -127,7 +128,7 @@ function routeFiltersFromScope(scope) {
     const layer = normalizeLayerForSubmit(scope.layers[0]);
     if (layer.text_expression) return null;
 
-    const supportedKeys = new Set(['skill_ids']);
+    const supportedKeys = new Set(['skill_ids', 'source_site']);
     const hasUnsupportedFilter = Object.entries(layer.structured_filters).some(
         ([key, value]) => !supportedKeys.has(key) && hasQueryValue(value),
     );
@@ -135,6 +136,7 @@ function routeFiltersFromScope(scope) {
 
     return {
         skillIds: layer.structured_filters.skill_ids || [],
+        sourceSite: layer.structured_filters.source_site || '',
     };
 }
 

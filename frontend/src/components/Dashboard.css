@@ -91,6 +91,23 @@
   background: var(--color-bg-secondary);
 }
 
+.dashboard-manual-panel {
+  padding: var(--space-5);
+  background: var(--color-bg-secondary);
+  display: grid;
+  gap: var(--space-4);
+}
+
+.dashboard-manual-panel .dashboard-chart-heading {
+  margin-bottom: 0;
+}
+
+.dashboard-manual-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
 .dashboard-panel-eyebrow,
 .console-eyebrow,
 .filter-card-title,
@@ -458,6 +475,10 @@
   .category-chart-summary-grid,
   .skill-chart-summary-grid,
   .skill-chart-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .dashboard-manual-grid {
     grid-template-columns: 1fr;
   }
 

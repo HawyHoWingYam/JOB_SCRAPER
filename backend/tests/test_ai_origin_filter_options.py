@@ -11,7 +11,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
-from app.api import ai as ai_api, jobs as jobs_api
+from app.api import ai as ai_api, jobs as jobs_api, stats as stats_api
 from app.database import Base, get_db
 from app.job_intelligence.foundation import Provenance
 from app.job_intelligence.enrichment_evidence import source_enrichment_input_fingerprint
@@ -47,6 +47,7 @@ def client(database):
     app = FastAPI()
     app.include_router(ai_api.router)
     app.include_router(jobs_api.router, prefix="/api")
+    app.include_router(stats_api.router)
 
     def session():
         with database() as db:
@@ -152,6 +153,44 @@ def test_manual_needing_description_does_not_create_an_origin_option(client):
     assert client.get("/api/ai/pending/filter-options").json() == {"sources": []}
     preview = client.post("/api/ai/pending/preview", json={"filters": {"source_sites": ["manual"]}, "limit": 10})
     assert preview.json()["effective_item_count"] == 0
+
+
+def test_public_overviews_keep_manual_description_readiness_distinct_through_repair(database, client):
+    with database() as db:
+        add_source(db, "jobsdb")
+        db.commit()
+    missing_id = None
+    missing_company_id = None
+    for title, description in (("Manual ready", "Build Python"), ("Manual missing", "  \n ")):
+        response = client.post("/api/jobs/manual", headers={"Idempotency-Key": str(uuid4())}, json={
+            "title": title, "description": description,
+            "company": {"mode": "new", "name": title + " Company"},
+        })
+        assert response.status_code == 200, response.text
+        if title == "Manual missing":
+            missing_id = response.json()["id"]
+            missing_company_id = response.json()["company_id"]
+    overview = client.get("/api/ai/overview")
+    assert overview.status_code == 200, overview.text
+    assert {key: overview.json()[key] for key in (
+        "total_jobs", "ai_eligible_jobs", "pending_jobs", "manual_pending_jobs", "needs_job_description",
+    )} == {
+        "total_jobs": 3, "ai_eligible_jobs": 2, "pending_jobs": 2,
+        "manual_pending_jobs": 1, "needs_job_description": 1,
+    }
+    stats = client.get("/api/stats/overview")
+    assert stats.status_code == 200, stats.text
+    assert stats.json()["pending_enrichment"] == 2
+    repaired = client.patch(f"/api/jobs/manual/{missing_id}", headers={"Idempotency-Key": str(uuid4())},
+                            json={"title": "Manual missing", "description": "Build Python platforms",
+                                  "company": {"mode": "existing", "company_id": missing_company_id}})
+    assert repaired.status_code == 200, repaired.text
+    assert repaired.json()["ai_enriched_at"] is None
+    assert repaired.json()["enrichment_eligibility"] == "pending"
+    current = client.get("/api/ai/overview").json()
+    assert current["manual_pending_jobs"] == 2
+    assert current["needs_job_description"] == 0
+    assert client.get("/api/stats/overview").json()["pending_enrichment"] == 3
 
 
 def test_mixed_pathless_and_multi_path_jobs_preserve_source_qualified_hierarchy(database, client):

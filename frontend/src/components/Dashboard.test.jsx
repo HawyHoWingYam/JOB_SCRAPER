@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -73,6 +73,27 @@ describe("Dashboard", () => {
     expect(screen.getByText("Python")).toBeVisible();
   });
 
+  it("ends hung Manual telemetry without presenting a false empty queue", async () => {
+    vi.useFakeTimers();
+    let aiSignal;
+    globalThis.fetch = vi.fn((input, init) => {
+      if (String(input).includes("/ai/overview")) {
+        aiSignal = init.signal;
+        return new Promise((_resolve, reject) => init.signal.addEventListener("abort", () => reject(new DOMException("Cancelled", "AbortError"))));
+      }
+      return jsonResponse(String(input).includes("/stats/overview") ? stats : skills);
+    });
+    render(<Dashboard />);
+    const readiness = screen.getByRole("region", { name: "Manual Job readiness" });
+    expect(within(readiness).getByText("Loading AI telemetry…")).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
+    expect(aiSignal.aborted).toBe(true);
+    expect(within(readiness).getByRole("button", { name: "Retry AI telemetry" })).toBeEnabled();
+    expect(within(readiness).getAllByText("Unavailable")).toHaveLength(2);
+    expect(within(readiness).queryByText("No Manual Jobs need a description.")).not.toBeInTheDocument();
+    expect(screen.getByText("Python")).toBeVisible();
+  });
+
   it("ignores a superseded response even when its transport finishes after abort", async () => {
     let release;
     let overviewRequests = 0;
@@ -143,6 +164,85 @@ describe("Dashboard", () => {
       screen.getByRole("button", { name: "View 4 Jobs matched to Python" }),
     );
     expect(onNavigateToJobs).toHaveBeenLastCalledWith({ skillIds: ["python"] });
+  });
+
+  it("describes pending candidates without claiming a scheduled run", async () => {
+    globalThis.fetch = vi.fn((input) => {
+      if (String(input).includes("/stats/overview")) return jsonResponse(stats);
+      if (String(input).includes("/ai/overview")) return jsonResponse(aiOverview);
+      return jsonResponse(skills);
+    });
+    render(<Dashboard />);
+    expect(await screen.findByRole("heading", { name: "Pending enrichment" })).toBeVisible();
+    expect(screen.getByText("3 AI-eligible Jobs await enrichment. Preview candidates before starting a run.")).toBeVisible();
+    expect(screen.getByText("2 retained Jobs are currently ineligible for AI enrichment.")).toBeVisible();
+  });
+
+  it("shows Manual readiness and its honest repair entry when the corpus overview is unavailable", async () => {
+    const user = userEvent.setup();
+    const onNavigateToJobs = vi.fn();
+    globalThis.fetch = vi.fn((input) => {
+      if (String(input).includes("/stats/overview")) return Promise.reject(new Error("Corpus offline"));
+      if (String(input).includes("/ai/overview")) return jsonResponse({
+        ...aiOverview, manual_pending_jobs: 2, needs_job_description: 1,
+      });
+      return jsonResponse(skills);
+    });
+    render(<Dashboard onNavigateToJobs={onNavigateToJobs} />);
+    const readiness = await screen.findByRole("region", { name: "Manual Job readiness" });
+    expect(within(readiness).getByRole("article", { name: "Manual Jobs awaiting AI" })).toHaveTextContent("2");
+    expect(within(readiness).getByRole("article", { name: "Needs job description" })).toHaveTextContent("1");
+    expect(within(readiness).getByText(/Opens all Manual Entry Jobs/)).toBeVisible();
+    await user.click(within(readiness).getByRole("button", { name: "Review Manual Jobs" }));
+    expect(onNavigateToJobs).toHaveBeenCalledWith({ sourceSite: "manual" });
+    expect(globalThis.fetch).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole("button", { name: "Retry overview" })).toBeVisible();
+  });
+
+  it("retains stale Manual counts and retries only AI telemetry before showing genuine zero", async () => {
+    const user = userEvent.setup();
+    let aiRequests = 0;
+    globalThis.fetch = vi.fn((input) => {
+      if (String(input).includes("/stats/overview")) return jsonResponse(stats);
+      if (String(input).includes("/ai/overview")) {
+        aiRequests += 1;
+        if (aiRequests === 2) return Promise.reject(new Error("AI offline"));
+        return jsonResponse({ ...aiOverview, manual_pending_jobs: aiRequests === 1 ? 2 : 0, needs_job_description: aiRequests === 1 ? 1 : 0 });
+      }
+      return jsonResponse(skills);
+    });
+    render(<Dashboard />);
+    const readiness = screen.getByRole("region", { name: "Manual Job readiness" });
+    const pending = within(readiness).getByRole("article", { name: "Manual Jobs awaiting AI" });
+    const needs = within(readiness).getByRole("article", { name: "Needs job description" });
+    await waitFor(() => expect(pending).toHaveTextContent("2"));
+    await user.click(screen.getByRole("button", { name: "Refresh", exact: true }));
+    expect(within(readiness).getByRole("alert")).toHaveTextContent("AI run telemetry is stale.");
+    expect(within(readiness).getByRole("alert")).toHaveTextContent("Last successful update:");
+    expect(pending).toHaveTextContent("2");
+    expect(needs).toHaveTextContent("1");
+    await user.click(within(readiness).getByRole("button", { name: "Retry AI telemetry" }));
+    expect(within(readiness).queryByRole("alert")).not.toBeInTheDocument();
+    expect(needs).toHaveTextContent("No Manual Jobs need a description.");
+    expect(pending.querySelector("strong")).toHaveTextContent(/^0$/);
+    expect(globalThis.fetch.mock.calls.slice(6).map(([input]) => String(input))).toEqual(["/api/ai/overview"]);
+  });
+
+  it("keeps missing Manual telemetry unavailable while guarding against late superseded AI responses", async () => {
+    let release;
+    let requests = 0;
+    const old = new Promise(resolve => { release = resolve; });
+    globalThis.fetch = vi.fn((input) => {
+      if (String(input).includes("/stats/overview")) return jsonResponse(stats);
+      if (String(input).includes("/ai/overview")) return ++requests === 1 ? old : jsonResponse(aiOverview);
+      return jsonResponse(skills);
+    });
+    render(<StrictMode><Dashboard /></StrictMode>);
+    const readiness = screen.getByRole("region", { name: "Manual Job readiness" });
+    await waitFor(() => expect(within(readiness).getAllByText("Unavailable")).toHaveLength(2));
+    await act(async () => { release(await jsonResponse({ ...aiOverview, manual_pending_jobs: 999, needs_job_description: 999 })); });
+    expect(within(readiness).queryByText("999")).not.toBeInTheDocument();
+    expect(within(readiness).queryByText("No Manual Jobs need a description.")).not.toBeInTheDocument();
   });
 
   it("refreshes all sections while retaining and marking a failed section stale", async () => {

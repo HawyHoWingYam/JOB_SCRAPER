@@ -9,9 +9,10 @@ On 2026-10-07 the user asked:
 The active goal continues to authorize autonomous exploration, implementation and
 thorough full-flow verification across the database, backend and frontend, with
 root deciding priorities and without additional routine approval questions.
-The recommendation document is now an explicit input to that goal. Read its full
-2,867 lines before creating this program; use its user problems and proposals to
-find, compare and deliver improvements against the current product contracts.
+The recommendation document is an explicit input to that goal. Root read the
+original full 2,867 lines before creating this program, then reread the full
+updated 851 lines after the user asked to update the goal and continue. Use its
+user problems and acceptance criteria against current product contracts.
 
 The goal API exposes status updates only and cannot amend an active objective's
 text. This durable program records the additive instruction without falsely
@@ -19,11 +20,40 @@ completing or replacing the unfinished goal. The Company retry task continued as
 the execution task while this program was created with `--no-start`. Its completed
 verification supplies the first recorded delivery.
 
-Source: `docs/UI_UX_IMPROVEMENT_RECOMMENDATIONS.md`, document date 2025-01-07,
-footer version 2.0. Its old-state claims, illustrative fields, code snippets,
-effort estimates and proposed roadmap require current evidence. They are design
-inputs, not proof that a defect exists or a mandated implementation choice.
-The user's existing exclusion of security changes remains in force.
+## Recommendation source synchronization — 2026-10-07
+
+The user subsequently said the document was updated and instructed us to update
+our goal tracking and continue. Root personally reread all 851 current lines.
+Source: `docs/UI_UX_IMPROVEMENT_RECOMMENDATIONS.md`, SHA-256 `f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20`.
+The source is ignored by repository rule `.gitignore:134` (`docs/*`); this tracked
+program records the accepted revision without overwriting or force-adding the
+user's recommendation file.
+
+The header says reviewed 2026-10-07 / version3.0, with a static evidence baseline
+`e2a89ab0` plus then-local changes. Sections1–18 now distinguish Observed,
+Working-tree implementation, Proposal, Investigation and Deferred/excluded.
+They replace unsupported defect claims, sample DDL/components and conflicting
+schedules with current behavior and acceptance criteria. Section18 is the chosen
+A–E roadmap; accessibility, cancellation, truthful data and recovery are gates
+throughout, not a final polish stage. Root's subsequent local rollout/test records
+establish delivery status independently; source observations alone do not.
+
+The file also appends Section19, a complete Job Browser redesign candidate;
+its footer retains version2.1/date2025-01-07. Treat this as a mixed-revision
+proposal appendix. Include its search hierarchy, clearer actions, applied-filter
+visibility, discoverable presets/history/saved searches and card-state ideas in
+our audit. Its example search across title/Company/Skills conflicts with current
+Description-only text contracts, its two-mode sketch omits distinct lexical/
+semantic/hybrid capabilities, and sample Remote/AI-state fields, job.status,
+bookmark/share/comparison data require contracts. These examples are design
+hypotheses rather than implementation-ready replacements. Reconcile19 with
+sections2/6/7/9/18 before selecting changes. The five-week plan,70% click claim,
+engagement/completion/satisfaction baselines and targets have no measurement
+here and are not commitments or reported outcomes.
+
+Existing security exclusion remains. Section13.5/17 do not authorize security
+implementation; sections14/16 require measurement before indexes/cache/transport.
+User authorization for root to choose and continue implementation persists.
 
 ## Delivery principles
 
@@ -51,32 +81,35 @@ The user's existing exclusion of security changes remains in force.
 `To audit` means the recommendation is accepted for investigation, not that its
 old-state claim has been confirmed. Selected work must have a task with evidence.
 
-| Reference | Proposals to evaluate | Initial disposition and evidence needed |
+| Reference | Revised recommendation / disposition | Current evidence and selected work |
 | --- | --- | --- |
-| 1.1–1.3 Dashboard | Consolidate metrics, explain terminology, show freshness and independent refresh feedback | To audit current Dashboard contract, loading behavior and truthful metrics; compare before/after information hierarchy. |
-| 2.1 Job Browser search | Clear layer actions, contextual help and layer indicators | To audit committed/draft search ownership and usability without hiding advanced controls. |
-| 2.2–2.3 Retrieval and state | Explain retrieval choices; readable, accessible state names and badges | To audit current retrieval and freshness surfaces; preserve real mode semantics. |
-| 2.4–2.5 Browser feedback | Loading/empty guidance and export progress/outcome | Delivered: out-of-range nonzero-total page recovery with loading/empty/CSV verification; details below. Audit remaining export feedback separately. |
-| 3.1–3.5 Job Detail | Tabs/accordions, plain language, consistent empty states, related-job context/actions and prominent editing state | Delivered Related Job current-detail navigation, multihop Back, actionable recovery and Manual edit focus; remaining information architecture/copy to audit. |
-| 4.1–4.3 Visual system | State colors, panel hierarchy, hover/pressed/focus behavior | Observed candidate: Company terminal failure summary uses the same green styling as success (`CompaniesPage.jsx:365`, `CompaniesPage.css:374-377`); audit status/message ownership before choosing the change. Audit remaining tokens/contrast; retain non-color cues. |
-| 5.1–5.4 Guidance | Tooltips, notifications, skeletons and actionable recovery | Company retry, Job Browser page and Related detail/recommendation recovery delivered. Remaining shared/page behavior to audit. Persistent actionable errors must remain reviewable. |
-| 6.1–6.5 Features | Quick filters, history, saved searches, comparison and bulk actions | Candidate features; evaluate committed scope serialization, duplicate execution, persisted selection and user value before selecting. |
-| 7.1–7.3 Accessibility | Keyboard operation, names/live regions and focus return | Related navigation/edit/close focus and Browser refresh fallback delivered with component and actual desktop/narrow keyboard checks; remaining workflows to audit. Avoid conflicting global shortcuts. |
-| 8, 18 Roadmaps | Sequencing and phased delivery | Use evidence-based order below; original durations are not commitments. Security items excluded. |
-| 9 Metrics | Task completion/recovery/discovery/satisfaction and performance/accessibility targets | Aspirational targets; establish a reproducible baseline before claiming improvement or compliance. No fabricated usage statistics. |
-| 10–11, Appendices A–B | Shared components, tokens and examples | Reuse current components first; evaluate proposed primitives when a selected flow needs them. Examples are not copy-ready current contracts. |
-| 12 Testing | Dashboard, Browser, Detail and accessibility workflows | Incorporate relevant scenarios into each selected task's verification, with failure/recovery and narrow viewport evidence. |
-| 13.1–13.2 API contracts | Actionable errors and consistent pagination consumption | Company retry 409 reason delivered. Browser page recovery delivered with public PG/API/browser evidence. Evaluate compatibility before any response-wide redesign. |
-| 13.3–13.4 Operations | Long-running export/task feedback and API versioning | To audit actual operation ownership, deadlines and export size/latency. Choose background execution/versioning only when measured need and compatibility justify it. |
-| 13.5 Rate limiting | Throttling/protection | Excluded by existing user security constraint; no implementation task. |
-| 14.1–14.3 Database | Indexes, N+1 and aggregation efficiency | To audit real schema and queries; require query-count/EXPLAIN/latency evidence before index or query changes. Preserve filtered totals and soft-delete semantics. |
-| 14.4 Caching | Metrics/reference-data caching and stale-data handling | To audit measured cost and freshness contracts; define invalidation and prove write/read consistency before adding cache state. |
-| 14.5 Archival | Partitioning/retention of old data | Candidate only after scale/read-contract evidence; no destructive archival or deletion is authorized merely by this example. |
-| 15.1 Companies | Sorting, search, live Job counts, selection and export | To audit/design. Current Company schema has no Job count/read collection; any selected count must exclude deleted Jobs and avoid N+1. Retry reliability is the current prerequisite. |
-| 15.2 AI Settings | Guided setup/testing, active-run setting consequences and usage | To audit current profile/probe implementation first; doc's claim of no credential test is unverified. Explanations must match actual run configuration ownership; costs require real usage/pricing evidence. |
-| 15.3 Crawl Tasks | Task comparison and templates | Candidate features; audit current workflow before expanding it. Existing task notes/spec report completed collection-shrink recovery; verify current coverage before reopening it. |
-| 16.1–16.3 Architecture | Realtime updates, offline support and usage/monitoring | To audit polling/load, reconnect semantics, actual build paths and measurable needs. Do not replace polling or add tracking because an example exists. Offline UI must distinguish cached evidence from current server state. |
-| 17 Security; 18 security hardening | Authentication, security validation and SQL/security audit | Excluded by existing user security constraint. |
+| 1.1–1.3 Dashboard | P1/P2 clarity/hierarchy proposals; independent refresh already observed | Manual readiness/navigation locally delivered with real counts. Pending candidates must not be described as scheduled runs; stale/zero/unavailable tested. Further duplicated-metric hierarchy and named stale summary remain candidates. |
+| 2.1–2.3 Browser | P1 clearer replace/refine/edit wording, mode labels, applied/draft visibility | Preserve layered AND intersection, parser rules, Description-only text and committed retrieval/export ownership. Prototype new wording before broad replacement; Section19 supplies layout hypotheses. |
+| 2.4 Browser recovery | Observed behavior / P1 regression gate | Locally delivered collection-shrink recovery, public PG/browser desktop/narrow checks and retained failure context. Loading/no-data guidance remains an incremental audit. |
+| 2.5 Export | Existing scope/deadline/cancellation; P1 feedback proposal | Preserve10,000-row cap/ranked bounds. Next audit: oversized-scope action, download-request wording, actual CSV non-ASCII/multiline/quoting/counts. No disk-save or snapshot guarantee. |
+| 2.6 Navigation | P1/P2 proposal | Same-tab applied layers already restore. Manual source URL/submit/export selected; history/named searches/full mode/page/scroll persistence remain separate features. |
+| 3.1–3.3 Detail | P1/P2 grouping/provenance/field-state proposals | Preserve Source evidence vs governed Skills vs generated interpretation, historical saved content and actual freshness. Compare anchor/disclosure/tabs using real review flows before choosing. |
+| 3.4 Related Jobs | Source observes then-local implementation; P1 regressions | Subsequently locally committed/loaded and fully verified navigation, Back/current rereads, retry and focus. Preserve AI-ranked vs similarity and reasons; similarity is not calibrated personal fit. |
+| 3.5 Manual editing | P1 proposal / regression scope | Existing idempotent response-loss recovery and current edit/read refresh retained. This child verifies blank description repair. Dirty Escape/backdrop/close/navigation remains a candidate audit. |
+| 4.1–4.3 Visual system | P1/P2 state dimensions, hierarchy, interaction proposals | Separate posting/eligibility/freshness/execution, unknown neutral states, non-color cues. Company terminal outcome green styling remains observed candidate; tokens/contrast/motion require rendered checks. |
+| 5.1–5.4 Guidance | P1/P2 contextual help/notification/loading/recovery proposals | Existing shared client IDs/errors and page deadlines observed. Company retry, Browser recovery, Related retry and Manual entry repair locally delivered. Further recoveries must match actual cause/replay contract. |
+| 6.1–6.5 Efficiency features | P2/P3 presets, history, named searches, comparison/bulk candidates | Define draft-vs-apply, versioned full criteria, dates/capabilities, selection scope and item eligibility. No unsupported Remote/AI-state filter or bulk-delete inferred from examples. |
+| 7.1–7.4 Accessibility / responsive | Cross-stage P1 gate plus P1/P2 touch/reflow proposals | Local keyboard Related/Manual flows and1366/760 verified; no blanket WCAG conformance. Next audit skip link, dirty dialog exits/trap/background,320px/zoom, contrast/motion/long multilingual content. |
+| 8 / 18 Prioritization | Unified A–E evidence roadmap; no fixed duration | A baseline reconciliation -> B clarity/recovery -> C information/accessibility -> D validated features -> E measured infrastructure. Cross-stage gates apply to every selected task. |
+| 9 Measurement | Baselines before numerical targets | Use named fixed datasets/environments and actual recovery/CSV/task evidence. No fabricated engagement/performance/cost/fit statistics. |
+| 10 / 11 Reuse / formatting | Reuse primitives and rendered tokens; dates/salary/count/status clarity | No mandatory new component library/tabs/toasts. Audit timezone distinctions, intact salary units, unavailable vs zero and long/unknown values. |
+| 12 / Appendices A–B | Source entry points, regression scenarios, glossary and per-change records | Each child records public seams, actual vs controlled traffic, success/failure/race/cleanup evidence and limits. Source checklist is not a claim tests passed. |
+| 13.1–13.4 APIs / operations | P1–P3 additive recovery and measured lifecycle proposals | Existing error normalization, run/outbox infrastructure, pagination and preload observed. No generic queue/envelope/version redesign without actual compatibility need. |
+| 13.5 / 17 Security | Excluded implementation | No authentication/throttling/security audit changes. Normal valid field/search constraints and truthful existing errors remain in UX scope. |
+| 14.1–14.4 Database | Measurement-required indexes/N+1/aggregate/cache investigations | Withdraw speculative missing-index/N+1 assumptions. Require real query counts/EXPLAIN/latency and unchanged counts; caching needs invalidation/TTL/write-read contracts. |
+| 14.5 Retention | Deferred separate lifecycle decision | No partition/archive/delete inferred or authorized by examples. |
+| 15.1 Companies | P1/P2 outcomes/read recovery; other feature demand separately | Retry ID isolation/actionable409/saved-description retention locally delivered. Outcome styling, then real supported search/sort/count/export candidates remain. |
+| 15.2 Settings | Existing draft tests observed; P1 discoverability/readiness proposal | Audit tested/saved/configured/Jobs-vs-Companies-ready ownership. Tests may call providers; new runs/active settings and cost claims require actual contracts. |
+| 15.3 Operations | P1/P2 lifecycle/partial outcomes; P3 templates/comparison | Preserve existing source-scoped wizard, polling, cancellation acknowledgement and selected context. No second unvalidated authoring flow. |
+| 15.4 Whole journey | P2 first-use/navigation proposal | Include empty/non-AI path collect -> browse -> inspect -> analyze -> export and meaningful return context. Manual Dashboard repair is a selected first-use seam. |
+| 16.1–16.3 Architecture | P2/P3 measured transport/offline/monitoring options | Existing non-overlapping polls/request IDs first. No blanket WebSockets/service-worker/analytics rewrite; cached reads and unknown offline must be distinguished. |
+| 19.1–19.3 Browser redesign | Accepted for a prioritized evidence/prototype audit | Compare compact search/control hierarchy, visible results/applied filters, accessible filters/cards and discoverable supported presets. Preserve distinct actions/three modes/current API data; optional history/save/bookmark/share/comparison have independent contracts. |
+| 19.4–19.7 Plan and targets | Unmeasured hypotheses; reconciled with8/9/18 | Measure the proposed Python/date/experience task before claiming3 clicks,70% reduction or usage gains. Five-week effort/15–20 components not commitments. Accessibility starts with core changes. |
 
 ## Initial execution order
 
@@ -117,20 +150,28 @@ old-state claim has been confirmed. Selected work must have a task with evidence
    retained, owned DB/UUID streams/cache copy drained/removed. See the archived
    child verification. This maps to recommendation 3.4/5.4/7/12/Phase4 and does
    not complete the remaining coverage audit.
-4. Audit the highest-impact current UI gaps in independent, narrow read-only
-   explorations: terminology/loading/error recovery, Detail information/focus,
-   accessibility and Dashboard metrics, including the observed Company terminal
-   failure color above. Root reads foundational design docs and
-   chooses the resulting implementation tasks.
-   Read-only Dashboard audit found candidates around Manual readiness visibility
-   and displayed-vs-returned governed Skill counts. Existing AI-eligible backlog
-   wording is qualified; root must verify the intended population before calling
-   it a count defect. Root also decides whether unbucketed skills need display
-   or a clearer count explanation. Keep these as candidates until selected with
-   current contracts and a meaningful regression.
-5. Evaluate feature and database/architecture proposals after current workflow
-   reliability and usability gaps. Advance a proposal when its evidence and
-   benefit justify the scope; record deferred/declined choices with reasons.
+4. Completed delivery `10-07-dashboard-manual-readiness`: expose independent
+   Manual pending/missing-description counts and honest loading/unavailable/stale/
+   zero/retry; restore the supported Manual source filter through UI/routes/tab/
+   export; link Dashboard to all Manual Jobs and existing editor. Updated1.1
+   separates pending candidates from scheduled work. Root reread851-line updated
+   source and synchronized this program including19. Verification:frontend355/
+   backend761+6 skipped, actual PG HTTP+snapshot21, real PG/Redis/worker/browser3,
+   final loaded repair2/live page reads2/geometry2, quality and original plus
+   revision Standards0/Spec0. Only frontend restarted; eleven owners preserved;
+   owned DB/streams/cache copy drained/removed, jobsdb retained. Archived child
+   verification records full evidence. Issue100 awaits explicit user manual QA.
+5. Prioritize the revised Section2/19 Browser clarity audit next: current
+   terminology/action/layout evidence, actual dataset and representative laptop/
+   narrow/keyboard tasks, then prototype wording/hierarchy before implementation.
+   Preserve search semantics, applied/export ownership, current mode capabilities
+   and accessibility. Keep Company outcome styling, dirty Manual exits, Settings
+   readiness, field/provenance and export recovery as competing evidenced items.
+   Skills null-bucket/returned naming remains a candidate, not a demonstrated
+   current canonical production omission; current catalog has no Other root.
+6. Evaluate D efficiency features and E database/architecture work after named
+   workflow evidence. Record deferred/declined choices; do not carry over the old
+   speculative schedules/DDL/usage metrics or duplicate completed child tasks.
 
 This order can change with verified impact or new user steering. It does not
 erase the original autonomous goal or limit exploration to the document.

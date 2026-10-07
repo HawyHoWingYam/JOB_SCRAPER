@@ -143,6 +143,13 @@ readJobBrowserSession(sessionStorage) -> normalizedScope | null
   `sessionStorage`. Explicit route seeds take precedence; drafts, pagination,
   and URLs are not persisted. Normalization preserves supported hidden backend
   fields as well as visible FilterPanel fields.
+- Shared Jobs hashes serialize optional normalized `source_site` (JobsDB,
+  CTGoodJobs, OfferToday or Manual Entry codes) plus stable `skill_ids`. Route
+  seeds win over previous tab scopes and support in-place changes. Representable
+  single-layer source/Skill scopes round-trip; text/other dimensions or multiple
+  layers keep the bare `#jobs` and versioned session contract. Normalize source
+  codes through one utility for both routes and query/session payloads; Manual
+  must survive visible Source selection, applied scope, reload and CSV export.
 
 ### 4. Validation & Error Matrix
 

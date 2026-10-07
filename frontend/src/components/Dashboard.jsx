@@ -144,11 +144,15 @@ export default function Dashboard({
   const activeRunsCount = Number(
     aiOverview?.active_runs ?? aiOverview?.running_runs ?? 0,
   );
+  const manualPendingJobs = aiOverview.manual_pending_jobs == null
+    ? null : Number(aiOverview.manual_pending_jobs);
+  const needsJobDescription = aiOverview.needs_job_description == null
+    ? null : Number(aiOverview.needs_job_description);
   const hasAiEligibleCohort = aiEligibleJobs > 0;
   const enrichmentCoverage = hasAiEligibleCohort
     ? Math.round((eligibleEnrichedJobs / aiEligibleJobs) * 100)
     : null;
-  const queuePressure = hasAiEligibleCohort
+  const pendingShare = hasAiEligibleCohort
     ? Math.round((pendingEnrichment / aiEligibleJobs) * 100)
     : null;
 
@@ -252,14 +256,14 @@ export default function Dashboard({
                   </small>
                 </div>
                 <div className="dashboard-signal-item">
-                  <span>Queue pressure</span>
+                  <span>Pending share</span>
                   <strong>
-                    {queuePressure == null ? "N/A" : `${queuePressure}%`}
+                    {pendingShare == null ? "N/A" : `${pendingShare}%`}
                   </strong>
                   <small>
                     {hasAiEligibleCohort
                       ? `${pendingEnrichment.toLocaleString()} AI-eligible Jobs still waiting for AI`
-                      : "Queue pressure is unavailable until AI-eligible Jobs appear."}
+                      : "Pending share is unavailable until AI-eligible Jobs appear."}
                   </small>
                 </div>
                 <div className="dashboard-signal-item">
@@ -284,30 +288,15 @@ export default function Dashboard({
 
             <article className="dashboard-action-panel glass-panel">
               <p className="dashboard-panel-eyebrow">Next Action</p>
-              <h3>Enrichment queue</h3>
-              {aiSection.error ? (
-                <div className="dashboard-compact-error" role="alert">
-                  AI run telemetry{" "}
-                  {aiSection.data ? "is stale" : "failed to load"}:{" "}
-                  {aiSection.error}
-                  <button
-                    type="button"
-                    className="dashboard-inline-button"
-                    onClick={() => loadSection("aiOverview")}
-                  >
-                    Retry AI telemetry
-                  </button>
-                </div>
-              ) : null}
+              <h3>Pending enrichment</h3>
               <p className="dashboard-action-copy">
                 {pendingEnrichment > 0
-                  ? `${pendingEnrichment.toLocaleString()} AI-eligible Jobs are staged for AI processing.`
+                  ? `${pendingEnrichment.toLocaleString()} AI-eligible Jobs await enrichment. Preview candidates before starting a run.`
                   : "The AI-eligible enrichment backlog is clear."}
               </p>
               {ineligibleJobs > 0 ? (
                 <p className="dashboard-action-copy">
-                  {ineligibleJobs.toLocaleString()} acquired Jobs are not in the
-                  AI queue yet.
+                  {ineligibleJobs.toLocaleString()} retained Jobs are currently ineligible for AI enrichment.
                 </p>
               ) : null}
 
@@ -379,6 +368,54 @@ export default function Dashboard({
           </div>
         </>
       ) : null}
+
+      <section className="dashboard-manual-panel glass-panel" aria-labelledby="manual-readiness-heading">
+        <div className="dashboard-chart-heading">
+          <div>
+            <h3 id="manual-readiness-heading">Manual Job readiness</h3>
+            <p>Add descriptions before sending Manual Jobs to AI Enrichment.</p>
+          </div>
+          <button
+            type="button"
+            className="dashboard-inline-button"
+            onClick={() => onNavigateToJobs?.({ sourceSite: "manual" })}
+          >
+            Review Manual Jobs
+          </button>
+        </div>
+        {aiSection.loading ? (
+          <p className="dashboard-action-copy" role="status">
+            {aiSection.data ? "Refreshing AI telemetry…" : "Loading AI telemetry…"}
+          </p>
+        ) : null}
+        {aiSection.error ? (
+          <div className="dashboard-compact-error" role="alert">
+            <strong>AI run telemetry {aiSection.data ? "is stale" : "failed to load"}.</strong>
+            <span>{aiSection.error}</span>
+            {aiSection.lastUpdated ? (
+              <span>Last successful update: {formatUpdatedAt(aiSection.lastUpdated)}</span>
+            ) : null}
+            <button type="button" className="dashboard-inline-button" onClick={() => loadSection("aiOverview")}>
+              Retry AI telemetry
+            </button>
+          </div>
+        ) : null}
+        <div className="dashboard-manual-grid">
+          <article className="category-chart-summary-card" aria-label="Manual Jobs awaiting AI">
+            <span>Manual Jobs awaiting AI</span>
+            <strong>{manualPendingJobs == null ? "Unavailable" : manualPendingJobs.toLocaleString()}</strong>
+            <small>Pending Manual candidates with descriptions, excluding Jobs already reserved for a run. Preview in AI Enrichment before starting a run.</small>
+          </article>
+          <article className="category-chart-summary-card" aria-label="Needs job description">
+            <span>Needs job description</span>
+            <strong>{needsJobDescription == null ? "Unavailable" : needsJobDescription.toLocaleString()}</strong>
+            <small>{needsJobDescription === 0
+              ? "No Manual Jobs need a description."
+              : "Manual Jobs with blank descriptions need an edit before AI enrichment."}</small>
+          </article>
+        </div>
+        <p className="dashboard-action-copy">Opens all Manual Entry Jobs. Open a Job, choose Edit Manual Job, and add its description. Saving does not start AI enrichment.</p>
+      </section>
 
       <div className="charts-grid">
         <div className="chart-wrapper glass-panel dashboard-chart-panel">

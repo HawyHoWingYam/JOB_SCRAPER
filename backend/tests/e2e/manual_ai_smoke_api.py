@@ -25,20 +25,27 @@ def create_app():
     if not (make_url(settings.database_url).database or "").endswith("_test"):
         raise RuntimeError("Manual AI smoke API requires a dedicated *_test database")
 
-    from app.api import ai as ai_api, companies as companies_api, jobs as jobs_api
+    from app.api import ai as ai_api, companies as companies_api, jobs as jobs_api, stats as stats_api
     from app.api.internal_recommendations import get_similar_jobs_internal
     from app.database import Base, SessionLocal, engine
-    from app.job_intelligence.source_attributes import EMPLOYMENT_TYPE_SEEDS
+    from app.job_intelligence.source_attributes import (
+        EMPLOYMENT_TYPE_SEEDS, SourceJobAttributeEvidence, SourceJobAttributes,
+    )
     from app.messaging.outbox_publisher import OutboxPublisher
     from app.messaging.redis_stream_bus import RedisStreamBus
-    from app.messaging.topics import STREAM_JOB_LIFECYCLE, STREAM_CRAWL_PROGRESS
+    from app.messaging.topics import (
+        STREAM_JOB_LIFECYCLE, STREAM_CRAWL_PROGRESS,
+        STREAM_JOB_INTELLIGENCE_PROJECTIONS, STREAM_JOB_EMBEDDING,
+    )
     from app.models.current_taxonomy import (
         CurrentJobSkillAssignment, CurrentJobSkillMention, CurrentTaxonomyNodeRecord,
     )
+    from app.models import Company
     from app.models.event_outbox import EventOutbox
     from app.models.manual_job import ManualJobEvidence
     from app.models.related_jobs_snapshot import JobRelatedJobsSnapshot
     from app.models.source_job_attributes import EmploymentType
+    from app.repositories.job_repository import JobRepository
     from app.services import ai_enrichment_service
     from app.workers.run_enrichment_worker import EnrichmentWorkerService
     from manual_job_test_support import PrefixedRedis
@@ -121,7 +128,10 @@ def create_app():
             release.set()
             stopped.set()
             await task
-            connection.delete(prefix + STREAM_JOB_LIFECYCLE, prefix + STREAM_CRAWL_PROGRESS)
+            connection.delete(*(prefix + topic for topic in (
+                STREAM_JOB_LIFECYCLE, STREAM_CRAWL_PROGRESS,
+                STREAM_JOB_INTELLIGENCE_PROJECTIONS, STREAM_JOB_EMBEDDING,
+            )))
             connection.close()
             engine.dispose()
 
@@ -129,15 +139,24 @@ def create_app():
     app.include_router(jobs_api.router, prefix="/api")
     app.include_router(companies_api.router, prefix="/api")
     app.include_router(ai_api.router)
+    app.include_router(stats_api.router)
     app.add_api_route("/api/jobs/{job_id}/similar", get_similar_jobs_internal, methods=["GET"])
 
     @app.get("/api/test/manual-ai")
-    def state():
+    def state(job_id: str | None = None):
         with SessionLocal() as db:
-            evidence = db.query(ManualJobEvidence).first()
-            snapshot = db.query(JobRelatedJobsSnapshot).first()
-            assignments = db.query(CurrentJobSkillAssignment).all()
+            evidence_query = db.query(ManualJobEvidence)
+            snapshot_query = db.query(JobRelatedJobsSnapshot)
+            assignment_query = db.query(CurrentJobSkillAssignment)
+            if job_id:
+                evidence_query = evidence_query.filter_by(job_id=job_id)
+                snapshot_query = snapshot_query.filter_by(source_job_id=job_id)
+                assignment_query = assignment_query.filter_by(job_id=job_id)
+            evidence = evidence_query.first()
+            snapshot = snapshot_query.first()
+            assignments = assignment_query.all()
             return {
+                "redis_prefix": prefix,
                 "inputs": inputs,
                 "evidence_hash": evidence.evidence_hash if evidence else None,
                 "enriched_hash": evidence.enriched_evidence_hash if evidence else None,
@@ -146,7 +165,27 @@ def create_app():
                            for row in assignments],
                 "mention_count": db.query(CurrentJobSkillMention).count(),
                 "success_events": db.query(EventOutbox).filter_by(event_type="job.enriched").count(),
+                "event_count": db.query(EventOutbox).count(),
+                "unpublished_events": db.query(EventOutbox).filter(EventOutbox.status != "published").count(),
             }
+
+    @app.post("/api/test/manual-ai/source-fixture")
+    def source_fixture():
+        with SessionLocal() as db:
+            identity = f"manual-readiness-source:{uuid4()}"
+            company = Company(company_id=identity, source_site="jobsdb", name="Readiness Source Company")
+            db.add(company)
+            db.flush()
+            job, _ = JobRepository().upsert_source_job(db, {
+                "job_id": identity, "source_site": "jobsdb", "source_job_id": identity,
+                "company_id": company.id, "title": "Collected readiness control",
+                "description": "Build reliable Python platforms",
+            }, auto_commit=False)
+            SourceJobAttributes(db).project(job.id, SourceJobAttributeEvidence(
+                source_site="jobsdb", classification_paths=(), employment_labels=(),
+            ))
+            db.commit()
+            return {"id": str(job.id), "title": job.title}
 
     @app.post("/api/test/manual-ai/release")
     def release_provider():

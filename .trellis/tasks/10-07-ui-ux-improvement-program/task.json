@@ -20,12 +20,13 @@
   "subtasks": [],
   "children": [
     "10-07-job-browser-page-recovery",
-    "10-07-related-job-detail-navigation"
+    "10-07-related-job-detail-navigation",
+    "10-07-dashboard-manual-readiness"
   ],
   "parent": null,
   "relatedFiles": [
     "docs/UI_UX_IMPROVEMENT_RECOMMENDATIONS.md"
   ],
-  "notes": "2026-10-07 explicit additive user goal instruction recorded in prd.md. Created --no-start to preserve the current Company retry task. Goal remains active; root decides and implements, scouts read-only, security excluded. Full coverage audit and selected deliveries pending.",
+  "notes": "Active unbounded goal; root read original2867 and updated851-line UI/UX source. Revised coverage1\u201319, SHA256 and v3/legacy19 boundary recorded. Four local deliveries recorded, current Manual child verified. Parent remains planning/unfinished; next prioritize current Browser2/19 clarity prototype/evidence and residual candidates. Security excluded; preserve ten unrelated tasks.",
   "meta": {}
 }

@@ -1,3 +1,5 @@
+import { normalizeSourceSite } from '../utils/jobSourceSite';
+
 const EMPTY_QUERY = {
   search_query: '',
   source_site: '',
@@ -19,15 +21,8 @@ const EMPTY_QUERY = {
   salary_max: '',
 };
 
-const SUPPORTED_SOURCE_SITES = new Set(['jobsdb', 'ctgoodjobs', 'offertoday']);
-
 function normalizeValue(value) {
   return typeof value === 'string' ? value.trim() : '';
-}
-
-function normalizeSourceSite(value) {
-  const normalized = normalizeValue(value).toLowerCase();
-  return SUPPORTED_SOURCE_SITES.has(normalized) ? normalized : '';
 }
 
 function getRawNumericString(value) {

@@ -1,3 +1,5 @@
+import { normalizeSourceSite } from './utils/jobSourceSite';
+
 export const VALID_APP_VIEWS = new Set([
   'dashboard',
   'jobs',
@@ -12,6 +14,7 @@ export const VALID_APP_VIEWS = new Set([
 
 const JOB_ROUTE_FILTER_KEYS = {
   skillIds: 'skill_ids',
+  sourceSite: 'source_site',
 };
 const MAX_JOB_ROUTE_IDS = 20;
 const STABLE_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
@@ -46,7 +49,7 @@ export function parseJobsRoute(hash = window.location.hash) {
   const rawHash = String(hash || '').replace(/^#/, '');
   const [rawView, rawQuery = ''] = rawHash.split('?', 2);
   if (rawView.trim().toLowerCase() !== 'jobs') {
-    return { skillIds: [] };
+    return { skillIds: [], sourceSite: '' };
   }
 
   const searchParams = new URLSearchParams(rawQuery);
@@ -54,16 +57,20 @@ export function parseJobsRoute(hash = window.location.hash) {
     skillIds: normalizeStableCodes(
       searchParams.getAll(JOB_ROUTE_FILTER_KEYS.skillIds),
     ),
+    sourceSite: normalizeSourceSite(searchParams.get(JOB_ROUTE_FILTER_KEYS.sourceSite)),
   };
 }
 
 export function hashForJobsRoute({
   skillIds = [],
+  sourceSite = '',
 } = {}) {
   const searchParams = new URLSearchParams();
   for (const code of normalizeStableCodes(skillIds)) {
     searchParams.append(JOB_ROUTE_FILTER_KEYS.skillIds, code);
   }
+  const normalizedSourceSite = normalizeSourceSite(sourceSite);
+  if (normalizedSourceSite) searchParams.set(JOB_ROUTE_FILTER_KEYS.sourceSite, normalizedSourceSite);
   const query = searchParams.toString();
   return query ? `#jobs?${query}` : '#jobs';
 }
