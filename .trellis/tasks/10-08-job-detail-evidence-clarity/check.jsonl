@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/page-loading.md", "reason": "Bounded cancelable detail/related GET ownership"}
+{"file": ".trellis/spec/frontend/related-job-detail-navigation.md", "reason": "Hop paths, keyboard and Manual edit preservation"}
+{"file": ".trellis/spec/backend/job-intelligence-product-surfaces.md", "reason": "Governed/source availability and retained generated content"}
+{"file": ".trellis/spec/frontend/job-detail-evidence.md", "reason": "Evidence ownership, honest field states and section/read lifecycle"}
+{"file": ".trellis/spec/backend/manual-job-search-projections.md", "reason": "Operator-owned Manual fields and no Source projection"}

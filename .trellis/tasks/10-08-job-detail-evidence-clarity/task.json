@@ -1,0 +1,34 @@
+{
+  "id": "job-detail-evidence-clarity",
+  "name": "job-detail-evidence-clarity",
+  "title": "Clarify Job Detail evidence and recover unavailable fields",
+  "description": "Distinguish saved posting evidence, governed Skills and generated content, improve missing/unavailable states, and keep detail sections reachable without changing search or enrichment contracts.",
+  "status": "in_progress",
+  "dev_type": "fullstack",
+  "scope": "job-detail-evidence-clarity",
+  "package": null,
+  "priority": "P1",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-08",
+  "completedAt": null,
+  "branch": "codex/offertoday-it-coverage-20260702",
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "10-07-ui-ux-improvement-program",
+  "relatedFiles": [
+    "frontend/src/components/JobDetailModal.jsx",
+    "backend/app/services/job_detail_read_service.py",
+    "frontend/e2e/jobDetailEvidence.spec.js",
+    "backend/tests/test_job_detail_evidence_lifecycle.py"
+  ],
+  "notes": "Verified frontend420/42, backend782+6skip, actual PG4 and loaded actual browser2; runtime two changed owners/ten retained and exact owned cleanup. Root review; independent scout unavailable at thread limit. Issue109 awaits explicit manual QA; parent/goal unfinished.",
+  "meta": {
+    "github_issue": 109,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/109"
+  }
+}

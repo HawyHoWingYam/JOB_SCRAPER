@@ -696,7 +696,7 @@ describe('JobDetailModal', () => {
     );
 
     expect(await screen.findByRole('heading', { name: /senior platform engineer/i })).toBeInTheDocument();
-    expect(screen.getByText('No technical skills extracted from this posting')).toBeInTheDocument();
+    expect(screen.getByText('No governed skills recorded for this job')).toBeInTheDocument();
     expect(screen.getByText('No AI summary extracted from this posting')).toBeInTheDocument();
     expect(screen.getByText('Not specified')).toBeInTheDocument();
     expect(screen.getByText('The posting does not specify experience')).toBeInTheDocument();
@@ -725,7 +725,7 @@ describe('JobDetailModal', () => {
     expect(screen.getByText('Source Classification Paths')).toBeInTheDocument();
     expect(screen.getByText('Information & Communication Technology')).toBeInTheDocument();
     expect(screen.queryByText('Platform Engineering')).not.toBeInTheDocument();
-    expect(screen.getByText('Company AI description')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Company AI description', exact: true })).toBeInTheDocument();
     expect(screen.getByText('AI generated company blurb.')).toBeInTheDocument();
     expect(screen.getByText('Posted 2 days ago')).toBeInTheDocument();
     expect(screen.getByText('Application closes 1 May 2026')).toBeInTheDocument();

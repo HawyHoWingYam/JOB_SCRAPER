@@ -23,6 +23,15 @@ Primary reads include `GET /api/jobs/{id}`, `POST /api/jobs/search`,
   Types, governed Skills, summary, experience, and one Related Jobs section.
 - Internal unresolved Skill evidence is not serialized into the product
   payload and is not searchable.
+- Manual Employment Types are operator-owned assignments. During detail
+  composition retain the existing JobSchema types when merging governed fields:
+  Manual Jobs intentionally have no Source projection, whose unavailable empty
+  types cannot overwrite these assignments. Public create/GET/PATCH retain their
+  submitted stable codes without fabricating Source evidence or availability.
+- Empty governed Skills describe governed records, not extraction coverage.
+  Source projection availability distinguishes unavailable from available empty
+  attributes. Field/provenance/navigation UI follows
+  `../frontend/job-detail-evidence.md`; no new metadata or repair on reads.
 - A usable current snapshot returns `result_source="ai_ranked"`, at most five
   live targets in saved order, and one concise `reason` per result.
 - Manual snapshots require current Manual evidence equality. Source snapshots

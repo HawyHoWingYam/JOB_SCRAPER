@@ -91,11 +91,17 @@ def compose_current_job_detail(db: Session, job: Job) -> JobDetailSchema:
             "job_intelligence_freshness": freshness,
         }
     )
-    payload.update(
+    governed_payload = (
         JobIntelligenceProductReadModel(db)
         .get_job_detail(job_id=job.id, company_id=job.company_id)
         .to_payload()
     )
+    if is_manual:
+        # Manual Employment Types are operator-owned assignments. Manual Jobs
+        # intentionally have no Source projection; its unavailable payload must
+        # not replace those already composed assignments with an empty list.
+        governed_payload["employment_types"] = payload["employment_types"]
+    payload.update(governed_payload)
     return JobDetailSchema.model_validate(payload)
 
 

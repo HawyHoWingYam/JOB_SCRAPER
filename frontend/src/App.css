@@ -320,6 +320,49 @@
   margin-bottom: var(--space-3);
 }
 
+.job-detail-modal .modal-section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.job-detail-modal .modal-section:focus {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.job-detail-modal .modal-evidence-note {
+  margin: 0 0 var(--space-3);
+  color: var(--color-text-secondary);
+  font-size: var(--text-sm);
+}
+
+.job-detail-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+}
+
+.job-detail-navigation > span {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.job-detail-navigation button {
+  min-height: 44px;
+  max-width: 100%;
+}
+
+.job-detail-modal .modal-description {
+  overflow-x: auto;
+}
+
+.job-detail-modal .modal-description img {
+  max-width: 100%;
+  height: auto;
+}
+
 .job-detail-modal .modal-kv {
   display: grid;
   grid-template-columns: 180px 1fr;

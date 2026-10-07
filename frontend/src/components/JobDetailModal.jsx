@@ -8,6 +8,32 @@ import { apiFetchJson } from '../api/client';
 
 const RELATED_JOBS_UNAVAILABLE_MESSAGE = 'Related jobs are unavailable in the current runtime profile.';
 
+const DETAIL_SECTIONS = [
+  ['job-role-evidence', 'Posting details'],
+  ['job-description', 'Job Description'],
+  ['job-governed-skills', 'Skills'],
+  ['job-ai-insights', 'AI Insights'],
+  ['job-company-description', 'Company AI description'],
+  ['job-related-jobs', 'Related Jobs'],
+];
+
+function salaryLabel(job) {
+  const value = job.salary_range;
+  if (value != null && String(value).trim() && !/^n\/a$/i.test(String(value).trim())) {
+    return value;
+  }
+  const minimum = typeof job.salary_min === 'number' && Number.isFinite(job.salary_min) ? job.salary_min : null;
+  const maximum = typeof job.salary_max === 'number' && Number.isFinite(job.salary_max) ? job.salary_max : null;
+  const currency = String(job.salary_currency || '').trim();
+  const amount = number => `${currency ? `${currency} ` : ''}${number.toLocaleString('en-HK')}`;
+  if (minimum !== null && maximum !== null) {
+    return minimum === maximum ? amount(minimum) : `${amount(minimum)}–${maximum.toLocaleString('en-HK')}`;
+  }
+  if (minimum !== null) return `${amount(minimum)} or more`;
+  if (maximum !== null) return `Up to ${amount(maximum)}`;
+  return job.origin === 'manual_entry' ? 'Salary not provided' : 'Salary not provided in this posting';
+}
+
 function formatRelativePostedState(postedDate) {
   if (!postedDate) {
     return 'Posted date unavailable';
@@ -358,6 +384,11 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
   };
 
   const originalJobUrl = job?.original_job_url || null;
+  const descriptionHtml = DOMPurify.sanitize(job?.description ?? '');
+  const isManual = job?.origin === 'manual_entry';
+  const sourceAttributesAvailable = job?.job_intelligence_availability?.source_attributes?.available === true;
+  const skillsAvailable = job?.job_intelligence_availability?.skills?.available === true
+    && Array.isArray(job?.skill_state?.skills);
   const aiStateMessage = job ? getAiStateMessage(job) : null;
   const expiryLabel = job ? getExpiryLabel(job) : null;
   const sourceClassificationPaths = Array.isArray(job?.source_classification_paths)
@@ -369,9 +400,15 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
   const sourceEmploymentLabels = Array.isArray(job?.source_employment_labels)
     ? job.source_employment_labels
     : [];
-  const governedSkillNames = Array.isArray(job?.skill_state?.skills)
+  const governedSkillNames = skillsAvailable
     ? job.skill_state.skills.map((skill) => skill?.name).filter(Boolean)
-    : (job?.skills || []);
+    : [];
+
+  const jumpToSection = (id) => {
+    const section = dialogRef.current?.querySelector(`#${id}`);
+    section?.scrollIntoView?.({ block: 'start' });
+    section?.focus({ preventScroll: true });
+  };
 
   return (
     <div className="modal-overlay" onClick={handleOverlayClick}>
@@ -418,7 +455,7 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
             <div className="modal-header">
               <h2 id="job-detail-title">{job.title}</h2>
               <p className="modal-company">{job.company_name}</p>
-              <p className="modal-location">{job.location}</p>
+              <p className="modal-location">{job.location?.trim() || 'Location not provided'}</p>
               <p className="modal-meta-item">
                 Origin: {job.origin === 'manual_entry' ? 'Manual Entry' : humanizeContractValue(job.origin)}
               </p>
@@ -436,6 +473,14 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
                 </button>
               )}
             </div>
+
+            <nav className="job-detail-navigation" aria-label="Job detail sections">
+              <span>Jump to</span>
+              {DETAIL_SECTIONS.map(([id, label]) => (
+                <button key={id} type="button" onClick={() => jumpToSection(id)}>{label}</button>
+              ))}
+              <button type="button" onClick={retryCurrentReads} disabled={isEditing}>Refresh job details</button>
+            </nav>
 
             {isEditing && (
               <div ref={editFormRef}>
@@ -474,17 +519,21 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
             )}
 
            <section
+              id="job-role-evidence"
+              tabIndex={-1}
               className="modal-section"
               role="region"
               aria-labelledby="job-role-evidence-heading"
             >
               <h3 id="job-role-evidence-heading">Role Evidence</h3>
+              <p className="modal-evidence-note">{isManual ? 'Details entered manually.' : 'Details recorded from the original posting.'}</p>
+              {!isManual && !sourceAttributesAvailable && <p className="modal-empty">Source attributes unavailable. Refresh job details to check again.</p>}
               <dl className="modal-kv">
                 <dt>Salary</dt>
-                <dd>{job.salary_range || 'Not specified'}</dd>
+                <dd>{salaryLabel(job)}</dd>
                 <dt>Employment Types</dt>
                 <dd>
-                  {employmentTypes.length > 0 ? (
+                  {!isManual && !sourceAttributesAvailable ? 'Unavailable' : employmentTypes.length > 0 ? (
                     <span className="modal-inline-tags">
                       {employmentTypes.map((employmentType) => (
                         <span key={employmentType.code} className="tag type-tag">
@@ -493,12 +542,12 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
                       ))}
                     </span>
                   ) : (
-                    'Unknown'
+                    'Employment Types not recorded'
                   )}
                 </dd>
                 <dt>Source Classification Paths</dt>
                 <dd>
-                  {sourceClassificationPaths.length > 0 ? (
+                  {isManual ? 'Not applicable to Manual Entry' : !sourceAttributesAvailable ? 'Unavailable' : sourceClassificationPaths.length > 0 ? (
                     <ul className="modal-contract-list">
                       {sourceClassificationPaths.map((path) => (
                         <li key={path.id}>
@@ -512,12 +561,12 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
                       ))}
                     </ul>
                   ) : (
-                    'Unknown'
+                    'No Source Classification Path evidence'
                   )}
                 </dd>
                 <dt>Source Employment Labels</dt>
                 <dd>
-                  {sourceEmploymentLabels.length > 0 ? (
+                  {isManual ? 'Not applicable to Manual Entry' : !sourceAttributesAvailable ? 'Unavailable' : sourceEmploymentLabels.length > 0 ? (
                     <ul className="modal-contract-list compact">
                       {sourceEmploymentLabels.map((label) => (
                         <li key={label.id}>
@@ -547,29 +596,35 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
               </div>
             </section>
 
-            <section className="modal-section" aria-labelledby="company-description-heading">
-              <h3 id="company-description-heading">Company AI description</h3>
-              <dl className="modal-kv modal-company-description">
-                <dt>Summary</dt>
-                <dd>{job.company_ai_description || 'No company AI description available'}</dd>
-              </dl>
+            <section id="job-description" tabIndex={-1} className="modal-section" aria-labelledby="job-description-heading">
+              <h3 id="job-description-heading">Job Description</h3>
+              <p className="modal-evidence-note">{isManual ? 'Entered manually.' : 'Saved from the original posting.'}</p>
+              {descriptionHtml.trim() ? (
+                <div className="modal-description" dangerouslySetInnerHTML={{ __html: descriptionHtml }} />
+              ) : (
+                <p className="modal-empty">{isManual
+                  ? 'Job Description not provided. Use Edit Manual Job to add it.'
+                  : 'Job Description not available in the saved posting.'}</p>
+              )}
             </section>
 
-            <section className="modal-section" aria-labelledby="governed-skills-heading">
+            <section id="job-governed-skills" tabIndex={-1} className="modal-section" aria-labelledby="governed-skills-heading">
               <h3 id="governed-skills-heading">Skills</h3>
-              {governedSkillNames.length > 0 ? (
+              <p className="modal-evidence-note">Governed skills recorded for this job. Check the Job Description for source evidence.</p>
+              {!skillsAvailable ? <p className="modal-empty">Skills unavailable. Refresh job details to check again.</p> : governedSkillNames.length > 0 ? (
                 <SkillTags skills={governedSkillNames} />
               ) : (
                 <p className="modal-empty">
                   {job.ai_enriched_at
-                    ? 'No technical skills extracted from this posting'
+                    ? 'No governed skills recorded for this job'
                     : getAwaitingAiCopy()}
                 </p>
               )}
             </section>
 
-            <section className="modal-section modal-section-ai">
-              <h3>AI Insights</h3>
+            <section id="job-ai-insights" tabIndex={-1} className="modal-section modal-section-ai" aria-labelledby="job-ai-insights-heading">
+              <h3 id="job-ai-insights-heading">AI Insights</h3>
+              <p className="modal-evidence-note">Saved AI enrichment output. Check it against the Job Description.</p>
               {aiStateMessage && <p className="modal-ai-state">{aiStateMessage}</p>}
 
               <div className="modal-subsection">
@@ -592,16 +647,17 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
               </div>
             </section>
 
-            <section className="modal-section">
-              <h3>Description</h3>
-              <div
-                className="modal-description"
-                dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(job.description ?? '') }}
-              />
+            <section id="job-company-description" tabIndex={-1} className="modal-section" aria-labelledby="company-description-heading">
+              <h3 id="company-description-heading">Company AI description</h3>
+              <p className="modal-evidence-note">Generated Company information shared across its jobs.</p>
+              <dl className="modal-kv modal-company-description">
+                <dt>Summary</dt>
+                <dd>{job.company_ai_description || 'No company AI description available'}</dd>
+              </dl>
             </section>
 
-            <section className="modal-section">
-              <h3>Related Jobs</h3>
+            <section id="job-related-jobs" tabIndex={-1} className="modal-section" aria-labelledby="job-related-jobs-heading">
+              <h3 id="job-related-jobs-heading">Related Jobs</h3>
               {!relatedJobsLoading && !relatedJobsError && relatedJobs.length > 0 && <p className="modal-evidence-note">
                 {relatedJobsResultSource === 'ai_ranked'
                   ? 'AI-ranked from the latest enrichment'
