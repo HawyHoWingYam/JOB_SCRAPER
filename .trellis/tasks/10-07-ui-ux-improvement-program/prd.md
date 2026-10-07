@@ -87,6 +87,12 @@ Sections7.3/7.4/15.1/15.4 now have actual list/query/page/detail/return and save
 description/retry evidence at narrow/enlarged text. Repeated Company location is
 resolved; broader hierarchy/accessibility and validated efficiency remain audits.
 
+Rechecked during the bounded Company read efficiency audit: same 851-line SHA.
+Sections 13.4/14.1–14.4 now have actual PostgreSQL query counts, deployed indexes,
+EXPLAIN and running-API timing evidence. This negative finding is an audit
+outcome, not an additional code delivery; keep the existing Company query
+implementation at the measured 4,237-row population. Broader scope remains open.
+
 ## Delivery principles
 
 1. Prioritize a user being able to understand, complete and recover an actual
@@ -133,7 +139,7 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 12 / Appendices A–B | Source entry points, regression scenarios, glossary and per-change records | Each child records public seams, actual vs controlled traffic, success/failure/race/cleanup evidence and limits. Child10-08-csv-download-request-ownership adds traced desktop/narrow actual download/read snapshots/POST/422 identity and two original consumers; frontend425/backend786+6skip/PG7/actual6, all12 owners retained/four owned DBs and UUID/cache resources cleaned. Forced archive tracing timeouts excluded; explicit final CSV traces valid. Issue111 manual QA pending. Source checklist is not a claim tests passed. |
 | 13.1–13.4 APIs / operations | P1–P3 additive recovery and measured lifecycle proposals | Existing error normalization, run/outbox infrastructure, pagination and preload observed. No generic queue/envelope/version redesign without actual compatibility need. |
 | 13.5 / 17 Security | Excluded implementation | No authentication/throttling/security audit changes. Normal valid field/search constraints and truthful existing errors remain in UX scope. |
-| 14.1–14.4 Database | Measurement-required indexes/N+1/aggregate/cache investigations | Withdraw speculative missing-index/N+1 assumptions. Require real query counts/EXPLAIN/latency and unchanged counts; caching needs invalidation/TTL/write-read contracts. |
+| 14.1–14.4 Database | Measurement-required indexes/N+1/aggregate/cache investigations | Company audit at 7e9e7479: actual 4,237 Companies (777 Pending / 3,460 Ready). All three filters at 25/100 rows use 2 business SQL; detail uses 1. Last page170 returns 12/4237 with 1 SQL; past-last page171 returns 0/4237 with 2. Running API All25/100 medians are 11.11/13.42 ms. Fifteen cases, 23 actual EXPLAIN plans, 21 running API reads, response hashes and five-table readonly digests pass; all12 owners retained. Keep current Company reads; no demonstrated N+1/index/cache need. Shared runs/items are empty, so populated-run scaling and other endpoints/concurrency/growth/write-cost/cache invalidation remain investigations. See research/company-read-efficiency-audit.md; no additional code delivery. |
 | 14.5 Retention | Deferred separate lifecycle decision | No partition/archive/delete inferred or authorized by examples. |
 | 15.1 Companies | P1/P2 outcomes/read recovery; other feature demand separately | Retry ID isolation/actionable409 retained. Child10-07-company-run-outcome-feedback locally delivers persistent success/partial/fail/unknown panels, independent run/item GET errors, explicit read-only recovery and separate saved-description/failure detail. Frontend393/backend771+6skip/PG23/actual browser3/loaded1; no refresh POST or persisted changes; only frontend restarted,11 owners retained and owned cleanup. Issue106 awaits manual QA. Supported search/sort/count/export and wider detail/accessibility remain candidates. Child10-08-company-browse-reflow now fixes actual main396/459→320 at320100%/200%,897→760 at760200% and1265→1138 at1366200%; cards/filters/native fields/pagination fit and detail location appears once. Frontend436/45/lint/build/actual PG23/original real browser3/final loaded5 pass; actual shared5-table readonly snapshots unchanged, deterministic LLM and selected read503 scope stated. Only frontend restarted/two sources/proxy match/11 owners retained; active0/canaryexit0/two guarded DBs0connections/configs/Vite cleaned. Work3d31b6a1/archive0e2c6748; issue117 manual QA pending. Wider hierarchy/contrast/features require new evidence. |
 | 15.2 Settings | P1 saved/draft/test/readiness clarity and recovery locally delivered | Child10-07-settings-profile-readiness: independent profile saved provider/readiness/test/draft, reread after every probe outcome, snapshot-bound per-profile feedback, GET-only draft-preserving recovery, bounded owned requests and truthful missing/stale/unconfirmed state. Failed draft probes affect saved readiness; Company search warnings stay separate. UTC probe timestamp corrected. Frontend406/41, Settings35, backend778+6skip, actual PG7, final loaded actual browser2/existing controlled3, panel reflow1366/760/320; only frontend restarted/11 owners retained/owned cleanup. Issue108 manual QA pending. No active-run snapshot/cost guarantees. |
@@ -473,9 +479,23 @@ old-state claim has been confirmed. Selected work must have a task with evidence
     location resolved; broader information hierarchy/focus/reflow/contrast/touch
     and validated efficiency remain; scoped text sizing is not blanket WCAG/AT/
     browser-zoom conformity. Ten unrelated tasks preserved; security excluded.
-19. Evaluate D efficiency features and E database/architecture work after named
-   workflow evidence. Record deferred/declined choices; do not carry over the old
-   speculative schedules/DDL/usage metrics or duplicate completed child tasks.
+19. Completed a bounded Company read efficiency investigation for 13.4/14.1–14.4.
+    Actual 4,237 retained Companies; All/Pending/Ready pages of 25/100 each use
+    2 business SQL; detail uses 1. Last page170 returns 12/4237 with 1 query,
+    out-of-range page171 returns 0/4237 with 2. Running API medians are
+    11.11/13.42 ms for All25/100. Twenty-three SELECT EXPLAIN plans show warm
+    shared hits and no temp spill. Fifteen cases / 90 measured samples plus
+    15 warm-ups and 21 independent running API reads preserve complete response
+    hashes and scoped five-table rows; Python syntax/Ruff pass. Six source hashes
+    match; all12 runtime owners unchanged, health endpoints200; no new runtime
+    resources, schema/cache/provider/security/product change. Source SHA unchanged.
+    Keep current Company reads; no N+1/index/cache defect demonstrated. Shared
+    runs/items are empty, so populated-run scaling remains unmeasured. Root review;
+    scout rejected at cumulative thread limit. Research artifacts under this
+    program; 18 code deliveries / 17 linked completed children remain unchanged.
+    Broader performance/concurrency/growth and hierarchy/accessibility/recovery
+    audits continue; record deferred/declined choices, avoid speculative DDL or
+    numerical usage claims and duplicate completed children.
 
 This order can change with verified impact or new user steering. It does not
 erase the original autonomous goal or limit exploration to the document.

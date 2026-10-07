@@ -1,0 +1,29 @@
+{
+  "revision": "7e9e7479a00ae6d787b1eae6477807391889d096",
+  "source_document_sha256": "f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20",
+  "local_container_source_hashes": {
+    "app/api/companies.py": "b8df29e115fe08e346a8662d91b8f366fc95df1352bcf51f76a30490dd657912",
+    "app/job_intelligence/product_read_model.py": "bd430694d2c3ff5a0252ce32db1db9e819429074361d0320dec1c0a6a1d17ef1",
+    "app/services/company_enrichment_run_service.py": "098320aace847448024df671d6948f7acbcb785414c5a06f9f5d4d6bd029ee63",
+    "app/schemas/company.py": "fd569f77841d212b829102029d009adc7926915a2a89e0fef26a9b69aba29c30",
+    "app/models/company.py": "311aefbefae41117f6613a681df95125ad7707f2f5dbf916a01dd7cd448dbb41",
+    "app/models/company_enrichment_run.py": "25408bb37e1ccdb9e9362782dd08030df1b8cbc1d8cb9b93db9d1e3a399cbde3"
+  },
+  "source_match": true,
+  "owners_preserved": 12,
+  "runtime_unchanged": true,
+  "health": {
+    "frontend": 200,
+    "backend": 200
+  },
+  "syntax_check": "passed",
+  "ruff_check": "passed",
+  "new_databases": 0,
+  "new_containers": 0,
+  "ddl_statements": 0,
+  "external_provider_calls": 0,
+  "redis_mutations": 0,
+  "security_changes": 0,
+  "recorded_at_utc": "2026-10-07T22:40:12Z",
+  "local_date": "2026-10-08"
+}
