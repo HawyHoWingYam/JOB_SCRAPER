@@ -26,12 +26,13 @@
     "10-07-job-browser-export-feedback",
     "10-07-manual-job-unsaved-exit",
     "10-07-company-run-outcome-feedback",
-    "10-07-settings-profile-readiness"
+    "10-07-settings-profile-readiness",
+    "10-08-job-detail-evidence-clarity"
   ],
   "parent": null,
   "relatedFiles": [
     "docs/UI_UX_IMPROVEMENT_RECOMMENDATIONS.md"
   ],
-  "notes": "Active unbounded goal; accepted851-line updated source SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20 rechecked2026-10-08, including Section19 contract/measurement reconciliation. Nine local deliveries/eight linked children completed, latest Settings saved/draft/test/readiness and GET recovery: frontend406/41, Settings35, backend778+6skip, actual PG7, final loaded actual browser2/existing controlled3, panels1366/760/320. Only frontend restarted/11 owners retained/owned cleanup. Issue108 awaits manual QA; parent unfinished. Next evidence-led audits: detail provenance, accessibility and valid efficiency workflows. Security excluded; ten unrelated tasks preserved.",
+  "notes": "Active unbounded goal; accepted851-line updated source SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20 rechecked2026-10-08, including Section19 contract/measurement reconciliation. Ten local deliveries/nine linked children completed, latest Job Detail evidence: frontend420/42, backend782+6skip, actual PG4, final loaded actual browser2 at1366/760 plus320 reflow and exact16-table read snapshots. Manual types composition bug and numeric salary display fixed; two changed owners/ten retained/owned cleanup. Issue109 awaits manual QA; parent unfinished. Next evidence-led audits: Manual Browser/Related/experience field ownership, accessibility and valid efficiency workflows. Security excluded; ten unrelated tasks preserved.",
   "meta": {}
 }

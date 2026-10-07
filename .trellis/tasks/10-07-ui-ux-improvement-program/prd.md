@@ -55,7 +55,7 @@ Existing security exclusion remains. Section13.5/17 do not authorize security
 implementation; sections14/16 require measurement before indexes/cache/transport.
 User authorization for root to choose and continue implementation persists.
 
-Rechecked on2026-10-08 during Settings delivery: the user's current file still
+Rechecked on2026-10-08 during Job Detail delivery: the user's current file still
 matches the accepted851-line SHA above. Sections1–18 and appended19 remain
 included in this goal program with the stated contract/measurement boundaries.
 
@@ -92,7 +92,7 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 2.4 Browser recovery | Observed behavior / P1 regression gate | Locally delivered collection-shrink recovery, public PG/browser desktop/narrow checks and retained failure context. Loading/no-data guidance remains an incremental audit. |
 | 2.5 Export | P1 actionable feedback locally delivered | Child10-07-job-browser-export-feedback: server-owned10,000 cap/upfront block, keyboard filter recovery without apply, structured growth rejection and no blind retry, actual serialized count/prepared download status. Actual PG10000/10001/all modes, multiline/all-page CSV, real model/browser desktop/narrow and loaded cross-origin counts passed. Frontend369/backend770+6skip/final export31/product17/actual2+loaded2+shared3/controlled16; affected3 healthy,9 owners retained and owned cleanup. Issue102 awaits manual QA. No disk-save or snapshot guarantee. |
 | 2.6 Navigation | P1/P2 proposal | Same-tab applied layers already restore. Manual source URL/submit/export selected; history/named searches/full mode/page/scroll persistence remain separate features. |
-| 3.1–3.3 Detail | P1/P2 grouping/provenance/field-state proposals | Preserve Source evidence vs governed Skills vs generated interpretation, historical saved content and actual freshness. Compare anchor/disclosure/tabs using real review flows before choosing. |
+| 3.1–3.3 Detail | P1 grouping/provenance/field recovery locally delivered | Child10-08-job-detail-evidence-clarity: posting/Manual facts and Description before governed Skills/generated content; named keyboard section jumps and bounded read-only refresh. Available empty Skills do not claim no extraction; unavailable fields remain distinct. Actual Manual create/GET/PATCH bug fixed to preserve types without Source projection; structured zero salary/currency preserved without invented period; Manual Source fields not applicable. Frontend420/42, backend782+6skip, actual PG4, final loaded actual browser2 at1366/760 plus320 reflow/read-only exact16-table snapshots; two changed owners/ten retained/owned cleanup. Issue109 manual QA pending. Wider metadata/cost/version proposals need existing contract reconciliation; Manual Browser/Related/experience ownership and broad accessibility remain audits. |
 | 3.4 Related Jobs | Source observes then-local implementation; P1 regressions | Subsequently locally committed/loaded and fully verified navigation, Back/current rereads, retry and focus. Preserve AI-ranked vs similarity and reasons; similarity is not calibrated personal fit. |
 | 3.5 Manual editing | P1 unsent-exit protection locally delivered / regression scope | Child10-07-manual-job-unsaved-exit: confirmed silent Add Job input loss; guards changed unsent Cancel/toggle/Escape/backdrop/close, Sidebar/hash/Back and refresh; refusal keeps fields/editor/URL, clean/reverted input leaves directly. Submitted unknown commands retain original replay identity. Frontend384/backend771+6skip/actual recovery1/actual exits2/loaded2/shared1; real counts/events/worker/search/CSV, focus and Back/Forward passed. Only frontend restarted,11 owners retained, owned cleanup; issue103 awaits manual QA. |
 | 4.1–4.3 Visual system | P1/P2 state dimensions, hierarchy, interaction proposals | Separate posting/eligibility/freshness/execution, unknown neutral states, non-color cues. Company terminal success/partial/failure/unknown tones locally delivered with readable labels and actual browser checks; broader tokens/contrast/motion remain to audit. |
@@ -253,7 +253,24 @@ old-state claim has been confirmed. Selected work must have a task with evidence
    Parent now records nine selected deliveries/eight completed linked children
    and remains unfinished. Next evidence-led audits: detail provenance,
    accessibility and valid efficiency workflows. Security remains excluded.
-10. Evaluate D efficiency features and E database/architecture work after named
+10. Completed delivery `10-08-job-detail-evidence-clarity` from3.1–3.3/7/11:
+    named section navigation makes Source/Manual Description reachable before AI;
+    field-specific missing/unavailable/empty states preserve saved stale content.
+    Actual PG/public Manual types composition loss was reproduced and fixed;
+    structured zero salary/currency now displayed without invented period. Manual
+    Source classification/labels are not applicable. Causal frontend10+1 and PG1
+    regressions; final frontend420/42/backend782+6skip/actual PG4, browser2 and final
+    loaded2 at1366/760 with320px multilingual reflow. Pure jumps/GET reads preserve
+    exact16-table rows; actual Manual PATCH/Back/draft, transport503/retry and
+    explicitly restored Source evidence pass. Only backend-api/frontend-ui restart,
+    ten owners retained; hashes/served UI/health match. Owned canary exit0 and two
+    DBs removed with0connections; jobsdb retained, no model copy/Redis cleanup
+    deletion/test streams. Root final review; independent scout at thread limit.
+    Child archived/issue109 OPEN for explicit manual QA. Parent now records ten
+    selected deliveries/nine completed linked children, remains unfinished.
+    Next audits: Manual Browser/Related/experience field ownership, broader
+    accessibility and validated efficiency workflows; security excluded.
+11. Evaluate D efficiency features and E database/architecture work after named
    workflow evidence. Record deferred/declined choices; do not carry over the old
    speculative schedules/DDL/usage metrics or duplicate completed child tasks.
 
