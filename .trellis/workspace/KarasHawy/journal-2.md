@@ -808,3 +808,93 @@ Closed collected source description projection gaps across upsert and JobsDB rep
 - This collected Description search task is complete; the broader autonomous exploration goal remains active.
 - Next confirmed gap: collected Source AI can publish old Description/title outputs after concurrent repair; Source attribute hashes omit those prompt facts and collected related snapshots bypass freshness checks.
 - Separate follow-up: Manual forms lose pending mutation idempotency keys across unmount/remount after a committed response is lost.
+
+
+## Session 78: Source AI current-input fencing and snapshot freshness
+
+**Date**: 2026-10-07
+**Task**: Source AI current-input fencing and snapshot freshness
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Fenced Source AI publication and current related reads; backend709/6skip, frontend284, focused 67, real worker/model browser 1, live2, independent reviews and current local services verified. Isolated resources cleaned; broader autonomous goal remains active.
+
+### Main Changes
+
+Completed Source AI capture/publication and saved-related freshness. A real
+JobsDB repair previously committed new Description with unchanged attribute hash
+while an old response still returned success. Source AI now captures versioned
+full-input fingerprints, releases its read transaction before provider await,
+then re-locks/reloads facts and evidence before the single atomic output commit.
+Changed/missing/deleted input fails `job_evidence_changed`, retaining every prior
+Summary, experience, Skill assignment/mention and Related snapshot.
+
+- Attribute projection hashing is unchanged. Source full fingerprints include
+  identity, title, untruncated Description and role-relevant legacy labels;
+  Manual evidence/operator authority stays compatible.
+- Source Related snapshots require current Source facts/projection hash read in
+  one SQL statement. Historical attribute-only hashes fall back to deterministic
+  similarity without AI calls, data reset or automatic historical regeneration.
+- Real PostgreSQL proves all three Sources, complete output retention, full
+  Description tail changes, same facts/metadata-only success, missing/deleted
+  evidence, stale preloaded ORM objects and observed final publication locks.
+- Backend full 709 passed/6 skipped (48.53s); final focused 67 passed (18.56s);
+  frontend 284 across 36 files (11.81s); Ruff/ESLint/build/diff passed.
+- Real Redis enrichment worker + real cached model browser 1 passed (9.9s),
+  including source repair while extraction waits, failed monitor, failed-only
+  retry and visible current Summary/Kubernetes Skill/AI-ranked target and reason.
+  Only external insight extraction was controlled. Root inspected screenshot.
+- Independent Standards and Spec reviews both reported no actionable findings.
+- Rebuilt/recreated enrichment-worker and recommendation-api with up --no-deps,
+  restarted API, confirmed 12 runtime module SHA-256 matches. Healthy APIs and
+  desktop/narrow production navigation 2 passed (13.9s).
+- Both owned test databases, canary container, scoped Redis keys and temporary
+  model cache removed. No shared jobsdb reset/drop, schema migration, paid call,
+  Source recrawl or push.
+
+Authoritative task evidence: `.trellis/tasks/archive/2026-10/10-07-source-ai-freshness/`
+contains PRD/design, verification, independent review and runtime hashes. Work
+commit 61abaf1b; archive commit recorded in this session's commit list. Broader
+unlimited autonomous exploration goal remains ACTIVE; this task completion does
+not complete that goal.
+
+Confirmed follow-up candidates:
+
+1. Prior Manual mutation recovery finding remains: response lost after commit,
+   then form/page remount drops keyRef and cannot replay the original receipt;
+   create can lead through duplicate warning/Add anyway to a duplicate Job. Root
+   must choose persistent pending-command recovery, not merely rotate keys.
+2. Source Jobs without classification paths are eligible but absent from Origins
+   choices. Canary overview pending 1/eligible 1 while pending/filter-options returns
+   sources[]. Browser used existing acknowledged all-pending Start for this task.
+3. Current detail screenshot shows `0%` on AI-ranked Related Jobs despite no
+   similarity score in saved AI rows, plus adjacent Employment Types/reason text.
+   Inspect presentation by result_source; source freshness change did not add UI.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `61abaf1b` | fix(ai): fence Source results against current input facts |
+| `104b646c` | chore(task): archive 10-07-source-ai-freshness |
+
+### Testing
+
+- Full backend: 709 passed, 6 external-integration skips in 48.53s.
+- Final focused Source/Manual lifecycle, unified output, reader and isolation: 67 passed in 18.56s.
+- Frontend: 284 passed across 36 files; Ruff, ESLint, build and diff checks passed.
+- Real worker/model browser: 1 passed in 9.9s; production desktop/narrow navigation: 2 passed in 13.9s.
+- Independent Standards/Spec reviews passed; 12 runtime source hashes match workspace.
+- Evidence: .trellis/tasks/archive/2026-10/10-07-source-ai-freshness/verification.md.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- This Source AI task is complete; the broader autonomous exploration goal remains active.
+- Next confirmed data-integrity candidate: preserve Manual pending-command identity across form/page remount after a committed response is lost.
+- Other confirmed candidates: classification-free Source Origin filter choices, and AI-ranked Related Jobs score/reason presentation. See evidence above.

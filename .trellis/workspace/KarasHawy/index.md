@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 77
+- **Total Sessions**: 78
 - **Last Active**: 2026-10-07
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~810 | Active |
+| `journal-2.md` | ~901 | Active |
 | `journal-1.md` | ~1968 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 78 | 2026-10-07 | Source AI current-input fencing and snapshot freshness | `61abaf1b`, `104b646c` | `codex/offertoday-it-coverage-20260702` |
 | 77 | 2026-10-07 | Collected description search lifecycle | `c8a21f4b` | `codex/offertoday-it-coverage-20260702` |
 | 76 | 2026-10-07 | Bound CSV downloads and guard export scope | `b4df3c90` | `codex/offertoday-it-coverage-20260702` |
 | 75 | 2026-10-07 | Guard Manual AI publication against concurrent edits | `41d31199` | `codex/offertoday-it-coverage-20260702` |
