@@ -562,3 +562,48 @@ Root reviewed exact source/PRD/design/plan/contracts/request ownership/visuals/r
   children. Issue118 OPEN for explicit manual QA; ten unrelated tasks preserved.
 - Preserve security exclusion and existing provider/AT/zoom evidence boundaries;
   no issue closure or push.
+
+
+## Session 104: Truthful Dashboard telemetry freshness and recovery
+
+**Date**: 2026-10-08
+**Task**: Truthful Dashboard telemetry freshness and recovery
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Delivered independent Dashboard telemetry availability, section freshness and GET recovery; full frontend/browser/PostgreSQL checks pass; broad goal remains active.
+
+### Main Changes
+
+**Outcome.** Updated851-line UI/UX recommendation source was rechecked at SHA `f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20`, left unchanged, and coverage/selected execution synchronized in the parent program. Actual loaded AI overview200 followed by controlled503 causally reproduced false zero/activity-history. Independent named Dashboard telemetry now preserves unavailable/null/zero/retained-stale distinctions, section-local status/timestamps, and AI-only GET retry. Stats overview failure leaves real AI telemetry and Manual readiness readable; existing current-controller ownership retained and duplicate telemetry/retry removed.
+
+**Validation.** Focused Dashboard12; full frontend448/46 files; lint/build; Chromium4 cases at1366/760/320 plus stats-failure recovery pass. Loaded actual API payloads with controlled delivery503, responsive width assertions and inspected screenshots pass. Guarded actual PostgreSQL queue/origin21 tests pass. Concise result summaries and actual browser records are tracked in archived research, with detailed verification and executable E2E/component regressions.
+
+**Runtime/data/cleanup.** Twelve Compose owner IDs/images/start times retained with running health valid; existing bootstrap exit1 retained. Owned exact `_test` DB had0 connections before drop and was confirmed absent; shared jobsdb untouched. No canary/config/model/cache/Redis/provider resource or security change. No backend/schema/query implementation change or new full-backend-suite claim.
+
+**Review and limits.** Root read exact code/contracts and owns final review/validation; one-shot scout request rejected at cumulative thread limit. Controlled browser delivery failures are not real provider/network-outage tests. Scoped Chromium widths do not establish whole-product WCAG/AT/browser-zoom conformity. No branch push or explicit manual QA success claimed.
+
+**Tracking.** Work`a81ced3d`; archive`3723fee9`; parent evidence`2704b006`. Child archived; one existing issue119 completion comment`6049107256` updated, issue OPEN pending explicit manual QA. Parent planning/unfinished now20 local code deliveries/19 completed linked children; ten unrelated tasks preserved. Broad autonomous goal remains ACTIVE. Remaining hierarchy/focus/contrast/touch/reflow and validated efficiency audits continue; choose next work from concrete workflow evidence.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `a81ced3d` | (see git log) |
+| `2704b006` | (see git log) |
+
+### Testing
+
+- Dashboard12; frontend448/46; lint/build; Chromium4 responsive/recovery cases; actual PostgreSQL21 passed.
+- Actual loaded API plus controlled delivery failures, inspected screenshots, runtime preservation and guarded database cleanup verified; limits recorded above.
+
+### Status
+
+[OK] **Dashboard child completed and archived; parent program and broad goal remain active.**
+
+### Next Steps
+
+- Continue evidence-led hierarchy/focus/contrast/touch/reflow and validated efficiency audits under the accepted updated recommendation source.
+- Keep issue119 OPEN pending explicit manual QA; preserve ten unrelated tasks and the security exclusion.
