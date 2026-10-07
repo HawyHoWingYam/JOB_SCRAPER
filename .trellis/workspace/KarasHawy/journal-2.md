@@ -1088,3 +1088,74 @@ after completion/reload with no pending Origin choice.
   reasons without a numeric score; schema serializes combined_score:null and UI
   Number(null) displays0%. Revalidate exact code and fix ordinal/score rendering.
 - Preserve the ten unrelated active Trellis tasks.
+
+
+## Session 82: Truthful Related Jobs scores and readable reasons
+
+**Date**: 2026-10-07
+**Task**: Truthful Related Jobs scores and readable reasons
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Saved AI ranking now retains its order and readable reasons without invented
+percentages. Similarity presentation accepts only finite numbers, preserving true
+zero and ordinary rounding while clearly indicating missing scores. The complete
+HTTP, worker/model and browser lifecycle is verified and the frontend is deployed.
+
+### Main Changes
+
+- JobDetailModal uses result_source to hide score badges for saved AI ranking;
+  optional AI numeric fields do not turn ordinal ordering into a percentage.
+- Similarity accepts finite numeric scores only; omitted/null/blank/boolean/string
+  inputs show Score unavailable. Actual zero remains 0% and 0.976 rounds to 98%.
+- Each recommendation reason has a separate paragraph and metadata wraps with
+  spacing. Root screenshot inspection caught and corrected joined reason text.
+- Existing PostgreSQL snapshot test now checks real HTTP null serialization,
+  exact target order and reasons. Existing Source canary browser flow verifies
+  successful AI ranking and then input repair/current embedding similarity.
+- Product-surface specs record the score/source authority and regression contract.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `c7d3e9d8` | fix(jobs): separate AI ranking from similarity scores |
+| `092e645c` | chore(task): archive 10-07-related-jobs-score-presentation |
+
+### Testing
+
+- Original AI null-score rendering failed the regression before the fix; final
+  focused Job Detail suite 23 passed. Full frontend 314 passed across 37 files in 20.34s;
+  ESLint, production build 7.71s, changed backend test Ruff and whitespace passed.
+- Full real PostgreSQL/Redis-enabled backend 727 passed, 6 skipped in 85.58s, including
+  serialized ordered AI reasons with explicit null score fields.
+- Actual enrichment/embedding worker, cached model, PG/Redis and browser flow:
+  1 passed in 7.9s. Source Python success returns saved AI reasons/null scores;
+  repair to Kubernetes makes that snapshot stale and actual embedding publication
+  yields deterministic similarity. Observed 0.6689 renders 67% at 1366/760px; expected
+  UI score derives from the API rather than hardcoded model output. Exactly one
+  extractor invocation and one enrichment success event; no page errors.
+- Independent Standards and Spec scouts returned no actionable findings. Root
+  personally inspected all four final AI/similarity desktop/narrow screenshots.
+- Source-mounted frontend restarted; runtime JSX/CSS SHA-256 hashes match and
+  frontend/API healthy. Final live desktop/narrow navigation 2 passed in 16.9s.
+- Canary drained/removed; both owned *_test databases dropped after zero sessions;
+  both exact UUID Redis prefixes empty and owned model cache removed. Shared jobsdb
+  OID 16384 preserved. Production backend/schema/ranking unchanged.
+- Evidence: .trellis/tasks/archive/2026-10/10-07-related-jobs-score-presentation/verification.md.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- The standing broad autonomous exploration goal remains active.
+- Revalidate Source AI freshness: after Description repair to Kubernetes, related
+  snapshot is stale and similarity correctly takes over, but public detail still
+  reports job_intelligence_freshness:current and retains Python Summary/Skills
+  without a visible stale warning. Exact observation is saved in task research.
+  Retention is intentional; investigate the authority for communicating freshness.
+- Preserve the ten unrelated active Trellis tasks. Linked issue #95 has no manual
+  QA verdict from the user; task archival does not close that issue.
