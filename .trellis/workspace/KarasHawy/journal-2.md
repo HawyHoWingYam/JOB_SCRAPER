@@ -898,3 +898,60 @@ Confirmed follow-up candidates:
 - This Source AI task is complete; the broader autonomous exploration goal remains active.
 - Next confirmed data-integrity candidate: preserve Manual pending-command identity across form/page remount after a committed response is lost.
 - Other confirmed candidates: classification-free Source Origin filter choices, and AI-ranked Related Jobs score/reason presentation. See evidence above.
+
+
+## Session 79: Recover Manual Job saves after lost responses
+
+**Date**: 2026-10-07
+**Task**: Recover Manual Job saves after lost responses
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Completed same-tab recovery for submitted Manual create/edit after response loss,
+remount, navigation and reload. Verified exact command replay and stable durable
+counts through real PostgreSQL, Redis, worker/model and browser flows.
+
+### Main Changes
+
+- Retain normalized payload, Idempotency-Key and Company label before sending,
+  scoped by API URL/method/Job. Restore explicit Retry previous save and lock
+  unresolved fields. Replay previously approved duplicates without new identity.
+- Preserve unknown outcomes on timeout, network/body failure and unmount. Ignore
+  stale callbacks and duplicate synchronous submissions. Definitive rejection
+  permits correction; storage errors preserve recovery or prevent dispatch.
+- Added regression coverage and project contract. Independent Standards and Spec
+  reviews found no actionable issue. Production server receipt/schema unchanged.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `23297b33` | fix(manual-jobs): recover saves after lost responses |
+| `ce90d5fc` | chore(task): archive 10-07-manual-job-command-recovery |
+
+### Testing
+
+- Regression failed before the fix and passes now; focused 38 passed.
+- Frontend: 299 passed across 37 files in 9.01s. Backend with owned real PG/Redis:
+  709 passed, 6 skipped in 54.63s. ESLint, build, Ruff and whitespace checks passed.
+- Real browser/model: 1 passed in 19.6s. Committed create/PATCH/approved duplicate
+  responses were dropped, then remount/reload/replay returned the same Jobs with
+  stable Company, receipt and outbox counts. Detail, CSV and text/semantic/hybrid
+  search show current edited Description after real all-MiniLM-L6-v2 indexing.
+- Local frontend restarted; 3 source/runtime SHA checks match. Live desktop/narrow
+  reads: 2 passed in 13.5s. Canary removed; both owned *_test databases dropped
+  after zero sessions; UUID Redis keys and temporary model cache removed.
+- Shared jobsdb never reset/dropped; no schema/security change, paid AI or crawl.
+- Evidence: .trellis/tasks/archive/2026-10/10-07-manual-job-command-recovery/verification.md.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- The broad autonomous exploration goal remains active.
+- Investigate Origin choices for eligible Source Jobs without classification paths,
+  already confirmed in the previous Source AI canary.
+- Preserve the ten unrelated active Trellis tasks.
