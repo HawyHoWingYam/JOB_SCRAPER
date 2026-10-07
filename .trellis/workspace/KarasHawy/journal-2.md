@@ -1301,3 +1301,55 @@ Work commits: 1370f346 Company lifecycle; b5b09d7c additive UI/UX goal program. 
 - Audit current feedback/terminology, Detail organization/focus, Dashboard and
   accessibility; require measured evidence before database/architecture changes.
 - Preserve ten unrelated tasks; issue #97 awaits a user manual-QA verdict.
+
+
+## Session 85: Job Browser page recovery under UI UX goal
+
+**Date**: 2026-10-07
+**Task**: Job Browser page recovery under UI UX goal
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Completed applied-scope page recovery, real PG/API/browser and full gates, frontend rollout/cleanup; UI UX program and broad goal remain active.
+
+### Main Changes
+
+Completed Job Browser page recovery from baseline c16a9612. Empty nonzero out-of-range reads strictly descend to the latest last page under the original generation/controller, same captured applied scope/mode/size, no intermediate empty commit. True zero normalizes to page1 without extra read; unchanged drafts/facets/export intent; failure/deadline retains successful rows and actionable errors; route/unmount cancels the full chain and late responses cannot change current state. Offset reads remain ordinary concurrent reads, without snapshot claims. Root implemented and ran final checks; one-shot scouts explored/reviewed only.
+
+Causal first regression failed on expected corrective call3 versus actual2, then passed with the minimal production fix. Existing component suite41 passed (3.77s), including all retrieval modes, repeated4→3→2 shrink, truezero, drafts/facets/applied export, failure/change/deadline and route/unmount races. Real guarded PG public HTTP suite21 passed (7.47s): oldpage2 becomes empty with survivor total1, correctedpage1/CSV, then truezero. Existing collected harness extended with owned cohort/removal controls; actual PG/Redis/offline MiniLM/API/browser3 passed (12.2s), desktop1366/narrow760 page3→2 after49→25, page2→1 after25→1, deferred loading/export ownership and actual25-row CSV, truezero; prior actual semantic/hybrid repair/CSV retained.
+
+Official full backend760 passed/6skipped (87.12s), frontend330 passed/37files (10.87s), lint/build3.18s/Ruff/whitespace and validated JSONL contexts pass. Independent Standards/Spec reviews both zero findings. Updated search/loading executable contracts and parent UI/UX program delivery matrix; corrected older query-test attribution (SQLite lower query versus actual public PG HTTP).
+
+Restarted only frontend-ui. Matching host/container SHA256 and served recovery code, healthy frontend/API, unchanged IDs/images/start times of all eleven other Compose owners. Loaded-frontend actual live navigation2 passed at desktop/narrow (16.7s), no browser errors. Owned canary drained0 unpublished/pending/lag, exit0; exact UUID Redis keys0 and lifecycle-test keys0; owned job_page_lifecycle_test/job_page_browser_test removed after0connections; canary and exact model cache copy removed. Shared jobsdb OID16384/model caches retained.
+
+Work commit ee3474f4; archive0432070e only this child. Issue98 remains open without user manual-QA verdict. No push. Parent .trellis/tasks/10-07-ui-ux-improvement-program remains planning with user document as explicit input to the ongoing broad goal; ten unrelated tasks preserved. Security/rate-limiting excluded. Next: audit current terminology/loading/error recovery, Detail organization/focus, Dashboard metrics/accessibility, including Company terminal failure color. Require current query/latency/freshness evidence before database/cache/architecture changes. Parent coverage and broad autonomous goal remain unfinished.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `ee3474f4` | (see git log) |
+
+### Testing
+
+- Causal focused red/green; Job Browser components41 passed; public PG HTTP21 passed.
+- Official backend760 passed/6 skipped (87.12s); frontend330 passed/37 files (10.87s).
+- Actual PG/Redis/model/API/browser3 passed at1366/760 (12.2s), including CSV.
+- Loaded frontend read-only live navigation2 passed (16.7s), no browser errors.
+- Lint/build/Ruff/whitespace/context validation pass; both independent reviews0 findings.
+- Runtime hash/health and unchanged other owners verified; owned resources cleaned
+  after drain/0 connections, shared jobsdb OID16384 retained.
+
+### Status
+
+[OK] **Page recovery completed and archived; UI/UX program planning; broad goal active.**
+
+### Next Steps
+
+- Continue `.trellis/tasks/10-07-ui-ux-improvement-program/prd.md` coverage audit.
+- Audit feedback/terminology, Detail organization/focus, Dashboard/accessibility,
+  including Company terminal failure styling; validate actual gaps before selection.
+- Require measured query/latency/freshness evidence for database/cache/architecture work.
+- Preserve ten unrelated tasks; issue98 awaits explicit user manual-QA verdict.

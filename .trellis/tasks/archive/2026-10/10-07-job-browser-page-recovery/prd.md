@@ -39,7 +39,7 @@ exact production request/render lifecycle and current search/loading contracts.
   pass; applicable full suites/lint/build/Ruff and independent reviews pass.
 - [x] Update executable contracts/program, load affected runtime and verify
   actual health/navigation, drain/clean owned resources.
-- [ ] Record local work commit, archive only this child, and journal final evidence.
+- [x] Record local work commit, archive only this child, and journal final evidence.
 
 ## Authority
 
