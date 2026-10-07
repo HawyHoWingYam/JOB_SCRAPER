@@ -27,6 +27,7 @@ def create_app():
             events = db.query(EventOutbox).filter_by(aggregate_id=str(job_id)).all()
             receipts = db.query(ManualJobMutationReceipt).filter_by(job_id=job_id).all()
             return {
+                "redis_prefix": app.state.redis_prefix,
                 "manual_jobs": db.query(Job).filter_by(source_site="manual").count(),
                 "companies": db.query(Company).count(),
                 "receipts": [

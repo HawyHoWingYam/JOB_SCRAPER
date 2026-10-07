@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import Sidebar from './components/Sidebar';
 import {
   hashForJobsRoute,
@@ -6,6 +6,7 @@ import {
   resolveAppView,
 } from './appRoute';
 import { parseControlRoute } from './features/taskControl/shared/controlRoute';
+import { ManualJobExitContext } from './components/jobs/manualJobExitGuard';
 import './App.css';
 
 const Dashboard = lazy(() => import('./components/Dashboard'));
@@ -32,24 +33,44 @@ function App() {
   const [locationHash, setLocationHash] = useState(() =>
     typeof window === 'undefined' ? '#dashboard' : window.location.hash,
   );
-  const settingsSection = 'ai-runtime';
-  const navigateToAI = () => setActiveView('ai');
-  const navigateToCrawlTasks = () => setActiveView('crawl-tasks');
-  const navigateToJobs = (filters) => {
-    if (typeof window === 'undefined') {
-      setActiveView('jobs');
-      return;
-    }
-    window.location.hash = hashForJobsRoute(filters);
+  const acceptedHashRef = useRef(locationHash);
+  const exitGuardsRef = useRef(new Set());
+  const registerExitGuard = useCallback((guard) => {
+    exitGuardsRef.current.add(guard);
+    return () => exitGuardsRef.current.delete(guard);
+  }, []);
+  const confirmNavigation = useCallback(() => (
+    [...exitGuardsRef.current].every((guard) => guard())
+  ), []);
+  const navigateToHash = (hash) => {
+    if (hash === acceptedHashRef.current || !confirmNavigation()) return;
+    acceptedHashRef.current = hash;
+    setLocationHash(hash);
+    setActiveView(resolveAppView(hash));
+    if (typeof window !== 'undefined') window.location.hash = hash;
   };
+  const navigateToView = (view) => {
+    if (view !== activeView) navigateToHash(hashForView(view));
+  };
+  const settingsSection = 'ai-runtime';
+  const navigateToAI = () => navigateToView('ai');
+  const navigateToCrawlTasks = () => navigateToView('crawl-tasks');
+  const navigateToJobs = (filters) => navigateToHash(hashForJobsRoute(filters));
   useEffect(() => {
     if (typeof window === 'undefined') {
       return undefined;
     }
 
     const handleHashChange = () => {
-      const nextView = resolveAppView();
-      setLocationHash(window.location.hash);
+      const nextHash = window.location.hash;
+      if (nextHash !== acceptedHashRef.current && !confirmNavigation()) {
+        window.history.replaceState(window.history.state, '',
+          acceptedHashRef.current || `${window.location.pathname}${window.location.search}`);
+        return;
+      }
+      acceptedHashRef.current = nextHash;
+      const nextView = resolveAppView(nextHash);
+      setLocationHash(nextHash);
       setActiveView((currentView) => (currentView === nextView ? currentView : nextView));
     };
 
@@ -57,21 +78,12 @@ function App() {
     return () => {
       window.removeEventListener('hashchange', handleHashChange);
     };
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
-    }
-
-    if (resolveAppView(window.location.hash) !== activeView) {
-      window.location.hash = hashForView(activeView);
-    }
-  }, [activeView]);
+  }, [confirmNavigation]);
 
   return (
+    <ManualJobExitContext.Provider value={registerExitGuard}>
     <div className="app-layout">
-      <Sidebar activeView={activeView} setActiveView={setActiveView} />
+      <Sidebar activeView={activeView} setActiveView={navigateToView} />
 
       <main className="app-main">
         <div className="app-content-wrapper">
@@ -103,6 +115,7 @@ function App() {
         </div>
       </main>
     </div>
+    </ManualJobExitContext.Provider>
   );
 }
 

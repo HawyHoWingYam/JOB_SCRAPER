@@ -1,0 +1,12 @@
+{
+  "title": "保留未保存内容 loaded shared API",
+  "hash": "#add-job",
+  "messages": [
+    {
+      "type": "confirm",
+      "message": "Discard unsaved Job changes? Choose Cancel to keep editing."
+    }
+  ],
+  "saves": [],
+  "cleanupHash": "#dashboard"
+}

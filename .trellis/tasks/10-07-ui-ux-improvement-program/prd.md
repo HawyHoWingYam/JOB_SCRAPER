@@ -90,11 +90,11 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 2.6 Navigation | P1/P2 proposal | Same-tab applied layers already restore. Manual source URL/submit/export selected; history/named searches/full mode/page/scroll persistence remain separate features. |
 | 3.1–3.3 Detail | P1/P2 grouping/provenance/field-state proposals | Preserve Source evidence vs governed Skills vs generated interpretation, historical saved content and actual freshness. Compare anchor/disclosure/tabs using real review flows before choosing. |
 | 3.4 Related Jobs | Source observes then-local implementation; P1 regressions | Subsequently locally committed/loaded and fully verified navigation, Back/current rereads, retry and focus. Preserve AI-ranked vs similarity and reasons; similarity is not calibrated personal fit. |
-| 3.5 Manual editing | P1 proposal / regression scope | Existing idempotent response-loss recovery and current edit/read refresh retained. This child verifies blank description repair. Dirty Escape/backdrop/close/navigation remains a candidate audit. |
+| 3.5 Manual editing | P1 unsent-exit protection locally delivered / regression scope | Child10-07-manual-job-unsaved-exit: confirmed silent Add Job input loss; guards changed unsent Cancel/toggle/Escape/backdrop/close, Sidebar/hash/Back and refresh; refusal keeps fields/editor/URL, clean/reverted input leaves directly. Submitted unknown commands retain original replay identity. Frontend384/backend771+6skip/actual recovery1/actual exits2/loaded2/shared1; real counts/events/worker/search/CSV, focus and Back/Forward passed. Only frontend restarted,11 owners retained, owned cleanup; issue103 awaits manual QA. |
 | 4.1–4.3 Visual system | P1/P2 state dimensions, hierarchy, interaction proposals | Separate posting/eligibility/freshness/execution, unknown neutral states, non-color cues. Company terminal outcome green styling remains observed candidate; tokens/contrast/motion require rendered checks. |
 | 5.1–5.4 Guidance | P1/P2 contextual help/notification/loading/recovery proposals | Existing shared client IDs/errors and page deadlines observed. Company retry, Browser recovery, Related retry and Manual entry repair locally delivered. Further recoveries must match actual cause/replay contract. |
 | 6.1–6.5 Efficiency features | P2/P3 presets, history, named searches, comparison/bulk candidates | Define draft-vs-apply, versioned full criteria, dates/capabilities, selection scope and item eligibility. No unsupported Remote/AI-state filter or bulk-delete inferred from examples. |
-| 7.1–7.4 Accessibility / responsive | Cross-stage P1 gate plus P1/P2 touch/reflow proposals | Local keyboard Related/Manual/Filters/edit-focus and1366/1440/760/320 Browser reflow verified; no blanket WCAG conformance. Next audit skip link, dirty dialog exits/trap/background, zoom, contrast/motion/long multilingual content. |
+| 7.1–7.4 Accessibility / responsive | Cross-stage P1 gate plus P1/P2 touch/reflow proposals | Local keyboard Related/Manual/Filters/edit-focus and1366/1440/760/320 Browser reflow verified; Manual dirty exits and long multilingual1366/760 flows delivered. No blanket WCAG conformance. Next audit skip link, dialog background/inherited-disabled focus, zoom and contrast/motion. |
 | 8 / 18 Prioritization | Unified A–E evidence roadmap; no fixed duration | A baseline reconciliation -> B clarity/recovery -> C information/accessibility -> D validated features -> E measured infrastructure. Cross-stage gates apply to every selected task. |
 | 9 Measurement | Baselines before numerical targets | Use named fixed datasets/environments and actual recovery/CSV/task evidence. No fabricated engagement/performance/cost/fit statistics. |
 | 10 / 11 Reuse / formatting | Reuse primitives and rendered tokens; dates/salary/count/status clarity | No mandatory new component library/tabs/toasts. Audit timezone distinctions, intact salary units, unavailable vs zero and long/unknown values. |
@@ -196,7 +196,24 @@ old-state claim has been confirmed. Selected work must have a task with evidence
    existing unscoped Ruff148 baseline diagnostics. Next priority audit retains
    Company outcome styling, dirty Manual exits, Settings readiness, detail
    provenance and accessibility; choose from reproducible user-flow evidence.
-7. Evaluate D efficiency features and E database/architecture work after named
+7. Completed delivery `10-07-manual-job-unsaved-exit` from3.5/7.1/7.4:
+   loaded baseline Add Job input silently disappeared on Dashboard/return. Form
+   now guards meaningful unsent fields across every ordinary exit/navigation and
+   native refresh, keeps draft/route on refusal and leaves clean/reverted forms
+   directly. Submitted unknown results retain same-command recovery; confirmed
+   success marks clean before owner closure. Full frontend384/backend771+6skip,
+   existing actual response-loss recovery1, final real PG/Redis/model unsent
+   desktop/narrow2 plus loaded2/shared no-mutation1 passed. Real counts/events,
+   current embedding, search/CSV, keyboard and accepted/refused Back/Forward
+   verified. Independent review identified a history evidence gap, concretely
+   covered; no implementation bug confirmed. Only frontend restarted,11 other
+   owners retained; two owned DBs/exact UUID keys/canary/offline copy removed.
+   Issue103 remains open for explicit manual QA. See archived child verification
+   for native-prompt/history limits and test-runner interruptions. Ordinary
+   drafts are not autosaved. Remaining competing priorities are Company outcome
+   styling, Settings readiness, detail provenance and accessibility; broad goal
+   and this program stay unfinished.
+8. Evaluate D efficiency features and E database/architecture work after named
    workflow evidence. Record deferred/declined choices; do not carry over the old
    speculative schedules/DDL/usage metrics or duplicate completed child tasks.
 

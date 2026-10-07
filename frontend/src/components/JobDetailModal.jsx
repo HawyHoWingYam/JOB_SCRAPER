@@ -132,6 +132,7 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
   const restoreFocusRef = useRef(onRestoreFocus);
   const editButtonRef = useRef(null);
   const editFormRef = useRef(null);
+  const editExitGuardRef = useRef(null);
   const detailControllerRef = useRef(null);
   const relatedControllerRef = useRef(null);
   const relatedActionRefs = useRef(new Map());
@@ -164,7 +165,7 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        onCloseRef.current();
+        if (!editExitGuardRef.current || editExitGuardRef.current()) onCloseRef.current();
         return;
       }
 
@@ -307,6 +308,9 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
     editButtonRef.current?.focus();
     setIsEditing(false);
   };
+  const requestClose = () => {
+    if (!editExitGuardRef.current || editExitGuardRef.current()) onClose();
+  };
 
   const prepareNavigation = () => {
     detailControllerRef.current?.abort();
@@ -349,7 +353,7 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
 
   const handleOverlayClick = (e) => {
     if (e.target === e.currentTarget) {
-      onClose();
+      requestClose();
     }
   };
 
@@ -383,7 +387,7 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
           ref={closeButtonRef}
           type="button"
           className="modal-close"
-          onClick={onClose}
+          onClick={requestClose}
           aria-label="Close job details"
         >
           <X size={18} />
@@ -405,7 +409,7 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
           <div className="modal-error" role="alert">
             <p>{error}</p>
             <button type="button" onClick={retryCurrentReads}>Retry job details</button>
-            <button type="button" onClick={onClose}>Close</button>
+            <button type="button" onClick={requestClose}>Close</button>
           </div>
         )}
 
@@ -423,7 +427,9 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
               )}
               {job.manual_editable && (
                 <button ref={editButtonRef} type="button" onClick={() => {
-                  if (isEditing) closeEditForm();
+                  if (isEditing) {
+                    if (!editExitGuardRef.current || editExitGuardRef.current()) closeEditForm();
+                  }
                   else setIsEditing(true);
                 }}>
                   <Pencil size={15} /> {isEditing ? 'Close edit form' : 'Edit Manual Job'}
@@ -434,6 +440,7 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
             {isEditing && (
               <div ref={editFormRef}>
                 <ManualJobForm
+                  exitGuardRef={editExitGuardRef}
                   endpoint={`/jobs/manual/${job.id}`}
                   method="PATCH"
                   submitLabel="Save Job"

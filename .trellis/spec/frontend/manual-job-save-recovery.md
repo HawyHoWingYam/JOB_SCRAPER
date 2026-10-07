@@ -28,7 +28,42 @@ ID. It does not persist every draft or synchronize unrelated tabs.
 - Storage write failure prevents dispatch. Unreadable/malformed stored data must
   not crash, be erased or allow a new command to overwrite an unknown result.
   Check saved command retries the read explicitly. Cleanup failure retains replay
-  until storage can be cleared after another acknowledgement.
+until storage can be cleared after another acknowledgement.
+
+## Unsent draft exits
+
+`useManualJobExitGuard(draft, pendingSave, exitGuardRef)` owns a stable initial
+input snapshot, live confirmation and native unload protection. Include partial
+Company searches, hidden new-Company fields and optional values; lookup results
+are not input. Normalize numeric input types and employment-code ordering so
+reverting facts restores the clean state. `ManualJobExitContext` optionally
+registers the live guard with App. Detail owners pass `exitGuardRef` and consult
+it for Escape, backdrop, close and edit-toggle; form Cancel consults it once.
+
+| State / exit | Required behavior |
+| --- | --- |
+| Untouched or reverted draft | Leave directly; no unload listener |
+| Changed unsent draft; decline native discard confirmation | Keep exact fields, editor and accepted App URL; no mutation |
+| Changed unsent draft; accept | Complete requested exit once; no save implied |
+| Storage write failed before dispatch | Still protect unsent input |
+| Submitted unconfirmed command | Leave without unsent-discard prompt; retain exact payload/key for explicit replay |
+| Valid acknowledgement / matching recovery cleared | Mark current restored input clean synchronously before onSuccess |
+
+App checks guards before forwarding Sidebar/hash routes to children. Refused
+hashchange (including Back) restores the accepted hash using replaceState,
+without an extra hash event or changing Browser scope/draft/selection. Accepted
+programmatic navigation records its hash before the event, avoiding two prompts.
+Cancelled Back replaces the visited history entry; this is not an indexed router.
+Same-view Sidebar selection preserves current filters without a prompt.
+
+Good: check a guard before clearing selection. Bad: unmount editing first and
+then ask for confirmation. Never interpret an unconfirmed save as an unsent draft
+or erase its command when the operator confirms leaving.
+
+Native beforeunload exists only while unsent input is dirty and checks the live
+ref. Browser-generated prompts require user activation and are not guaranteed
+on mobile/process termination; drafts are not autosaved. See
+[MDN beforeunload usage notes](https://developer.mozilla.org/en-US/docs/Web/API/Window/beforeunload_event#usage_notes).
 
 ## Request lifecycle
 
@@ -58,3 +93,8 @@ Job, Company, receipt or lifecycle event for the same logical command.
 - Assert stable Company/Job/receipt/outbox counts, the current embedding document,
   visible detail, text/semantic/hybrid retrieval and CSV after recovered editing.
   Test-only observation routes remain outside the production API.
+- `ManualJobExit.test.jsx` and `App.test.jsx` verify all guarded ordinary exits,
+  partial Company/optional input, clean/revert/unmount, pre-dispatch storage failure,
+  synchronous success cleanup and route accept/refusal. `manualJobUnsavedExit.spec.js`
+  verifies actual native confirm/Back/reload, long multilingual desktop/narrow
+  forms, preserved unapplied Browser text, real save/worker/read/retrieval/CSV.

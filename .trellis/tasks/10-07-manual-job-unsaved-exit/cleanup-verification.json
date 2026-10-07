@@ -1,0 +1,96 @@
+{
+  "owned_database_connections_before_drop": {
+    "manual_exit_contract_test": 0,
+    "manual_exit_browser_test": 0
+  },
+  "owned_databases_absent": true,
+  "shared_jobsdb_oid": 16384,
+  "exact_canary_keys_remaining": 0,
+  "lifecycle_test_keys_remaining": 0,
+  "canary_exit_code": 0,
+  "canary_removed": true,
+  "owned_cache_copy_removed": true,
+  "drains": [
+    {
+      "prefix": "manual-browser-test:5b534d22-306f-4150-9d01-e9537a0257e3:",
+      "unpublished": 0,
+      "groups": {
+        "manual-browser-test:5b534d22-306f-4150-9d01-e9537a0257e3:stream.job.lifecycle": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "1791385637812-0",
+            "entries-read": 13,
+            "lag": 0
+          }
+        ],
+        "manual-browser-test:5b534d22-306f-4150-9d01-e9537a0257e3:job-intelligence-projections": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "0-0",
+            "entries-read": null,
+            "lag": 0
+          }
+        ],
+        "manual-browser-test:5b534d22-306f-4150-9d01-e9537a0257e3:stream.job.embedding": []
+      }
+    },
+    {
+      "prefix": "manual-browser-test:5b534d22-306f-4150-9d01-e9537a0257e3:",
+      "unpublished": 0,
+      "groups": {
+        "manual-browser-test:5b534d22-306f-4150-9d01-e9537a0257e3:stream.job.lifecycle": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "1791385717734-0",
+            "entries-read": 17,
+            "lag": 0
+          }
+        ],
+        "manual-browser-test:5b534d22-306f-4150-9d01-e9537a0257e3:job-intelligence-projections": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "0-0",
+            "entries-read": null,
+            "lag": 0
+          }
+        ],
+        "manual-browser-test:5b534d22-306f-4150-9d01-e9537a0257e3:stream.job.embedding": []
+      }
+    },
+    {
+      "prefix": "manual-browser-test:5b534d22-306f-4150-9d01-e9537a0257e3:",
+      "unpublished": 0,
+      "groups": {
+        "manual-browser-test:5b534d22-306f-4150-9d01-e9537a0257e3:stream.job.lifecycle": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "1791385779799-0",
+            "entries-read": 21,
+            "lag": 0
+          }
+        ],
+        "manual-browser-test:5b534d22-306f-4150-9d01-e9537a0257e3:job-intelligence-projections": [
+          {
+            "name": "embedding-workers",
+            "consumers": 1,
+            "pending": 0,
+            "last-delivered-id": "0-0",
+            "entries-read": null,
+            "lag": 0
+          }
+        ],
+        "manual-browser-test:5b534d22-306f-4150-9d01-e9537a0257e3:stream.job.embedding": []
+      }
+    }
+  ]
+}

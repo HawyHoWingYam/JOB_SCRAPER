@@ -1,0 +1,39 @@
+{
+  "id": "manual-job-unsaved-exit",
+  "name": "manual-job-unsaved-exit",
+  "title": "Protect unsaved Manual Job changes on exit",
+  "description": "Protect changed unsent Manual create/edit input across close, cancel, navigation and refresh while preserving idempotent submitted-command recovery.",
+  "status": "completed",
+  "dev_type": "frontend",
+  "scope": "manual-job-unsaved-exit",
+  "package": null,
+  "priority": "P1",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-07",
+  "completedAt": "2026-10-07",
+  "branch": "codex/offertoday-it-coverage-20260702",
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "10-07-ui-ux-improvement-program",
+  "relatedFiles": [
+    "frontend/src/App.jsx",
+    "frontend/src/components/jobs/ManualJobForm.jsx",
+    "frontend/src/components/JobDetailModal.jsx",
+    ".trellis/spec/frontend/manual-job-save-recovery.md",
+    "frontend/src/components/jobs/manualJobExitGuard.js",
+    "frontend/src/components/jobs/ManualJobExit.test.jsx",
+    "frontend/src/App.test.jsx",
+    "frontend/e2e/manualJobUnsavedExit.spec.js",
+    "backend/tests/e2e/manual_recovery_smoke_api.py"
+  ],
+  "notes": "Completed and locally loaded. Frontend384/39, focused67, backend771+6skip, actual recovery1/unsent2/loaded2/shared1; native Back/Forward/reload, actual counts/events/embedding/retrieval/CSV and cleanup passed. Issue103 stays open awaiting explicit user manual QA. Root owns edits/final verification; parent and unbounded goal unfinished.",
+  "meta": {
+    "github_issue": 103,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/103"
+  }
+}

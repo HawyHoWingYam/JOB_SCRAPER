@@ -4,6 +4,7 @@ import { AlertCircle, Loader, Search } from 'lucide-react';
 import { apiPath } from '../../api/base';
 import { apiFetchJson } from '../../api/client';
 import { clearManualSave, manualSaveFormValue, readManualSave, retainManualSave } from './manualJobSaveRecovery';
+import { useManualJobExitGuard } from './manualJobExitGuard';
 import './AddJobPage.css';
 
 const EMPTY_DETAILS = {
@@ -42,6 +43,7 @@ function ManualJobFormFields({
   submitLabel = 'Add Job',
   onSuccess,
   onCancel,
+  exitGuardRef,
 }) {
   const url = apiPath(endpoint);
   const [recovery] = useState(() => {
@@ -86,6 +88,19 @@ function ManualJobFormFields({
     ? logicalPayload(recovery.command.payload)
     : '');
   const requestRef = useRef(null);
+  // Include incomplete and temporarily hidden input, not just a valid API payload.
+  const draft = JSON.stringify({
+    title, description, companyMode, companySearch,
+    companyId: selectedCompany?.id || null,
+    newCompany,
+    details: {
+      ...details,
+      salaryMin: String(details.salaryMin), salaryMax: String(details.salaryMax),
+      experienceMin: String(details.experienceMin), experienceMax: String(details.experienceMax),
+      employmentTypeCodes: [...details.employmentTypeCodes].sort(),
+    },
+  });
+  const { confirmExit, markSaved } = useManualJobExitGuard(draft, pendingSave, exitGuardRef);
 
   useEffect(() => () => {
     requestRef.current?.abort();
@@ -260,6 +275,7 @@ function ManualJobFormFields({
         throw new Error('The save response could not be confirmed. Retry previous save.');
       }
       clearManualSave(command);
+      markSaved();
       setPendingSave(null);
       keyRef.current = newIdempotencyKey();
       attemptedPayloadRef.current = '';
@@ -452,7 +468,9 @@ function ManualJobFormFields({
       )}
       {formError && <p className="add-job-field-error" role="alert">{formError}</p>}
       <div className="add-job-form-actions">
-        {onCancel && <button type="button" className="add-job-add-company-cancel" onClick={onCancel}>Cancel</button>}
+        {onCancel && <button type="button" className="add-job-add-company-cancel" onClick={() => {
+          if (confirmExit()) onCancel();
+        }}>Cancel</button>}
         <button type="submit" className="add-job-submit-button" disabled={isSubmitting || Boolean(recoveryError)}>
           {isSubmitting ? <><Loader size={16} className="add-job-spinner" /> Saving…</> : pendingSave ? 'Retry previous save' : submitLabel}
         </button>
