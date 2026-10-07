@@ -19,7 +19,7 @@ from sqlalchemy.engine import make_url
 import uvicorn
 
 
-def create_app():
+def create_app(*, service_name="manual-job-smoke-api"):
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from app.config import settings
 
@@ -142,7 +142,7 @@ def create_app():
 
     @app.get("/health")
     def health():
-        return {"status": "healthy", "service": "manual-job-smoke-api"}
+        return {"status": "healthy", "service": service_name}
 
     return app
 

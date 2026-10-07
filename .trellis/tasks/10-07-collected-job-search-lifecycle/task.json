@@ -1,0 +1,37 @@
+{
+  "id": "collected-job-search-lifecycle",
+  "name": "collected-job-search-lifecycle",
+  "title": "Collected Job description search lifecycle",
+  "description": "Keep collected Description vectors current across direct source writes and repair with atomic invalidation, durable reconstruction, and real-model browser verification.",
+  "status": "in_progress",
+  "dev_type": "backend",
+  "scope": "job-description-search",
+  "package": null,
+  "priority": "P2",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-07",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [
+    "backend/app/repositories/job_repository.py",
+    "backend/app/services/job_description_projection.py",
+    "backend/app/services/jobsdb_detail_repair_service.py",
+    "backend/app/services/manual_job_intake.py",
+    "backend/app/services/current_embedding_document_builder.py",
+    "backend/tests/test_collected_job_search_lifecycle.py",
+    "frontend/e2e/collectedJobWorkflow.spec.js"
+  ],
+  "notes": "Autonomous exploration authorized; all code changes and final validation by root, scouts read-only. Standards review passed; Spec generic-update bypass resolved and full regression passed.",
+  "meta": {
+    "github_issue": 90,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/90"
+  }
+}

@@ -9,6 +9,8 @@ from app.job_intelligence.source_attributes import (
     SourceJobAttributes,
 )
 from app.models import Job
+from app.services.embedding_document_builder import EmbeddingDocumentBuilder
+from app.services.job_description_projection import JobDescriptionProjection
 from app.utils.data_mapper import parse_listing_date, parse_salary_range
 
 
@@ -39,6 +41,14 @@ class JobsDBDetailRepairService:
         return False
 
     def apply_parsed_detail(self, job: Job, parsed_detail: dict) -> None:
+        source_attribute_payload = parsed_detail.get("source_attribute_evidence")
+        if source_attribute_payload is None:
+            raise ValueError("JobsDB repaired detail has no Source Job Attribute evidence")
+        evidence = SourceJobAttributeEvidence.from_payload(source_attribute_payload)
+        self.db.refresh(job, with_for_update={"of": Job})
+        if job.source_site != "jobsdb" or job.is_deleted:
+            raise ValueError("JobsDB repair requires a current JobsDB Job")
+        previous_document = EmbeddingDocumentBuilder().build_for_job(job)
         description = parsed_detail.get("description_html") or parsed_detail.get("abstract")
         salary_range = parsed_detail.get("salary")
         salary_min, salary_max, salary_currency = parse_salary_range(salary_range)
@@ -60,12 +70,9 @@ class JobsDBDetailRepairService:
         job.raw_data = existing_raw
         job.updated_at = datetime.utcnow()
 
-        source_attribute_payload = parsed_detail.get("source_attribute_evidence")
-        if source_attribute_payload is None:
-            raise ValueError("JobsDB repaired detail has no Source Job Attribute evidence")
-        SourceJobAttributes(self.db).project(
-            job.id,
-            SourceJobAttributeEvidence.from_payload(source_attribute_payload),
+        SourceJobAttributes(self.db).project(job.id, evidence)
+        JobDescriptionProjection(self.db).sync(
+            job, previous_hash=previous_document.document_hash,
         )
 
     def iter_repair_candidates(self, *, limit: int = 100) -> list[Job]:

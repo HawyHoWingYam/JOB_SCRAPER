@@ -1,0 +1,120 @@
+"""Isolated collected-description workflow using real PostgreSQL/Redis/model.
+
+Run in the ML image with /app mounted against an empty *_test database. Test
+routes invoke production write services; public reads/export use ordinary APIs.
+"""
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from uuid import UUID
+
+from fastapi import HTTPException
+from pydantic import BaseModel
+import uvicorn
+
+from manual_job_smoke_api import create_app as create_search_app
+
+
+class CollectedDescription(BaseModel):
+    source_job_id: str
+    title: str
+    description: str
+
+
+def create_app():
+    app = create_search_app(service_name="collected-job-smoke-api")
+    # The shared harness validates the *_test URL before importing the engine.
+    from app.database import SessionLocal
+    from app.job_intelligence.foundation import Provenance
+    from app.job_intelligence.source_attributes import (
+        JobsDBSourceEvidenceAdapter,
+        SourceJobAttributes,
+    )
+    from app.models import Company, Job
+    from app.models.job_embedding import JobEmbedding
+    from app.repositories.job_repository import JobRepository
+    from app.services.jobsdb_detail_repair_service import JobsDBDetailRepairService
+
+    def evidence():
+        return JobsDBSourceEvidenceAdapter().extract(
+            {"workTypes": ["Contract"]},
+            provenance=Provenance(
+                method="smoke-detail",
+                source_site="jobsdb",
+                evidence_refs=(),
+                captured_at=datetime(2026, 10, 7, tzinfo=UTC),
+            ),
+        )
+
+    @app.post("/api/test/collected/jobs")
+    def create(command: CollectedDescription):
+        with SessionLocal() as db:
+            company = (
+                db.query(Company).filter(Company.company_id == "smoke-company").one()
+            )
+            job, _ = JobRepository().upsert_source_job(
+                db,
+                {
+                    "job_id": command.source_job_id,
+                    "source_site": "jobsdb",
+                    "source_job_id": command.source_job_id,
+                    "company_id": company.id,
+                    "title": command.title,
+                    "description": command.description,
+                },
+                auto_commit=False,
+            )
+            SourceJobAttributes(db).project(job.id, evidence())
+            db.commit()
+            return {
+                "id": str(job.id),
+                "job_id": job.job_id,
+                "company_name": company.name,
+            }
+
+    @app.post("/api/test/collected/jobs/{job_id}/repair")
+    def repair(job_id: UUID, command: CollectedDescription):
+        with SessionLocal() as db:
+            job = db.get(Job, job_id)
+            if job is None:
+                raise HTTPException(404, "Test Job not found")
+            JobsDBDetailRepairService(db).apply_parsed_detail(
+                job,
+                {
+                    "title": command.title,
+                    "description_html": command.description,
+                    "source_attribute_evidence": evidence().to_payload(),
+                },
+            )
+            db.commit()
+            return {"id": str(job.id)}
+
+    @app.post("/api/test/collected/jobs/{job_id}/clear")
+    def clear(job_id: UUID):
+        with SessionLocal() as db:
+            job = db.get(Job, job_id)
+            if job is None:
+                raise HTTPException(404, "Test Job not found")
+            JobRepository().upsert_source_job(
+                db,
+                {
+                    "source_site": job.source_site,
+                    "source_job_id": job.source_job_id,
+                    "description": None,
+                },
+                auto_commit=False,
+            )
+            db.commit()
+            return {"id": str(job.id)}
+
+    @app.get("/api/test/collected/jobs/{job_id}/projection")
+    def projection(job_id: UUID):
+        with SessionLocal() as db:
+            row = db.get(JobEmbedding, job_id)
+            return {"document_text": row.document_text if row else None}
+
+    return app
+
+
+if __name__ == "__main__":
+    uvicorn.run(create_app(), host="0.0.0.0", port=8011)

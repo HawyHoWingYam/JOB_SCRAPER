@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
@@ -19,6 +19,7 @@ from app.messaging.topics import STREAM_JOB_INGEST
 from app.models.company import Company
 from app.models.event_outbox import EventOutbox
 from app.models.job import Job
+from app.models.job_embedding import JobEmbedding
 from app.models.source_classification import SourceClassification
 from app.models.source_job_attributes import (
     SOURCE_JOB_ATTRIBUTE_TABLES,
@@ -98,6 +99,14 @@ def test_generic_repository_create_and_upsert_are_retired_before_db_access():
             )
 
     repository = JobRepository()
+    with pytest.raises(
+        ValueError,
+        match="generic Job updates are retired; use upsert_source_job or ManualJobIntake",
+    ):
+        repository.update_job(
+            NoDatabaseAccess(), uuid4(), {"description": "Bypassed projection"},
+            auto_commit=False,
+        )
     for method_name in ("create_job", "upsert_job"):
         with pytest.raises(
             ValueError,
@@ -150,9 +159,12 @@ def source_attribute_engine():
             "Source Job Attribute ingest tests require a dedicated *_test database"
         )
     engine = create_engine(database_url)
+    with engine.begin() as connection:
+        connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     tables = (
         Company.__table__,
         Job.__table__,
+        JobEmbedding.__table__,
         EventOutbox.__table__,
         SourceClassification.__table__,
         *SOURCE_JOB_ATTRIBUTE_TABLES,
@@ -176,6 +188,7 @@ def test_ingest_event_persists_source_attributes_without_legacy_dual_write(
                 {
                     "id": "ingest-job-1",
                     "title": "Platform Engineer",
+                    "teaser": "Build Python platforms",
                     "companyName": "Ingest Example Limited",
                     "advertiser": {
                         "id": "ingest-company-1",
@@ -260,6 +273,7 @@ def test_ingest_event_persists_source_attributes_without_legacy_dual_write(
             ],
             "employment_types": ["full_time", "permanent"],
             "outbox": [
+                "job.description_changed",
                 "job.source_attributes_changed",
                 "job.ingested",
             ],

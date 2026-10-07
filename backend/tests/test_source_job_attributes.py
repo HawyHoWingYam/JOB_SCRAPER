@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import os
 from uuid import UUID
 
 import pytest
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
@@ -38,6 +37,7 @@ from app.models.crawl_job_listing import CrawlJobListing
 from app.models.event_outbox import EventOutbox
 from app.models.governance import GOVERNANCE_FOUNDATION_TABLES
 from app.models.job import Job
+from app.models.job_embedding import JobEmbedding
 from app.models.source_job_attributes import (
     SOURCE_JOB_ATTRIBUTE_TABLES,
     EmploymentType,
@@ -58,9 +58,12 @@ def source_attribute_db():
     if not (make_url(database_url).database or "").endswith("_test"):
         pytest.fail("Source Job Attribute tests require a dedicated *_test database")
     engine = create_engine(database_url)
+    with engine.begin() as connection:
+        connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     tables = (
         Company.__table__,
         Job.__table__,
+        JobEmbedding.__table__,
         CrawlJobListing.__table__,
         EventOutbox.__table__,
         *GOVERNANCE_FOUNDATION_TABLES,

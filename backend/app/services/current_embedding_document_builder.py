@@ -12,6 +12,7 @@ SUPPORTED_CURRENT_EMBEDDING_EVENTS = frozenset(
     {
         "job.enriched",
         "job.ingested",
+        "job.description_changed",
         "job.manual_created",
         "job.manual_updated",
         "job.skill_projection_changed",

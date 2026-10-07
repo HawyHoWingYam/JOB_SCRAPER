@@ -37,6 +37,7 @@ This directory contains guidelines for backend development. Fill in each file wi
 | [Job Intelligence Product Reads](./job-intelligence-product-surfaces.md) | Ordinary current composition, safe Job Detail serialization, bulk recommendations, and fixture contracts | Active |
 | [Dashboard Operational Statistics](./dashboard-operational-stats.md) | Retained-corpus enrichment, Skill, and Candidate denominators with refresh isolation and accessibility | Active |
 | [Manual Job Search and Projections](./manual-job-search-projections.md) | Manual Entry filtering, URLs, atomic embedding invalidation, snapshot freshness, and edit refresh | Active |
+| [Job Description Search Lifecycle](./job-description-search-lifecycle.md) | Atomic vector invalidation and durable rebuild across collected upsert, detail repair, and Manual intake | Active |
 | [Job Browser Search](./job-browser-search.md) | Layered scope, contextual facets, selectors, pagination, and same-tab restoration | Active |
 | [Unversioned Sandbox Cutover](./job-intelligence-cutover.md) | Transient retention export, destructive rebuild, exact verification, and history removal | Active |
 

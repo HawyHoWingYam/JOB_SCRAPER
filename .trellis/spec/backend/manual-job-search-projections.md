@@ -27,6 +27,9 @@ production, Related Jobs snapshots, or refresh after a Manual edit.
 - Description-only document hashes determine rebuilds. Idempotent replay and
   metadata-only edits do not add embedding events. Clearing Description removes
   the old vector without indexing empty text.
+- `JobDescriptionProjection` owns this synchronization for Manual and collected
+  writers; Manual lifecycle names and provenance remain unchanged. See
+  `job-description-search-lifecycle.md` for the shared write/worker contract.
 - The worker locks the Job row (`FOR UPDATE OF jobs`) before reading its
   description through persistence. Manual edits acquire the same lock, preventing
   an in-flight old embedding from surviving a later committed edit.

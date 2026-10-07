@@ -11,10 +11,8 @@ from sqlalchemy.orm import Session
 
 from app.models.company import Company
 from app.models.job import Job
-from app.models.job_embedding import JobEmbedding
-from app.messaging.topics import STREAM_JOB_LIFECYCLE
-from app.repositories.event_outbox_repository import EventOutboxRepository
 from app.services.embedding_document_builder import EmbeddingDocumentBuilder
+from app.services.job_description_projection import JobDescriptionProjection
 from app.models.manual_job import ManualJobEvidence, ManualJobMutationReceipt
 from app.models.source_job_attributes import EmploymentType, JobEmploymentType
 from app.schemas.job import ManualJobCreateSchema, NewCompanyChoiceSchema
@@ -231,25 +229,11 @@ class ManualJobIntake:
     def _sync_description_projection(
         self, job: Job, *, event_type: str, previous_hash: str | None = None,
     ) -> None:
-        document = EmbeddingDocumentBuilder().build_for_job(job)
-        if document.document_hash == previous_hash:
-            return
-        # Fence off the superseded vector in the same transaction as the facts.
-        # The worker takes the same Job lock before rebuilding its projection.
-        self._db.query(JobEmbedding).filter(JobEmbedding.job_id == job.id).delete(
-            synchronize_session=False,
-        )
-        if not document.document_text:
-            return
-        EventOutboxRepository().enqueue(
-            self._db,
-            topic=STREAM_JOB_LIFECYCLE,
-            aggregate_type="job",
-            aggregate_id=str(job.id),
+        JobDescriptionProjection(self._db).sync(
+            job,
+            previous_hash=previous_hash,
             event_type=event_type,
-            payload={"job_id": str(job.id)},
             source_service="manual-job-intake",
-            auto_commit=False,
         )
 
     def replay(

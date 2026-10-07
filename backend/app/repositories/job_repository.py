@@ -13,6 +13,8 @@ from sqlalchemy.exc import IntegrityError
 from uuid import UUID
 
 from app.models.job import Job
+from app.services.embedding_document_builder import EmbeddingDocumentBuilder
+from app.services.job_description_projection import JobDescriptionProjection
 from app.utils.source_identity import normalize_source_site
 
 logger = logging.getLogger(__name__)
@@ -54,10 +56,18 @@ class JobRepository:
         normalized_data = dict(job_data)
         normalized_data["source_site"] = source_site
         normalized_data["source_job_id"] = source_job_id
-        existing = self.get_job_by_source_key(
-            db,
-            source_site=source_site,
-            source_job_id=source_job_id,
+        # Reload before comparing: another writer/embedding worker may have
+        # committed newer facts while this Session retained the previous Job.
+        existing = (
+            db.query(Job)
+            .filter(
+                Job.source_site == source_site,
+                Job.source_job_id == source_job_id,
+                Job.is_deleted.is_(False),
+            )
+            .populate_existing()
+            .with_for_update(of=Job)
+            .first()
         )
         if existing is None:
             return (
@@ -71,6 +81,7 @@ class JobRepository:
         if skip_existing:
             return existing, "skipped"
 
+        previous_document = EmbeddingDocumentBuilder().build_for_job(existing)
         changed = False
         for key, value in normalized_data.items():
             if not hasattr(existing, key) or key in {"id", "created_at"}:
@@ -82,11 +93,19 @@ class JobRepository:
         if not changed:
             return existing, "skipped"
 
-        if auto_commit:
-            db.commit()
-            db.refresh(existing)
-        else:
-            db.flush()
+        try:
+            JobDescriptionProjection(db).sync(
+                existing, previous_hash=previous_document.document_hash,
+            )
+            if auto_commit:
+                db.commit()
+                db.refresh(existing)
+            else:
+                db.flush()
+        except Exception:
+            if auto_commit:
+                db.rollback()
+            raise
         return existing, "updated"
 
     def upsert_job(
@@ -243,6 +262,8 @@ class JobRepository:
                 raw_data=job_data.get("raw_data"),
             )
             db.add(job)
+            db.flush()
+            JobDescriptionProjection(db).sync(job)
             if auto_commit:
                 db.commit()
             else:
@@ -274,17 +295,7 @@ class JobRepository:
         job_data: Dict[str, Any],
         auto_commit: bool = True,
     ) -> Job:
-        """
-        Update an existing job.
-
-        Args:
-            db: SQLAlchemy session
-            job_id: Job UUID (primary key)
-            job_data: Job data dict with fields to update
-
-        Returns:
-            Updated Job instance
-        """
+        """Reject generic updates; use the Source or Manual write boundary."""
         forbidden_fields = sorted(
             _LEGACY_SOURCE_ATTRIBUTE_FIELDS.intersection(job_data)
         )
@@ -293,28 +304,9 @@ class JobRepository:
                 "generic Job update cannot write legacy Source Job Attribute "
                 f"fields: {', '.join(forbidden_fields)}"
             )
-        try:
-            job = db.query(Job).filter(Job.id == job_id).first()
-            if not job:
-                raise ValueError(f"Job not found: {job_id}")
-
-            # Update fields
-            for key, value in job_data.items():
-                if hasattr(job, key) and key not in ["id", "job_id", "created_at"]:
-                    setattr(job, key, value)
-
-            if auto_commit:
-                db.commit()
-            else:
-                db.flush()
-            db.refresh(job)
-            logger.debug(f"Updated job: {job.title} (id: {job.job_id})")
-            return job
-        except Exception as e:
-            if auto_commit:
-                db.rollback()
-            logger.error(f"Error updating job {job_id}: {e}")
-            raise
+        raise ValueError(
+            "generic Job updates are retired; use upsert_source_job or ManualJobIntake"
+        )
 
     def _values_equal(self, left, right) -> bool:
         return self._normalize_comparable_value(left) == self._normalize_comparable_value(right)
