@@ -130,7 +130,9 @@ tasks are preserved, and the UI/UX program remains planning under the active goa
 ## Goal extension
 
 The user's explicit UI/UX document request is recorded in
-`../10-07-ui-ux-improvement-program/prd.md`, with complete section coverage and
+`.trellis/tasks/10-07-ui-ux-improvement-program/prd.md`, with complete section coverage and
 prioritized follow-up candidates. Its program remains planning and the broad goal
 active. This Company retry task maps to recommendations 5.4/13.1/15.1 and does not
 claim completion of the entire UI/UX program. Ten historical tasks are preserved.
+
+Local work commits: Company lifecycle **1370f346**, additive goal program **b5b09d7c**. No push. Current task archival and Session84 retain final evidence.
