@@ -21,6 +21,7 @@ This directory contains guidelines for frontend development. Fill in each file w
 | [Quality Guidelines](./quality-guidelines.md) | Code standards, forbidden patterns | To fill |
 | [Type Safety](./type-safety.md) | Type patterns, validation | To fill |
 | [Page Loading](./page-loading.md) | JSON/Blob deadlines, cancellation, export lifecycle, stale responses, and non-overlapping polls | Active |
+| [Company Run Outcomes](./company-run-outcomes.md) | Truthful terminal tones, separate read recovery, retained descriptions and run-ID item isolation | Active |
 | [Scraper Pacing Settings UI](./scraper-pacing-settings-ui.md) | Settings cards, future-plan-only pacing, and active-task warning | Active |
 | [Crawl Task Pacing Snapshot UI](./crawl-task-pacing-snapshot-ui.md) | Finite detail snapshot/pacing rendering and cancellation lifecycle controls | Active |
 | [Task Control Wizard UI](./task-control-wizard-ui.md) | History-visible authoring, recoverable drafts, server review/plan authority, cancellation, and focus | Active |

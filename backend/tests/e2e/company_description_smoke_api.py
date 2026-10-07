@@ -35,11 +35,14 @@ def create_app():
     release_replacement = asyncio.Event()
     extraction_calls = []
     retry_attempts = 0
+    failed_company_names = set()
 
     class DeterministicLLM:
         async def generate(self, _prompt, **options):
             nonlocal retry_attempts
             extraction_calls.append({"web_search": bool(options.get("web_search"))})
+            if any(name in _prompt for name in failed_company_names):
+                return " "
             if retry_enabled and "Ready Company" in _prompt:
                 retry_attempts += 1
                 if retry_attempts == 1:
@@ -88,6 +91,15 @@ def create_app():
 
     app = FastAPI(lifespan=lifespan)
     app.include_router(companies_api.router, prefix="/api")
+
+    class OutcomeControl(BaseModel):
+        failed_company_names: list[str]
+
+    @app.post("/api/test/company-outcome")
+    def configure_outcome(control: OutcomeControl):
+        nonlocal failed_company_names
+        failed_company_names = set(control.failed_company_names)
+        return {"failed_company_names": sorted(failed_company_names)}
 
     class RetryControl(BaseModel):
         search_available: bool

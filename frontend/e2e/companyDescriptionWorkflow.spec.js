@@ -26,7 +26,8 @@ test('blank Company descriptions flow from Needs AI through generation to AI Rea
   const run = await createdRun.json();
   expect(run.total_items).toBe(2);
   expect(run.web_search_enabled).toBe(false);
-  await expect(page.getByText('Finished generating descriptions for 2 companies. 2 succeeded, 0 failed.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Completed generating descriptions for 2 companies. 2 succeeded, 0 failed.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('status', { name: 'Latest Company run' })).toHaveClass(/success/);
   await expect(page.getByText('No companies matched the current query.', { exact: true })).toBeVisible();
   await page.getByLabel('Status', { exact: true }).selectOption('ready');
   await expect(whitespaceCard).toBeVisible();
@@ -84,6 +85,11 @@ test('Company failed retry rejects stale capability then replaces only its own r
     expect(failedRun.status).toBe('failed');
     expect(failedItems.items.map(item => item.company_id)).toEqual([initialState.company_id]);
     expect(failedItems.items[0].status).toBe('failed');
+    await expect(page.getByRole('status', { name: 'Latest Company run' })).toHaveClass(/danger/);
+    await card.click();
+    await expect(page.getByRole('dialog')).toContainText(retained.ai_description);
+    await expect(page.getByRole('dialog')).toContainText('Previously saved description is still available.');
+    await page.getByRole('button', { name: 'Close company details', exact: true }).click();
 
     await control(false);
     const rejectionResponse = page.waitForResponse(response => response.url().endsWith(`/api/companies/enrichment-runs/${original.id}/retry-failed`));
@@ -138,7 +144,7 @@ test('Company failed retry rejects stale capability then replaces only its own r
     unblockItems();
     await expect.poll(async () => (await (await page.request.get('/api/test/company-retry')).json()).replacement_started).toBe(true);
     await control(true, true);
-    await expect(page.getByText('Finished regenerating descriptions for 1 companies. 1 succeeded, 0 failed.', { exact: true })).toBeVisible();
+    await expect(page.getByText('Completed regenerating descriptions for 1 companies. 1 succeeded, 0 failed.', { exact: true })).toBeVisible();
     await expect(card).toContainText('AI Ready');
     await card.click();
     await expect(page.getByRole('dialog')).toContainText('A successfully retried factual Company description.');
@@ -164,4 +170,60 @@ test('Company failed retry rejects stale capability then replaces only its own r
     });
     expect(release.ok).toBeTruthy();
   }
+});
+
+test('Company partial outcome retains saved content and recovers failed reads without mutation', async ({ page }) => {
+  test.skip(!process.env.VITE_PROXY_TARGET, 'Requires company_description_smoke_api.py');
+  expect((await page.request.post('/api/test/company-outcome', { data: { failed_company_names: ['Whitespace Company'] } })).ok()).toBe(true);
+  await page.goto('/#companies');
+  await page.getByLabel('Status', { exact: true }).selectOption('all');
+  await page.getByRole('combobox', { name: 'Mode', exact: true }).selectOption('regenerate_existing');
+  await page.getByLabel('Run size', { exact: true }).fill('10');
+  const created = page.waitForResponse(response => response.url().endsWith('/api/companies/enrichment-runs') && response.request().method() === 'POST');
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByRole('button', { name: 'Regenerate Existing Descriptions', exact: true }).click();
+  const run = await (await created).json();
+  const panel = page.getByRole('status', { name: 'Latest Company run' });
+  await expect(panel).toContainText('2 succeeded, 1 failed');
+  await expect(panel).toHaveClass(/warning/);
+  const snapshot = await (await page.request.get(`/api/companies/enrichment-runs/${run.id}`)).json();
+  expect(snapshot.status).toBe('completed_with_failures');
+  const items = await (await page.request.get(`/api/companies/enrichment-runs/${run.id}/items`)).json();
+  const failed = items.items.find(item => item.status === 'failed');
+  expect(failed).toBeTruthy();
+  const saved = await (await page.request.get(`/api/companies/${failed.company_id}`)).json();
+  const card = page.getByRole('button', { name: 'Open details for Whitespace Company', exact: true });
+  await expect(card).toContainText('Failed');
+  let mutations = 0;
+  page.on('request', request => { if (request.method() === 'POST') mutations += 1; });
+  await page.route(`**/api/companies/enrichment-runs/${run.id}/items`, route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: 'Controlled item read failure' }) }));
+  await page.getByRole('button', { name: 'Refresh run status', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Could not read item results');
+  await expect(card).toContainText('Failed');
+  await card.click();
+  await expect(page.getByRole('dialog')).toContainText(saved.ai_description);
+  await expect(page.getByRole('dialog')).toContainText(failed.error_message);
+  await page.getByRole('button', { name: 'Close company details', exact: true }).click();
+  for (const width of [1366, 760]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(panel).toHaveClass(/warning/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: `/tmp/company-outcome-read-failure-${width}.png`, fullPage: true });
+  }
+  await page.unroute(`**/api/companies/enrichment-runs/${run.id}/items`);
+  await page.getByRole('button', { name: 'Refresh run status', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.route(`**/api/companies/enrichment-runs/${run.id}`, route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ detail: 'Controlled run read failure' }) }));
+  await page.getByRole('button', { name: 'Refresh run status', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('Showing the last known run status');
+  await expect(panel).toHaveClass(/warning/);
+  await page.unroute(`**/api/companies/enrichment-runs/${run.id}`);
+  await page.getByRole('button', { name: 'Refresh run status', exact: true }).click();
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.reload();
+  await expect(panel).toHaveClass(/warning/);
+  expect(mutations).toBe(0);
+  expect(await (await page.request.get(`/api/companies/enrichment-runs/${run.id}`)).json()).toEqual(snapshot);
+  expect(await (await page.request.get(`/api/companies/enrichment-runs/${run.id}/items`)).json()).toEqual(items);
+  expect(await (await page.request.get(`/api/companies/${failed.company_id}`)).json()).toEqual(saved);
 });

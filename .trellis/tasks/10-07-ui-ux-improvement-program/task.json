@@ -24,7 +24,8 @@
     "10-07-dashboard-manual-readiness",
     "10-07-job-browser-clarity",
     "10-07-job-browser-export-feedback",
-    "10-07-manual-job-unsaved-exit"
+    "10-07-manual-job-unsaved-exit",
+    "10-07-company-run-outcome-feedback"
   ],
   "parent": null,
   "relatedFiles": [

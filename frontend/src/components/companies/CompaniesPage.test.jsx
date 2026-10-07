@@ -536,7 +536,7 @@ describe('CompaniesPage', () => {
     await waitFor(() => {
       expect(companyRequests.at(-1)).toBe('status=pending&q=&page=1&page_size=25');
     });
-    expect(await screen.findByText(/finished generating descriptions for 2 companies\. 2 succeeded, 0 failed\./i)).toBeInTheDocument();
+    expect(await screen.findByText(/completed generating descriptions for 2 companies\. 2 succeeded, 0 failed\./i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /open details for acme health/i }));
     expect(await within(screen.getByRole('dialog')).findByText('Acme Health AI summary')).toBeInTheDocument();
@@ -825,7 +825,7 @@ describe('CompaniesPage', () => {
     await waitFor(() => {
       expect(runItemsCalls).toBeGreaterThanOrEqual(2);
     });
-    expect(screen.getByText(/finished generating descriptions for 2 companies\. 1 succeeded, 1 failed\./i)).toBeInTheDocument();
+    expect(screen.getByText(/completed with failures while generating descriptions for 2 companies\. 1 succeeded, 1 failed\./i)).toBeInTheDocument();
     expect(screen.queryByText(/generating descriptions:/i)).not.toBeInTheDocument();
     expect(within(screen.getByRole('button', { name: /open details for acme health/i })).getByText('AI Ready')).toBeInTheDocument();
     expect(within(screen.getByRole('button', { name: /open details for beta logistics/i })).queryByText('Queued')).not.toBeInTheDocument();
@@ -1083,8 +1083,8 @@ describe('CompaniesPage', () => {
     render(<CompaniesPage />);
 
     expect(await screen.findByText(/latest run/i)).toBeInTheDocument();
-    expect(screen.getByText(/completed with failures/i)).toBeInTheDocument();
-    expect(screen.getByText(/finished generating descriptions for 3 companies\. 2 succeeded, 1 failed\./i)).toBeInTheDocument();
+    expect(screen.getByText(/^completed with failures$/i)).toBeInTheDocument();
+    expect(screen.getByText(/completed with failures while generating descriptions for 3 companies\. 2 succeeded, 1 failed\./i)).toBeInTheDocument();
     expect(screen.getByText(/provider timeout/i)).toBeInTheDocument();
     expect(screen.queryByText(/generating descriptions:/i)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: /generate missing descriptions/i })).not.toBeDisabled();
@@ -1126,7 +1126,7 @@ describe('CompaniesPage', () => {
 
     await user.click(screen.getByRole('button', { name: /generate missing descriptions/i }));
 
-    expect(await screen.findByText(/finished generating descriptions for 2 companies\. 0 succeeded, 2 failed\./i)).toBeInTheDocument();
+    expect(await screen.findByText(/failed to generate descriptions for 2 companies\. 0 succeeded, 2 failed\./i)).toBeInTheDocument();
     expect(screen.getByText(/anthropic client does not support web_search requests/i)).toBeInTheDocument();
   });
 
@@ -1248,6 +1248,8 @@ describe('CompaniesPage', () => {
         });
       }
 
+      if (url.pathname.endsWith('/items')) return mockJsonResponse({ items: [] });
+      if (url.pathname === '/api/capabilities') return mockJsonResponse({});
       return Promise.reject(new Error(`Unhandled fetch: ${url.pathname}`));
     });
 
@@ -1257,13 +1259,13 @@ describe('CompaniesPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /generate missing descriptions/i }));
 
     expect(await screen.findByText(/current company: acme health/i)).toBeInTheDocument();
-    expect(await screen.findByText(/refresh failed: network down/i)).toBeInTheDocument();
+    expect(await screen.findByText(/could not read run status: network down/i)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /generation in progress/i })).toBeDisabled();
 
     await waitFor(() => {
-      expect(screen.queryByText(/refresh failed: network down/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/could not read run status: network down/i)).not.toBeInTheDocument();
     });
-    expect(await screen.findByText(/finished generating descriptions for 2 companies\. 2 succeeded, 0 failed\./i)).toBeInTheDocument();
+    expect(await screen.findByText(/completed generating descriptions for 2 companies\. 2 succeeded, 0 failed\./i)).toBeInTheDocument();
     expect(screen.getByText('Acme Health')).toBeInTheDocument();
   });
 

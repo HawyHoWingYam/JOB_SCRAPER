@@ -1,7 +1,7 @@
 import React from 'react';
 import { X } from 'lucide-react';
 
-function CompanyDetailModal({ company, statusLabel, statusClassName, descriptionText, onClose }) {
+function CompanyDetailModal({ company, statusLabel, statusClassName, descriptionText, failureMessage, onClose }) {
     const handleOverlayClick = (event) => {
         if (event.target.className === 'modal-overlay') {
             onClose();
@@ -36,6 +36,12 @@ function CompanyDetailModal({ company, statusLabel, statusClassName, description
                     </div>
                 </div>
 
+                {failureMessage && (
+                    <div className="company-detail-failure companies-error" role="alert">
+                        <p>Latest description attempt failed: {failureMessage}</p>
+                        {company.ai_description?.trim() && <p>Previously saved description is still available.</p>}
+                    </div>
+                )}
                 <div className="modal-section">
                     <h3>AI Description</h3>
                     <div className="modal-description">

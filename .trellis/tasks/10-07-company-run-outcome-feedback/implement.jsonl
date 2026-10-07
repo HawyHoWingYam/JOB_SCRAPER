@@ -1,0 +1,3 @@
+{"_example": "Fill with {\"file\": \"<path>\", \"reason\": \"<why>\"}. Put spec/research files only — no code paths. Run `python .trellis/scripts/get_context.py --mode packages` to list available specs. Delete this line once real entries are added."}
+{"file": ".trellis/spec/frontend/page-loading.md", "reason": "Bounded cancellable reads and polling"}
+{"file": ".trellis/spec/backend/company-enrichment-runs.md", "reason": "Authoritative run and retry persistence contracts"}

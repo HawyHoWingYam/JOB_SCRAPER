@@ -3,7 +3,7 @@ import { Sparkles } from 'lucide-react';
 import PaginationControl from '../PaginationControl';
 import CompanyDetailModal from './CompanyDetailModal';
 import CompanySummaryCard from './CompanySummaryCard';
-import useCompanyEnrichmentRun, { getRunStatusLabel, hasCompanyAIDescription } from './useCompanyEnrichmentRun';
+import useCompanyEnrichmentRun, { getRunOutcomeTone, getRunStatusLabel, hasCompanyAIDescription } from './useCompanyEnrichmentRun';
 import { API_BASE_URL, apiPath } from '../../api/base';
 import { apiFetchJson } from '../../api/client';
 import './CompaniesPage.css';
@@ -82,7 +82,11 @@ function CompaniesPage() {
 
   const {
     currentRun,
-    refreshError,
+    actionError,
+    runReadError,
+    itemsReadError,
+    isRefreshingRun,
+    refreshRunStatus,
     actionMessage,
     isCreatingRun,
     hasActiveRun,
@@ -224,14 +228,18 @@ function CompaniesPage() {
               )}
             </div>
           )}
-          {currentRun && hasTerminalRun && !actionMessage && (
-            <div className="companies-progress">
+          {currentRun && !hasActiveRun && (
+            <div className={`companies-progress companies-run-outcome ${getRunOutcomeTone(currentRun.status)}`} role="status" aria-label="Latest Company run">
               <div className="companies-progress-header">
                 <span>Latest run</span>
                 <strong>{getRunStatusLabel(currentRun.status)}</strong>
               </div>
               <p className="companies-progress-summary">
                 {terminalMessage}
+              </p>
+              <p className="companies-progress-mode">
+                {currentRun.mode === 'regenerate_existing' ? 'Regenerate existing' : 'Generate missing'}
+                {currentRun.web_search_enabled ? ' · Web Search enabled' : ' · Web Search disabled'}
               </p>
             </div>
           )}
@@ -360,8 +368,19 @@ function CompaniesPage() {
       </section>
 
       {error && <div className="companies-error glass-panel" role="alert">{error}</div>}
-      {refreshError && <div className="companies-error glass-panel" role="alert">{refreshError}</div>}
-      {actionMessage && <div className="companies-status glass-panel">{actionMessage}</div>}
+      {actionError && <div className="companies-error glass-panel" role="alert">{actionError}</div>}
+      {(runReadError || itemsReadError) && (
+        <div className="companies-error glass-panel" role="alert">
+          {runReadError && <p>Could not read run status: {runReadError}. {currentRun ? 'Showing the last known run status.' : 'The latest run status is unavailable.'}</p>}
+          {itemsReadError && <p>Could not read item results: {itemsReadError}. Previously loaded item results are retained.</p>}
+        </div>
+      )}
+      <div className="companies-run-refresh">
+        <button type="button" onClick={refreshRunStatus} disabled={isRefreshingRun || isCreatingRun}>
+          {isRefreshingRun ? 'Refreshing run status...' : 'Refresh run status'}
+        </button>
+      </div>
+      {actionMessage && !hasTerminalRun && <div className="companies-status glass-panel" role="status">{actionMessage}</div>}
 
       {isLoading ? (
         <div className="companies-empty glass-panel">
@@ -407,6 +426,7 @@ function CompaniesPage() {
           statusLabel={selectedCompanyState.statusLabel}
           statusClassName={selectedCompanyState.status}
           descriptionText={selectedCompanyState.descriptionText}
+          failureMessage={selectedCompanyState.failureMessage}
           onClose={() => setSelectedCompanyId(null)}
         />
       )}

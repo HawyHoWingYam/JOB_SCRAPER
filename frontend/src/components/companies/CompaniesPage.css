@@ -372,9 +372,55 @@
 }
 
 .companies-status {
+    color: var(--color-text-secondary);
+}
+
+.companies-run-outcome {
+    border: 1px solid var(--color-border);
+    padding: var(--space-4);
+    border-radius: var(--radius-sm);
+    overflow-wrap: anywhere;
+}
+
+.companies-run-outcome.success {
     border-color: rgba(79, 191, 139, 0.28);
     background: rgba(79, 191, 139, 0.1);
     color: #b8f0d4;
+}
+
+.companies-run-outcome.warning {
+    border-color: rgba(216, 166, 87, 0.4);
+    background: rgba(216, 166, 87, 0.1);
+    color: #f6d59d;
+}
+
+.companies-run-outcome.danger {
+    border-color: rgba(241, 111, 111, 0.28);
+    background: rgba(241, 111, 111, 0.1);
+    color: #ffc4c4;
+}
+
+.companies-run-outcome .companies-progress-summary {
+    color: inherit;
+}
+
+.companies-run-refresh {
+    display: flex;
+    justify-content: flex-end;
+}
+
+.companies-error p {
+    margin: 0;
+    overflow-wrap: anywhere;
+}
+
+.companies-error p + p {
+    margin-top: var(--space-2);
+}
+
+.company-detail-failure {
+    margin-bottom: var(--space-4);
+    border-radius: var(--radius-sm);
 }
 
 .pagination {

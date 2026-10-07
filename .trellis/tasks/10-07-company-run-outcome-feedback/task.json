@@ -1,0 +1,36 @@
+{
+  "id": "company-run-outcome-feedback",
+  "name": "company-run-outcome-feedback",
+  "title": "Make Company run outcomes and read recovery truthful",
+  "description": "Distinguish successful, partial and failed Company execution from read errors, retain saved descriptions/item outcomes and support explicit read recovery.",
+  "status": "in_progress",
+  "dev_type": "frontend",
+  "scope": "company-outcomes",
+  "package": null,
+  "priority": "P2",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-07",
+  "completedAt": null,
+  "branch": "codex/offertoday-it-coverage-20260702",
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "10-07-ui-ux-improvement-program",
+  "relatedFiles": [
+    "docs/UI_UX_IMPROVEMENT_RECOMMENDATIONS.md",
+    "frontend/src/components/companies/useCompanyEnrichmentRun.js",
+    "frontend/src/components/companies/CompaniesPage.jsx"
+  ],
+  "notes": "Quality gate passed: frontend393/40, focused43, backend771+6skip, real PostgreSQL Company23, actual browser3 and loaded1; truthful outcomes/GET recovery/saved description; only frontend restarted,11 owners retained; owned resources removed. Issue106 awaiting manual QA; parent/goal unfinished.",
+  "meta": {
+    "github_issue": 106,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/106",
+    "quality_gate": "passed",
+    "manual_qa": "pending",
+    "accepted_source_sha256": "f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20"
+  }
+}

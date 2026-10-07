@@ -95,12 +95,26 @@ export function getCompanyStatus(company, run, runItem) {
 }
 
 export function formatRunCompletionMessage(run) {
-  const action = run.mode === 'regenerate_existing' ? 'regenerating' : 'generating';
-  const summary = `Finished ${action} descriptions for ${run.total_items} companies. ${run.completed_items} succeeded, ${run.failed_items} failed.`;
+  const regenerate = run.mode === 'regenerate_existing';
+  const status = String(run.status || '').toLowerCase();
+  let outcome;
+  if (status === 'completed') outcome = `Completed ${regenerate ? 'regenerating' : 'generating'}`;
+  else if (status === 'completed_with_failures') outcome = `Completed with failures while ${regenerate ? 'regenerating' : 'generating'}`;
+  else if (status === 'failed') outcome = `Failed to ${regenerate ? 'regenerate' : 'generate'}`;
+  else return 'The latest run status is unavailable. Refresh to check its current state.';
+  const summary = `${outcome} descriptions for ${run.total_items} companies. ${run.completed_items} succeeded, ${run.failed_items} failed.`;
   if (run.error_message) {
     return `${summary} ${run.error_message}`;
   }
   return summary;
+}
+
+export function getRunOutcomeTone(status) {
+  const normalizedStatus = String(status || '').toLowerCase();
+  if (normalizedStatus === 'completed') return 'success';
+  if (normalizedStatus === 'completed_with_failures') return 'warning';
+  if (normalizedStatus === 'failed') return 'danger';
+  return 'muted';
 }
 
 export function getRunStatusLabel(status) {
@@ -122,7 +136,8 @@ export function getCompanyStatusLabel(status) {
   return 'Awaiting AI';
 }
 
-export function getCompanyDescriptionText(company, status, runItem) {
+export function getCompanyDescriptionText(company, status) {
+  if (hasCompanyAIDescription(company)) return company.ai_description;
   if (status === 'queued') {
     return 'Queued for AI description generation.';
   }
@@ -132,7 +147,7 @@ export function getCompanyDescriptionText(company, status, runItem) {
   }
 
   if (status === 'failed') {
-    return runItem?.error_message || (hasCompanyAIDescription(company) ? company.ai_description : 'Description generation failed for this company.');
+    return 'No saved AI description is available.';
   }
 
   return hasCompanyAIDescription(company) ? company.ai_description : 'No AI description yet. Generate one for this company.';
@@ -160,7 +175,12 @@ export default function useCompanyEnrichmentRun({
   page,
   loadCompanies,
 }) {
-  const [refreshError, setRefreshError] = useState(null);
+  const [actionError, setActionError] = useState(null);
+  const [runReadError, setRunReadError] = useState(null);
+  const [itemsReadError, setItemsReadError] = useState(null);
+  const [isRefreshingRun, setIsRefreshingRun] = useState(false);
+  const [isLoadingRunItems, setIsLoadingRunItems] = useState(false);
+  const [itemsRefreshRevision, setItemsRefreshRevision] = useState(0);
   const [actionMessage, setActionMessage] = useState(null);
   const [currentRun, setCurrentRun] = useState(null);
   const [runItemsByCompanyId, setRunItemsByCompanyId] = useState({});
@@ -185,6 +205,8 @@ export default function useCompanyEnrichmentRun({
   const runRefreshInFlightRef = useRef(null);
   const runRefreshQueuedRef = useRef(false);
   const runRefreshControllerRef = useRef(null);
+  const currentDiscoveryControllerRef = useRef(null);
+  const manualRefreshRef = useRef(false);
   const latestLoadCompaniesRef = useRef({
     appliedQuery,
     statusFilter,
@@ -197,6 +219,9 @@ export default function useCompanyEnrichmentRun({
       runRefreshControllerRef.current?.controller.abort();
       runRefreshInFlightRef.current = null;
       runRefreshQueuedRef.current = false;
+      currentDiscoveryControllerRef.current?.abort();
+      setRunReadError(null);
+      setItemsReadError(null);
       setRunItemsByCompanyId({});
     }
     currentRunIdRef.current = run?.id || null;
@@ -239,11 +264,10 @@ export default function useCompanyEnrichmentRun({
 
       updateCurrentRun(payload);
       setRunItemsByCompanyId((previousRunItemsByCompanyId) => reconcileRunItemsByCompanyId(payload, previousRunItemsByCompanyId));
-      setRefreshError(null);
+      setRunReadError(null);
 
       if (isTerminalRun(payload)) {
         const { appliedQuery: query, statusFilter: status, page: pageNumber, loadCompanies: reloadCompanies } = latestLoadCompaniesRef.current;
-        setActionMessage(formatRunCompletionMessage(payload));
         await reloadCompanies({
           query,
           status,
@@ -260,8 +284,10 @@ export default function useCompanyEnrichmentRun({
       runRefreshInFlightRef.current = null;
       if (runRefreshQueuedRef.current && mountedRef.current) {
         runRefreshQueuedRef.current = false;
-        refreshCurrentRun({ runId: currentRunIdRef.current }).catch((error) => {
-          if (mountedRef.current && error.name !== 'AbortError') setRefreshError(error.message);
+        const nextRunId = currentRunIdRef.current;
+        refreshCurrentRun({ runId: nextRunId }).catch((error) => {
+          if (mountedRef.current && currentRunIdRef.current === nextRunId
+            && error.name !== 'AbortError') setRunReadError(error.message);
         });
       }
     });
@@ -273,6 +299,7 @@ export default function useCompanyEnrichmentRun({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      currentDiscoveryControllerRef.current?.abort();
       runRefreshControllerRef.current?.controller.abort();
       runRefreshControllerRef.current = null;
       runRefreshInFlightRef.current = null;
@@ -292,12 +319,14 @@ export default function useCompanyEnrichmentRun({
   useEffect(() => {
     if (!currentRun?.id) {
       setRunItemsByCompanyId({});
+      setIsLoadingRunItems(false);
       return undefined;
     }
 
     let cancelled = false;
     const controller = new AbortController();
     const run = currentRun;
+    setIsLoadingRunItems(true);
 
     const refreshRunItems = async () => {
       try {
@@ -305,12 +334,16 @@ export default function useCompanyEnrichmentRun({
         if (!cancelled && mountedRef.current && !controller.signal.aborted
           && currentRunIdRef.current === run.id) {
           setRunItemsByCompanyId(reconcileRunItemsByCompanyId(run, nextRunItemsByCompanyId));
+          setItemsReadError(null);
         }
-      } catch {
+      } catch (error) {
         if (!cancelled && mountedRef.current && !controller.signal.aborted
           && currentRunIdRef.current === run.id) {
-          setRunItemsByCompanyId({});
+          setItemsReadError(error.message);
         }
+      } finally {
+        if (!cancelled && mountedRef.current && !controller.signal.aborted
+          && currentRunIdRef.current === run.id) setIsLoadingRunItems(false);
       }
     };
 
@@ -320,7 +353,7 @@ export default function useCompanyEnrichmentRun({
       cancelled = true;
       controller.abort();
     };
-  }, [currentRun, loadRunItems]);
+  }, [currentRun, itemsRefreshRevision, loadRunItems]);
 
   useEffect(() => {
     if (typeof document === 'undefined') {
@@ -337,31 +370,57 @@ export default function useCompanyEnrichmentRun({
     };
   }, []);
 
-  useEffect(() => {
+  const loadLatestRun = useCallback(async () => {
+    currentDiscoveryControllerRef.current?.abort();
     const controller = new AbortController();
+    currentDiscoveryControllerRef.current = controller;
     const initialRunId = currentRunIdRef.current;
-    const loadCurrentRun = async () => {
       try {
         const payload = await apiFetchJson(`${apiUrl}/api/companies/enrichment-runs/current`, {
           signal: controller.signal,
         });
         if (!mountedRef.current || controller.signal.aborted
+          || currentDiscoveryControllerRef.current !== controller
           || currentRunIdRef.current !== initialRunId) {
           return;
         }
 
         updateCurrentRun(payload);
-        setRefreshError(null);
+        setRunReadError(null);
+        return payload;
       } catch (error) {
-        if (mountedRef.current && !controller.signal.aborted) {
-          setRefreshError(error.message);
+        if (mountedRef.current && !controller.signal.aborted
+          && currentDiscoveryControllerRef.current === controller
+          && currentRunIdRef.current === initialRunId) {
+          setRunReadError(error.message);
         }
       }
-    };
-
-    loadCurrentRun();
-    return () => controller.abort();
   }, [apiUrl, updateCurrentRun]);
+
+  useEffect(() => {
+    loadLatestRun();
+    return () => currentDiscoveryControllerRef.current?.abort();
+  }, [loadLatestRun]);
+
+  const refreshRunStatus = async () => {
+    if (manualRefreshRef.current) return;
+    manualRefreshRef.current = true;
+    setIsRefreshingRun(true);
+    const targetRunId = currentRunIdRef.current;
+    try {
+      if (targetRunId) await refreshCurrentRun({ runId: targetRunId });
+      else await loadLatestRun();
+      if (mountedRef.current && (!targetRunId || currentRunIdRef.current === targetRunId)) {
+        setItemsRefreshRevision((revision) => revision + 1);
+      }
+    } catch (error) {
+      if (mountedRef.current && currentRunIdRef.current === targetRunId
+        && error.name !== 'AbortError') setRunReadError(error.message);
+    } finally {
+      manualRefreshRef.current = false;
+      if (mountedRef.current) setIsRefreshingRun(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -426,7 +485,7 @@ export default function useCompanyEnrichmentRun({
         }
       } catch (error) {
         if (!cancelled) {
-          setRefreshError(`Refresh failed: ${error.message}`);
+          setRunReadError(error.message);
         }
       } finally {
         if (!cancelled && shouldContinuePolling) {
@@ -463,7 +522,7 @@ export default function useCompanyEnrichmentRun({
         });
       } catch (error) {
         if (!cancelled && mountedRef.current) {
-          setRefreshError(`Refresh failed: ${error.message}`);
+          setRunReadError(error.message);
         }
       }
     };
@@ -478,7 +537,7 @@ export default function useCompanyEnrichmentRun({
   const createRun = async () => {
     const normalizedLimit = Number(requestedLimit);
     if (!Number.isInteger(normalizedLimit) || normalizedLimit < 1) {
-      setRefreshError('Run size must be a positive whole number.');
+      setActionError('Run size must be a positive whole number.');
       return false;
     }
     if (
@@ -488,7 +547,7 @@ export default function useCompanyEnrichmentRun({
       return false;
     }
     setIsCreatingRun(true);
-    setRefreshError(null);
+    setActionError(null);
     setActionMessage(null);
 
     try {
@@ -534,14 +593,15 @@ export default function useCompanyEnrichmentRun({
       if (isActiveRun(runPayload)) {
         try {
           await refreshCurrentRun({ runId: runPayload.id });
-        } catch {
-          // The polling loop will retry shortly; keep the optimistic run state.
+        } catch (error) {
+          if (mountedRef.current && currentRunIdRef.current === runPayload.id
+            && error.name !== 'AbortError') setRunReadError(error.message);
         }
       }
 
       return true;
     } catch (error) {
-      setRefreshError(error.message);
+      setActionError(error.message);
       return false;
     } finally {
       setIsCreatingRun(false);
@@ -551,7 +611,7 @@ export default function useCompanyEnrichmentRun({
   const retryFailed = async () => {
     if (!currentRun?.id || Number(currentRun.failed_items || 0) < 1) return false;
     setIsCreatingRun(true);
-    setRefreshError(null);
+    setActionError(null);
     try {
       const payload = await apiFetchJson(
         `${apiUrl}/api/companies/enrichment-runs/${currentRun.id}/retry-failed`,
@@ -561,7 +621,7 @@ export default function useCompanyEnrichmentRun({
       setActionMessage(`Retrying ${payload.total_items} failed Company item(s).`);
       return true;
     } catch (error) {
-      setRefreshError(error.message);
+      setActionError(error.message);
       return false;
     } finally {
       setIsCreatingRun(false);
@@ -576,7 +636,10 @@ export default function useCompanyEnrichmentRun({
       runItem,
       status,
       statusLabel: getCompanyStatusLabel(status),
-      descriptionText: getCompanyDescriptionText(company, status, runItem),
+      descriptionText: getCompanyDescriptionText(company, status),
+      failureMessage: status === 'failed'
+        ? runItem?.error_message || 'Description generation failed for this company.'
+        : null,
     };
   };
 
@@ -595,12 +658,16 @@ export default function useCompanyEnrichmentRun({
       : runMode === 'regenerate_existing'
         ? 'Regenerate Existing Descriptions'
         : 'Generate Missing Descriptions';
-  const terminalMessage = hasTerminalRun ? formatRunCompletionMessage(currentRun) : null;
+  const terminalMessage = currentRun && !hasActiveRun ? formatRunCompletionMessage(currentRun) : null;
 
   return {
     currentRun,
     runItemsByCompanyId,
-    refreshError,
+    actionError,
+    runReadError,
+    itemsReadError,
+    isRefreshingRun: isRefreshingRun || isLoadingRunItems,
+    refreshRunStatus,
     actionMessage,
     isCreatingRun,
     hasActiveRun,
