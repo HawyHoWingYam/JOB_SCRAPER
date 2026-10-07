@@ -148,6 +148,11 @@ await loadBoard();
 
 ## Action presentation
 
+Crawl recovery Copy/Open/Resume/Continue presentation follows
+[readable recovery controls](./crawl-recovery-presentation.md), including hover,
+forced colors and narrow enlarged-text labels. Capability and command ownership
+remain here and in the normalized backend projection.
+
 The Scheduler and Crawl Tasks remain separate routes under the expanded
 Collection navigation group. Render `view_task` as `View task` and `view_logs`
 as `View logs`. When primary and secondary descriptors repeat on the same

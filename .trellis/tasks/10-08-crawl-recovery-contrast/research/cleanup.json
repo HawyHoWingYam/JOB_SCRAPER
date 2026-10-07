@@ -1,0 +1,18 @@
+{
+  "dropped_owned_databases": [
+    "contrast_main_contract_test",
+    "contrast_main_browser_test"
+  ],
+  "connections_before_drop": {
+    "contrast_main_contract_test": 0,
+    "contrast_main_browser_test": 0
+  },
+  "shared_jobsdb_oid": 16384,
+  "owned_canary_exit": 0,
+  "owned_container_absent": true,
+  "temporary_configs_removed": 1,
+  "owned_vite_listeners_created": 0,
+  "model_cache_copies_created": 0,
+  "redis_writes_or_deletions": 0,
+  "contract_database_created_but_unused": true
+}

@@ -1,0 +1,34 @@
+{
+  "crawl_jobs": {
+    "count": 4,
+    "digest": "365f9e281e0466a967b291b7303262a4"
+  },
+  "crawl_job_events": {
+    "count": 1402,
+    "digest": "7a5894389e179e2b7c2139b71f945746"
+  },
+  "crawl_job_executions": {
+    "count": 4,
+    "digest": "d3149e700ad874c6ff1ccc31f8dbe066"
+  },
+  "crawl_runs": {
+    "count": 0,
+    "digest": "d41d8cd98f00b204e9800998ecf8427e"
+  },
+  "crawl_dispatch_plans": {
+    "count": 4,
+    "digest": "0281475c0a48b7c06e658d47c59bb5eb"
+  },
+  "crawl_dispatch_plan_targets": {
+    "count": 1312,
+    "digest": "63a1749afdc4ce6763edfe880af23edb"
+  },
+  "crawl_dispatch_plan_target_rows": {
+    "count": 1312,
+    "digest": "1bf6b940195befa7ff619215a5edc105"
+  },
+  "event_outbox": {
+    "count": 22793,
+    "digest": "7784b72f1b39c702affce243670cae0e"
+  }
+}

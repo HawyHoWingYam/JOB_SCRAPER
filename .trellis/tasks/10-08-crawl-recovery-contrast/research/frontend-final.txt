@@ -1,0 +1,12 @@
+   ✓ JobBrowser governed filters > recovers repeated shrink with the applied lexical scope and export 479ms
+   ✓ JobBrowser governed filters > recovers repeated shrink with the applied semantic scope and export 326ms
+   ✓ JobBrowser governed filters > recovers repeated shrink with the applied hybrid scope and export 469ms
+   ✓ JobBrowser governed filters > keeps paging on the applied retrieval mode until a new search succeeds 362ms
+   ✓ JobBrowser governed filters > explains unavailable search modes and retries only availability with retained draft and rows 384ms
+   ✓ JobBrowser governed filters > shows runtime search reasons and retains applied Meaning results when a capability retry fails 895ms
+
+ Test Files  45 passed (45)
+      Tests  436 passed (436)
+   Start at  05:57:57
+   Duration  15.24s (transform 2.67s, setup 2.75s, collect 10.00s, tests 55.54s, environment 18.61s, prepare 2.65s)
+

@@ -1,0 +1,80 @@
+    Error Context: ../../../../../../tmp/crawl-contrast-loaded-playwright/crawlRecoveryContrast-cont-78546--explicit-commands-at-320px/error-context.md
+
+
+(node:37219) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:37219) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:37219) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[6/7] e2e/crawlRecoveryContrast.spec.js:150:3 › controlled partial continuation remains readable and opens exact reviewed draft at 320px
+  6) e2e/crawlRecoveryContrast.spec.js:150:3 › controlled partial continuation remains readable and opens exact reviewed draft at 320px 
+
+    Error: default
+
+    expect(received).toBeGreaterThanOrEqual(expected)
+
+    Expected: >= 4.5
+    Received:    2.488479623472754
+
+      86 |         y: rect.y, bottom: rect.bottom, hit: hit === element || element.contains(hit) };
+      87 |     });
+    > 88 |     expect(contrastRatio(style.color, style.background), mode).toBeGreaterThanOrEqual(4.5);
+         |                                                                ^
+      89 |     expect(style.clipped).toEqual([]);
+      90 |     expect(style.x).toBeGreaterThanOrEqual(0);
+      91 |     expect(style.right).toBeLessThanOrEqual(page.viewportSize().width + 1);
+        at readableButton (/Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/crawlRecoveryContrast.spec.js:88:64)
+        at /Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/crawlRecoveryContrast.spec.js:158:7
+
+    Error Context: ../../../../../../tmp/crawl-contrast-loaded-playwright/crawlRecoveryContrast-cont-9d750-act-reviewed-draft-at-320px/error-context.md
+
+
+(node:37225) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:37225) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:37225) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[7/7] e2e/crawlRecoveryContrast.spec.js:169:1 › recovery labels and native keyboard focus retain forced-color adjustment
+  7) e2e/crawlRecoveryContrast.spec.js:169:1 › recovery labels and native keyboard focus retain forced-color adjustment 
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 3
+
+    - Array []
+    + Array [
+    +   "Copy Command Again",
+    + ]
+
+      87 |     });
+      88 |     expect(contrastRatio(style.color, style.background), mode).toBeGreaterThanOrEqual(4.5);
+    > 89 |     expect(style.clipped).toEqual([]);
+         |                           ^
+      90 |     expect(style.x).toBeGreaterThanOrEqual(0);
+      91 |     expect(style.right).toBeLessThanOrEqual(page.viewportSize().width + 1);
+      92 |     expect(style.y).toBeGreaterThanOrEqual(-1);
+        at readableButton (/Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/crawlRecoveryContrast.spec.js:89:27)
+        at /Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/crawlRecoveryContrast.spec.js:176:3
+
+    Error Context: ../../../../../../tmp/crawl-contrast-loaded-playwright/crawlRecoveryContrast-reco-c596a-ain-forced-color-adjustment/error-context.md
+
+
+  7 failed
+    e2e/crawlRecoveryContrast.spec.js:103:3 › controlled helper recovery stays readable and preserves explicit commands at 1366px 
+    e2e/crawlRecoveryContrast.spec.js:150:3 › controlled partial continuation remains readable and opens exact reviewed draft at 1366px 
+    e2e/crawlRecoveryContrast.spec.js:103:3 › controlled helper recovery stays readable and preserves explicit commands at 760px 
+    e2e/crawlRecoveryContrast.spec.js:150:3 › controlled partial continuation remains readable and opens exact reviewed draft at 760px 
+    e2e/crawlRecoveryContrast.spec.js:103:3 › controlled helper recovery stays readable and preserves explicit commands at 320px 
+    e2e/crawlRecoveryContrast.spec.js:150:3 › controlled partial continuation remains readable and opens exact reviewed draft at 320px 
+    e2e/crawlRecoveryContrast.spec.js:169:1 › recovery labels and native keyboard focus retain forced-color adjustment 

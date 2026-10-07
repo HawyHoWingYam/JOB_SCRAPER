@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { forwardCanaryApi } from './liveCanaryRoutes';
+import { compositeColor, contrastRatio } from './contrastColors';
 
 // Finish real canary relays before Playwright closes a dirty Manual view.
 // Waiting preserves route errors instead of hiding them during teardown.
@@ -17,27 +18,15 @@ const expectFocusedVisible = async (page, link) => {
   const style = await link.evaluate(element => {
     const computed = getComputedStyle(element);
     const rect = element.getBoundingClientRect();
-    const luminance = color => {
-      const channels = color.match(/[\d.]+/g).slice(0, 3).map(Number).map(channel => {
-        const value = channel / 255;
-        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
-      });
-      return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
-    };
-    const contrast = (first, second) => {
-      const values = [luminance(first), luminance(second)].sort((a, b) => a - b);
-      return (values[1] + 0.05) / (values[0] + 0.05);
-    };
     return {
       outline: computed.outlineStyle, outlineWidth: computed.outlineWidth,
       atPoint: document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2) === element,
-      textContrast: contrast(computed.color, computed.backgroundColor),
-      outlineContrast: contrast(computed.outlineColor, computed.backgroundColor),
+      color: computed.color, background: computed.backgroundColor, outlineColor: computed.outlineColor,
     };
   });
   expect(style).toMatchObject({ outline: 'solid', outlineWidth: '2px', atPoint: true });
-  expect(style.textContrast).toBeGreaterThanOrEqual(4.5);
-  expect(style.outlineContrast).toBeGreaterThanOrEqual(3);
+  expect(contrastRatio(style.color, style.background)).toBeGreaterThanOrEqual(4.5);
+  expect(contrastRatio(compositeColor(style.outlineColor, style.background), style.background)).toBeGreaterThanOrEqual(3);
 };
 
 for (const width of [1366, 760]) {

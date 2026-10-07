@@ -1,0 +1,44 @@
+{
+  "accepted_recommendations": {
+    "lines": 851,
+    "sha256": "f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20",
+    "references": [
+      "7.3",
+      "11",
+      "15.3"
+    ]
+  },
+  "causal_failures": {
+    "original_recovery_cases": 7,
+    "normal_text_ratio": 2.488479623472754,
+    "forced_color_label_clipping": true,
+    "additional_known_word_case": 1,
+    "broken_words": [
+      "Command",
+      "Again"
+    ]
+  },
+  "final_gates": {
+    "frontend_tests": 436,
+    "frontend_files": 45,
+    "eslint": true,
+    "production_build": true,
+    "backend_crawl_consumer_tests": 25,
+    "backend_scope": "in-process HTTP and SQLite; no new full backend suite",
+    "loaded_browser_total": 24,
+    "actual_browser_cases": 4,
+    "controlled_browser_cases": 20,
+    "controlled_recovery_cases": 7,
+    "actual_shared_crawl_get_cases": 2,
+    "actual_owned_keyboard_cases": 2,
+    "original_controlled_scheduler_cases": 5,
+    "original_controlled_crawl_cases": 7,
+    "controlled_keyboard_case": 1
+  },
+  "shared_api": "http://127.0.0.1:8000",
+  "loaded_frontend_proxy": "http://backend-api:8000",
+  "shared_postgresql_readonly_tables": 8,
+  "exact_before_after_row_digests_equal": true,
+  "security_changes": false,
+  "review": "Root; independent scout unavailable at cumulative thread limit"
+}

@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/crawl-recovery-presentation.md", "reason": "Exact presentation and complete recovery validation contract"}
+{"file": ".trellis/spec/frontend/task-control-board-ui.md", "reason": "Normalized capabilities, explicit helper/task actions and cancellation"}
+{"file": ".trellis/spec/frontend/crawl-task-pacing-snapshot-ui.md", "reason": "Completed-partial capped-ID continuation and immutable authority"}
+{"file": ".trellis/spec/frontend/keyboard-content-entry.md", "reason": "Original native keyboard consumer and canary read ownership"}
+{"file": ".trellis/spec/guides/code-reuse-thinking-guide.md", "reason": "Reuse normalized fixtures, consumer contracts and shared contrast math"}

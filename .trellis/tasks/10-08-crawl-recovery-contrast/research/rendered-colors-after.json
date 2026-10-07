@@ -1,0 +1,80 @@
+[
+  {
+    "variant": "manual",
+    "mode": "default",
+    "label": "Copy Command Again",
+    "foreground": "rgb(16, 17, 20)",
+    "background": "rgb(106, 165, 255)",
+    "ratio": 7.586794290552781,
+    "fontSize": "14px",
+    "fontWeight": "600",
+    "outline": "none",
+    "outlineColor": "rgb(16, 17, 20)",
+    "disabled": false
+  },
+  {
+    "variant": "manual",
+    "mode": "hover",
+    "label": "Copy Command Again",
+    "foreground": "rgb(16, 17, 20)",
+    "background": "rgb(138, 184, 255)",
+    "ratio": 9.332672885096398,
+    "fontSize": "14px",
+    "fontWeight": "600",
+    "outline": "none",
+    "outlineColor": "rgb(16, 17, 20)",
+    "disabled": false
+  },
+  {
+    "variant": "manual",
+    "mode": "focus",
+    "label": "Copy Command Again",
+    "foreground": "rgb(16, 17, 20)",
+    "background": "rgb(106, 165, 255)",
+    "ratio": 7.586794290552781,
+    "fontSize": "14px",
+    "fontWeight": "600",
+    "outline": "solid",
+    "outlineColor": "rgb(216, 166, 87)",
+    "disabled": false
+  },
+  {
+    "variant": "partial",
+    "mode": "default",
+    "label": "Continue capped query targets",
+    "foreground": "rgb(16, 17, 20)",
+    "background": "rgb(106, 165, 255)",
+    "ratio": 7.586794290552781,
+    "fontSize": "14px",
+    "fontWeight": "600",
+    "outline": "none",
+    "outlineColor": "rgb(16, 17, 20)",
+    "disabled": false
+  },
+  {
+    "variant": "partial",
+    "mode": "hover",
+    "label": "Continue capped query targets",
+    "foreground": "rgb(16, 17, 20)",
+    "background": "rgb(138, 184, 255)",
+    "ratio": 9.332672885096398,
+    "fontSize": "14px",
+    "fontWeight": "600",
+    "outline": "none",
+    "outlineColor": "rgb(16, 17, 20)",
+    "disabled": false
+  },
+  {
+    "variant": "partial",
+    "mode": "focus",
+    "label": "Continue capped query targets",
+    "foreground": "rgb(16, 17, 20)",
+    "background": "rgb(106, 165, 255)",
+    "ratio": 7.586794290552781,
+    "fontSize": "14px",
+    "fontWeight": "600",
+    "outline": "solid",
+    "outlineColor": "rgb(216, 166, 87)",
+    "disabled": false
+  }
+]

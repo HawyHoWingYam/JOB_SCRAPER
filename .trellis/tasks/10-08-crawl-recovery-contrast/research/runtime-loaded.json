@@ -1,0 +1,38 @@
+{
+  "healthy_checked_running_owners": [
+    "backend-api",
+    "frontend-ui",
+    "recommendation-api",
+    "retrieval-api",
+    "postgres-db",
+    "redis-mq",
+    "scrapyd"
+  ],
+  "sources": [
+    {
+      "path": "src/components/scraper/CrawlTasksPage.css",
+      "sha256": "aa70f9af7b622c2adf486771bcfbd7b83370e07de1194abe4b6fa49f68f169c4",
+      "served_css_matches": true
+    }
+  ],
+  "retained_other_owners": [
+    "backend-api",
+    "db-bootstrap",
+    "embedding-worker",
+    "enrichment-worker",
+    "ingest-worker",
+    "recommendation-api",
+    "retrieval-api",
+    "scheduler-worker",
+    "postgres-db",
+    "redis-mq",
+    "scrapyd"
+  ],
+  "frontend_only_restart": true,
+  "untouched_bootstrap_state": {
+    "status": "exited",
+    "exit_code": 1,
+    "finished_at": "2026-10-07T06:36:11.389183137Z"
+  },
+  "frontend_health_http_200": true
+}

@@ -1,0 +1,52 @@
+(node:39340) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+
+Running 1 test using 1 worker
+
+(node:39341) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:39341) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:39341) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[1/1] e2e/crawlRecoveryContrast.spec.js:194:1 › recovery labels and native keyboard focus retain forced-color adjustment
+  1) e2e/crawlRecoveryContrast.spec.js:194:1 › recovery labels and native keyboard focus retain forced-color adjustment 
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 4
+
+    - Array []
+    + Array [
+    +   "Command",
+    +   "Again",
+    + ]
+
+      94 |     expect(contrastRatio(style.color, style.background), mode).toBeGreaterThanOrEqual(4.5);
+      95 |     expect(style.clipped).toEqual([]);
+    > 96 |     expect(style.brokenWords).toEqual([]);
+         |                               ^
+      97 |     expect(style.x).toBeGreaterThanOrEqual(0);
+      98 |     expect(style.right).toBeLessThanOrEqual(page.viewportSize().width + 1);
+      99 |     expect(style.y).toBeGreaterThanOrEqual(-1);
+        at readableButton (/Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/crawlRecoveryContrast.spec.js:96:31)
+        at /Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/crawlRecoveryContrast.spec.js:201:3
+
+    Error Context: ../../../../../../tmp/crawl-contrast-loaded-playwright/crawlRecoveryContrast-reco-c596a-ain-forced-color-adjustment/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../../../../../tmp/crawl-contrast-loaded-playwright/crawlRecoveryContrast-reco-c596a-ain-forced-color-adjustment/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../../../../../tmp/crawl-contrast-loaded-playwright/crawlRecoveryContrast-reco-c596a-ain-forced-color-adjustment/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+  1 failed
+    e2e/crawlRecoveryContrast.spec.js:194:1 › recovery labels and native keyboard focus retain forced-color adjustment 

@@ -1,0 +1,12 @@
+dist/assets/boardApi-Ck36wfHB.js                       7.31 kB │ gzip:  2.32 kB
+dist/assets/Dashboard-CBxuVuWB.js                     15.05 kB │ gzip:  4.45 kB
+dist/assets/TaskControlBoardPage-BzU5VlH7.js          16.04 kB │ gzip:  4.98 kB
+dist/assets/ManualJobForm-CqUP_-B1.js                 17.40 kB │ gzip:  5.24 kB
+dist/assets/CompaniesPage-DIDbQFFD.js                 21.70 kB │ gzip:  6.65 kB
+dist/assets/AIEnrichmentPage-BqPZq8iY.js              37.07 kB │ gzip: 10.65 kB
+dist/assets/AISettingsPage-BFdfEFu3.js                37.96 kB │ gzip: 11.06 kB
+dist/assets/TaskControlWizard-Bp0MDVZw.js             41.23 kB │ gzip: 10.49 kB
+dist/assets/CrawlTasksPage-BYh_Q6GF.js                44.77 kB │ gzip: 12.27 kB
+dist/assets/JobBrowser-skeMsBB3.js                    82.78 kB │ gzip: 26.28 kB
+dist/assets/index-BWkChdgz.js                        213.55 kB │ gzip: 66.92 kB
+✓ built in 3.71s

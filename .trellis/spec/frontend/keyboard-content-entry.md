@@ -79,6 +79,9 @@ active view or raising an unrelated unsent-draft discard prompt.
 - Verify actual bounds/hit-testing/outline at1366/760/320, default and200% text,
   forced colors/reduced motion. Measure the link's actual computed text and outline
   contrast; do not report blanket page contrast or WCAG/screen-reader conformance.
+- Reuse contrastColors.js for opaque sRGB ratios; composite rgba outlines over
+  their adjacent surface before calculating. The shared helper explicitly rejects
+  unsupported colors. See [Crawl recovery presentation](./crawl-recovery-presentation.md).
 - Reuse original Detail/modal and actual Manual response-loss/unsent/save/worker/
   search/CSV consumers. Loaded tests route API traffic to owned canaries. Preserve
   shared data/runtime owners and remove exact owned resources.

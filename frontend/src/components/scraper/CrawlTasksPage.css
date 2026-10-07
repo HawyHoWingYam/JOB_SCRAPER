@@ -203,9 +203,6 @@
 
 .crawl-tasks-continue-button {
     margin-top: var(--space-3);
-    border-color: var(--color-primary);
-    background: var(--color-primary);
-    color: #fff;
 }
 
 .crawl-tasks-action-note {
@@ -329,10 +326,28 @@
     gap: var(--space-2);
 }
 
-.manual-action-primary-button {
+.manual-action-primary-button,
+.crawl-tasks-continue-button {
     border-color: var(--color-primary);
     background: var(--color-primary);
-    color: #fff;
+    color: var(--color-bg-primary);
+    min-width: 0;
+    max-width: 100%;
+    padding-inline: min(var(--space-4), 12px);
+    overflow-wrap: anywhere;
+}
+
+.manual-action-primary-button:hover:not(:disabled),
+.crawl-tasks-continue-button:hover:not(:disabled) {
+    background: var(--color-primary-hover);
+}
+
+.manual-action-primary-button > span {
+    min-width: 0;
+}
+
+.manual-action-primary-button > svg {
+    flex-shrink: 0;
 }
 
 .manual-action-fallback {
@@ -539,6 +554,19 @@
     .crawl-tasks-detail-grid,
     .crawl-task-pacing-values {
         grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+@media (max-width: 600px) {
+    .crawl-tasks-detail {
+        padding: min(var(--space-4), 3vw);
+    }
+
+    .manual-action-recovery,
+    .manual-action-primary-step,
+    .manual-action-fallback,
+    .crawl-tasks-listing-partial {
+        padding: min(var(--space-3), 2.5vw);
     }
 }
 

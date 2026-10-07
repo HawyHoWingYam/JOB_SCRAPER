@@ -1,0 +1,12 @@
+[14/24] e2e/scheduler/crawlWorkflow.spec.js:6:3 › Crawl task context, audit retry and cancellation acknowledgement at 1440
+[15/24] e2e/scheduler/crawlWorkflow.spec.js:6:3 › Crawl task context, audit retry and cancellation acknowledgement at 760
+[16/24] e2e/scheduler/crawlWorkflow.spec.js:38:1 › Scheduler View logs opens the exact task audit view
+[17/24] e2e/scheduler/crawlWorkflow.spec.js:52:3 › Crawl pagination recovers shrinking and empty totals at 1366
+[18/24] e2e/scheduler/crawlWorkflow.spec.js:52:3 › Crawl pagination recovers shrinking and empty totals at 760
+[19/24] e2e/scheduler/crawlWorkflow.spec.js:85:1 › A same-turn audit navigation survives a retained shrinking response
+[20/24] e2e/scheduler/workflow.spec.js:6:3 › edit, review, correct, save and restore source 1366
+[21/24] e2e/scheduler/workflow.spec.js:6:3 › edit, review, correct, save and restore source 1440
+[22/24] e2e/scheduler/workflow.spec.js:39:1 › new Automation and one-off follow guided scope, review, and exact task handoff
+[23/24] e2e/scheduler/workflow.spec.js:67:1 › run saved settings or create an independent one-off, retaining source on return
+[24/24] e2e/scheduler/workflow.spec.js:83:1 › narrow board and keyboard step navigation remain usable
+  24 passed (1.1m)
