@@ -1,0 +1,101 @@
+{
+  "pre_cleanup_databases": {
+    "manual_product_contract_test": {
+      "tables": [],
+      "row_counts": {}
+    },
+    "manual_product_browser_test": {
+      "tables": [
+        "event_outbox",
+        "scheduler_runtime_heartbeats",
+        "app_runtime_settings",
+        "scraper_pacing_settings",
+        "source_classifications",
+        "offertoday_taxonomy_snapshots",
+        "offertoday_keyword_csv_reviews",
+        "offertoday_keyword_mutation_logs",
+        "current_taxonomy_nodes",
+        "scrape_schedules",
+        "crawl_dispatch_plans",
+        "companies",
+        "jobs",
+        "automation_delete_reviews",
+        "company_enrichment_runs",
+        "company_enrichment_run_items",
+        "offertoday_keyword_entries",
+        "current_taxonomy_aliases",
+        "current_skill_candidates",
+        "governance_audit_events",
+        "governance_idempotency_records",
+        "crawl_jobs",
+        "crawl_dispatch_plan_targets",
+        "manual_job_evidence",
+        "manual_job_mutation_receipts",
+        "job_embeddings",
+        "job_related_jobs_snapshots",
+        "current_job_skill_assignments",
+        "current_job_skill_mentions",
+        "job_source_attribute_projections",
+        "job_source_classification_paths",
+        "job_source_employment_labels",
+        "employment_types",
+        "job_employment_types",
+        "crawl_job_events",
+        "crawl_job_executions",
+        "crawl_dispatch_plan_target_rows",
+        "crawl_job_listings",
+        "crawl_runs",
+        "job_related_jobs_snapshot_items",
+        "schedule_executions",
+        "enrichment_runs",
+        "job_source_classification_path_nodes",
+        "enrichment_run_items"
+      ],
+      "row_counts": {
+        "jobs": 5,
+        "companies": 2,
+        "event_outbox": 11,
+        "manual_job_mutation_receipts": 9
+      }
+    }
+  },
+  "final_owned_evidence_row_counts": {
+    "jobs": 5,
+    "companies": 2,
+    "job_source_attribute_projections": 4,
+    "job_source_classification_paths": 1,
+    "job_source_classification_path_nodes": 2,
+    "job_source_employment_labels": 1,
+    "job_employment_types": 3,
+    "current_job_skill_assignments": 2,
+    "current_skill_candidates": 1,
+    "current_job_skill_mentions": 1,
+    "job_related_jobs_snapshots": 3,
+    "job_related_jobs_snapshot_items": 1,
+    "manual_job_evidence": 1,
+    "manual_job_mutation_receipts": 9,
+    "event_outbox": 11,
+    "job_embeddings": 1
+  },
+  "canary_provider_calls": 0,
+  "canary_model_calls": 0,
+  "canary_redis_calls": 0,
+  "owned_outbox_unpublished": true,
+  "canary_exit_code": 0,
+  "canary_removed": true,
+  "dropped_databases": [
+    "manual_product_contract_test",
+    "manual_product_browser_test"
+  ],
+  "connections_before_drop": {
+    "manual_product_contract_test": 0,
+    "manual_product_browser_test": 0
+  },
+  "shared_jobsdb_oid": 16384,
+  "remaining_test_stream_keys": {
+    "manual-lifecycle-test:*": [],
+    "manual-browser-test:*": []
+  },
+  "redis_deletes_by_cleanup": 0,
+  "model_cache_copies_created": 0
+}

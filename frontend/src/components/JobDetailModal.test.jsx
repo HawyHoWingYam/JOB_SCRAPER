@@ -691,6 +691,8 @@ describe('JobDetailModal', () => {
         skill_state: createSkillState(),
         ai_summary: null,
         experience_level: 'not_specified',
+      experience_min_years: null,
+      experience_max_years: null,
         experience_summary: null,
       }),
     );

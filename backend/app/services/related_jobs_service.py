@@ -10,6 +10,7 @@ from app.job_intelligence.enrichment_evidence import (
     MANUAL_ORIGIN,
     source_enrichment_input_fingerprint,
 )
+from app.job_intelligence.product_read_model import JobIntelligenceProductReadModel
 
 from app.models.company import Company
 from app.models.job import Job
@@ -120,7 +121,9 @@ class RelatedJobsService:
                 .order_by(JobRelatedJobsSnapshotItem.position)
                 .limit(min(max(limit, 0), self.MAX_RESULTS))
                 .options(
-                    undefer(source_job.source_site), undefer(source_job.source_job_id)
+                    undefer(source_job.source_site),
+                    undefer(source_job.source_job_id),
+                    undefer(Job.source_site),
                 )
                 .execution_options(populate_existing=True)
             )
@@ -134,15 +137,33 @@ class RelatedJobsService:
             ):
                 rows = ()
         if rows:
+            employment_states = JobIntelligenceProductReadModel(
+                self.db
+            ).get_employment_type_states([job.id for _item, job, *_rest in rows])
             return {
                 "result_source": "ai_ranked",
                 "recommendations": [
                     {
                         "id": job.id,
                         "job_id": job.job_id,
+                        "origin": "manual_entry"
+                        if job.source_site == "manual"
+                        else job.source_site,
                         "title": job.title,
                         "company_name": company.name,
                         "location": job.location,
+                        "employment_types": employment_states[job.id][
+                            "employment_types"
+                        ],
+                        "job_intelligence_availability": {
+                            "source_attributes": employment_states[job.id][
+                                "source_attributes_availability"
+                            ],
+                            "skills": {
+                                "available": False,
+                                "unavailable_code": "JOB_INTELLIGENCE_NOT_COMPOSED",
+                            },
+                        },
                         "posted_date": job.posted_date.isoformat()
                         if job.posted_date
                         else None,

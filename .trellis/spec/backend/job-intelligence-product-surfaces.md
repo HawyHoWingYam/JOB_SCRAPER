@@ -32,6 +32,18 @@ Primary reads include `GET /api/jobs/{id}`, `POST /api/jobs/search`,
   Source projection availability distinguishes unavailable from available empty
   attributes. Field/provenance/navigation UI follows
   `../frontend/job-detail-evidence.md`; no new metadata or repair on reads.
+- Related responses include authoritative target origin (manual_entry or Source)
+  in both paths, loaded in the existing queries without per-target deferred reads.
+  Both paths expose target Employment Types. Only explicit manual_entry may carry
+  operator-owned types while Source availability is false; the schema still
+  rejects unavailable Source-owned types. Never mark Manual Source available.
+- AI-ranked metadata uses the existing bulk Employment Type reader and retains
+  order/reasons/no scores. Its Skills domain is explicitly uncomposed because
+  this path does not read Skills; do not fabricate availability. Similarity keeps
+  its existing composed governed Skills and scoring behavior.
+- Search's shared card producer includes saved numeric salary bounds/currency in
+  lexical/semantic/hybrid results; CSV retains its existing full numeric fields.
+  Browser/detail salary display shares the frontend field formatting contract.
 - A usable current snapshot returns `result_source="ai_ranked"`, at most five
   live targets in saved order, and one concise `reason` per result.
 - Manual snapshots require current Manual evidence equality. Source snapshots

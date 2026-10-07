@@ -81,6 +81,11 @@ def test_manual_employment_types_survive_actual_create_read_and_edit_without_sou
         "full_time",
         "permanent",
     ]
+    assert created.json()["salary_min"] == 0 and created.json()["salary_max"] == 10000
+    assert (
+        created.json()["experience_min_years"] == 0
+        and created.json()["experience_max_years"] == 2
+    )
     identity = created.json()["id"]
     assert (
         client.get(f"/api/jobs/{identity}").json()["employment_types"]
@@ -178,3 +183,132 @@ def test_manual_zero_salary_and_missing_description_are_not_ai_states(evidence_c
         manual["source_classification_paths"] == []
         and manual["source_employment_labels"] == []
     )
+
+
+def _persist_similarity_vectors(factory, ids):
+    from app.models.job_embedding import JobEmbedding
+
+    with factory() as db:
+        for key in ("stale", "manual"):
+            db.add(
+                JobEmbedding(
+                    job_id=UUID(ids[key]),
+                    document_text="Owned fixed vector fixture",
+                    document_hash="b" * 64,
+                    embedding=[1.0] + [0.0] * 383,
+                )
+            )
+        db.commit()
+
+
+def test_manual_types_survive_actual_ai_ranked_public_response(evidence_client):
+    client, factory, ids = evidence_client
+    with factory() as db:
+        before = evidence_snapshot(db)
+    response = client.get(f"/api/jobs/{ids['current']}/similar")
+    assert response.status_code == 200
+    recommendation = response.json()["recommendations"][0]
+    assert [item["code"] for item in recommendation["employment_types"]] == [
+        "full_time",
+        "permanent",
+    ]
+    assert recommendation["origin"] == "manual_entry"
+    assert recommendation["combined_score"] is None
+    assert (
+        recommendation["job_intelligence_availability"]["source_attributes"][
+            "available"
+        ]
+        is False
+    )
+    with factory() as db:
+        assert evidence_snapshot(db) == before
+
+
+def test_manual_types_survive_actual_pgvector_similarity_public_response(
+    evidence_client,
+):
+    client, factory, ids = evidence_client
+    _persist_similarity_vectors(factory, ids)
+    with factory() as db:
+        before = evidence_snapshot(db)
+    response = client.get(f"/api/jobs/{ids['stale']}/similar")
+    assert response.status_code == 200
+    assert response.json()["result_source"] == "similarity"
+    recommendation = response.json()["recommendations"][0]
+    assert recommendation["id"] == ids["manual"]
+    assert recommendation["origin"] == "manual_entry"
+    assert [item["code"] for item in recommendation["employment_types"]] == [
+        "full_time",
+        "permanent",
+    ]
+    assert recommendation["combined_score"] > 0
+    assert (
+        recommendation["job_intelligence_availability"]["source_attributes"][
+            "available"
+        ]
+        is False
+    )
+    with factory() as db:
+        assert evidence_snapshot(db) == before
+
+
+def test_manual_salary_types_and_experience_survive_public_search_and_csv(
+    evidence_client,
+):
+    import csv
+    import io
+
+    client, factory, ids = evidence_client
+    payload = manual_command(ids["manual_company"])
+    payload.update(experience_min_years=0, experience_max_years=2)
+    saved = client.patch(
+        f"/api/jobs/manual/{ids['manual']}",
+        json=payload,
+        headers={"Idempotency-Key": "manual-product-fields-update"},
+    )
+    assert saved.status_code == 200
+    with factory() as db:
+        before = evidence_snapshot(db)
+    scope = {
+        "layers": [
+            {
+                "client_id": "manual",
+                "text_expression": "",
+                "structured_filters": {
+                    "source_site": "manual",
+                    "employment_type_codes": ["full_time"],
+                    "experience_years_from": 0,
+                    "experience_years_to": 2,
+                },
+            }
+        ]
+    }
+    response = client.post(
+        "/api/jobs/search", json={"scope": scope, "retrieval_mode": "lexical"}
+    )
+    assert response.status_code == 200
+    job = response.json()["jobs"][0]
+    assert (
+        job["salary_min"] == 0
+        and job["salary_max"] == 10000
+        and job["salary_currency"] == "HKD"
+    )
+    assert job["experience_min_years"] == 0 and job["experience_max_years"] == 2
+    assert [item["code"] for item in job["employment_types"]] == [
+        "full_time",
+        "permanent",
+    ]
+    exported = client.post(
+        "/api/jobs/search/export", json={"scope": scope, "retrieval_mode": "lexical"}
+    )
+    assert exported.status_code == 200
+    row = next(csv.DictReader(io.StringIO(exported.text)))
+    assert (
+        row["salary_min"] == "0"
+        and row["salary_max"] == "10000"
+        and row["salary_currency"] == "HKD"
+    )
+    assert row["experience_min_years"] == "0" and row["experience_max_years"] == "2"
+    assert row["original_job_url"] == ""
+    with factory() as db:
+        assert evidence_snapshot(db) == before

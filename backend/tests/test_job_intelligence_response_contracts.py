@@ -483,6 +483,28 @@ def test_related_job_contract_rejects_availability_data_conflicts() -> None:
         JobRecommendationSchema.model_validate(source_unavailable)
 
 
+def test_manual_related_contract_retains_types_without_source_projection():
+    recommendation = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))[
+        "job_recommendations"
+    ]["recommendations"][0]
+    recommendation["origin"] = "manual_entry"
+    recommendation["job_intelligence_availability"]["source_attributes"] = {
+        "available": False,
+        "unavailable_code": "SOURCE_JOB_ATTRIBUTES_NOT_PROJECTED",
+    }
+    serialized = JobRecommendationSchema.model_validate(recommendation).model_dump(
+        mode="json"
+    )
+    assert [item["code"] for item in serialized["employment_types"]] == [
+        "full_time",
+        "permanent",
+    ]
+    assert (
+        serialized["job_intelligence_availability"]["source_attributes"]["available"]
+        is False
+    )
+
+
 def test_related_job_service_batches_governed_projection_reads(
     product_contract_db,
 ) -> None:
@@ -673,9 +695,7 @@ def test_job_detail_serializes_complete_projected_source_attributes(
     )
     product_contract_db.commit()
 
-    payload = get_job(state["job_one_id"], product_contract_db).model_dump(
-        mode="json"
-    )
+    payload = get_job(state["job_one_id"], product_contract_db).model_dump(mode="json")
 
     assert payload["job_intelligence_availability"]["source_attributes"] == {
         "available": True,
@@ -703,9 +723,7 @@ def test_job_detail_uses_structured_governed_knowledge_over_legacy_evidence(
 ) -> None:
     state = _seed_rich_job_detail_state(product_contract_db)
 
-    payload = get_job(state["job_id"], product_contract_db).model_dump(
-        mode="json"
-    )
+    payload = get_job(state["job_id"], product_contract_db).model_dump(mode="json")
 
     assert payload["job_intelligence_availability"] == {
         domain: {"available": True, "unavailable_code": None}

@@ -884,3 +884,8 @@
     .filter-deck-header { flex-wrap: wrap; }
     .query-action-row > button { flex: 1 1 10rem; }
 }
+
+.meta-item-salary span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}

@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/job-detail-evidence.md", "reason": "Field states and section ownership"}
+{"file": ".trellis/spec/backend/manual-job-search-projections.md", "reason": "Manual operator contracts"}
+{"file": ".trellis/spec/backend/job-intelligence-product-surfaces.md", "reason": "Related ranking/composition"}
+{"file": ".trellis/spec/frontend/page-loading.md", "reason": "Request ownership"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "Owned PG safety"}

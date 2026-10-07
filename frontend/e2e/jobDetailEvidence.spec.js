@@ -1,8 +1,9 @@
 import { expect, test } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 for (const width of [1366, 760]) {
   test(`reviews actual Job Detail evidence, edits and recovers reads at ${width}px`, async ({ page }) => {
-    test.skip(!process.env.VITE_PROXY_TARGET, 'Requires owned job_detail_evidence_smoke_api.py');
+    test.skip(!process.env.VITE_PROXY_TARGET || process.env.MANUAL_PRODUCT_EVIDENCE !== '1', 'Requires owned job_detail_evidence_smoke_api.py');
     test.setTimeout(120_000);
     const api = process.env.VITE_PROXY_TARGET;
     expect((await (await page.request.get(`${api}/health`)).json()).service).toBe('job-detail-evidence-smoke-api');
@@ -29,6 +30,15 @@ for (const width of [1366, 760]) {
     await page.goto('/#jobs');
     const draft = `Unapplied evidence draft ${width}`;
     await page.getByPlaceholder('Search Job Description...').fill(draft);
+    const manualCard = page.getByRole('article', { name: 'Evidence Manual Job at Manual Evidence Company', exact: true });
+    await expect(manualCard).toContainText('Salary: HKD 0–10,000');
+    await expect(manualCard).toContainText('Experience: 0+');
+    await page.getByRole('button', { name: 'View Evidence Stale Role at Evidence Company', exact: true }).click();
+    const initialSimilarity = page.getByRole('dialog').getByRole('region', { name: 'Related Jobs', exact: true });
+    await expect(initialSimilarity).toContainText('Suggested by job similarity');
+    await expect(initialSimilarity).toContainText('Full-time, Permanent');
+    await expect(initialSimilarity).not.toContainText('Employment Types unavailable');
+    await page.getByRole('dialog').getByRole('button', { name: 'Close job details' }).click();
     const opener = page.getByRole('button', { name: 'View Evidence Candidate Role at Evidence Company', exact: true });
     await opener.click();
     const modal = page.getByRole('dialog');
@@ -57,6 +67,7 @@ for (const width of [1366, 760]) {
     await sections.getByRole('button', { name: 'Refresh job details' }).click();
     await expect(modal.getByRole('heading', { name: 'Evidence Candidate Role', exact: true })).toBeVisible();
     await expect(modal.getByRole('button', { name: 'View details for Evidence Manual Job at Manual Evidence Company' })).toBeVisible();
+    await expect(modal.getByRole('region', { name: 'Related Jobs', exact: true })).toContainText('Full-time, Permanent');
     expect(requests.slice(count).every(request => request.method === 'GET')).toBe(true);
     expect((await state()).snapshot).toEqual(currentSnapshot);
 
@@ -66,6 +77,8 @@ for (const width of [1366, 760]) {
     await expect(role).toContainText('Full-time');
     await expect(role).toContainText('Permanent');
     await expect(role).toContainText('HKD 0–10,000');
+    await expect(role).toContainText('Entered experience');
+    await expect(role).toContainText('0–2 years');
     await expect(role).toContainText('Not applicable to Manual Entry');
     await expect(role).not.toContainText('Source attributes unavailable');
     await expect(modal.getByRole('region', { name: 'Job Description', exact: true })).toContainText('Use Edit Manual Job to add it');
@@ -77,6 +90,11 @@ for (const width of [1366, 760]) {
     const updatedTitle = `Evidence Manual Job edited ${width}`;
     await modal.getByLabel('Job Title').fill(updatedTitle);
     await modal.getByLabel('Description', { exact: true }).fill('Manual source evidence 原始資料, with Python responsibilities.');
+    await modal.getByText('Optional job details', { exact: true }).click();
+    await modal.getByLabel('Salary Min').fill('0');
+    await modal.getByLabel('Salary Max').fill('20000');
+    await modal.getByLabel('Exp. Min (years)').fill('1');
+    await modal.getByLabel('Exp. Max (years)').fill('3');
     await expect(sections.getByRole('button', { name: 'Refresh job details' })).toBeDisabled();
     const editingReads = requests.length;
     await sections.getByRole('button', { name: 'Job Description', exact: true }).click();
@@ -102,6 +120,7 @@ for (const width of [1366, 760]) {
     await expect(modal.getByRole('region', { name: 'Skills', exact: true })).toContainText('Python');
     await expect(modal).toContainText('Saved stale interpretation');
     await expect(modal).toContainText('Job Intelligence may be out of date');
+    await expect(modal.getByRole('region', { name: 'Related Jobs', exact: true })).toContainText('No related jobs available');
     await expect(modal.getByRole('region', { name: 'Job Description', exact: true })).toContainText('Updated saved posting evidence');
     await modal.getByRole('button', { name: 'Close job details' }).click();
     await page.getByRole('button', { name: 'View Evidence Governed Peer at Evidence Company', exact: true }).click();
@@ -136,6 +155,21 @@ for (const width of [1366, 760]) {
     await expect(modal.getByRole('region', { name: 'Role Evidence' })).toContainText('No Source Classification Path evidence');
     await expect(modal.getByRole('region', { name: 'Role Evidence' })).not.toContainText('Unavailable');
     await modal.getByRole('button', { name: 'Close job details' }).click();
+    const updatedCard = page.getByRole('article', { name: `${updatedTitle} at Manual Evidence Company`, exact: true });
+    await expect(updatedCard).toContainText('Salary: HKD 0–20,000');
+    await expect(updatedCard).toContainText('Experience: 1+');
+    await page.getByRole('button', { name: 'Filters', exact: true }).click();
+    await page.getByRole('combobox', { name: 'Source', exact: true }).selectOption('manual');
+    await page.getByPlaceholder('Search Job Description...').fill('');
+    await page.getByRole('button', { name: 'New search', exact: true }).click();
+    await expect(updatedCard).toBeVisible();
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: /^Export \d+ results$/ }).click();
+    const csv = await readFile(await (await download).path(), 'utf8');
+    expect(csv).toContain('0,20000,HKD');
+    expect(csv).toContain('Manual source evidence 原始資料');
+    const afterSearchSnapshot = (await state()).snapshot;
+    expect(afterSearchSnapshot).toEqual(restoredSnapshot);
     await page.reload();
     await expect(page.getByRole('button', { name: `View ${updatedTitle} at Manual Evidence Company`, exact: true })).toBeVisible();
     expect((await state()).snapshot).toEqual(restoredSnapshot);

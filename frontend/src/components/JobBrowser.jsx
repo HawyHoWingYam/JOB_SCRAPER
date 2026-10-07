@@ -25,6 +25,7 @@ import {
 } from './jobBrowserSessionStorage';
 import { summarizeJobBrowserLayer } from './jobBrowserLayerSummary';
 import { formatExperienceDisplay } from '../utils/experienceDisplay';
+import { formatSalaryDisplay } from '../utils/salaryDisplay';
 import {
     countPendingQueryChanges,
     getDatePresetForQuery,
@@ -1007,6 +1008,9 @@ function JobBrowser({
                                         <div className="meta-item">
                                             <MapPin size={16} className="meta-icon" />
                                             <span>{job.location}</span>
+                                        </div>
+                                        <div className="meta-item meta-item-salary">
+                                            <span>Salary: {formatSalaryDisplay(job)}</span>
                                         </div>
                                         {job.posted_date && (
                                             <div className="meta-item meta-item-date">

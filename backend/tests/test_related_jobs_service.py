@@ -16,7 +16,11 @@ from sqlalchemy.orm import sessionmaker
 from app.models.company import Company
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence
-from app.models.source_job_attributes import JobSourceAttributeProjection
+from app.models.source_job_attributes import (
+    JobSourceAttributeProjection,
+    EmploymentType,
+    JobEmploymentType,
+)
 from app.models.related_jobs_snapshot import (
     JobRelatedJobsSnapshot,
     JobRelatedJobsSnapshotItem,
@@ -42,6 +46,8 @@ def related_db():
         JobSourceAttributeProjection.__table__,
         JobRelatedJobsSnapshot.__table__,
         JobRelatedJobsSnapshotItem.__table__,
+        EmploymentType.__table__,
+        JobEmploymentType.__table__,
     ]
     Base.metadata.create_all(engine, tables=tables)
     db = sessionmaker(bind=engine, expire_on_commit=False)()
@@ -114,6 +120,18 @@ def test_latest_enrichment_snapshot_returns_live_jobs_in_saved_order(
             "recommendations": [
                 {
                     "id": second.id,
+                    "origin": "manual_entry",
+                    "employment_types": [],
+                    "job_intelligence_availability": {
+                        "source_attributes": {
+                            "available": False,
+                            "unavailable_code": "SOURCE_JOB_ATTRIBUTES_NOT_PROJECTED",
+                        },
+                        "skills": {
+                            "available": False,
+                            "unavailable_code": "JOB_INTELLIGENCE_NOT_COMPOSED",
+                        },
+                    },
                     "job_id": "second-job",
                     "title": "API Engineer",
                     "company_name": "Related Co",
@@ -123,6 +141,18 @@ def test_latest_enrichment_snapshot_returns_live_jobs_in_saved_order(
                 },
                 {
                     "id": first.id,
+                    "origin": "manual_entry",
+                    "employment_types": [],
+                    "job_intelligence_availability": {
+                        "source_attributes": {
+                            "available": False,
+                            "unavailable_code": "SOURCE_JOB_ATTRIBUTES_NOT_PROJECTED",
+                        },
+                        "skills": {
+                            "available": False,
+                            "unavailable_code": "JOB_INTELLIGENCE_NOT_COMPOSED",
+                        },
+                    },
                     "job_id": "first-job",
                     "title": "Platform Engineer",
                     "company_name": "Related Co",
@@ -148,10 +178,12 @@ def test_latest_enrichment_snapshot_returns_live_jobs_in_saved_order(
         payload = response.json()
         assert payload["result_source"] == "ai_ranked"
         assert [item["id"] for item in payload["recommendations"]] == [
-            str(second.id), str(first.id),
+            str(second.id),
+            str(first.id),
         ]
         assert [item["reason"] for item in payload["recommendations"]] == [
-            "Closest API ownership.", "Similar platform work.",
+            "Closest API ownership.",
+            "Similar platform work.",
         ]
         for item in payload["recommendations"]:
             assert item["combined_score"] is None

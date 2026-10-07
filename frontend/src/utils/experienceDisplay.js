@@ -15,9 +15,6 @@ function formatLevel(level) {
 }
 
 export function formatExperienceDisplay(job = {}) {
-  if (job.experience_level === 'not_specified') {
-    return { label: 'Not specified', detail: 'The posting does not specify experience', estimated: false };
-  }
   const hasMin = job.experience_min_years != null;
   const hasMax = job.experience_max_years != null;
   const min = Number(job.experience_min_years);
@@ -32,6 +29,9 @@ export function formatExperienceDisplay(job = {}) {
   }
   if (hasMax) {
     return { label: `${estimated ? 'About ' : ''}≤${max}`, detail: `${estimated ? 'Estimated up to' : 'Up to'} ${max} ${max === 1 ? 'year' : 'years'}`, estimated };
+  }
+  if (job.experience_level === 'not_specified') {
+    return { label: 'Not specified', detail: 'The posting does not specify experience', estimated: false };
   }
   const level = formatLevel(job.experience_level);
   if (level) {

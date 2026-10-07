@@ -19,6 +19,8 @@ def manual_command(company_id):
         "salary_min": 0,
         "salary_max": 10000,
         "salary_currency": "HKD",
+        "experience_min_years": 0,
+        "experience_max_years": 2,
         "employment_type_codes": ["full_time", "permanent"],
     }
 
@@ -213,6 +215,20 @@ def seed_evidence_state(db):
     jobs[
         "stale"
     ].description = "<p>Updated saved posting evidence; retained Python analysis.</p>"
+    import os
+
+    if os.getenv("MANUAL_PRODUCT_EVIDENCE") == "1":
+        from app.models.job_embedding import JobEmbedding
+
+        for job in (jobs["stale"], manual):
+            db.add(
+                JobEmbedding(
+                    job_id=job.id,
+                    document_text="Owned fixed vector fixture",
+                    document_hash="b" * 64,
+                    embedding=[1.0] + [0.0] * 383,
+                )
+            )
     db.flush()
     return {
         **{key: str(job.id) for key, job in jobs.items()},
@@ -329,6 +345,25 @@ def create_app():
                 ),
                 idempotency_key=f"evidence-reset-{uuid4()}",
             )
+            # Owned fixed-vector fixtures exercise the real pgvector read path.
+            # Reset may remove an empty-description vector; restore only this
+            # controlled fixture, never claim model production or semantic quality.
+            import os
+
+            if os.getenv("MANUAL_PRODUCT_EVIDENCE") == "1":
+                from app.models.job_embedding import JobEmbedding
+
+                for key in ("stale", "manual"):
+                    job_id = UUID(identities[key])
+                    if db.get(JobEmbedding, job_id) is None:
+                        db.add(
+                            JobEmbedding(
+                                job_id=job_id,
+                                document_text="Owned fixed vector fixture",
+                                document_hash="b" * 64,
+                                embedding=[1.0] + [0.0] * 383,
+                            )
+                        )
             db.commit()
         return {"reset": True}
 

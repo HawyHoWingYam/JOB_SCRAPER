@@ -8,6 +8,7 @@ describe('formatExperienceDisplay', () => {
     [{ experience_min_years: 1, experience_max_years: 2 }, '1+', '1–2 years'],
     [{ experience_min_years: 0, experience_max_years: 0 }, '0+', 'No experience required'],
     [{ experience_min_years: null, experience_max_years: 2 }, '≤2', 'Up to 2 years'],
+    [{ experience_level: 'not_specified', experience_min_years: 0, experience_max_years: 2 }, '0+', '0–2 years'],
     [{ experience_level: 'not_specified' }, 'Not specified', 'The posting does not specify experience'],
   ])('formats %# without changing the original range', (job, label, detail) => {
     expect(formatExperienceDisplay(job)).toEqual({ label, detail, estimated: false });

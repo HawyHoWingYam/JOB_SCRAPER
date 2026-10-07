@@ -24,6 +24,11 @@ production, Related Jobs snapshots, or refresh after a Manual edit.
   and the public search/facets/export contract. `#jobs?source_site=manual` seeds
   an all-Manual scope ahead of prior session state; it is not a missing-description
   filter. Dashboard explicitly names that scope before entering detail editing.
+- Manual type assignments remain readable in both Related paths independently
+  of Source projection availability, with explicit target origin. Pending operator
+  experience is readable before AI; numeric bounds remain authority even if a
+  later generated level says not_specified. Browser salary receives structured
+  bounds/currency; CSV and actual edited values stay consistent.
 - Manual original URLs are null in detail and empty in CSV. Collected URL
   canonical evidence and fallback resolution share one utility.
 - Manual intake owns one transaction for facts, evidence, receipt, invalidating

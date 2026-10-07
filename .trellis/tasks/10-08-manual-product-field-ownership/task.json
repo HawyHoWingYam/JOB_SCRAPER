@@ -1,0 +1,37 @@
+{
+  "id": "manual-product-field-ownership",
+  "name": "manual-product-field-ownership",
+  "title": "Preserve Manual fields across product reads",
+  "description": "Preserve Manual types in both Related paths, structured salary on Browser cards and pending Manual experience without falsifying Source availability.",
+  "status": "in_progress",
+  "dev_type": "fullstack",
+  "scope": "manual-product-field-ownership",
+  "package": null,
+  "priority": "P1",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-08",
+  "completedAt": null,
+  "branch": "codex/offertoday-it-coverage-20260702",
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "10-07-ui-ux-improvement-program",
+  "relatedFiles": [
+    "backend/app/schemas/recommendations.py",
+    "backend/app/services/related_jobs_service.py",
+    "backend/app/services/job_recommendation_service.py",
+    "backend/app/api/jobs.py",
+    "frontend/src/utils/salaryDisplay.js",
+    "frontend/src/components/JobBrowser.jsx",
+    "frontend/src/components/JobDetailModal.jsx"
+  ],
+  "notes": "Verified frontend425/42, official backend786+6skip, actual PG7, actual/loaded browser2 each; both Related paths/types, salary, experience, CSV and exact16-table read snapshots. Four owners loaded/healthy, eight retained, owned cleanup. Root review; scout thread limit. Issue110 manual QA pending; parent/goal active, extra export GET405 queued for investigation.",
+  "meta": {
+    "github_issue": 110,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/110"
+  }
+}

@@ -4,13 +4,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fixture from '../fixtures/job_intelligence_product_surfaces.json';
 import JobDetailModal from './JobDetailModal';
 
-function setup(overrides = {}) {
+function setup(overrides = {}, related = { result_source: 'similarity', recommendations: [] }) {
   const payload = { ...structuredClone(fixture.job_detail),
     title: 'Evidence review role', description: '<p>Original posting evidence</p>',
     ai_summary: 'Saved generated interpretation', ai_enriched_at: '2026-10-01T12:00:00Z',
     ...overrides };
   vi.stubGlobal('fetch', vi.fn(async url => ({ ok: true, status: 200,
-    json: async () => String(url).endsWith('/similar') ? { result_source: 'similarity', recommendations: [] }
+    json: async () => String(url).endsWith('/similar') ? related
       : String(url).includes('/filters') ? fixture.job_filters : structuredClone(payload) })));
   render(<JobDetailModal jobId={payload.id} apiUrl="" onClose={vi.fn()} />);
   return payload;
@@ -42,6 +42,25 @@ describe('Job Detail evidence and field states', () => {
     expect(role).toHaveTextContent(label);
     expect(role).not.toHaveTextContent('per month');
     expect(role).not.toHaveTextContent('per year');
+  });
+
+  it('shows pending Manual experience as entered facts before AI has run', async () => {
+    setup({ origin: 'manual_entry', ai_enriched_at: null, experience_min_years: 0, experience_max_years: 2 });
+    const role = await screen.findByRole('region', { name: 'Role Evidence' });
+    expect(role).toHaveTextContent('Entered experience');
+    expect(role).toHaveTextContent('0–2 years');
+    expect(screen.getByRole('region', { name: 'AI Insights', exact: true })).toHaveTextContent('Awaiting AI enrichment output');
+  });
+
+  it.each(['ai_ranked', 'similarity'])('keeps Manual types visible on a %s Related target with no Source projection', async resultSource => {
+    setup({}, { result_source: resultSource, recommendations: [{ id: 'manual-target', job_id: 'opaque-target',
+      title: 'Manual Related Role', company_name: 'Manual Company', origin: 'manual_entry',
+      employment_types: fixture.job_detail.employment_types,
+      job_intelligence_availability: { source_attributes: { available: false } } }] });
+    const related = await screen.findByRole('region', { name: 'Related Jobs', exact: true });
+    await within(related).findByText('Manual Related Role');
+    expect(related).toHaveTextContent('Full-time, Permanent');
+    expect(related).not.toHaveTextContent('Employment Types unavailable');
   });
 
   it('describes available empty governed Skills without claiming no technical evidence was extracted', async () => {

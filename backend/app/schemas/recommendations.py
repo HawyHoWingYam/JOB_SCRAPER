@@ -21,6 +21,7 @@ class JobRecommendationSchema(BaseModel):
 
     id: UUID
     job_id: str
+    origin: str = "source"
     title: str
     company_name: Optional[str] = None
     location: Optional[str] = None
@@ -40,6 +41,7 @@ class JobRecommendationSchema(BaseModel):
         availability = self.job_intelligence_availability
         if (
             availability is not None
+            and self.origin != "manual_entry"
             and not availability.source_attributes.available
             and self.employment_types
         ):

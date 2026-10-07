@@ -165,6 +165,19 @@ describe('JobBrowser governed filters', () => {
     vi.unstubAllGlobals();
   });
 
+  it('shows actual structured zero salary and preserves genuine posting units on cards', async () => {
+    api.apiFetchJson.mockImplementation(async url => String(url).includes('/filters') ? productFixture.job_filters
+      : jobSearchPayload({ jobs: [
+        { ...productFixture.job_search.jobs[0], id: 'manual-pay', title: 'Manual salary role',
+          salary_range: null, salary_min: 0, salary_max: 10000, salary_currency: 'USD' },
+        { ...productFixture.job_search.jobs[0], id: 'source-pay', title: 'Source salary role',
+          salary_range: 'HK$40,000–60,000 per month' },
+      ] }));
+    render(<JobBrowser />);
+    expect(await screen.findByText('Salary: USD 0–10,000')).toBeInTheDocument();
+    expect(screen.getByText('Salary: HK$40,000–60,000 per month')).toBeInTheDocument();
+  });
+
   it('keeps filters discoverable, keyboard operable and draft-only when collapsed', async () => {
     const user = userEvent.setup();
     render(<JobBrowser />);

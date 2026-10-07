@@ -28,10 +28,19 @@ uses the existing current-detail/recommendation retry lifecycle.
 - Explicit Source availability determines whether its empty collections are
   evidence of absence. Missing/unavailable state says unavailable with a refresh
   path; it cannot establish no classification/label/type evidence.
+- Related target origin is explicit in both AI-ranked and similarity payloads.
+  Manual types remain readable despite unavailable Source attributes; preserve
+  Source-unavailable guards for non-Manual targets. Do not infer origin from job_id.
+- Pending Manual numeric experience belongs in Role Evidence as Entered experience.
+  AI has not run and cannot be its availability gate. Shared experience formatting
+  prioritizes actual numeric bounds over a not_specified level; existing enrichment
+  already protects operator-authored bounds. Do not fabricate mixed provenance.
 - Manual Employment Types are operator-owned assignments, independent of Source
   projection availability. Manual Entry intentionally has no Source projection;
   classification paths and Source employment labels are Not applicable to Manual
   Entry, rather than failures that a retry would resolve.
+- Browser and detail reuse `utils/salaryDisplay.js`; cards receive numeric bounds
+  and currency from the shared lexical/ranked producer.
 - Preserve genuine salary text and units. Otherwise display finite structured
   numeric bounds, including zero, with their actual currency and one-sided limits.
   Do not invent a monthly/annual period. Missing salary/Description/location have
@@ -77,7 +86,10 @@ uses the existing current-detail/recommendation retry lifecycle.
   PostgreSQL DB and real public create/GET/PATCH. Regress Manual field composition,
   hidden internal candidate mentions, stale saved outputs, unavailable vs empty
   Source evidence and exact read-only row snapshots.
-- `jobDetailEvidence.spec.js` uses `job_detail_evidence_smoke_api.py` with actual
+- `jobDetailEvidence.spec.js` uses `job_detail_evidence_smoke_api.py` with
+  `MANUAL_PRODUCT_EVIDENCE=1` on both canary and Playwright, plus
+  `VITE_PROXY_TARGET` pointing to the owned API. Fixed vectors exercise similarity
+  metadata without a model/quality claim. It verifies actual
   public detail/search/similar/Manual routes, persisted controlled evidence states,
   and a controlled transport outage. Verify desktop/narrow, keyboard, real save,
   Related Back, draft retention, read recovery and 320px long multilingual reflow.

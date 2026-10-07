@@ -5,6 +5,7 @@ import re
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.orm import undefer
 
 from app.job_intelligence.product_read_model import JobIntelligenceProductReadModel
 from app.models.company import Company
@@ -155,6 +156,9 @@ class JobRecommendationService:
                 {
                     "id": job.id,
                     "job_id": job.job_id,
+                    "origin": "manual_entry"
+                    if job.source_site == "manual"
+                    else job.source_site,
                     "title": job.title,
                     "company_name": company.name
                     if company
@@ -203,6 +207,7 @@ class JobRecommendationService:
             select(Job, Company, JobEmbedding)
             .join(Company, Company.id == Job.company_id)
             .join(JobEmbedding, JobEmbedding.job_id == Job.id)
+            .options(undefer(Job.source_site))
             .filter(Job.id != excluded_job_id, Job.is_deleted.is_(False))
             .order_by(
                 JobEmbedding.embedding.cosine_distance(source_vector),

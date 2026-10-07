@@ -4,6 +4,7 @@ import { Pencil, X } from 'lucide-react';
 import SkillTags from './SkillTags';
 import ManualJobForm from './jobs/ManualJobForm';
 import { formatExperienceDisplay } from '../utils/experienceDisplay';
+import { formatSalaryDisplay } from '../utils/salaryDisplay';
 import { apiFetchJson } from '../api/client';
 
 const RELATED_JOBS_UNAVAILABLE_MESSAGE = 'Related jobs are unavailable in the current runtime profile.';
@@ -16,23 +17,6 @@ const DETAIL_SECTIONS = [
   ['job-company-description', 'Company AI description'],
   ['job-related-jobs', 'Related Jobs'],
 ];
-
-function salaryLabel(job) {
-  const value = job.salary_range;
-  if (value != null && String(value).trim() && !/^n\/a$/i.test(String(value).trim())) {
-    return value;
-  }
-  const minimum = typeof job.salary_min === 'number' && Number.isFinite(job.salary_min) ? job.salary_min : null;
-  const maximum = typeof job.salary_max === 'number' && Number.isFinite(job.salary_max) ? job.salary_max : null;
-  const currency = String(job.salary_currency || '').trim();
-  const amount = number => `${currency ? `${currency} ` : ''}${number.toLocaleString('en-HK')}`;
-  if (minimum !== null && maximum !== null) {
-    return minimum === maximum ? amount(minimum) : `${amount(minimum)}–${maximum.toLocaleString('en-HK')}`;
-  }
-  if (minimum !== null) return `${amount(minimum)} or more`;
-  if (maximum !== null) return `Up to ${amount(maximum)}`;
-  return job.origin === 'manual_entry' ? 'Salary not provided' : 'Salary not provided in this posting';
-}
 
 function formatRelativePostedState(postedDate) {
   if (!postedDate) {
@@ -141,7 +125,7 @@ function sourceClassificationPathLabel(path) {
 }
 
 function relatedEmploymentTypesLabel(relatedJob) {
-  if (relatedJob?.job_intelligence_availability?.source_attributes?.available === false) {
+  if (relatedJob?.origin !== 'manual_entry' && relatedJob?.job_intelligence_availability?.source_attributes?.available === false) {
     return 'Employment Types unavailable';
   }
 
@@ -529,8 +513,14 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
               <p className="modal-evidence-note">{isManual ? 'Details entered manually.' : 'Details recorded from the original posting.'}</p>
               {!isManual && !sourceAttributesAvailable && <p className="modal-empty">Source attributes unavailable. Refresh job details to check again.</p>}
               <dl className="modal-kv">
+                {isManual && !job.ai_enriched_at && (job.experience_min_years != null || job.experience_max_years != null) && (
+                  <>
+                    <dt>Entered experience</dt>
+                    <dd>{formatExperienceDisplay(job).detail}</dd>
+                  </>
+                )}
                 <dt>Salary</dt>
-                <dd>{salaryLabel(job)}</dd>
+                <dd>{formatSalaryDisplay(job)}</dd>
                 <dt>Employment Types</dt>
                 <dd>
                   {!isManual && !sourceAttributesAvailable ? 'Unavailable' : employmentTypes.length > 0 ? (

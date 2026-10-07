@@ -69,7 +69,10 @@
             "label": "Permanent",
             "sort_order": 3
           }
-        ]
+        ],
+        "salary_min": null,
+        "salary_max": null,
+        "salary_currency": null
       },
       {
         "id": "40000000-0000-0000-0000-000000000020",
@@ -83,7 +86,10 @@
         "company_name": "Review Company",
         "posted_date": null,
         "source_classification_paths": [],
-        "employment_types": []
+        "employment_types": [],
+        "salary_min": null,
+        "salary_max": null,
+        "salary_currency": null
       },
       {
         "id": "40000000-0000-0000-0000-000000000030",
@@ -97,7 +103,10 @@
         "company_name": "Legacy Company",
         "posted_date": null,
         "source_classification_paths": [],
-        "employment_types": []
+        "employment_types": [],
+        "salary_min": null,
+        "salary_max": null,
+        "salary_currency": null
       }
     ],
     "total": 3,
@@ -321,7 +330,8 @@
         "semantic_score": 0.97,
         "skill_overlap_score": 1.0,
         "freshness_score": 1.0,
-        "combined_score": 0.976
+        "combined_score": 0.976,
+        "origin": "jobsdb"
       }
     ]
   }

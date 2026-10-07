@@ -214,6 +214,9 @@ class JobWithCompanySchema(BaseModel):
     description: Optional[str] = None
     location: Optional[str] = None
     salary_range: Optional[str] = None
+    salary_min: Optional[int] = None
+    salary_max: Optional[int] = None
+    salary_currency: Optional[str] = None
     employment_type: Optional[str] = None
     company_name: Optional[str] = None
     posted_date: Optional[str] = None

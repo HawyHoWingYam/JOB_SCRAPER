@@ -161,6 +161,18 @@ def test_enrich_job_atomically_persists_the_unified_result(
         "recommendations": [
             {
                 "id": related.id,
+                "origin": "manual_entry",
+                "employment_types": [],
+                "job_intelligence_availability": {
+                    "source_attributes": {
+                        "available": False,
+                        "unavailable_code": "SOURCE_JOB_ATTRIBUTES_NOT_PROJECTED",
+                    },
+                    "skills": {
+                        "available": False,
+                        "unavailable_code": "JOB_INTELLIGENCE_NOT_COMPOSED",
+                    },
+                },
                 "job_id": "unified-related",
                 "title": "Platform Engineer",
                 "company_name": "Unified Co",
