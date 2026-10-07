@@ -432,6 +432,47 @@
 .companies-run-refresh {
     display: flex;
     justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+}
+
+.companies-run-refresh button,
+.company-list-read-notice button {
+    max-width: 100%;
+    white-space: normal;
+}
+
+.companies-results {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: var(--space-3);
+}
+
+.companies-result-scope,
+.companies-results > p,
+.company-list-read-notice {
+    margin: 0;
+    color: var(--color-text-secondary);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+
+.companies-list-error,
+.company-list-read-notice.companies-error {
+    padding: min(var(--space-4), 3vw);
+}
+
+.company-list-read-notice {
+    margin-bottom: var(--space-4);
+}
+
+.company-list-read-notice.companies-error {
+    color: #ffc4c4;
+}
+
+.company-list-read-notice button {
+    margin-top: var(--space-3);
 }
 
 .companies-error p {

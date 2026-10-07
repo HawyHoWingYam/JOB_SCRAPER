@@ -1,0 +1,4 @@
+{"_example": "Fill with {\"file\": \"<path>\", \"reason\": \"<why>\"}. Put spec/research files only — no code paths. Run `python .trellis/scripts/get_context.py --mode packages` to list available specs. Delete this line once real entries are added."}
+{"file": ".trellis/spec/frontend/modal-interaction.md", "reason": "Native dialog focus/return and pending/error continuity"}
+{"file": ".trellis/spec/frontend/company-browse-reflow.md", "reason": "Actual narrow/enlarged browse and original real canary gates"}
+{"file": ".trellis/spec/backend/company-enrichment-runs.md", "reason": "Real guarded PostgreSQL/generation/retry/retained outputs"}

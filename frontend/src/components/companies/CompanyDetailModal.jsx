@@ -2,7 +2,8 @@ import React, { useRef } from 'react';
 import { X } from 'lucide-react';
 import useModalDialog from '../../hooks/useModalDialog';
 
-function CompanyDetailModal({ company, statusLabel, statusClassName, descriptionText, failureMessage, onClose, onRestoreFocus }) {
+function CompanyDetailModal({ company, statusLabel, statusClassName, descriptionText, failureMessage,
+    listReadError, isRefreshingList, onRetryList, onClose, onRestoreFocus }) {
     const dialogRef = useRef(null);
     const closeRef = useRef(null);
     useModalDialog(dialogRef, { initialFocusRef: closeRef, onRequestClose: onClose, onRestoreFocus, active: Boolean(company) });
@@ -39,6 +40,14 @@ function CompanyDetailModal({ company, statusLabel, statusClassName, description
                     </div>
                 </div>
 
+                {isRefreshingList && <p className="company-list-read-notice" role="status">Refreshing Company list. Last loaded details remain available.</p>}
+                {listReadError && (
+                    <div className="company-list-read-notice companies-error" role="alert">
+                        <p>Could not refresh Company list: {listReadError}</p>
+                        <p>Showing the last loaded Company details.</p>
+                        <button className="companies-search-button" type="button" onClick={onRetryList} disabled={isRefreshingList}>Retry company list</button>
+                    </div>
+                )}
                 {failureMessage && (
                     <div className="company-detail-failure companies-error" role="alert">
                         <p>Latest description attempt failed: {failureMessage}</p>

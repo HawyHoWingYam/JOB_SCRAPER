@@ -1,0 +1,49 @@
+{
+  "public_proxy_target": "http://backend-api:8000",
+  "healthy_checked_running_owners": [
+    "backend-api",
+    "frontend-ui",
+    "recommendation-api",
+    "retrieval-api",
+    "postgres-db",
+    "redis-mq",
+    "scrapyd"
+  ],
+  "sources": [
+    {
+      "path": "src/components/companies/CompaniesPage.jsx",
+      "sha256": "f089f9fabeffa376c77dfbd8adc878ad9bf7e5b836a2980fe7d34f5f428ad6e7",
+      "served_source_map_matches": true
+    },
+    {
+      "path": "src/components/companies/CompaniesPage.css",
+      "sha256": "b48098f94ea71d9cc54ecc7b1d7705330ed13ca6a9abbe3f8221234265a56fea",
+      "served_css_matches": true
+    },
+    {
+      "path": "src/components/companies/CompanyDetailModal.jsx",
+      "sha256": "941ee562ee99bc544e496439dbf267b10c37aaa412996eaaaf7a98dbc304d0b7",
+      "served_source_map_matches": true
+    }
+  ],
+  "retained_other_owners": [
+    "backend-api",
+    "db-bootstrap",
+    "embedding-worker",
+    "enrichment-worker",
+    "ingest-worker",
+    "recommendation-api",
+    "retrieval-api",
+    "scheduler-worker",
+    "postgres-db",
+    "redis-mq",
+    "scrapyd"
+  ],
+  "frontend_only_restart": true,
+  "untouched_bootstrap_state": {
+    "status": "exited",
+    "exit_code": 1,
+    "finished_at": "2026-10-07T06:36:11.389183137Z"
+  },
+  "frontend_health_http_200": true
+}

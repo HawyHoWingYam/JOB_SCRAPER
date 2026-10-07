@@ -9,14 +9,18 @@ import { apiFetchJson } from '../../api/client';
 import './CompaniesPage.css';
 
 const PAGE_SIZE = 25;
+const STATUS_LABELS = { pending: 'Needs AI', ready: 'AI Ready', all: 'All' };
+
+function listScopeLabel({ query, status, page }) {
+  return `${STATUS_LABELS[status]} · ${query ? `Name contains “${query}”` : 'All company names'} · Page ${page}`;
+}
 
 function CompaniesPage() {
-  const [companies, setCompanies] = useState([]);
+  const [listSnapshot, setListSnapshot] = useState(null);
   const [searchInput, setSearchInput] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('pending');
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(0);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [selectedCompanyId, setSelectedCompanyId] = useState(null);
@@ -58,21 +62,18 @@ function CompaniesPage() {
       const resolvedPage = nextTotalPages > 0 ? nextTotalPages : 1;
 
       if (pageNumber > resolvedPage) {
-        setTotalPages(nextTotalPages);
         setPage(resolvedPage);
         return;
       }
 
-      setCompanies(payload.items || []);
-      setTotalPages(nextTotalPages);
+      setListSnapshot({ items: payload.items || [], totalPages: nextTotalPages,
+        query, status, page: pageNumber });
       setError(null);
     } catch (loadError) {
       if (!isCurrent()) {
         return;
       }
 
-      setCompanies([]);
-      setTotalPages(0);
       setError(loadError.message);
     } finally {
       if (isCurrent()) {
@@ -130,6 +131,10 @@ function CompaniesPage() {
     return () => listControllerRef.current?.abort();
   }, [loadCompanies]);
 
+  const companies = listSnapshot?.items || [];
+  const requestedScope = { query: appliedQuery, status: statusFilter, page };
+  const snapshotMatchesRequest = Boolean(listSnapshot && listSnapshot.query === appliedQuery
+    && listSnapshot.status === statusFilter && listSnapshot.page === page);
   const selectedCompany = companies.find((company) => company.id === selectedCompanyId) || null;
 
   useEffect(() => {
@@ -154,10 +159,7 @@ function CompaniesPage() {
   };
 
   const handleCreateRun = async () => {
-    const didStartRun = await createRun();
-    if (didStartRun) {
-      setError(null);
-    }
+    await createRun();
   };
 
   const pageReadyCount = companies.filter((company) => hasCompanyAIDescription(company)).length;
@@ -176,11 +178,11 @@ function CompaniesPage() {
           <div className="companies-hero-stats">
             <div>
               <span>Visible results</span>
-              <strong>{companies.length}</strong>
+              <strong>{listSnapshot ? companies.length : '—'}</strong>
             </div>
             <div>
               <span>Descriptions ready on page</span>
-              <strong>{pageReadyCount}</strong>
+              <strong>{listSnapshot ? pageReadyCount : '—'}</strong>
             </div>
           </div>
 
@@ -273,9 +275,9 @@ function CompaniesPage() {
                   onChange={handleStatusChange}
                   disabled={hasActiveRun || isCreatingRun}
                 >
-                  <option value="pending">Needs AI</option>
-                  <option value="ready">AI Ready</option>
-                  <option value="all">All</option>
+                  {Object.entries(STATUS_LABELS).map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
                 </select>
               </div>
               <button className="companies-search-button" type="submit" disabled={hasActiveRun || isCreatingRun}>
@@ -370,7 +372,12 @@ function CompaniesPage() {
         </div>
       </section>
 
-      {error && <div className="companies-error glass-panel" role="alert">{error}</div>}
+      {error && (
+        <div className="companies-error companies-list-error glass-panel" role="alert" aria-label="Company list read error">
+          <p>{error}</p>
+          <p>{listSnapshot ? 'Showing the last loaded Company results below.' : 'The Company list is unavailable.'}</p>
+        </div>
+      )}
       {actionError && <div className="companies-error glass-panel" role="alert">{actionError}</div>}
       {(runReadError || itemsReadError) && (
         <div className="companies-error glass-panel" role="alert">
@@ -379,22 +386,27 @@ function CompaniesPage() {
         </div>
       )}
       <div className="companies-run-refresh">
+        <button type="button" onClick={() => loadCompanies()} disabled={isLoading}>
+          {isLoading ? 'Refreshing companies...' : error ? 'Retry company list' : 'Refresh companies'}
+        </button>
         <button type="button" onClick={refreshRunStatus} disabled={isRefreshingRun || isCreatingRun}>
           {isRefreshingRun ? 'Refreshing run status...' : 'Refresh run status'}
         </button>
       </div>
       {actionMessage && !hasTerminalRun && <div className="companies-status glass-panel" role="status">{actionMessage}</div>}
 
-      {isLoading ? (
-        <div className="companies-empty glass-panel">
-          <p>Loading companies...</p>
-        </div>
-      ) : error ? null : companies.length === 0 ? (
-        <div className="companies-empty glass-panel">
-          <p>No companies matched the current query.</p>
-        </div>
-      ) : (
-        <>
+      <section className="companies-results" aria-label="Company results" aria-busy={isLoading}>
+        {listSnapshot && <p className="companies-result-scope">Showing: {listScopeLabel(listSnapshot)}</p>}
+        {listSnapshot && !snapshotMatchesRequest && (
+          <p className="companies-result-scope">Requested: {listScopeLabel(requestedScope)}. Refresh to load these results.</p>
+        )}
+        {isLoading && <p role="status">{listSnapshot ? 'Refreshing companies. Last loaded results remain available.' : 'Loading companies...'}</p>}
+        {listSnapshot && companies.length === 0 && !isLoading && (
+          <div className="companies-empty glass-panel">
+            <p>{snapshotMatchesRequest && !error ? 'No companies matched the current query.' : 'The last loaded search had no matching companies.'}</p>
+          </div>
+        )}
+        {companies.length > 0 && <>
           <div className="companies-grid">
             {companies.map((company) => {
               const companyRunState = getCompanyRunState(company);
@@ -412,16 +424,16 @@ function CompaniesPage() {
           </div>
 
           <PaginationControl
-            page={page}
-            totalPages={Math.max(totalPages, 1)}
+            page={listSnapshot.page}
+            totalPages={Math.max(listSnapshot.totalPages, 1)}
             totalItems={companies.length}
-            isLoading={isLoading}
+            isLoading={isLoading || !snapshotMatchesRequest}
             onPageChange={setPage}
-            summaryText={`Page ${page} of ${Math.max(totalPages, 1)}`}
+            summaryText={`Page ${listSnapshot.page} of ${Math.max(listSnapshot.totalPages, 1)}`}
             hideWhenSinglePage
           />
-        </>
-      )}
+        </>}
+      </section>
 
       {selectedCompany && selectedCompanyState && (
         <CompanyDetailModal
@@ -430,6 +442,9 @@ function CompaniesPage() {
           statusClassName={selectedCompanyState.status}
           descriptionText={selectedCompanyState.descriptionText}
           failureMessage={selectedCompanyState.failureMessage}
+          listReadError={error}
+          isRefreshingList={isLoading}
+          onRetryList={() => loadCompanies()}
           onClose={() => setSelectedCompanyId(null)}
           onRestoreFocus={() => {
             const target = searchRef.current;

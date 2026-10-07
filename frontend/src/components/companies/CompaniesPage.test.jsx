@@ -542,7 +542,7 @@ describe('CompaniesPage', () => {
     expect(await within(screen.getByRole('dialog')).findByText('Acme Health AI summary')).toBeInTheDocument();
   });
 
-  it('clears a stale list error after a run starts successfully', async () => {
+  it('keeps a list read failure independent from a successful run start', async () => {
     const user = userEvent.setup();
     let companiesRequestCount = 0;
 
@@ -599,7 +599,7 @@ describe('CompaniesPage', () => {
     await waitFor(() => {
       expect(createdRunCalls).toBe(1);
     });
-    expect(screen.queryByText('Failed to load companies')).not.toBeInTheDocument();
+    expect(screen.getByText('Failed to load companies')).toBeInTheDocument();
     expect(screen.getByText(/Generate run started\./i)).toBeInTheDocument();
   });
 

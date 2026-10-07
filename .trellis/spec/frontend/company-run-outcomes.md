@@ -57,3 +57,7 @@ desktop/narrow detail rendering. Smoke startup requires empty `_test` databases.
 Company card/control/one-location detail presentation follows
 [Company browse reflow](./company-browse-reflow.md). Keep readable narrow text
 and scoped pagination without changing these run/Description ownership rules.
+
+[Company list recovery](./company-list-read-recovery.md) retains successful list
+rows and open details through independent list read failures. A successful run
+command does not clear that list error; recovery is an explicit bounded GET.

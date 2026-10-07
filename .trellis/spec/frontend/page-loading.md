@@ -71,6 +71,11 @@ disables that deadline while preserving caller cancellation.
   settles. A new Source/unmount aborts the current read and discards its queue.
 - Company run polling shares one flight for a run ID. Switching run IDs aborts
   the old flight; its late response/finally cannot overwrite or clear the new one.
+- Company list reads retain the last successful rows/query/status/page while
+  pending or failed. Initial unknown counts differ from successful zero. Show
+  retained and requested criteria separately; mismatched pagination is disabled.
+  Explicit GET-only recovery and inside-dialog pending/stale feedback preserve
+  native detail ownership; see [Company list recovery](./company-list-read-recovery.md).
 - Company item outcomes also belong to their run ID. Clear the item projection
   synchronously on a new ID, before its item request resolves. Late old item
   success/failure cannot commit or clear the current projection. Same-ID polling

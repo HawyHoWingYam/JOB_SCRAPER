@@ -1,0 +1,48 @@
+{
+  "component_original_red": {
+    "exit_code": 1,
+    "failed": 7,
+    "causal_retention_or_count_failures": 6,
+    "new_named_region_requirement": 1
+  },
+  "original_loaded_loop_before": {
+    "cards_before": 25,
+    "cards_after_failure": 0,
+    "exit_code": 1
+  },
+  "original_loaded_loop_after": {
+    "cards_before": 25,
+    "cards_after_failure": 25,
+    "exit_code": 0
+  },
+  "frontend": {
+    "exit_code": 0,
+    "tests_passed": 446,
+    "files_passed": 46,
+    "new_recovery_tests": 10
+  },
+  "lint": {
+    "exit_code": 0
+  },
+  "build": {
+    "exit_code": 0
+  },
+  "postgresql_company_lifecycle": {
+    "exit_code": 0,
+    "passed": 23,
+    "skipped": 0
+  },
+  "original_company_browser": {
+    "exit_code": 0,
+    "passed": 3
+  },
+  "loaded_browser": {
+    "exit_code": 0,
+    "passed": 10
+  },
+  "final_recovery_browser_with_range_and_visual_evidence": {
+    "exit_code": 0,
+    "passed": 5
+  },
+  "scope": "Actual PostgreSQL/API and real Company services; deterministic external LLM, selected response delivery failures controlled; no new full backend/provider/AT/WCAG/zoom claim"
+}
