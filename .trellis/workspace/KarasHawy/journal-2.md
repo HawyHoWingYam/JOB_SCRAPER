@@ -955,3 +955,67 @@ counts through real PostgreSQL, Redis, worker/model and browser flows.
 - Investigate Origin choices for eligible Source Jobs without classification paths,
   already confirmed in the previous Source AI canary.
 - Preserve the ten unrelated active Trellis tasks.
+
+
+## Session 80: Pending AI Origin availability without classification paths
+
+**Date**: 2026-10-07
+**Task**: Pending AI Origin availability without classification paths
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Completed pending Origin availability for eligible Source Jobs with empty or
+missing classification paths. Public options now match the same pending Job
+population as preview; real scoped browser submission completes enrichment.
+
+### Main Changes
+
+- Start filter options with the shared pending candidate subquery and outer join
+  optional path/node evidence. Preserve Source-qualified populated paths and
+  Manual readiness; remove the separate Manual compensation query.
+- Retain explicit source-only options with empty taxonomy, without legacy scalar
+  promotion, invented paths or all-pending acknowledgement. Production formatter
+  and frontend already support this shape and need no behavioral modification.
+- Add 18 real PostgreSQL HTTP cases, three frontend cases and a real API/Redis
+  worker browser test. Update backend/frontend contracts. Independent Standards
+  and Spec reviews returned no findings.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `13fccb4d` | fix(ai): include pathless origins in pending filters |
+| `2f318f20` | chore(task): archive 10-07-ai-origin-filter-options |
+
+### Testing
+
+- Red: all three Source-only options regressions failed against the old query;
+  preview reported one effective Job while options omitted its Origin.
+- Full backend: 727 passed, 6 skipped in 77.21s with owned real PG/Redis enabled.
+  Frontend: 302 passed across 37 files in 13.02s. ESLint, build (5.59s), changed
+  Ruff and whitespace checks passed.
+- Real worker/model browser: 1 passed in 17.2s; explicit JobsDB scope creates the
+  exact seeded run without acknowledgement, completes one extraction, publishes
+  Summary/Skills/Related Jobs and leaves pending options. Root inspected images.
+- Rebuilt/recreated only enrichment worker with --no-deps and restarted API.
+  Both module SHA hashes match; backend/frontend healthy and worker running.
+  Live options and scoped preview match candidate counts (CTgoodjobs728,
+  JobsDB329). Read-only desktop/narrow navigation: 2 passed in 13.6s.
+- Drained/removed canary, verified zero exact-prefix Redis keys, dropped only both
+  owned *_test databases after zero active sessions, and removed cached model
+  copy. Shared jobsdb OID preserved; no schema/security change or paid AI/crawl.
+- Evidence: .trellis/tasks/archive/2026-10/10-07-ai-origin-filter-options/verification.md.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- The standing autonomous exploration goal remains active.
+- Revalidate persisted stale/unknown AI Origin filters that can become invisible
+  while retaining scope; this task deliberately preserves filter persistence.
+- Inspect AI-ranked Related Jobs score/reason presentation against authoritative
+  current API/browser behavior before choosing another implementation.
+- Preserve the ten unrelated active Trellis tasks.
