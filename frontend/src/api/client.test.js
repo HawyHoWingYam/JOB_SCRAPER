@@ -10,7 +10,7 @@ vi.mock('../monitoring', () => ({
   logError: logErrorSpy,
 }));
 
-import { apiFetchJson } from './client';
+import { apiFetchBlob, apiFetchJson } from './client';
 
 describe('api client', () => {
   beforeEach(() => {
@@ -340,6 +340,64 @@ describe('api client', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('returns an export Blob and attaches its monitored request id', async () => {
+    const csv = new Blob(['job_id\ncurrent']);
+    globalThis.fetch = vi.fn(async () => ({ ok: true, blob: async () => csv }));
+    expect(await apiFetchBlob('/api/jobs/search/export', { method: 'POST' })).toBe(csv);
+    expect(globalThis.fetch.mock.calls[0][1].headers.get('X-Request-ID')).toBe('req-fixed');
+  });
+
+  it('preserves export error metadata and never retries a failed POST', async () => {
+    globalThis.fetch = vi.fn(async () => ({
+      ok: false, status: 503, headers: new Headers({ 'X-Request-ID': 'export-server' }),
+      json: async () => ({ detail: {
+        code: 'job_search_export_unavailable', message: 'Export service unavailable',
+      } }),
+    }));
+    await expect(apiFetchBlob('/api/jobs/search/export', { method: 'POST' }))
+      .rejects.toMatchObject({ status: 503, code: 'job_search_export_unavailable', requestId: 'export-server' });
+    expect(globalThis.fetch).toHaveBeenCalledOnce();
+  });
+
+  it.each(['headers', 'blob', 'error body'])('bounds export %s with the complete request deadline', async (phase) => {
+    vi.useFakeTimers();
+    try {
+      globalThis.fetch = vi.fn((_url, init) => {
+        const pending = () => new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => {
+          reject(new DOMException('Cancelled response', 'AbortError'));
+        }));
+        if (phase === 'headers') return pending();
+        return Promise.resolve(phase === 'blob'
+          ? { ok: true, blob: pending }
+          : { ok: false, status: 503, json: pending });
+      });
+      const result = apiFetchBlob('/api/jobs/search/export', { method: 'POST', timeoutMs: 25 })
+        .catch(error => error);
+      await vi.advanceTimersByTimeAsync(25);
+      expect(await result).toMatchObject({ code: 'REQUEST_TIMEOUT' });
+      expect(globalThis.fetch.mock.calls[0][1].signal.aborted).toBe(true);
+      expect(globalThis.fetch).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cancels an export body read without logging a business failure', async () => {
+    const controller = new AbortController();
+    globalThis.fetch = vi.fn((_url, init) => Promise.resolve({
+      ok: true,
+      blob: () => new Promise((_resolve, reject) => init.signal.addEventListener('abort', () => {
+        reject(new DOMException('Cancelled export', 'AbortError'));
+      })),
+    }));
+    const result = apiFetchBlob('/api/jobs/search/export', { method: 'POST', signal: controller.signal })
+      .catch(error => error);
+    await Promise.resolve();
+    controller.abort();
+    expect(await result).toMatchObject({ name: 'AbortError' });
+    expect(logErrorSpy).not.toHaveBeenCalled();
   });
 
 });

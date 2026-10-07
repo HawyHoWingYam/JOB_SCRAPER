@@ -81,7 +81,7 @@ function waitForRetry(delayMs, signal) {
   });
 }
 
-export async function apiFetchJson(url, options = {}) {
+async function apiFetch(url, options, bodyType) {
   const {
     timeoutMs = 15000,
     requestId = createMonitoringId('req'),
@@ -113,12 +113,14 @@ export async function apiFetchJson(url, options = {}) {
           headers,
           signal,
         });
-        const data = await response.json().catch((error) => {
-          // A cancelled body read is still a cancelled request. Swallowing it
-          // would turn a timeout into a successful null payload.
-          if (error?.name === 'AbortError' || signal?.aborted) throw error;
-          return null;
-        });
+        const data = response.ok && bodyType === 'blob'
+          ? await response.blob()
+          : await response.json().catch((error) => {
+            // A cancelled body read is still a cancelled request. Swallowing it
+            // would turn a timeout into a successful null payload.
+            if (error?.name === 'AbortError' || signal?.aborted) throw error;
+            return null;
+          });
         if (signal?.aborted) throw new DOMException('Request aborted', 'AbortError');
 
         if (!response.ok) {
@@ -218,4 +220,12 @@ export async function apiFetchJson(url, options = {}) {
     clearTimeout(timeout);
     cleanup();
   }
+}
+
+export function apiFetchJson(url, options = {}) {
+  return apiFetch(url, options, 'json');
+}
+
+export function apiFetchBlob(url, options = {}) {
+  return apiFetch(url, options, 'blob');
 }

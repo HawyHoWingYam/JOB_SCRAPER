@@ -1,5 +1,5 @@
 import { StrictMode } from 'react';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import productFixture from '../fixtures/job_intelligence_product_surfaces.json';
@@ -9,7 +9,9 @@ const api = vi.hoisted(() => ({
   fetchCapabilities: vi.fn(),
 }));
 
-vi.mock('../api/client', () => ({ apiFetchJson: api.apiFetchJson }));
+vi.mock('../api/client', async (importOriginal) => ({
+  ...await importOriginal(), apiFetchJson: api.apiFetchJson,
+}));
 vi.mock('../api/capabilities', () => ({
   fetchCapabilities: api.fetchCapabilities,
 }));
@@ -91,6 +93,17 @@ function jobSearchPayload(overrides = {}) {
   };
 }
 
+function mockDownloads() {
+  const nativeURL = globalThis.URL;
+  const download = vi.fn(() => 'blob:export');
+  vi.stubGlobal('URL', class extends nativeURL {
+    static createObjectURL = download;
+    static revokeObjectURL = vi.fn();
+  });
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  return download;
+}
+
 describe('JobBrowser governed filters', () => {
   beforeEach(() => {
     window.location.hash = '#jobs';
@@ -137,6 +150,7 @@ describe('JobBrowser governed filters', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('uses progressively loaded search facets for governed selectors', async () => {
@@ -834,6 +848,124 @@ describe('JobBrowser governed filters', () => {
       view?.unmount();
       vi.useRealTimers();
     }
+  });
+
+  it.each(['headers', 'body'])('ends a hanging export %s with an error and successful retry', async (kind) => {
+    vi.useFakeTimers();
+    const download = mockDownloads();
+    let view;
+    let pendingSignal;
+    let attempt = 0;
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    globalThis.fetch.mockImplementation((url, init) => {
+      if (!String(url).endsWith('/jobs/search/export')) return baseFetch(url, init);
+      attempt += 1;
+      if (attempt > 1) return Promise.resolve({ ok: true, blob: async () => new Blob(['job_id\ncurrent']) });
+      pendingSignal = init.signal;
+      const pending = () => new Promise((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('Cancelled', 'AbortError')));
+      });
+      return kind === 'headers' ? pending() : Promise.resolve({ ok: true, blob: pending });
+    });
+    try {
+      await act(async () => { view = render(<JobBrowser />); });
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Export \d+ results$/ })); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+      expect(pendingSignal?.aborted).toBe(true);
+      expect(screen.getByRole('alert')).toHaveTextContent(/timed out/i);
+      expect(download).not.toHaveBeenCalled();
+      const retry = screen.getByRole('button', { name: /^Export \d+ results$/ });
+      expect(retry).toBeEnabled();
+      await act(async () => { fireEvent.click(retry); });
+      expect(download).toHaveBeenCalledOnce();
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    } finally {
+      view?.unmount();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['success', 'failure'])('disables export while applying a scope and restores it after %s', async (outcome) => {
+    const user = userEvent.setup();
+    let resolveSearch;
+    let requestedScope;
+    let exported;
+    const download = mockDownloads();
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    let searchCount = 0;
+    globalThis.fetch.mockImplementation((url, init) => {
+      if (String(url).endsWith('/jobs/search/export')) {
+        exported = JSON.parse(init.body);
+        return Promise.resolve({ ok: true, blob: async () => new Blob(['current']) });
+      }
+      if (String(url).endsWith('/jobs/search') && ++searchCount === 2) {
+        requestedScope = JSON.parse(init.body).scope;
+        return new Promise(resolve => { resolveSearch = resolve; });
+      }
+      return baseFetch(url, init);
+    });
+    render(<JobBrowser />);
+    await screen.findAllByRole('article');
+    await user.type(screen.getByPlaceholderText('Search Job Description...'), 'Kubernetes');
+    await user.click(screen.getByRole('button', { name: 'Search all jobs', exact: true }));
+    const exportButton = screen.getByRole('button', { name: /^Export \d+ results$/ });
+    expect(exportButton).toBeDisabled();
+    await act(async () => { resolveSearch(outcome === 'success'
+      ? { ok: true, json: async () => jobSearchPayload({ applied_scope: requestedScope }) }
+      : { ok: false, status: 503, json: async () => ({ detail: 'Search unavailable' }) }); });
+    expect(exportButton).toBeEnabled();
+    await user.click(exportButton);
+    expect(download).toHaveBeenCalledOnce();
+    expect(exported.scope.layers).toEqual(outcome === 'success' ? requestedScope.layers : []);
+    expect(exported.retrieval_mode).toBe('lexical');
+  });
+
+  it('aborts an export on unmount and ignores a late response', async () => {
+    const download = mockDownloads();
+    const user = userEvent.setup();
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    let resolveExport;
+    let signal;
+    globalThis.fetch.mockImplementation((url, init) => {
+      if (!String(url).endsWith('/jobs/search/export')) return baseFetch(url, init);
+      signal = init.signal;
+      return new Promise(resolve => { resolveExport = resolve; });
+    });
+    const view = render(<JobBrowser />);
+    await screen.findAllByRole('article');
+    await user.click(screen.getByRole('button', { name: /^Export \d+ results$/ }));
+    view.unmount();
+    expect(signal.aborted).toBe(true);
+    await act(async () => { resolveExport({ ok: true, blob: async () => new Blob(['old']) }); });
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  it('cancels superseded export without clearing a newer export flight', async () => {
+    const download = mockDownloads();
+    const user = userEvent.setup();
+    const baseFetch = globalThis.fetch.getMockImplementation();
+    const flights = [];
+    globalThis.fetch.mockImplementation((url, init) => {
+      if (!String(url).endsWith('/jobs/search/export')) return baseFetch(url, init);
+      return new Promise(resolve => { flights.push({ resolve, signal: init.signal, request: JSON.parse(init.body) }); });
+    });
+    render(<JobBrowser />);
+    await screen.findAllByRole('article');
+    await user.click(screen.getByRole('button', { name: /^Export \d+ results$/ }));
+    await user.type(screen.getByPlaceholderText('Search Job Description...'), 'Kubernetes');
+    await user.selectOptions(screen.getByLabelText('Retrieval mode'), 'semantic');
+    await user.click(screen.getByRole('button', { name: 'Search all jobs', exact: true }));
+    expect(flights[0].signal.aborted).toBe(true);
+    await user.click(screen.getByRole('button', { name: /^Export \d+ results$/ }));
+    expect(flights).toHaveLength(2);
+    await act(async () => { flights[0].resolve({ ok: true, blob: async () => new Blob(['old']) }); });
+    expect(download).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Exporting...', exact: true })).toBeDisabled();
+    await act(async () => { flights[1].resolve({ ok: true, blob: async () => new Blob(['new']) }); });
+    expect(download).toHaveBeenCalledOnce();
+    expect(flights[1].request.scope.layers[0].text_expression).toBe('Kubernetes');
+    expect(flights[1].request.retrieval_mode).toBe('semantic');
+    expect(screen.getByRole('button', { name: /^Export \d+ results$/ })).toBeEnabled();
   });
 
   it('announces a job result request failure', async () => {

@@ -271,6 +271,10 @@ query.join(
   without scrolling. Secondary advisory controls must not precede the primary list.
 - Draft edits require explicit submission. Keep replace, refine, and edit
   semantics distinct; an unapplied draft never changes the export scope.
+- Disable export during result submission and cancel an earlier export when
+  requesting replacement results. The complete CSV download has a 60-second
+  deadline with explicit error/retry feedback. Failed searches keep the prior
+  committed scope exportable. See `../frontend/page-loading.md`.
 - A failed apply renders an accessible error alongside prior successful rows.
   Keeping rows in state while an error conditional hides them is insufficient.
 - `frontend/e2e/usability.spec.js` verifies viewport geometry, explicit apply,

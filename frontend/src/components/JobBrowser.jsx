@@ -5,8 +5,7 @@ import FilterPanel from './FilterPanel';
 import PaginationControl from './PaginationControl';
 import JobDetailModal from './JobDetailModal';
 import { API_BASE_URL, apiPath } from '../api/base';
-import { formatApiErrorDetail } from '../api/errors';
-import { apiFetchJson } from '../api/client';
+import { apiFetchBlob, apiFetchJson } from '../api/client';
 import { fetchCapabilities } from '../api/capabilities';
 import { hashForJobsRoute, parseJobsRoute } from '../appRoute';
 import {
@@ -155,6 +154,7 @@ function JobBrowser({
     const searchAbortControllerRef = useRef(null);
     const facetRequestSequenceRef = useRef(0);
     const facetAbortControllerRef = useRef(null);
+    const exportAbortControllerRef = useRef(null);
     const lastWrittenRouteHashRef = useRef(null);
     const [jobs, setJobs] = useState([]);
     const [isLoading, setIsLoading] = useState(false);
@@ -263,6 +263,9 @@ function JobBrowser({
         refreshFacets = commitScope,
         requestedRetrievalMode = retrievalMode,
     }) => {
+        exportAbortControllerRef.current?.abort();
+        exportAbortControllerRef.current = null;
+        setIsExporting(false);
         const requestSequence = searchRequestSequenceRef.current + 1;
         searchRequestSequenceRef.current = requestSequence;
         searchAbortControllerRef.current?.abort();
@@ -364,6 +367,8 @@ function JobBrowser({
             facetRequestSequenceRef.current += 1;
             facetAbortControllerRef.current?.abort();
             facetAbortControllerRef.current = null;
+            exportAbortControllerRef.current?.abort();
+            exportAbortControllerRef.current = null;
         };
     }, []);
 
@@ -592,12 +597,20 @@ function JobBrowser({
     };
 
     const handleExport = async () => {
+        if (isLoading || pagination.total === 0
+            || searchAbortControllerRef.current || exportAbortControllerRef.current) return;
+        const controller = new AbortController();
+        exportAbortControllerRef.current = controller;
+        const isCurrent = () => exportAbortControllerRef.current === controller
+            && !controller.signal.aborted;
         setIsExporting(true);
         setExportError('');
 
         try {
-            const response = await fetch(apiPath('/jobs/search/export'), {
+            const blob = await apiFetchBlob(apiPath('/jobs/search/export'), {
                 method: 'POST',
+                signal: controller.signal,
+                timeoutMs: 60000,
                 headers: {
                     'Content-Type': 'application/json',
                 },
@@ -607,17 +620,17 @@ function JobBrowser({
                 }),
             });
 
-            if (!response.ok) {
-                const payload = await response.json().catch(() => null);
-                throw new Error(formatApiErrorDetail(payload?.detail, 'Export failed for the current scope'));
-            }
-
-            const blob = await response.blob();
+            if (!isCurrent()) return;
             downloadBlob(blob, 'job-search-export.csv');
         } catch (err) {
-            setExportError(err.message);
+            if (!isCurrent() || err?.name === 'AbortError') return;
+            setExportError(err.code === 'REQUEST_TIMEOUT'
+                ? 'Export timed out after 60 seconds. Try again.' : err.message);
         } finally {
-            setIsExporting(false);
+            if (exportAbortControllerRef.current === controller) {
+                exportAbortControllerRef.current = null;
+                setIsExporting(false);
+            }
         }
     };
 
@@ -783,7 +796,7 @@ function JobBrowser({
                                 type="button"
                                 className="apply-filters-btn secondary"
                                 onClick={handleExport}
-                                disabled={isExporting || pagination.total === 0}
+                                disabled={isLoading || isExporting || pagination.total === 0}
                             >
                                 {isExporting ? 'Exporting...' : `Export ${pagination.total} results`}
                             </button>
@@ -793,7 +806,7 @@ function JobBrowser({
                             <p className="query-export-note" role="status">Unapplied changes. Export uses current results, not pending edits.</p>
                         )}
                         {exportError && (
-                            <p className="filter-validation-message query-validation-message">{exportError}</p>
+                            <p className="filter-validation-message query-validation-message" role="alert">{exportError}</p>
                         )}
                 </div>
 

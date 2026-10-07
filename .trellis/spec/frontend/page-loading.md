@@ -2,7 +2,7 @@
 
 ## 1. Scope / Trigger
 
-Apply when changing JSON page reads, polling, retries, route changes, or modal
+Apply when changing JSON page reads, Blob downloads, polling, retries, route changes, or modal
 loads. Dashboard, Job Browser, Job Details, AI Enrichment, Companies, Manual Job
 lookups, Settings, Scheduler, and Crawl Tasks use the shared request client.
 
@@ -10,6 +10,7 @@ lookups, Settings, Scheduler, and Crawl Tasks use the shared request client.
 
 ```javascript
 apiFetchJson(url, { signal, timeoutMs = 15000, ...fetchOptions })
+apiFetchBlob(url, { signal, timeoutMs = 15000, ...fetchOptions })
 ```
 
 Manual Job lookup reads `GET /api/jobs/filters?include_source_classifications=false`.
@@ -19,13 +20,27 @@ Source path rows, while retaining the same observed Employment Types, locations,
 regions, and hierarchy. Invalid boolean values return `422`.
 
 AI console overview/monitor and capabilities use 8000 ms; Related Jobs uses
-10000 ms. A finite positive timeout creates a deadline. `timeoutMs: null`
+10000 ms. Job Browser CSV exports use 60000 ms. A finite positive timeout
+creates a deadline. `timeoutMs: null`
 disables that deadline while preserving caller cancellation.
 
 ## 3. Contracts
 
-- Deadlines cover fetch and JSON body consumption. Body-read `AbortError` must
+- Deadlines cover fetch and JSON/Blob body consumption. Body-read `AbortError` must
   propagate; it cannot become a successful `null` response.
+- The private request loop owns deadlines, cancellation, monitoring and retry
+  for both transports. Blob success consumes `response.blob()`; failed Blob
+  requests still parse governed JSON error envelopes. Export POSTs do not opt
+  into automatic retries.
+- Job Browser owns one export controller. Starting any result request or
+  unmounting aborts and invalidates it synchronously. Only the current,
+  non-aborted export may download or commit error/loading state. Draft changes
+  and independent facet reads retain it.
+- Export is disabled while results load, and its handler checks active search
+  and export controllers to prevent duplicate or outdated requests before render.
+  Successful search commits the exported scope/mode; failed search leaves the
+  previous committed scope exportable. Timeout shows an alert and restores
+  Export for an explicit retry; caller cancellation stays silent.
 - Internal timeout rejects with `ApiRequestError.code === 'REQUEST_TIMEOUT'`.
   Caller cancellation remains `AbortError` and does not log a business failure.
 - Each replaceable request has a caller-owned `AbortController`. Abort on
@@ -64,6 +79,9 @@ disables that deadline while preserving caller cancellation.
 | Condition | Required behavior |
 |---|---|
 | Network or JSON body hangs | Deadline aborts; show error and finish loading |
+| CSV headers, Blob body, or JSON error body hangs | 60-second export deadline aborts; show retryable alert |
+| New results requested during export | Abort export; ignore its late completion and keep export disabled until search settles |
+| New export starts after an old one was cancelled | Old finally cannot clear the new export loading state |
 | Caller leaves page or closes modal | Abort; ignore late state changes |
 | React StrictMode starts a replacement read | Old response cannot overwrite new data |
 | Companies query changes during a slow search | Search stays usable; previous query cannot replace current results |
@@ -87,6 +105,13 @@ disables that deadline while preserving caller cancellation.
 
 - Shared client: caller plus timeout signals, disabled internal timeout, body
   timeout, truthful timeout error, and no business error for caller cancellation.
+- Blob client: success, structured error metadata, POST single attempt, header/
+  Blob/error-body deadline, and silent caller cancellation.
+- Job Browser export: timeout/retry, success/failure of applying scope,
+  unmount cancellation, superseded response, and preserved newer export flight.
+- `e2e/jobExportWorkflow.spec.js` exercises real CSV download contents, timeout/
+  retry, unapplied drafts, scope/mode commits and cancelled obsolete downloads at
+  desktop/narrow widths. All API traffic is intercepted; no live writes.
 - Deferred page reads: timeout releases loading; StrictMode/new query discards
   late data; cleanup aborts the actual signal passed to fetch.
 - Deferred polling: advance multiple cancellation ticks and assert one pending
