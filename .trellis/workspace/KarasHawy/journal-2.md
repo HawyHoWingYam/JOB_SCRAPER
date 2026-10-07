@@ -1243,3 +1243,61 @@ API/database/worker/UI lifecycle is verified and affected services are deployed.
   selectable; no automatic backfill or run. Keep retained output until replacement.
 - Preserve ten unrelated active Trellis tasks. Linked issue #96 has no user manual
   QA verdict; task archival does not close that issue.
+
+
+## Session 84: Company retry lifecycle and UI/UX goal extension
+
+**Date**: 2026-10-07
+**Task**: Company retry lifecycle and UI/UX goal extension
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Completed Company retry readiness and run-owned UI outcomes; real PG/API/browser and full gates passed; added UI/UX recommendations to the active goal program.
+
+### Main Changes
+
+Completed Company AI retry lifecycle from baseline c303313c. Current retries retain active-run authority, validate current ordinary/search readiness before creating work, surface actionable 409, preserve original mode/limit/failed IDs/search intent and retain saved descriptions until successful replacement. UI projections belong to run IDs; new retries discard old failures immediately and late old reads cannot commit. Root implemented and ran final checks; one-shot scouts explored and reviewed only.
+
+Verification: real guarded PostgreSQL HTTP23 passed (10.95s), Company component34 passed, official backend759 passed/6 skipped (93.39s), frontend319 passed/37 files (13.07s), actual existing PG/API/browser2 passed (10.6s), post-rollout live desktop/narrow browser2 passed (17.1s), full lint/build/Ruff/whitespace passed. Causal capability, item ownership and rejection-reason red/green evidence recorded. Initial unscoped pytest collection imported an unrelated old temporary script; corrected to the official tests directory. Browser harness locator/held-route cleanup issues were isolated and corrected before final pass.
+
+Both independent Standards/Spec reviewers returned zero actionable findings. Restarted only source-mounted backend-api/frontend-ui; matching hashes, healthy services and actual public reads confirmed. Embedding/enrichment/retrieval/recommendation/bootstrap container/image/start times unchanged. Released and drained canary (exit0), removed container and two owned company_retry_*_test databases after zero connections; manual UUID test Redis keys0, no canary Redis/model cache, shared jobsdb OID16384 retained. Linked issue97 remains open without a user manual-QA verdict. Ten unrelated tasks preserved.
+
+Latest explicit user instruction adds docs/UI_UX_IMPROVEMENT_RECOMMENDATIONS.md to the ongoing autonomous goal. Root read all2867 lines and recorded durable coverage/dispositions in .trellis/tasks/10-07-ui-ux-improvement-program/prd.md, created --no-start so the active Company work continued. Goal tools cannot edit an active objective's text; additive scope is preserved in project artifacts without falsely completing/replacing the goal. Security/rate-limiting recommendations remain excluded under standing instruction. Document old claims/examples require current evidence. Program remains planning and broad goal ACTIVE.
+
+Next priority: freshly verify/implement Job Browser collection-shrink recovery using existing applied scope/mode request ownership and real PG/API/browser seams; no false empty page for nonzero totals. Then audit terminology/loading/error recovery, Detail organization/focus, Dashboard metrics and accessibility, including observed Company terminal failure summary using green success styling. Crawl collection-shrink recovery is already reported complete; do not duplicate it. Database/index/cache/architecture changes require real query/latency/freshness evidence before selection. Full UI/UX coverage and remaining selected deliveries are unfinished.
+
+Work commits: 1370f346 Company lifecycle; b5b09d7c additive UI/UX goal program. Archived only .trellis/tasks/10-07-company-ai-retry-lifecycle. No push.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `1370f346` | (see git log) |
+| `b5b09d7c` | (see git log) |
+
+### Testing
+
+- Real PostgreSQL Company HTTP: 23 passed; Company components: 34 passed.
+- Official backend: 759 passed, 6 skipped (93.39s).
+- Frontend: 319 passed across 37 files (13.07s); lint/build/Ruff/whitespace pass.
+- Actual database/API/browser Company lifecycle: 2 passed (10.6s).
+- Post-rollout actual corpus navigation at desktop/narrow widths: 2 passed (17.1s).
+- Standards/Spec independent reviews: zero actionable findings.
+- Runtime hashes and health match; unaffected owners preserved; owned resources
+  removed after drain and zero connections, shared jobsdb OID 16384 retained.
+
+### Status
+
+[OK] **Company retry task completed and archived; UI/UX program planning; broad goal active.**
+
+### Next Steps
+
+- Follow `.trellis/tasks/10-07-ui-ux-improvement-program/prd.md` as the explicit
+  UI/UX goal extension; keep security recommendations excluded.
+- Reconfirm and implement Job Browser collection-shrink recovery under existing
+  applied-scope/mode and request ownership; verify full public lifecycle.
+- Audit current feedback/terminology, Detail organization/focus, Dashboard and
+  accessibility; require measured evidence before database/architecture changes.
+- Preserve ten unrelated tasks; issue #97 awaits a user manual-QA verdict.

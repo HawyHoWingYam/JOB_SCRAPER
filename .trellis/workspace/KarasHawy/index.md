@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-2.md`
-- **Total Sessions**: 83
+- **Total Sessions**: 84
 - **Last Active**: 2026-10-07
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-2.md` | ~1245 | Active |
+| `journal-2.md` | ~1303 | Active |
 | `journal-1.md` | ~1968 | Archived |
 <!-- @@@/auto:active-documents -->
 
@@ -30,6 +30,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 84 | 2026-10-07 | Company retry lifecycle and UI/UX goal extension | `1370f346`, `b5b09d7c` | `codex/offertoday-it-coverage-20260702` |
 | 83 | 2026-10-07 | Truthful Source AI freshness and explicit stale refresh | `62ee80fa` | `codex/offertoday-it-coverage-20260702` |
 | 82 | 2026-10-07 | Truthful Related Jobs scores and readable reasons | `c7d3e9d8`, `092e645c` | `codex/offertoday-it-coverage-20260702` |
 | 81 | 2026-10-07 | Retained AI filter visibility and exact removal | `5ad42d56` | `codex/offertoday-it-coverage-20260702` |
