@@ -67,7 +67,7 @@ All public browser API calls assert GET and continue through loaded proxy
 http://backend-api:8000; separate owned tests relay to explicitly selected8012.
 Read-only REPEATABLE READ/SET TRANSACTION READ ONLY snapshots of Company, Company
 runs/items, runtime settings and outbox (five tables) have exact unchanged counts/
-sorted row digests before/after all flows. This is the named table scope, not a
+sorted row digests before/after the formal browser gates. This is the named table scope, not a
 whole-database assertion for unrelated data. See shared-before/after.json.
 
 Only frontend restarted. Both changed local/container/served CSS/JS source hashes
@@ -89,6 +89,8 @@ Root personally reviewed exact changed CSS/JS/test files and applicable Company/
 modal/read/reuse/spec contracts; no debug code, state/command duplication or
 unscoped new pagination overrides. Independent scout attempt failed at cumulative
 thread limit; no independent-review claim. Whitespace/context/source and final
-runtime/evidence checks pass. Child archive, local work, parent and Session101
-are recorded at wrap-up; issue117 remains OPEN for explicit manual QA. Broad
+runtime/evidence checks pass. Work3d31b6a1/archive0e2c6748/parent725ecd6d and
+Session101 are recorded; issue117 remains OPEN for explicit manual QA. Broad
 program/goal remain ACTIVE and unfinished, ten unrelated tasks preserved.
+Exactly one existing completion comment6048124366 was updated under
+[trellis-finish-work](../../../../../.agents/skills/trellis-finish-work/SKILL.md).

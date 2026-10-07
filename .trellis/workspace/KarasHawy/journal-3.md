@@ -374,3 +374,68 @@ Next evidence-led audits: wider focus/reflow/touch/contrast and hierarchy (inclu
   Company location), then validated efficiency audits; security remains excluded.
 - Parent planning/unfinished with17 local deliveries/16 completed linked children.
   Issue116 OPEN for explicit manual QA; ten unrelated tasks preserved; no push.
+
+
+## Session 101: Company browsing reflow with preserved real workflows
+
+**Date**: 2026-10-08
+**Task**: Company browsing reflow with preserved real workflows
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Delivered real narrow enlarged Company browsing and one-location details; verified PostgreSQL, generation/retry, loaded reads and scoped cleanup.
+
+### Main Changes
+
+Completed selected Company browse reflow under the active autonomous goal; broad program remains unfinished.
+
+Accepted source remains851 lines, SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20, including reconciled Section19; ignored/unmodified. Delivery covers7.3/7.4/15.1/15.4. Parent18 local deliveries/17 completed linked children, planning/unfinished. Repeated Company location resolved. Ten unrelated tasks preserved; security excluded; no push or issue closure.
+
+Loaded real25-row Company browsing overflowed main scroll/client1265/1138 at1366200%,897/760 at760200%,396/320 at320100%,459/320 at320200%. Both Company modal header location paragraphs rendered the same actual/unavailable text. Adaptive rem/container grid, min-width0, bounded card/hero/native-field padding and wrapped controls/status/Company-scoped pagination now fit all six states:1138/1138,760/760,320/320. Detail718/718,682/682,286/286; one location retained.
+
+Original3 formal browser failures are causal:two duplicate-location count2 vs1 and one320 overflow396 vs320. Root baseline six-size geometry separately proves enlarged overflow. Initial wrong working-directory file-write/config attempt created no test/code files and is excluded. First CSS iteration retained row flex-basis and wrap after column switching, creating new sideways columns/main766; computed direction/wrap/basis diagnosis produced the explicit narrow reset. Failed/intermediate runs excluded from successful gates. No API/state/schema/security change.
+
+Final frontend436 tests/45 files, ESLint and production build pass. Actual guarded PostgreSQL lifecycle23 pass with owned _test URL and PostgreSQL vector/pg_trgm extension/create/drop fixtures. Contract DB tables0 after per-test teardown is expected, not a SQLite/skipped test. No new full backend or separate TypeScript checker claim.
+
+Original actual owned Vite/API browser3 pass:blank/Unicode/BOM Needs AI→generation→Ready/timestamps; failed replacement retains saved text, actionable409 preserves source, accepted retry new-ID item isolation and actual replacement; partial2-success/1-failure/read503 recovery and exact retained snapshots. SQL/API/services are real, external LLM output deterministic; seven canary calls, two carry Web Search option but perform no external search/provider call. Seed exactly three owned fixture locations for multilingual narrow detail; no new Company edit feature.
+
+Final loaded frontend3000 browser5 pass:public shared read-only3 at1366/760/320100%/200% plus owned320200 default/forced saved failure1 and original loaded read recovery1. Total8 successful browser cases across separate host3/loaded5 runs. Public real page1/page2/Jump1/explicit Search, current saved identity/Description/location, Close/Tab/ShiftTab/native background focus attempt/Escape/opener and unapplied draft/status/page/results preserved. Run refresh stays GET-only. Owned current Description/failure/retained explanation/read failures and exact Company/run/items remain intact. Root inspects final default/enlarged card/detail/forced screenshots; long title wraps with Close clearance, not blanket WCAG/AT/browser zoom conformity.
+
+Public reads continue through confirmed loaded proxy backend-api:8000; owned browser reads relay at original URL to8012, direct requests explicit owned URLs. Shared Company/run/items/runtime-settings/outbox five-table REPEATABLE READ/SET TRANSACTION READ ONLY counts and sorted row digests exactly unchanged. No unrelated-table whole-database assertion.
+
+Only frontend restarted; two changed local/container/served CSS/JS hashes match, other11 owner IDs/images/StartedAt retained, frontendHTTP200/running health-checked owners healthy. Existing one-shot db-bootstrap exited1 separately retained. Owned browser44 tables/3companies/4runs/7items/active0; contract tables0 from teardown. Canaryexit0 removed; two exact guarded DBs dropped at0connections/jobsdb OID16384 retained. Two tempconfigs removed, owned Vite5178 absent, no model copy/rootRedisdelete/test keys. No unrelated runtime/task mutation. Root final review; read-only scout attempt rejected by cumulative thread limit, no independent-review claim.
+
+Work3d31b6a1/archive0e2c6748/parent725ecd6d. Child archived; exactly one existing issue117 comment6048124366 updated using trellis-finish-work, issue OPEN for explicit manual QA. Session101/final child metadata committed at wrap-up. Broad goal ACTIVE; no completion/blocker declaration.
+
+Next evidence-led audits: wider information hierarchy/accessibility/reflow/contrast/touch and validated efficiency/read-performance opportunities. Preserve current data/capability/command ownership; no speculative database/provider/security work.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `3d31b6a1` | (see git log) |
+| `725ecd6d` | (see git log) |
+
+### Testing
+
+- Final frontend436 tests/45 files, ESLint and production build pass.
+- Actual guarded PostgreSQL lifecycle23 passes, with per-test schema teardown.
+- Original actual Company browser3 and final loaded5 pass: generation/retry/
+  partial/read recovery, public query/page/detail-return, enlarged/forced colors.
+- Original3 regressions causal; intermediate column-wrap/harness runs excluded.
+- Six-size actual main/detail widths fit; one location and exact shared five-table
+  readonly digests retained. Two loaded sources/proxy/health/other11 owners match.
+- Owned active0/canaryexit0/two guarded DBs0connections/configs/Vite cleanup verified.
+
+### Status
+
+[OK] **Selected child complete; broad goal ACTIVE and unfinished.**
+
+### Next Steps
+
+- Continue broader information hierarchy/accessibility/reflow/contrast/touch and
+  validated efficiency/read-performance audits; repeated Company location resolved.
+- Parent planning/unfinished with18 local deliveries/17 completed linked children.
+  Issue117 OPEN for explicit manual QA; ten unrelated tasks preserved; no push.

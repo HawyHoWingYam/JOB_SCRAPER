@@ -36,7 +36,7 @@ The detail is read-only; current names/status/ID/Description/failure semantics a
   pass at all named sizes; current saved facts and returned context remain intact.
 - [x] Existing real Company generation/retry/partial-outcome/read recovery pass;
   controlled provider/read-failure scope is stated precisely.
-- [ ] Full frontend/relevant backend/loaded gates, root review/spec/runtime and scoped
+- [x] Full frontend/relevant backend/loaded gates, root review/spec/runtime and scoped
   cleanup pass; local work/archive/issue/parent/journal records are complete.
 
 Standing user authority covers root choices, planning/start, code/tests/local commits.

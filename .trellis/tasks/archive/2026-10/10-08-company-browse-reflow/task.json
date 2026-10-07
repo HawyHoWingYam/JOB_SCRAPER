@@ -15,7 +15,7 @@
   "branch": "codex/offertoday-it-coverage-20260702",
   "base_branch": "codex/offertoday-it-coverage-20260702",
   "worktree_path": null,
-  "commit": null,
+  "commit": "3d31b6a1",
   "pr_url": null,
   "subtasks": [],
   "children": [],
@@ -25,9 +25,12 @@
     "frontend/src/components/companies/CompanyDetailModal.jsx",
     "frontend/e2e/companyBrowseReflow.spec.js"
   ],
-  "notes": "Root review; original3 actual browser failures causal. Final six-size main/content widths fit, one location; frontend436/45/lint/build/actual PG23, original owned browser3 + final loaded5 real persisted-data flows pass with deterministic LLM/controlled read503 scope. Shared5-table readonly row digests unchanged. Only frontend restarted/two sources/proxy match/other11 retained/health. Owned active0/canaryexit0/two guarded DBs0connections/configs/Vite cleaned. Security excluded; scout cumulative thread limit; child/archive/parent/Session101 wrap-up pending.",
+  "notes": "Root review; original3 actual browser failures causal. Final six-size main/content widths fit, one location; frontend436/45/lint/build/actual PG23, original owned browser3 + final loaded5 real persisted-data flows pass with deterministic LLM/controlled read503 scope. Shared5-table readonly row digests unchanged. Only frontend restarted/two sources/proxy match/other11 retained/health. Owned active0/canaryexit0/two guarded DBs0connections/configs/Vite cleaned. Security excluded; scout cumulative thread limit; child archived0e2c6748, parent725ecd6d and Session101 recorded; issue117 OPEN with one updated comment6048124366 for explicit manual QA.",
   "meta": {
     "github_issue": 117,
-    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/117"
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/117",
+    "archive_commit": "0e2c6748",
+    "github_evidence_comment_id": 6048124366,
+    "journal_session": 101
   }
 }
