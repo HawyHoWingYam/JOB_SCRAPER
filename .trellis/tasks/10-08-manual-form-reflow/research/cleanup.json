@@ -1,0 +1,32 @@
+{
+  "dropped_owned_databases": [
+    "reflow_main_contract_test",
+    "reflow_main_browser_test",
+    "reflow_manual_contract_test",
+    "reflow_manual_browser_test"
+  ],
+  "connections_before_drop": {
+    "reflow_main_contract_test": 0,
+    "reflow_main_browser_test": 0,
+    "reflow_manual_contract_test": 0,
+    "reflow_manual_browser_test": 0
+  },
+  "shared_jobsdb_oid": 16384,
+  "exact_uuid_keys_absent": 9,
+  "remaining_manual_browser_keys": [],
+  "root_redis_deletions": 0,
+  "evidence_canary_exit": 0,
+  "manual_cycle_exits": [
+    0,
+    0,
+    0
+  ],
+  "owned_containers_absent": true,
+  "owned_cache_copy_removed": true,
+  "original_model_cache_untouched": true,
+  "temp_configs_removed": 3,
+  "owned_vite_ports": {
+    "5174": "no_listener",
+    "5175": "no_listener"
+  }
+}

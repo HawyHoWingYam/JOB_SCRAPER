@@ -10,6 +10,8 @@ submitted unconfirmed commands, scoped by HTTP method and API URL including Job
 ID. It does not persist every draft or synchronize unrelated tabs.
 Detail modal keyboard/background ownership follows `modal-interaction.md` and
 must continue consulting the live exit guard before closing.
+Shared create/edit fields and all recovery/duplicate/action states follow
+`manual-form-reflow.md`; layout changes must retain this command identity contract.
 
 ## Command contract
 

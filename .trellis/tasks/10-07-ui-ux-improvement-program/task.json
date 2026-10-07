@@ -32,7 +32,8 @@
     "10-08-csv-download-request-ownership",
     "10-08-modal-interaction-ownership",
     "10-08-keyboard-main-content",
-    "10-08-reduced-motion-feedback"
+    "10-08-reduced-motion-feedback",
+    "10-08-manual-form-reflow"
   ],
   "parent": null,
   "relatedFiles": [

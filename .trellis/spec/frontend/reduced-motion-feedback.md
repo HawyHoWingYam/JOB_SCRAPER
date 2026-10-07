@@ -56,5 +56,6 @@ Computed CSS alone is insufficient for active rotation. Waiting until a width
 transition finishes can hide missing support; check its duration under reduce as
 well as resulting values. JSDOM has no meaningful CSS animation/layout evidence.
 Scoped Chromium measurements do not prove screen-reader announcement behavior or
-full-page high-contrast/reflow/zoom compliance. Current Manual company radio
-layout at320px200% text remains a separate evidenced layout audit.
+full-page high-contrast/reflow/zoom compliance. The observed Manual Company radio
+layout gap at320px200% text was subsequently addressed by manual-form-reflow.md;
+preserve that shared create/edit layout contract when changing pending feedback.

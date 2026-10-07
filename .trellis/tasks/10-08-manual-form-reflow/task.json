@@ -1,0 +1,36 @@
+{
+  "id": "manual-form-reflow",
+  "name": "manual-form-reflow",
+  "title": "Keep Manual create and edit usable at narrow enlarged text",
+  "description": "Fix measured Manual form fieldset and nested layout overflow at320px/200% text, preserving complete create/edit/recovery/search/CSV workflows.",
+  "status": "in_progress",
+  "dev_type": "frontend",
+  "scope": "manual-form-reflow",
+  "package": null,
+  "priority": "P1",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-08",
+  "completedAt": null,
+  "branch": "codex/offertoday-it-coverage-20260702",
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "10-07-ui-ux-improvement-program",
+  "relatedFiles": [
+    "frontend/src/App.css",
+    "frontend/src/components/jobs/AddJobPage.css",
+    "frontend/e2e/manualFormGeometry.js",
+    "frontend/e2e/manualFormReflow.spec.js",
+    "frontend/e2e/manualReflowWorkflow.spec.js",
+    ".trellis/spec/frontend/manual-form-reflow.md"
+  ],
+  "notes": "Root reviewed/implemented under standing user autonomy. Current quality and actual loaded browser gates pass; scoped Chromium layout, no blanket WCAG/AT/zoom claim. Independent scout unavailable at cumulative thread limit. Issue115 remains OPEN for explicit manual QA; broad goal and parent unfinished.",
+  "meta": {
+    "github_issue": 115,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/115"
+  }
+}

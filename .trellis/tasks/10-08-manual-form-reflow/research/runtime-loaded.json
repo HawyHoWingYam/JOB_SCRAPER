@@ -1,0 +1,108 @@
+{
+  "sources": [
+    {
+      "path": "src/App.css",
+      "sha256": "2175b96c7941037177b0fdbf95f160b0ab6c0f9720723012da4fbcadd3919542",
+      "served_css_matches": true
+    },
+    {
+      "path": "src/components/jobs/AddJobPage.css",
+      "sha256": "2511700dc44e7816e52d8672944fa7c3a718b48463e4f1ab39755a767368fa27",
+      "served_css_matches": true
+    }
+  ],
+  "retained_other_owners": [
+    "backend-api",
+    "db-bootstrap",
+    "embedding-worker",
+    "enrichment-worker",
+    "ingest-worker",
+    "recommendation-api",
+    "retrieval-api",
+    "scheduler-worker",
+    "postgres-db",
+    "redis-mq",
+    "scrapyd"
+  ],
+  "frontend_only_restart": true,
+  "untouched_bootstrap_state": {
+    "status": "exited",
+    "exit_code": 1,
+    "finished_at": "2026-10-07T06:36:11.389183137Z"
+  },
+  "frontend_health_http_200": true,
+  "owner_health": [
+    {
+      "service": "backend-api",
+      "status": "running",
+      "health": "healthy",
+      "exit_code": null
+    },
+    {
+      "service": "frontend-ui",
+      "status": "running",
+      "health": "healthy",
+      "exit_code": null
+    },
+    {
+      "service": "db-bootstrap",
+      "status": "exited",
+      "health": null,
+      "exit_code": 1
+    },
+    {
+      "service": "embedding-worker",
+      "status": "running",
+      "health": null,
+      "exit_code": null
+    },
+    {
+      "service": "enrichment-worker",
+      "status": "running",
+      "health": null,
+      "exit_code": null
+    },
+    {
+      "service": "ingest-worker",
+      "status": "running",
+      "health": null,
+      "exit_code": null
+    },
+    {
+      "service": "recommendation-api",
+      "status": "running",
+      "health": "healthy",
+      "exit_code": null
+    },
+    {
+      "service": "retrieval-api",
+      "status": "running",
+      "health": "healthy",
+      "exit_code": null
+    },
+    {
+      "service": "scheduler-worker",
+      "status": "running",
+      "health": null,
+      "exit_code": null
+    },
+    {
+      "service": "postgres-db",
+      "status": "running",
+      "health": "healthy",
+      "exit_code": null
+    },
+    {
+      "service": "redis-mq",
+      "status": "running",
+      "health": "healthy",
+      "exit_code": null
+    },
+    {
+      "service": "scrapyd",
+      "status": "running",
+      "health": "healthy",
+      "exit_code": null
+    }
+  ]
+}

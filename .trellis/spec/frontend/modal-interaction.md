@@ -49,6 +49,11 @@ The inner `.modal-content` remains the scroll container; Job navigation resets
   Escape. Failed commands retain the dialog/error and require explicit retry.
 - Preserve full-screen overlay styles, reset native margins/max-size/border/color,
   hide closed dialogs and retain the original inner content scroll/reflow.
+- Bound detail overlay/content padding by available viewport width and wrap long
+  text. Manual create/edit sizing follows manual-form-reflow.md; enlarged inherited
+  spacing or long title text must not create horizontal dialog scrolling.
+  Title padding reserves the36px Close width plus its token-based right inset;
+  wrapping must not place title text underneath the button at100%/200% text.
 
 ## 4. Validation matrix
 

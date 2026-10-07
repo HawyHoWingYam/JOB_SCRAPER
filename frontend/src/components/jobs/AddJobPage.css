@@ -1,5 +1,6 @@
 .add-job-page {
   max-width: 800px;
+  min-width: 0;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -8,7 +9,7 @@
 
 /* ── Hero ── */
 .add-job-hero {
-  padding: var(--space-6);
+  padding: min(var(--space-6), 2.5vw);
 }
 
 .add-job-hero-copy {
@@ -47,6 +48,15 @@
   padding: var(--space-4) var(--space-5);
   font-size: var(--text-sm);
   font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.add-job-result > span {
+  min-width: 0;
+}
+
+.add-job-result > svg {
+  flex-shrink: 0;
 }
 
 .add-job-result.success {
@@ -128,7 +138,9 @@
 
 /* ── Form ── */
 .add-job-form {
-  padding: var(--space-6);
+  padding: min(var(--space-6), 2.5vw);
+  min-width: 0;
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: var(--space-6);
@@ -152,6 +164,8 @@
 
 .add-job-company-mode {
   display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
   gap: 1rem;
   margin: 0;
   padding: 0;
@@ -162,11 +176,18 @@
   display: inline-flex;
   align-items: center;
   gap: 0.4rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.add-job-company-mode input {
+  flex-shrink: 0;
 }
 
 .add-job-new-company-grid,
 .add-job-optional-details {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
 }
 
@@ -189,11 +210,25 @@
   background: rgba(245, 158, 11, 0.08);
 }
 
+.add-job-duplicate-review > div {
+  min-width: 0;
+}
+
+.add-job-duplicate-review > svg {
+  flex-shrink: 0;
+}
+
+.add-job-form button {
+  max-width: 100%;
+  min-width: 0;
+}
+
 .add-job-field {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   margin-bottom: var(--space-4);
+  min-width: 0;
 }
 
 .add-job-label {
@@ -212,8 +247,9 @@
 .add-job-select,
 .add-job-textarea {
   width: 100%;
+  min-width: 0;
   min-height: 42px;
-  padding: 0 var(--space-3);
+  padding: 0 min(var(--space-3), 12px);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
   background: #111317;
@@ -243,6 +279,10 @@
   resize: vertical;
   min-height: 120px;
   line-height: 1.5;
+}
+
+.add-job-input[type="date"] {
+  padding-inline: min(var(--space-2), 8px);
 }
 
 .add-job-select {
@@ -277,7 +317,8 @@
 
 /* ── Row layout ── */
 .add-job-row {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
   gap: var(--space-4);
   align-items: flex-start;
 }
@@ -524,6 +565,8 @@ button.add-job-suggestion-item {
 /* ── Submit button ── */
 .add-job-form-actions {
   display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
   justify-content: flex-end;
   padding-top: var(--space-4);
   border-top: 1px solid var(--color-border);
@@ -558,12 +601,7 @@ button.add-job-suggestion-item {
 
 /* ── Responsive ── */
 @media (max-width: 640px) {
-  .add-job-page {
-    padding: 0 var(--space-4);
-  }
-
   .add-job-row {
-    flex-direction: column;
     gap: 0;
   }
 

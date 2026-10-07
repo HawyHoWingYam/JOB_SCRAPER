@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/manual-form-reflow.md", "reason": "Test native controls, text Range bounds, owner scroll and title/Close intersections"}
+{"file": ".trellis/spec/frontend/manual-job-save-recovery.md", "reason": "Actual create/edit/response-loss/dirty-exit/worker/search/CSV consumer gate"}
+{"file": ".trellis/spec/frontend/modal-interaction.md", "reason": "Shared Job/Company/confirmation native ownership regression gate"}
+{"file": ".trellis/spec/frontend/keyboard-content-entry.md", "reason": "Retain route/draft-preserving bypass across all nine lazy shell views"}
+{"file": ".trellis/spec/frontend/reduced-motion-feedback.md", "reason": "Run loaded consumers with reduce and preserve progress/pending state"}

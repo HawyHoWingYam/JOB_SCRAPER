@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/manual-form-reflow.md", "reason": "Shared native Manual field, adaptive grid and viewport-bounded spacing contract"}
+{"file": ".trellis/spec/frontend/manual-job-save-recovery.md", "reason": "Keep dirty exits and submitted payload/key identity during CSS changes"}
+{"file": ".trellis/spec/frontend/modal-interaction.md", "reason": "Keep native focus/background/scroll/close ownership and title clearance"}
+{"file": ".trellis/spec/frontend/reduced-motion-feedback.md", "reason": "Preserve readable pending/progress feedback under live reduced motion"}
+{"file": ".trellis/tasks/10-08-manual-form-reflow/research/baseline.json", "reason": "Actual loaded 320px/200% form geometry and scroll owner failure"}
