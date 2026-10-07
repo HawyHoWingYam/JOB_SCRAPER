@@ -116,9 +116,12 @@ evidence and final positive gates. No failed product browser run occurred after
 the correction. Full raw local logs remain under `/tmp/company-list-*`; durable
 logs keep relevant outputs/results, with full-suite/red verbosity condensed.
 
-Task118 remains OPEN for explicit manual QA. Work, archive and final session
-commits are recorded at wrap-up. Source851-line SHA unchanged; parent and broad
-goal remain unfinished, with security excluded and ten unrelated tasks preserved.
+Issue118 remains OPEN for explicit manual QA. Work24ec1253/archive720fe134;
+one existing completion comment6048878404 was updated with scoped evidence,
+without creating a duplicate. Final session record follows in the developer
+journal. Source851-line SHA unchanged; parent now19 code deliveries/18 completed
+linked children and broad goal remain unfinished, with security excluded and
+ten unrelated tasks preserved. Branch has not been pushed.
 
 ## Commands used
 
