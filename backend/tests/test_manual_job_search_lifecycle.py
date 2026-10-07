@@ -17,6 +17,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from app.api import jobs as jobs_api
+from app.api import ai as ai_api
 from app.database import Base, get_db
 from app.job_intelligence.source_attributes import EMPLOYMENT_TYPE_SEEDS
 from app.models import Job
@@ -29,6 +30,18 @@ from app.services.manual_job_intake import ManualJobIntake
 from app.schemas.job import ManualJobCreateSchema
 from app.search.embedding_contract import EMBEDDING_DIMENSIONS
 from app.models.manual_job import ManualJobEvidence
+from app.models.current_taxonomy import (
+    CurrentJobSkillAssignment,
+    CurrentJobSkillMention,
+    CurrentTaxonomyNodeRecord,
+)
+from app.models.related_jobs_snapshot import (
+    JobRelatedJobsSnapshot,
+    JobRelatedJobsSnapshotItem,
+)
+from app.services.ai_enrichment_service import AIEnrichmentService
+from app.services.enrichment_run_service import EnrichmentRunService
+from app.job_intelligence.current_taxonomies.enrichment import CurrentSkillEnrichment
 from app.services.related_jobs_service import RelatedJobsService
 from app.messaging.outbox_publisher import OutboxPublisher
 from app.messaging.redis_stream_bus import RedisStreamBus
@@ -108,6 +121,7 @@ def database():
 def client(database):
     app = FastAPI()
     app.include_router(jobs_api.router, prefix="/api")
+    app.include_router(ai_api.router)
 
     def session():
         with database() as db:
@@ -434,6 +448,7 @@ def test_manual_intake_outbox_worker_and_ranked_search_flow(
             db.get(JobEmbedding, identity).document_text
             == "Operate Kubernetes clusters"
         )
+
     assert_ranked_results([identity])
     # A pending non-empty update must read the latest blank description.
     assert (
@@ -578,3 +593,321 @@ def test_in_flight_embedding_cannot_overwrite_a_later_manual_edit(
             db.get(JobEmbedding, identity).document_text
             == "Operate Kubernetes clusters"
         )
+
+
+class _ManualInsightExtractor:
+    def __init__(self, entered=None, release=None):
+        self.entered = entered
+        self.release = release
+        self.inputs = []
+
+    async def extract(self, **inputs):
+        self.inputs.append(inputs)
+        if self.entered is not None:
+            self.entered.set()
+            if not self.release.wait(10):
+                raise RuntimeError("Test did not release the insight extractor")
+        kubernetes = "Kubernetes" in inputs["description"]
+        name = "Kubernetes" if kubernetes else "Python"
+        code = "platform.kubernetes" if kubernetes else "backend.python"
+        return {
+            "summary": f"Fresh {name} summary",
+            "skills": [{
+                "name": name, "disposition": "match_existing",
+                "existing_skill": code, "evidence": f"Requires {name}",
+            }],
+            "confidence": 0.8,
+            "experience": {
+                "experience_level": "mid_level", "experience_min_years": 2,
+                "experience_max_years": 4, "summary": "Two to four years",
+                "evidence": ["Experience requirement"],
+            },
+            "related_jobs": [],
+        }
+
+
+def _seed_manual_intelligence(database, identity):
+    with database() as db:
+        db.add_all([
+            CurrentTaxonomyNodeRecord(
+                taxonomy="skill", code=code, level="skill", labels={"en": name},
+                sort_order=order, is_active=True, is_assignable=True,
+            )
+            for order, (code, name) in enumerate([
+                ("backend.python", "Python"), ("platform.kubernetes", "Kubernetes"),
+            ])
+        ])
+        db.flush()
+        job = db.get(Job, identity)
+        job.ai_summary = "Retained summary"
+        job.experience_summary = "Retained experience"
+        job.experience_level = "senior"
+        job.experience_evidence = ["Retained experience evidence"]
+        evidence = db.get(ManualJobEvidence, identity)
+        CurrentSkillEnrichment(db).replace_job_skills(
+            job_id=identity, extracted_skills=[{
+                "name": "Python", "disposition": "match_existing",
+                "existing_skill": "backend.python", "evidence": "Prior evidence",
+            }], confidence=0.8,
+            provenance={"job_evidence_hash": evidence.evidence_hash},
+        )
+        target = Job(
+            job_id="retained-related-target", source_site="jobsdb",
+            source_job_id="retained-related-target", company_id=job.company_id,
+            title="Retained Related Job", description="Python platform work",
+        )
+        db.add(target)
+        db.flush()
+        RelatedJobsService(db).replace_snapshot(
+            source_job_id=identity, source_evidence_hash=evidence.evidence_hash,
+            model_provenance={"name": "retained-model"}, selections=[{
+                "job_id": str(target.id), "reason": "Retained related reason",
+            }],
+        )
+        db.commit()
+        return (
+            db.query(CurrentJobSkillMention).one().id,
+            db.get(JobRelatedJobsSnapshot, identity).updated_at,
+            evidence.evidence_hash,
+            target.id,
+        )
+
+
+@pytest.mark.parametrize("changes", [
+    {"description": "Operate Kubernetes clusters", "experience_min_years": 7,
+     "experience_max_years": 9},
+    {"experience_min_years": 7, "experience_max_years": 9},
+    {"title": "Updated Manual Role"},
+    {"description": None},
+    {},
+])
+def test_manual_ai_response_is_fenced_by_current_evidence(
+    client, database, monkeypatch, changes,
+):
+    created = _create(client)
+    identity = UUID(created["id"])
+    prior_mention, prior_snapshot_time, prior_hash, prior_target = (
+        _seed_manual_intelligence(database, identity)
+    )
+    entered, release = Event(), Event()
+    extractor = _ManualInsightExtractor(entered, release)
+    monkeypatch.setattr("app.services.ai_enrichment_service.SessionLocal", database)
+    monkeypatch.setattr("app.services.ai_enrichment_service.get_llm_status", lambda _: {})
+    service = AIEnrichmentService()
+    service.insight_extractor = extractor
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        enrichment = executor.submit(lambda: asyncio.run(service.enrich_job_id(identity)))
+        try:
+            assert entered.wait(5)
+            # This HTTP edit must commit while the provider remains paused.
+            edited = client.patch(
+                f"/api/jobs/manual/{identity}",
+                json=_command(
+                    company={"mode": "existing", "company_id": created["company_id"]},
+                    **changes,
+                ),
+                headers={"Idempotency-Key": "edit-during-insight"},
+            )
+            assert edited.status_code == 200, edited.text
+        finally:
+            release.set()
+        result = enrichment.result(timeout=5)
+    detail = client.get(f"/api/jobs/{identity}").json()
+    with database() as db:
+        job = db.get(Job, identity)
+        evidence = db.get(ManualJobEvidence, identity)
+        assignments = db.query(CurrentJobSkillAssignment).filter_by(job_id=identity).all()
+        snapshot = db.get(JobRelatedJobsSnapshot, identity)
+        if changes:
+            assert result["status"] == "error"
+            assert result["error_code"] == "job_evidence_changed"
+            assert job.ai_summary == "Retained summary"
+            assert job.ai_enriched_at is None
+            assert job.experience_summary == "Retained experience"
+            assert job.experience_level == "senior"
+            assert job.experience_evidence == ["Retained experience evidence"]
+            assert job.experience_min_years == changes.get("experience_min_years")
+            assert job.experience_max_years == changes.get("experience_max_years")
+            assert evidence.enriched_evidence_hash is None
+            mention = db.query(CurrentJobSkillMention).one()
+            assert mention.id == prior_mention
+            assert mention.status == "active"
+            assert mention.skill_code == "backend.python"
+            assert mention.provenance == {"job_evidence_hash": prior_hash}
+            assert [row.skill_code for row in assignments] == ["backend.python"]
+            assert assignments[0].provenance == {"job_evidence_hash": prior_hash}
+            assert snapshot.updated_at == prior_snapshot_time
+            assert snapshot.source_evidence_hash == prior_hash
+            assert snapshot.model_provenance == {"name": "retained-model"}
+            related = db.query(JobRelatedJobsSnapshotItem).one()
+            assert (related.target_job_id, related.position, related.reason) == (
+                prior_target, 0, "Retained related reason",
+            )
+            assert detail["ai_summary"] == "Retained summary"
+            assert detail["experience_min_years"] == changes.get("experience_min_years")
+        else:
+            assert result["status"] == "success"
+            assert job.ai_summary == "Fresh Python summary"
+            assert job.ai_enriched_at is not None
+            assert (job.experience_min_years, job.experience_max_years) == (2, 4)
+            assert job.experience_level == "mid_level"
+            assert job.experience_summary == "Two to four years"
+            assert job.experience_evidence == ["Experience requirement"]
+            assert evidence.enriched_evidence_hash == evidence.evidence_hash
+            assert [row.skill_code for row in assignments] == ["backend.python"]
+            assert assignments[0].provenance["job_evidence_hash"] == evidence.evidence_hash
+            assert snapshot.source_evidence_hash == evidence.evidence_hash
+            assert snapshot.model_provenance == {}
+            assert db.query(JobRelatedJobsSnapshotItem).count() == 0
+
+
+def test_manual_ai_capture_refreshes_preloaded_facts_and_authority(
+    client, database, monkeypatch,
+):
+    created = _create(client)
+    identity = UUID(created["id"])
+    _seed_manual_intelligence(database, identity)
+    monkeypatch.setattr("app.services.ai_enrichment_service.get_llm_status", lambda _: {})
+    extractor = _ManualInsightExtractor()
+    service = AIEnrichmentService()
+    service.insight_extractor = extractor
+    with database() as db:
+        preloaded = db.get(Job, identity)
+        assert preloaded.title == "Manual Platform Engineer"
+        edited = client.patch(
+            f"/api/jobs/manual/{identity}", json=_command(
+                company={"mode": "existing", "company_id": created["company_id"]},
+                title="Current Role", description="Operate Kubernetes clusters",
+                experience_min_years=7, experience_max_years=9,
+            ), headers={"Idempotency-Key": "edit-before-capture"},
+        )
+        assert edited.status_code == 200, edited.text
+        result = asyncio.run(service.enrich_job(preloaded, db))
+    assert result["status"] == "success"
+    assert extractor.inputs[0]["title"] == "Current Role"
+    assert extractor.inputs[0]["description"] == "Operate Kubernetes clusters"
+    detail = client.get(f"/api/jobs/{identity}").json()
+    assert detail["ai_summary"] == "Fresh Kubernetes summary"
+    assert detail["experience_min_years"] == 7
+    assert detail["experience_max_years"] == 9
+
+
+def test_manual_ai_run_reports_superseded_response_and_retries_current_facts(
+    client, database, stream_bus, monkeypatch,
+):
+    created = _create(client)
+    identity = UUID(created["id"])
+    _seed_manual_intelligence(database, identity)
+    publisher = OutboxPublisher(stream_bus=stream_bus)
+    monkeypatch.setattr(ai_api, "OutboxPublisher", lambda: publisher)
+    monkeypatch.setattr(ai_api, "ensure_profile_runtime_ready", lambda _: None)
+    monkeypatch.setattr("app.services.ai_enrichment_service.SessionLocal", database)
+    monkeypatch.setattr("app.services.ai_enrichment_service.get_llm_status", lambda _: {})
+    response = client.post("/api/ai/runs", json={"all_pending_acknowledged": True})
+    assert response.status_code == 200, response.text
+    run_id = response.json()["id"]
+    entered, release = Event(), Event()
+    service = AIEnrichmentService()
+    service.insight_extractor = _ManualInsightExtractor(entered, release)
+
+    def execute(identity):
+        with database() as db:
+            return asyncio.run(EnrichmentRunService(db).execute_run(
+                identity, enrichment_service=service,
+            )).status
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        execution = executor.submit(execute, run_id)
+        try:
+            assert entered.wait(5)
+            edit = client.patch(
+                f"/api/jobs/manual/{identity}", json=_command(
+                    company={"mode": "existing", "company_id": created["company_id"]},
+                    description="Operate Kubernetes clusters", experience_min_years=7,
+                    experience_max_years=9,
+                ), headers={"Idempotency-Key": "edit-during-run"},
+            )
+            assert edit.status_code == 200, edit.text
+        finally:
+            release.set()
+        assert execution.result(timeout=5) == "completed_with_failures"
+    items = client.get(f"/api/ai/runs/{run_id}/items").json()["items"]
+    assert items[0]["status"] == "failed"
+    assert items[0]["error_code"] == "job_evidence_changed"
+    with database() as db:
+        assert db.query(EventOutbox).filter(EventOutbox.event_type == "job.enriched").count() == 0
+    retry = client.post(f"/api/ai/runs/{run_id}/retry-failed")
+    assert retry.status_code == 200, retry.text
+    service.insight_extractor = _ManualInsightExtractor()
+    assert execute(retry.json()["id"]) == "completed"
+    detail = client.get(f"/api/jobs/{identity}").json()
+    assert detail["ai_summary"] == "Fresh Kubernetes summary"
+    assert detail["experience_min_years"] == 7
+    assert detail["experience_max_years"] == 9
+    with database() as db:
+        evidence = db.get(ManualJobEvidence, identity)
+        assert evidence.enriched_evidence_hash == evidence.evidence_hash
+        assignments = db.query(CurrentJobSkillAssignment).filter_by(job_id=identity).all()
+        assert [row.skill_code for row in assignments] == ["platform.kubernetes"]
+        assert assignments[0].provenance["job_evidence_hash"] == evidence.evidence_hash
+        assert db.get(JobRelatedJobsSnapshot, identity).source_evidence_hash == evidence.evidence_hash
+        assert db.query(EventOutbox).filter(EventOutbox.event_type == "job.enriched").count() == 1
+
+
+def test_manual_edit_waits_for_guarded_ai_publication_transaction(
+    client, database, monkeypatch,
+):
+    created = _create(client)
+    identity = UUID(created["id"])
+    _seed_manual_intelligence(database, identity)
+    publishing, release = Event(), Event()
+
+    class PausedSkillPublication(CurrentSkillEnrichment):
+        def replace_job_skills(self, **values):
+            publishing.set()
+            if not release.wait(10):
+                raise RuntimeError("Test did not release the publication transaction")
+            return super().replace_job_skills(**values)
+
+    monkeypatch.setattr("app.services.ai_enrichment_service.SessionLocal", database)
+    monkeypatch.setattr("app.services.ai_enrichment_service.get_llm_status", lambda _: {})
+    monkeypatch.setattr(
+        "app.services.ai_enrichment_service.CurrentSkillEnrichment",
+        PausedSkillPublication,
+    )
+    service = AIEnrichmentService()
+    service.insight_extractor = _ManualInsightExtractor()
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        enrichment = executor.submit(lambda: asyncio.run(service.enrich_job_id(identity)))
+        try:
+            assert publishing.wait(5)
+            edit = executor.submit(lambda: client.patch(
+                f"/api/jobs/manual/{identity}", json=_command(
+                    company={"mode": "existing", "company_id": created["company_id"]},
+                    description="Operate Kubernetes clusters",
+                    experience_min_years=7, experience_max_years=9,
+                ), headers={"Idempotency-Key": "edit-during-publication"},
+            ))
+            deadline = time.monotonic() + 3
+            blocked = False
+            while time.monotonic() < deadline:
+                with database() as db:
+                    blocked = bool(db.execute(text(
+                        "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() "
+                        "AND wait_event_type = 'Lock' AND cardinality(pg_blocking_pids(pid)) > 0"
+                    )).first())
+                if blocked:
+                    break
+                time.sleep(0.02)
+            assert blocked, "Manual edit did not wait for guarded AI publication"
+        finally:
+            release.set()
+        assert enrichment.result(timeout=5)["status"] == "success"
+        assert edit.result(timeout=5).status_code == 200
+    detail = client.get(f"/api/jobs/{identity}").json()
+    assert detail["experience_min_years"] == 7
+    assert detail["experience_max_years"] == 9
+    with database() as db:
+        evidence = db.get(ManualJobEvidence, identity)
+        assert evidence.enriched_evidence_hash != evidence.evidence_hash
+        assert db.get(JobRelatedJobsSnapshot, identity).source_evidence_hash != evidence.evidence_hash

@@ -52,6 +52,21 @@ Persistence adds one current snapshot per source Job in
   with one final commit. Any failure rolls back all new outputs.
 - Operator-authored Job facts and operator-authored Skill decisions are
   protected from later enrichment.
+- Manual prompt capture refreshes and locks only the Job row, then inspects
+  evidence and operator authority together. Release this read transaction
+  before awaiting the provider; intake must remain available during generation.
+- After response validation and before any mutation, refresh/lock the Manual
+  Job again and reload its evidence relationships. Require the captured origin,
+  evidence hash, and operator-authored field set to match the current input.
+  Changed, missing, or no-longer-eligible evidence discards the complete response
+  with `status=error`, `error_code=job_evidence_changed`. Preserve prior
+  intelligence; never emit a success event for that discarded response.
+- Hold the final `FOR UPDATE OF jobs` lock through the existing single commit.
+  This closes the comparison/publication race with Manual intake, which takes
+  the same lock. A new receipt with identical facts does not invalidate results.
+- The discarded response is an ordinary failed run item. Failed-only retry
+  starts a new request from current facts; do not automatically call the provider
+  again in the original attempt.
 - Related Jobs reads prefer a usable saved snapshot. Missing, empty, or
   unusable snapshots fall back to deterministic similarity; reads never call
   an LLM.
@@ -71,6 +86,9 @@ Persistence adds one current snapshot per source Job in
 | Frozen candidate list is empty and result is empty | Successful enrichment with an empty snapshot |
 | Saved snapshot has no live target rows | Return deterministic similarity results |
 | Manual Job has no description | Exclude as `needs_job_description` before provider call |
+| Manual evidence changes while provider is in flight | Fail as `job_evidence_changed`; publish none of that response |
+| Manual facts remain identical through another edit receipt | Publish normally against the unchanged evidence hash |
+| Manual edit reaches the final publication transaction | Wait for Job lock, then preserve its newer facts as stale intelligence |
 | Empty explicit filters without acknowledgement | `422` |
 | A run already owns the active slot | `409`, `detail.code=active_run_exists` |
 
@@ -93,6 +111,14 @@ Persistence adds one current snapshot per source Job in
 - Assert validation failure leaves the previous summary, experience, Skill
   projection, snapshot, and Manual evidence hash unchanged.
 - Assert operator-authored Skills survive replacement.
+- PostgreSQL HTTP regressions in `test_manual_job_search_lifecycle.py` prove
+  preloaded ORM refresh, concurrent Description/title/experience changes,
+  Description clearing, identical-facts success, preserved prior projections,
+  observed publication lock contention, failed-run reporting and current retry.
+- `manualAIWorkflow.spec.js` with `manual_ai_smoke_api.py` exercises real browser
+  intake/edit/run monitoring/retry plus PostgreSQL, scoped Redis and the actual
+  enrichment worker. Only external extraction is controlled. The canary refuses
+  non-`_test` and non-empty databases and never clears shared state.
 - Assert snapshot ordering, replacement, deleted targets, empty snapshot
   fallback, and no provider call on reads.
 - Assert ordinary preview/create/retry/stop/evidence eligibility behavior and

@@ -17,7 +17,10 @@ from app.ai.llm_client import LLMResponseFormatError, LLMUpstreamError, get_llm_
 from app.job_intelligence.current_taxonomies.enrichment import (
     CurrentSkillEnrichment,
 )
-from app.job_intelligence.enrichment_evidence import JobEnrichmentEvidence
+from app.job_intelligence.enrichment_evidence import (
+    JobEnrichmentEvidence,
+    MANUAL_ORIGIN,
+)
 from app.models.job import Job
 from app.database import SessionLocal
 from app.services.job_recommendation_service import JobRecommendationService
@@ -40,8 +43,15 @@ class AIEnrichmentService:
         results: Dict[str, Any] = {"job_id": str(job.id), "status": "success"}
 
         try:
+            is_manual = str(job.source_site or "").strip().lower() == MANUAL_ORIGIN
+            if is_manual:
+                # Capture facts and evidence together, even if the caller loaded
+                # this ORM instance before a committed operator edit.
+                self._refresh_manual_job_for_update(job, db)
             inspection = JobEnrichmentEvidence(db).inspect(job)
             if not inspection.supported:
+                if is_manual:
+                    db.rollback()
                 return {
                     "job_id": str(job.id),
                     "status": "excluded",
@@ -63,9 +73,15 @@ class AIEnrichmentService:
                 job.id,
                 limit=10,
             )
+            title = job.title
+            description = job.description or ""
+            if is_manual:
+                # This transaction only read prompt inputs. Release its row lock
+                # before waiting on the provider so intake can keep accepting edits.
+                db.rollback()
             insight = await self.insight_extractor.extract(
-                title=job.title,
-                description=job.description or "",
+                title=title,
+                description=description,
                 skill_taxonomy_candidates=skill_candidates,
                 related_jobs_candidates=related_jobs_candidates,
             )
@@ -76,6 +92,28 @@ class AIEnrichmentService:
                 skill_taxonomy_candidates=skill_candidates,
                 related_jobs_candidates=related_jobs_candidates,
             )
+
+            if is_manual:
+                # Intake takes the same lock. Hold it through the final commit so
+                # evidence cannot change between this comparison and publication.
+                self._refresh_manual_job_for_update(job, db)
+                current_input = JobEnrichmentEvidence(db).inspect(job).enrichment_input
+                if (
+                    job.is_deleted
+                    or current_input is None
+                    or current_input.origin != enrichment_input.origin
+                    or current_input.evidence.evidence_hash
+                    != enrichment_input.evidence.evidence_hash
+                    or current_input.operator_authored_fields
+                    != enrichment_input.operator_authored_fields
+                ):
+                    db.rollback()
+                    return {
+                        "job_id": results["job_id"],
+                        "status": "error",
+                        "error_code": "job_evidence_changed",
+                        "error": "Job facts changed during AI generation. Retry to use the current facts.",
+                    }
 
             llm_status = get_llm_status("jobs")
             extracted_skills = insight.get("skills") or []
@@ -136,7 +174,7 @@ class AIEnrichmentService:
             results["related_jobs"] = related_jobs
             if enrichment_input.origin == "manual" and job.manual_evidence is not None:
                 job.manual_evidence.enriched_evidence_hash = (
-                    job.manual_evidence.evidence_hash
+                    enrichment_input.evidence.evidence_hash
                 )
             db.commit()
 
@@ -170,6 +208,11 @@ class AIEnrichmentService:
             db.rollback()
 
         return results
+
+    @staticmethod
+    def _refresh_manual_job_for_update(job: Job, db: Session) -> None:
+        db.refresh(job, with_for_update={"of": Job})
+        db.expire(job, ["manual_evidence", "employment_type_assignments"])
 
     @staticmethod
     def _experience_evidence(

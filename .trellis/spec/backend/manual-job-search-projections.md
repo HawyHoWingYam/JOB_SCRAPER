@@ -34,6 +34,10 @@ production, Related Jobs snapshots, or refresh after a Manual edit.
   description. A blank current document removes/keeps absent its embedding.
 - Manual events do not trigger automatic AI enrichment. The existing enrichment
   worker maintenance publishes durable outbox rows even when no crawl runs.
+- Manual AI captures facts/evidence under a short Job lock and releases it before
+  the provider request. Publication reacquires the same lock, reloads evidence,
+  and discards superseded responses as retryable `job_evidence_changed` failures
+  before any intelligence mutation. See `ai-enrichment-runs.md` for the contract.
 - Embedding iteration failures keep their events unacknowledged and the process
   alive. Consumer groups reclaim pending messages after 60 seconds of idle time.
 - AI-ranked Manual Related Jobs require snapshot `source_evidence_hash` equal
