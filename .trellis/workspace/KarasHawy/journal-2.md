@@ -1522,3 +1522,97 @@ explicit user manual QA. Ten unrelated tasks preserved.
 - Preserve layered search, Description-only text, three retrieval modes and committed export scope.
 - Audit remaining outcome feedback, dirty edit exits, Settings readiness, export and accessibility candidates.
 - Keep source revision tracking current and the standing security exclusion in force.
+
+
+## Session 88: Browser clarity and responsive results under revised UI UX goal
+
+**Date**: 2026-10-07
+**Task**: Browser clarity and responsive results under revised UI UX goal
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Delivered Browser search/draft clarity, responsive filters, capability recovery, actual PG/model/browser and loaded frontend verification; broad goal remains active.
+
+### Main Changes
+
+Completed Browser clarity child under the revised UI/UX autonomous goal. Root
+owns design, implementation, review dispositions and final checks. Parent tracks
+851-line source SHA256f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20
+and Sections1–19, with security excluded and broad goal ACTIVE. User source stays
+ignored/unmodified. Ten unrelated tasks preserved.
+
+Three actual-data same-route prototypes captured on separate local branch at
+f04be908; root chose compact editor/explicit Filters disclosure/full-width results.
+New search replaces, Narrow intersects, Apply edits existing layer; Enter agrees,
+reset filters preserves text, discard resets draft mode without query. Mode-only
+changes are unapplied; results/export use committed scope/mode. Keyboard filter
+retention/edit focus and collapsed range/facet recovery remain reachable.
+
+Independent Standards0; original Spec found missing mode explanation. Focused
+revision found draft-mode loss and wrong URL recovery; root fixed both and fresh
+focused review confirms0. Availability is a cancellable8-second independent read;
+failed/unavailable checks preserve chosen draft and results, block unverified
+apply/Enter and explain actual missing URL/deployment configuration. No health
+probe or provider-settings recovery claim; no production backend/schema change.
+
+Final frontend361/37 files13.51s; Browser53; official backend pytest tests -q in
+backend-api761+6 skipped181.27s; guarded PG HTTP21 in22.06s. Lint/build3.17s/
+Ruff/whitespace/context pass. Actual PG/Redis/offline-model/worker/API browser5:
+new criteria2 plus collection-shrink2/repair1. New1366/760 checks Description-only,
+dates/experience, layered refine/edit/remove/clear/reload, all three modes and
+Unicode/quoted CSV/committed export despite pending draft/mode. Final controlled
+HTTP timeout/race/export/geometry11 passed15.4s; earlier failed fixture assumptions
+are explicitly not passing evidence. Owned test DB recycled only after drain.
+
+Only frontend restarted; five host/container hashes and served Browser copy match,
+frontend/API healthy; eleven other owner IDs/images/start times unchanged. Loaded
+frontend3000 + actual isolated API: criteria/modes/CSV2 passed10.4s, Manual intake/
+browse/CSV/edit/Description refresh/reload/ranked1 passed4.1s. Root visual and shared
+read actual-data geometry: desktop1366/1440 first-card497.6 vs521.3 baseline;
+760 first-card584.8 vs1828.2;320 first-card883.5 and no document overflow. Initial,
+expanded and collapsed-invalid reflow all widths pass, no page errors. No user
+study, blanket WCAG or unmeasured engagement/performance claims.
+
+Two canary incarnations drained0 unpublished and all existing groups pending/lag0;
+graceful exit0; owned canary removed; both own *_test databases absent with0 prior
+connections; exact UUID/lifecycle keys0; offline cache copy removed. Shared jobsdb
+OID16384/model caches retained. Task-owned ports5187/5188 stopped and temporary
+prototype worktree removed; captured branch retained. Runtime/cleanup/geometry
+JSON and review/verification retained in archived task.
+
+Local work923e27d8, child archive then session record; issue101 remains OPEN for
+explicit user manual QA. Parent planning/broad goal ACTIVE. Next audit oversized
+export recovery/copy: actual initial22772 scope exceeds10000 cap; then residual
+Company outcomes, dirty Manual exits, Settings readiness/provenance/accessibility.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `923e27d8` | (see git log) |
+
+### Testing
+
+- Frontend: 361 passed / 37 files; focused Browser: 53 passed.
+- Official backend: 761 passed, 6 skipped; actual PostgreSQL HTTP: 21 passed.
+- Actual collected PG/Redis/model/API/browser: 5 passed.
+- Loaded frontend + real isolated API: criteria/modes/CSV 2 and Manual workflow 1 passed.
+- Controlled HTTP timeout/race/export/geometry: 11 passed.
+- Actual-data geometry: 1366x768 / 1440x900 / 760x900 / 320x900, no overflow/errors.
+- ESLint, Ruff, build, whitespace/context and final independent review passed.
+- Eleven runtime owners preserved; exact owned resources drained/removed.
+
+### Status
+
+[OK] **Browser clarity child completed and archived**. UI/UX parent remains
+planning; broad autonomous goal is **ACTIVE**. Issue #101 is OPEN pending explicit
+user manual QA. Ten unrelated tasks preserved.
+
+### Next Steps
+
+- Audit oversized export recovery/copy against the current 10,000-row cap.
+- Continue Company outcome, dirty Manual exits, Settings readiness/provenance and accessibility evidence.
+- Preserve Description-only layered search, three modes and committed export ownership.
+- Keep recommendation revision tracking current and security implementation excluded.
