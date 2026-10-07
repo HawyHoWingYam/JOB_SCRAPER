@@ -1159,3 +1159,87 @@ HTTP, worker/model and browser lifecycle is verified and the frontend is deploye
   Retention is intentional; investigate the authority for communicating freshness.
 - Preserve the ten unrelated active Trellis tasks. Linked issue #95 has no manual
   QA verdict from the user; task archival does not close that issue.
+
+
+## Session 83: Truthful Source AI freshness and explicit stale refresh
+
+**Date**: 2026-10-07
+**Task**: Truthful Source AI freshness and explicit stale refresh
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Retained Source AI outputs now communicate complete-input freshness. Source facts
+repair preserves old Summary/Experience/Skills and success time, while marking
+these outputs stale. Eligible stale Sources can be explicitly refreshed using
+existing filtered runs; successful replacement restores current. The full
+API/database/worker/UI lifecycle is verified and affected services are deployed.
+
+### Main Changes
+
+- Detail reads Job, saved snapshot and current Source/Manual hashes coherently;
+  refreshes preloaded ORM facts and undeferred Source identity. Source currentness
+  requires a verifiable full-input marker, including full Description and Source
+  attributes. Missing/historical marker or missing evidence reports stale.
+- Pending selection compares the same complete input inside PostgreSQL before
+  count/limit/options/frozen selections. Python publication and SQL share the
+  canonical field inventory. Verified current success stays excluded; absent
+  Source evidence stays ineligible. Reads never reset outputs or enqueue work.
+- Job Detail uses neutral stale refresh copy for Source and Manual while retaining
+  old intelligence. No new public schema, migration or refresh operation.
+- Existing selection tests now use guarded PostgreSQL; fixtures encode matching
+  success fingerprints, real parent foreign keys and coherent-read table needs.
+- Existing real-worker browser flow extends through current -> Source repair ->
+  retained stale -> explicit filtered refresh -> current, without a second harness.
+- Product-surface and AI-run specs retain the complete-input/refresh contract.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `62ee80fa` | fix(ai): expose stale Source intelligence and allow explicit refresh |
+
+### Testing
+
+- Public PG Detail regression failed twice before the fix (current vs stale), then
+  passed. A second public pending-preview regression failed at 0 vs 1; SQL selection
+  fixed that independent lifecycle gap. Source/Manual stale modal regressions were
+  red before neutral copy and all 25 modal cases then passed.
+- Final backend with guarded PostgreSQL and actual scoped Redis enabled:
+  750 passed, 6 skipped in 93.11s. Full frontend: 316 passed across 37 files in
+  14.83s. ESLint, production build 4.35s, changed Python Ruff and whitespace passed.
+- Complete Source input matrix: 22 passed, covering three Sources, full Description
+  tail, Unicode/escaping, title/role/attributes, metadata stability, absent/history
+  markers, missing evidence, preloaded ORM and successful replacement.
+- Actual enrichment/embedding workers, cached real model, PostgreSQL/Redis and
+  browser: 1 passed in 11.2s. Python retained intelligence becomes stale after
+  Kubernetes repair; explicit Run refresh replaces it and returns current.
+  Exactly two extractor calls and two success events; intermediate reads caused
+  no work. Saved/current hashes match. Root inspected readable 1366/760px screens.
+- Independent Standards and Spec reviews found no actionable findings or material
+  acceptance gap. Runtime-owner scout identified recommendation-api as a shared
+  fingerprint consumer in addition to the API/enrichment worker/frontend.
+- Rebuilt/recreated enrichment-worker/recommendation-api with --no-deps, restarted
+  mounted API/frontend. All changed runtime hashes match; health checks passed.
+  Embedding/retrieval/bootstrap containers and start times were preserved.
+- Current 22,772-Job corpus queue query took 0.223s; deployed public stats/options/
+  preview/detail all returned 200 within 0.429s. These are local observations.
+  Final actual live desktop/narrow navigation: 2 passed in 16.0s.
+- Canary drained and exited 0; both owned *_test databases dropped only after zero
+  connections. Successful UUID Redis prefix empty; failed-startup UUID had only two
+  empty/no-consumer streams, removed explicitly. Canary/exact owned cache removed.
+  Shared jobsdb OID 16384 preserved; no reset, paid provider work or crawl.
+- Evidence: .trellis/tasks/archive/2026-10/10-07-source-ai-product-freshness/verification.md.
+
+### Status
+
+[OK] **Completed**
+
+### Next Steps
+
+- The standing broad autonomous exploration goal remains active; continue finding
+  and revalidating product-state and cross-layer lifecycle gaps before implementing.
+- Historical Source success without a verifiable marker is now stale and explicitly
+  selectable; no automatic backfill or run. Keep retained output until replacement.
+- Preserve ten unrelated active Trellis tasks. Linked issue #96 has no user manual
+  QA verdict; task archival does not close that issue.
