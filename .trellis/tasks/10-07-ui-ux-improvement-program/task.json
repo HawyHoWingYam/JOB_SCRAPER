@@ -28,12 +28,13 @@
     "10-07-company-run-outcome-feedback",
     "10-07-settings-profile-readiness",
     "10-08-job-detail-evidence-clarity",
-    "10-08-manual-product-field-ownership"
+    "10-08-manual-product-field-ownership",
+    "10-08-csv-download-request-ownership"
   ],
   "parent": null,
   "relatedFiles": [
     "docs/UI_UX_IMPROVEMENT_RECOMMENDATIONS.md"
   ],
-  "notes": "Active unbounded goal; accepted851-line updated source SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20 rechecked2026-10-08 inclSection19 reconciliation. Eleven local deliveries/ten linked children completed, latest Manual product fields: frontend425/42/backend786+6skip/actual PG7/browser2+loaded2/320 reflow/exact16-table reads. Both Related type/origin paths, numeric salary and pending experience fixed; four final loaded owners/eight retained/owned cleanup. Issue110 awaits manual QA; parent unfinished. Next extra export GET405 request-initiator investigation, accessibility and valid efficiency flows. Security excluded; ten unrelated tasks preserved.",
+  "notes": "Active unbounded goal; accepted851-line updated source SHA f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20 rechecked2026-10-08 inclSection19 reconciliation. Twelve local deliveries/eleven linked children completed. Latest CSV request ownership: traced cross-URL observer GET405 causally identified, shared actual-response relay corrected, API counters verify one POST. Frontend425/42/backend786+6skip/PG7/loaded actual CSV+Detail4/Manual2, actual commands/422/read snapshots/model/Redis covered. Forced trace archive timeouts excluded; final explicit CSV traces valid. All12 runtime owners preserved; two canaries/four guarded DBs/exact UUID keys/cache copy cleaned. Issue111 OPEN pending manual QA; parent unfinished. Next accessibility and validated efficiency audits. Security excluded; ten unrelated tasks preserved.",
   "meta": {}
 }

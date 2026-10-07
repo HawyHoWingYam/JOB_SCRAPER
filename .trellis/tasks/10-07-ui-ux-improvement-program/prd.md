@@ -58,6 +58,9 @@ User authorization for root to choose and continue implementation persists.
 Rechecked on2026-10-08 during Manual field delivery: the user's current file still
 matches the accepted851-line SHA above. Sections1–18 and appended19 remain
 included in this goal program with the stated contract/measurement boundaries.
+Rechecked again after CSV request-owner diagnosis: same851-line SHA, with no
+source overwrite. The extra export GET405 was subsequently attributed to a
+tracing observer; selected test relay/regression correction is recorded below.
 
 ## Delivery principles
 
@@ -101,8 +104,8 @@ old-state claim has been confirmed. Selected work must have a task with evidence
 | 7.1–7.4 Accessibility / responsive | Cross-stage P1 gate plus P1/P2 touch/reflow proposals | Local keyboard Related/Manual/Filters/edit-focus and1366/1440/760/320 Browser reflow verified; Manual dirty exits and long multilingual1366/760 flows delivered. No blanket WCAG conformance. Next audit skip link, dialog background/inherited-disabled focus, zoom and contrast/motion. |
 | 8 / 18 Prioritization | Unified A–E evidence roadmap; no fixed duration | A baseline reconciliation -> B clarity/recovery -> C information/accessibility -> D validated features -> E measured infrastructure. Cross-stage gates apply to every selected task. |
 | 9 Measurement | Baselines before numerical targets | Use named fixed datasets/environments and actual recovery/CSV/task evidence. No fabricated engagement/performance/cost/fit statistics. |
-| 10 / 11 Reuse / formatting | Reuse primitives and rendered tokens; dates/salary/count/status clarity | No mandatory new component library/tabs/toasts. Child10-08-manual-product-field-ownership preserves real types on both Related paths with explicit origin, shared Browser/detail numeric salary including zero/currency, and pending Manual experience/numeric-bound priority. Frontend425/backend786+6skip/PG7/actual2+loaded2, real filter/edit/CSV/reload/read snapshots; four owners/eight retained/owned cleanup. Issue110 manual QA pending. Extra canary export GET405 requires request-initiator investigation; broader formatting audits remain. |
-| 12 / Appendices A–B | Source entry points, regression scenarios, glossary and per-change records | Each child records public seams, actual vs controlled traffic, success/failure/race/cleanup evidence and limits. Source checklist is not a claim tests passed. |
+| 10 / 11 Reuse / formatting | Reuse primitives and rendered tokens; dates/salary/count/status clarity | No mandatory new component library/tabs/toasts. Child10-08-manual-product-field-ownership preserves real types on both Related paths with explicit origin, shared Browser/detail numeric salary including zero/currency, and pending Manual experience/numeric-bound priority. Frontend425/backend786+6skip/PG7/actual2+loaded2, real filter/edit/CSV/reload/read snapshots; four owners/eight retained/owned cleanup. Issue110 manual QA pending. Subsequent CSV child proved extra GET405 comes from tracing's cross-URL body fallback, fixed shared test relay and verified real CSV/command identity with API counters; no product GET alias or export change. Broader formatting audits remain. |
+| 12 / Appendices A–B | Source entry points, regression scenarios, glossary and per-change records | Each child records public seams, actual vs controlled traffic, success/failure/race/cleanup evidence and limits. Child10-08-csv-download-request-ownership adds traced desktop/narrow actual download/read snapshots/POST/422 identity and two original consumers; frontend425/backend786+6skip/PG7/actual6, all12 owners retained/four owned DBs and UUID/cache resources cleaned. Forced archive tracing timeouts excluded; explicit final CSV traces valid. Issue111 manual QA pending. Source checklist is not a claim tests passed. |
 | 13.1–13.4 APIs / operations | P1–P3 additive recovery and measured lifecycle proposals | Existing error normalization, run/outbox infrastructure, pagination and preload observed. No generic queue/envelope/version redesign without actual compatibility need. |
 | 13.5 / 17 Security | Excluded implementation | No authentication/throttling/security audit changes. Normal valid field/search constraints and truthful existing errors remain in UX scope. |
 | 14.1–14.4 Database | Measurement-required indexes/N+1/aggregate/cache investigations | Withdraw speculative missing-index/N+1 assumptions. Require real query counts/EXPLAIN/latency and unchanged counts; caching needs invalidation/TTL/write-read contracts. |
@@ -285,9 +288,27 @@ old-state claim has been confirmed. Selected work must have a task with evidence
     owned DBs dropped with0connections/shared jobsdb retained/no cache/Redis deletes
     or remaining streams. Root review/scout thread limit; issue110 manual QA pending.
     Parent eleven local deliveries/ten completed linked children, unfinished.
-    Correct CSV observed with extra canary GET405; investigate actual request
-    initiator next, then accessibility/validated efficiency. Security excluded.
-12. Evaluate D efficiency features and E database/architecture work after named
+    Correct CSV observed with extra canary GET405; request ownership was then
+    investigated and corrected in selected child12. Security remains excluded.
+12. Completed delivery `10-08-csv-download-request-ownership` from2.5/12:
+    tracing collector receives empty POST body after cross-URL continue, then
+    Network.loadNetworkResource issues extra GET405 invisible to page listeners.
+    Removing download retains it; actual fetch/fulfill with tracing removes it.
+    Shared relay replaces both original test relays with no automatic retries;
+    private API counters enable formal causal red and exact final POST assertions.
+    Final frontend425/42/backend786+6skip/actual PG7, actual CSV+Detail4/Manual2
+    at1366/760 plus original320 reflow pass. Actual success/422/idempotency receipt,
+    unchanged export/rejection snapshots, native edit/exits/Back/Forward, real
+    model/Redis/search/CSV all covered. Forced runner trace:on archive teardown
+    timeouts/interruption excluded; original retention passes and two explicitly
+    flushed CSV ZIPs are valid. Both canaries exit0/four owned DBs0connections
+    dropped/exact UUID keys and copied cache removed/jobsdb retained; all12
+    production owners exact ID/image/start preserved, product source unchanged.
+    Work132b6da8/archive15af73bb; root review and scout thread-limit recorded.
+    Issue111 OPEN for explicit manual QA. Parent twelve local deliveries/eleven
+    completed linked children, unfinished. Next evidenced audits: accessibility
+    and validated efficiency; security remains excluded.
+13. Evaluate D efficiency features and E database/architecture work after named
    workflow evidence. Record deferred/declined choices; do not carry over the old
    speculative schedules/DDL/usage metrics or duplicate completed child tasks.
 
