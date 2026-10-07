@@ -1,0 +1,135 @@
+{
+  "final_worker_state": {
+    "id": "0ce440ca-8d0d-4e0e-b62c-3637d6b34171",
+    "target_id": "b087e30b-6eae-4d39-9fe6-a36e4088bcbc",
+    "inputs": [
+      {
+        "title": "Source AI Platform Engineer",
+        "description": "Build reliable Python platforms",
+        "candidate_count": 1
+      },
+      {
+        "title": "Source AI Platform Engineer",
+        "description": "<p>Operate Kubernetes clusters</p>",
+        "candidate_count": 1
+      }
+    ],
+    "attribute_hash": "958bc1ed28de27b245242a05bde3c77a0db8e124ed990d17075a60961954d664",
+    "input_fingerprint": "f4305b6b6bb898eb5e64bdd5029cd3042018b538153071245414f2af38c26eef",
+    "snapshot_hash": "f4305b6b6bb898eb5e64bdd5029cd3042018b538153071245414f2af38c26eef",
+    "document_text": "Operate Kubernetes clusters",
+    "embedding_current": true,
+    "target_indexed": true,
+    "skills": [
+      {
+        "code": "platform.kubernetes",
+        "provenance": {
+          "method": "constrained-ai-extraction",
+          "model": {
+            "provider": "canary",
+            "name": "deterministic"
+          },
+          "job_evidence_hash": "f4305b6b6bb898eb5e64bdd5029cd3042018b538153071245414f2af38c26eef"
+        }
+      }
+    ],
+    "mention_count": 2,
+    "success_events": 2
+  },
+  "public_detail": {
+    "job_id": "source-ai-source",
+    "company_id": "c9092236-07f4-4cb4-873d-6c4b0c566961",
+    "title": "Source AI Platform Engineer",
+    "description": "<p>Operate Kubernetes clusters</p>",
+    "source_classification_id": null,
+    "source_classification_name": null,
+    "source_subclassification_id": null,
+    "source_subclassification_name": null,
+    "ai_summary": "Current Kubernetes source role.",
+    "salary_range": null,
+    "location": null,
+    "employment_type": null,
+    "posted_date": null,
+    "id": "0ce440ca-8d0d-4e0e-b62c-3637d6b34171",
+    "salary_min": null,
+    "salary_max": null,
+    "salary_currency": "HKD",
+    "created_at": "2026-10-07T09:34:16.258075",
+    "updated_at": "2026-10-07T09:35:17.537872",
+    "source_classification_paths": [],
+    "employment_types": [],
+    "original_job_url": "https://hk.jobsdb.com/job/source-ai-source",
+    "company_name": "Source AI Canary Company",
+    "company_ai_description": null,
+    "company_website": null,
+    "origin": "jobsdb",
+    "manual_editable": false,
+    "enrichment_eligibility": "current",
+    "job_intelligence_freshness": "current",
+    "ai_enriched_at": "2026-10-07T09:35:17.531382",
+    "experience_min_years": 2,
+    "experience_max_years": 4,
+    "experience_level": "mid_level",
+    "experience_summary": "Two to four years",
+    "experience_evidence": [
+      "Description requires Kubernetes"
+    ],
+    "expiry_date": null,
+    "is_expired": null,
+    "skills": [
+      "Kubernetes"
+    ],
+    "source_employment_labels": [],
+    "skill_state": {
+      "job_id": "0ce440ca-8d0d-4e0e-b62c-3637d6b34171",
+      "skills": [
+        {
+          "code": "platform.kubernetes",
+          "name": "Kubernetes",
+          "source": "ai-extraction",
+          "confidence": 0.8,
+          "provenance": {
+            "method": "constrained-ai-extraction",
+            "model": {
+              "provider": "canary",
+              "name": "deterministic"
+            },
+            "job_evidence_hash": "f4305b6b6bb898eb5e64bdd5029cd3042018b538153071245414f2af38c26eef"
+          },
+          "mention_count": 1
+        }
+      ]
+    },
+    "job_intelligence_availability": {
+      "source_attributes": {
+        "available": true,
+        "unavailable_code": null
+      },
+      "skills": {
+        "available": true,
+        "unavailable_code": null
+      }
+    }
+  },
+  "public_related": {
+    "source_job_id": "0ce440ca-8d0d-4e0e-b62c-3637d6b34171",
+    "recommendations": [
+      {
+        "id": "b087e30b-6eae-4d39-9fe6-a36e4088bcbc",
+        "job_id": "source-ai-target",
+        "title": "Kubernetes Platform Peer",
+        "company_name": "Source AI Canary Company",
+        "location": null,
+        "employment_types": [],
+        "posted_date": null,
+        "job_intelligence_availability": null,
+        "semantic_score": null,
+        "skill_overlap_score": null,
+        "freshness_score": null,
+        "combined_score": null,
+        "reason": "Current Kubernetes responsibilities"
+      }
+    ],
+    "result_source": "ai_ranked"
+  }
+}

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from datetime import UTC, datetime
 import json
 import os
@@ -36,6 +35,8 @@ from app.models.current_taxonomy import (
 )
 from app.models.event_outbox import EventOutbox
 from app.models.job import Job
+from app.models.manual_job import ManualJobEvidence
+from app.models.related_jobs_snapshot import JobRelatedJobsSnapshot
 from app.models.job_embedding import EMBEDDING_DIMENSIONS, JobEmbedding
 from app.models.source_job_attributes import (
     SOURCE_JOB_ATTRIBUTE_TABLES,
@@ -82,6 +83,8 @@ def product_contract_db():
     tables = (
         Company.__table__,
         Job.__table__,
+        ManualJobEvidence.__table__,
+        JobRelatedJobsSnapshot.__table__,
         JobEmbedding.__table__,
         EventOutbox.__table__,
         *SOURCE_JOB_ATTRIBUTE_TABLES,

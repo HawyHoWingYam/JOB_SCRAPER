@@ -10,6 +10,7 @@ Related Jobs, schemas, or mirrored product fixtures.
 ```python
 JobIntelligenceProductReadModel(db).get_governed_skill_name_states(job_ids)
 CurrentEmbeddingDocumentBuilder().build_for_job(db, job)
+compose_current_job_detail(db, job) -> JobDetailSchema
 RelatedJobsService(db).recommend_for_job(job_id, limit=5)
 ```
 
@@ -31,6 +32,18 @@ Primary reads include `GET /api/jobs/{id}`, `POST /api/jobs/search`,
   entities and include deferred Source identity so stale ORM values cannot pass.
 - Historical Source snapshots with attribute-only hashes are unverifiable and
   use similarity. Retain saved rows; reads neither reset Jobs nor queue new AI.
+- Detail freshness for successfully enriched Source Jobs requires the saved
+  complete snapshot input fingerprint to match current Source facts and attribute
+  evidence. Read Job facts and saved/current hashes coherently in one statement,
+  refresh preloaded ORM state and include deferred Source identity. Missing or
+  historical markers and changed/missing evidence yield `stale`, while no success
+  yields `not_enriched`. An empty Related Jobs selection still has an input marker
+  and can prove `current`; related-target availability is not freshness authority.
+- Retain stale Summary, Experience and governed Skills until replacement succeeds.
+  Job Detail displays `Job Intelligence may be out of date for the current job facts.
+  Run AI enrichment again to refresh it.` for either Source or Manual stale output.
+  Manual freshness retains its independent evidence hash contract. Search and CSV
+  preserve their existing fields; they do not introduce a second freshness status.
 - Missing, empty, or unusable snapshots return
   `result_source="similarity"` from the deterministic service without an AI
   reason or provider call.
@@ -62,6 +75,9 @@ Primary reads include `GET /api/jobs/{id}`, `POST /api/jobs/search`,
 | Saved target is deleted/unavailable | Omit target; fall back if no live target remains |
 | Saved input differs from current title/Description/evidence, or evidence is missing | Return similarity without saved AI reasons |
 | Source snapshot contains only a historical attribute hash | Return similarity; retain historical data |
+| Successful Source has changed full input or missing/unverifiable marker | Detail stale; keep prior outputs; no enrichment on reads |
+| Successful Source marker matches complete input, even with no related rows | Detail current |
+| Source salary/location changes with unchanged prompt facts | Keep Detail current |
 | Source embedding is missing | Deterministic service may return an empty list |
 | Usable AI snapshot response has null optional score fields | Preserve saved order/reasons and AI label; render no score badge |
 | Similarity response has finite combined_score, including zero | Render the rounded numeric percentage |
@@ -78,6 +94,7 @@ Primary reads include `GET /api/jobs/{id}`, `POST /api/jobs/search`,
 - Bad: issue an LLM call while opening Job Detail.
 - Bad: expose internal unresolved evidence as a review action.
 - Bad: turn schema `combined_score: null` into `0%` using numeric coercion.
+- Bad: claim Source intelligence current solely because `ai_enriched_at` exists.
 
 ## 6. Tests Required
 
@@ -98,6 +115,12 @@ Primary reads include `GET /api/jobs/{id}`, `POST /api/jobs/search`,
   repairs Source facts, waits for current real embeddings and verifies numeric
   similarity fallback/UI at desktop and narrow widths. Reads create no second
   extraction or success event; only external extraction is controlled.
+- Source public HTTP regressions cover current -> repair/stale retained outputs ->
+  successful current replacement, all three Sources, Unicode/escaped JSON/full
+  Description tail, role/attribute changes, missing/historical markers, metadata
+  stability, empty snapshots and preloaded ORM refresh. Detail and pending preview
+  must agree on verified inputs. Browser extends the same Origin canary through
+  an explicit filtered refresh and current replacement at desktop/narrow widths.
 
 ## 7. Wrong vs Correct
 

@@ -14,12 +14,14 @@ from sqlalchemy.orm import sessionmaker
 from app.api import ai as ai_api, jobs as jobs_api
 from app.database import Base, get_db
 from app.job_intelligence.foundation import Provenance
+from app.job_intelligence.enrichment_evidence import source_enrichment_input_fingerprint
 from app.job_intelligence.source_attributes import (
     SourceClassificationNodeEvidence, SourceClassificationPathEvidence,
     SourceJobAttributeEvidence, SourceJobAttributes,
 )
 from app.models import Company, EnrichmentRun, EnrichmentRunItem, Job
 from app.models.source_job_attributes import JobSourceAttributeProjection
+from app.models.related_jobs_snapshot import JobRelatedJobsSnapshot
 from scripts.bootstrap_db import bootstrap_database
 
 
@@ -194,6 +196,13 @@ def test_nonpending_or_reserved_only_origin_is_absent_from_options_and_preview(d
             db.delete(db.get(JobSourceAttributeProjection, job.id))
         elif reason == "enriched":
             job.ai_enriched_at = datetime.now(UTC)
+            db.add(JobRelatedJobsSnapshot(
+                source_job_id=job.id,
+                source_evidence_hash=source_enrichment_input_fingerprint(
+                    job, db.get(JobSourceAttributeProjection, job.id).evidence_hash,
+                ),
+                model_provenance={},
+            ))
         elif reason == "deleted":
             job.is_deleted = True
         else:

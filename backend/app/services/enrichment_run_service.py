@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.job_intelligence.enrichment_evidence import (
     JobEnrichmentEvidence,
     MANUAL_ORIGIN,
+    source_enrichment_input_fingerprint_expression,
 )
 from app.messaging.topics import STREAM_JOB_LIFECYCLE
 from app.models.crawl_job import CrawlJob
@@ -17,6 +18,7 @@ from app.models.enrichment_run import EnrichmentRun, EnrichmentRunItem
 from app.models.event_outbox import EventOutbox
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence
+from app.models.related_jobs_snapshot import JobRelatedJobsSnapshot
 from app.models.source_job_attributes import (
     JobSourceAttributeProjection,
     JobSourceClassificationPath,
@@ -142,6 +144,7 @@ class EnrichmentRunService:
                 JobSourceAttributeProjection.job_id == Job.id,
             )
             .outerjoin(ManualJobEvidence, ManualJobEvidence.job_id == Job.id)
+            .outerjoin(JobRelatedJobsSnapshot, JobRelatedJobsSnapshot.source_job_id == Job.id)
             .filter(Job.is_deleted.is_(False))
         )
 
@@ -158,6 +161,17 @@ class EnrichmentRunService:
     def _pending_evidence_predicate(self):
         return or_(
             Job.ai_enriched_at.is_(None),
+            and_(
+                func.lower(Job.source_site) != MANUAL_ORIGIN,
+                JobSourceAttributeProjection.job_id.is_not(None),
+                or_(
+                    JobRelatedJobsSnapshot.source_evidence_hash.is_(None),
+                    JobRelatedJobsSnapshot.source_evidence_hash
+                    != source_enrichment_input_fingerprint_expression(
+                        JobSourceAttributeProjection.evidence_hash
+                    ),
+                ),
+            ),
             and_(
                 func.lower(Job.source_site) == MANUAL_ORIGIN,
                 ManualJobEvidence.job_id.is_not(None),

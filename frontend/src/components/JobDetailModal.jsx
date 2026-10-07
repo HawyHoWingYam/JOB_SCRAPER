@@ -49,7 +49,7 @@ function formatLongDate(value) {
 
 function getAiStateMessage(job) {
   if (job.job_intelligence_freshness === 'stale') {
-    return 'Job Intelligence is stale because operator-authored facts changed. Run AI enrichment again to replace it.';
+    return 'Job Intelligence may be out of date for the current job facts. Run AI enrichment again to refresh it.';
   }
   if (!job.ai_enriched_at) {
     return 'AI enrichment not run yet';

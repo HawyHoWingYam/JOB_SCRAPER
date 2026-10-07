@@ -1,13 +1,15 @@
 import asyncio
+import os
 import uuid
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
-from sqlalchemy import UUID, create_engine
-from sqlalchemy.ext.compiler import compiles
+from sqlalchemy import create_engine
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
+from app.database import Base
 
 from app.api.ai import (
     CreateRunRequest,
@@ -20,15 +22,10 @@ from app.api.ai import (
 )
 from app.models.company import Company
 from app.models.enrichment_run import EnrichmentRun, EnrichmentRunItem
-from app.models.event_outbox import EventOutbox
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence
-from app.models.related_jobs_snapshot import (
-    JobRelatedJobsSnapshot,
-    JobRelatedJobsSnapshotItem,
-)
+from app.models.related_jobs_snapshot import JobRelatedJobsSnapshot
 from app.models.source_job_attributes import (
-    SOURCE_JOB_ATTRIBUTE_TABLES,
     JobSourceAttributeProjection,
     JobSourceClassificationPath,
     JobSourceClassificationPathNode,
@@ -39,27 +36,21 @@ from app.services.enrichment_run_service import (
     PendingJobFilters,
 )
 from app.services.ai_enrichment_service import AIEnrichmentService
-from app.job_intelligence.enrichment_evidence import JobEnrichmentEvidence
-
-
-@compiles(UUID, "sqlite")
-def compile_uuid_for_sqlite(_type, _compiler, **_kwargs):
-    return "CHAR(32)"
+from app.job_intelligence.enrichment_evidence import (
+    JobEnrichmentEvidence, source_enrichment_input_fingerprint,
+)
+from scripts.bootstrap_db import bootstrap_database
 
 
 @pytest.fixture
 def db(monkeypatch):
-    engine = create_engine("sqlite:///:memory:")
-    Company.__table__.create(engine)
-    Job.__table__.create(engine)
-    ManualJobEvidence.__table__.create(engine)
-    for table in SOURCE_JOB_ATTRIBUTE_TABLES:
-        table.create(engine, checkfirst=True)
-    EnrichmentRun.__table__.create(engine)
-    EnrichmentRunItem.__table__.create(engine)
-    EventOutbox.__table__.create(engine)
-    JobRelatedJobsSnapshot.__table__.create(engine)
-    JobRelatedJobsSnapshotItem.__table__.create(engine)
+    database_url = os.getenv("JOB_INTELLIGENCE_TEST_DATABASE_URL")
+    if not database_url:
+        pytest.skip("JOB_INTELLIGENCE_TEST_DATABASE_URL is not configured")
+    if not (make_url(database_url).database or "").endswith("_test"):
+        pytest.fail("AI run tests require a dedicated *_test database")
+    engine = create_engine(database_url)
+    bootstrap_database(db_engine=engine)
     monkeypatch.setattr(
         "app.services.ai_enrichment_service.JobRecommendationService.recommend_for_job",
         lambda *_args, **_kwargs: [],
@@ -68,7 +59,9 @@ def db(monkeypatch):
     try:
         yield session
     finally:
+        session.rollback()
         session.close()
+        Base.metadata.drop_all(engine)
         engine.dispose()
 
 
@@ -131,6 +124,13 @@ def make_job(
             )
         )
         db.flush()
+        if enriched:
+            db.add(JobRelatedJobsSnapshot(
+                source_job_id=row.id,
+                source_evidence_hash=source_enrichment_input_fingerprint(row, "0" * 64),
+                model_provenance={},
+            ))
+            db.flush()
     return row
 
 
@@ -1055,14 +1055,15 @@ def test_monitor_returns_active_plus_latest_terminal_or_latest_two_terminals(db)
     assert older.id not in [run.id for run in service.list_runs_for_monitor()]
 
 
-def test_compact_run_projection_omits_job_ids_but_detail_projection_keeps_them(db):
+def test_compact_run_projection_omits_job_ids_but_detail_projection_keeps_them(db, company):
+    jobs = [make_job(db, company, job_id=str(uuid.uuid4())) for _ in range(2)]
     run = make_run(
         db,
         run_id="compact-projection",
         status="completed",
         created_at=datetime(2026, 7, 18, 14, 0),
         completed_at=datetime(2026, 7, 18, 14, 1),
-        job_ids=[str(uuid.uuid4()), str(uuid.uuid4())],
+        job_ids=[str(job.id) for job in jobs],
     )
 
     compact = _serialize_runs([run], db, include_job_ids=False)[0]

@@ -3,9 +3,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from sqlalchemy import Text, cast, func, literal
 from sqlalchemy.orm import Session
+from sqlalchemy.sql import ColumnElement
 
-from app.job_intelligence.foundation.hashing import normalized_content_hash
+from app.job_intelligence.foundation.hashing import canonical_json, normalized_content_hash
 
 from app.job_intelligence.source_attributes import (
     EmploymentTypeView,
@@ -17,6 +19,13 @@ from app.models.manual_job import ManualJobEvidence
 
 
 MANUAL_ORIGIN = "manual"
+_SOURCE_INPUT_JOB_FIELDS = (
+    "source_site", "source_job_id", "title", "description",
+    "source_classification_name", "source_subclassification_name",
+)
+_SOURCE_INPUT_EMPTY_FIELDS = (
+    "description", "source_classification_name", "source_subclassification_name",
+)
 
 
 @dataclass(frozen=True)
@@ -27,20 +36,44 @@ class JobEnrichmentInput:
     input_fingerprint: str
 
 
+def _source_input_fields(job, source_evidence_hash):
+    return {
+        "contract": "source-job-enrichment-input-v1",
+        **{field: getattr(job, field) for field in _SOURCE_INPUT_JOB_FIELDS},
+        "source_attribute_evidence_hash": source_evidence_hash,
+    }
+
+
 def source_enrichment_input_fingerprint(job: Job, source_evidence_hash: str) -> str:
     """Fingerprint Source-owned facts used by one AI request, not search text."""
-    return normalized_content_hash(
-        {
-            "contract": "source-job-enrichment-input-v1",
-            "source_site": str(job.source_site or "").strip().lower(),
-            "source_job_id": job.source_job_id,
-            "title": job.title,
-            "description": job.description or "",
-            "source_classification_name": job.source_classification_name or "",
-            "source_subclassification_name": job.source_subclassification_name or "",
-            "source_attribute_evidence_hash": source_evidence_hash,
-        }
-    )
+    fields = _source_input_fields(job, source_evidence_hash)
+    fields["source_site"] = str(job.source_site or "").strip().lower()
+    for field in _SOURCE_INPUT_EMPTY_FIELDS:
+        fields[field] = fields[field] or ""
+    return normalized_content_hash(fields)
+
+
+def source_enrichment_input_fingerprint_expression(
+    source_evidence_hash: ColumnElement[str],
+) -> ColumnElement[str]:
+    """Compare the same complete Source input inside PostgreSQL selection SQL."""
+    fields = _source_input_fields(Job, source_evidence_hash)
+    fields["contract"] = literal(fields["contract"])
+    fields["source_site"] = func.lower(func.trim(func.coalesce(Job.source_site, "")))
+    for field in _SOURCE_INPUT_EMPTY_FIELDS:
+        fields[field] = func.coalesce(fields[field], "")
+    # Serialize each scalar with PostgreSQL's JSON escaping, keeping the Python
+    # canonical key order and compact separators without touching string contents.
+    parts = [literal("{")]
+    for position, key in enumerate(sorted(fields)):
+        if position:
+            parts.append(literal(","))
+        parts.extend((
+            literal(canonical_json(key) + ":"),
+            func.coalesce(cast(func.to_json(cast(fields[key], Text)), Text), "null"),
+        ))
+    parts.append(literal("}"))
+    return func.encode(func.sha256(func.convert_to(func.concat(*parts), "UTF8")), "hex")
 
 
 @dataclass(frozen=True)
@@ -132,4 +165,5 @@ __all__ = [
     "JobEnrichmentInspection",
     "MANUAL_ORIGIN",
     "source_enrichment_input_fingerprint",
+    "source_enrichment_input_fingerprint_expression",
 ]

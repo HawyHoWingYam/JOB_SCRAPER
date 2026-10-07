@@ -338,6 +338,19 @@ describe('JobDetailModal', () => {
     expect(screen.getByRole('heading', { name: /^experience$/i })).toBeInTheDocument();
   });
 
+  it.each(['jobsdb', 'manual_entry'])('keeps stale %s intelligence visible with a usable refresh message', async (origin) => {
+    renderModalWithPayload(createJobPayload({
+      origin,
+      job_intelligence_freshness: 'stale',
+      description: '<p>Operate Kubernetes clusters</p>',
+    }));
+
+    expect(await screen.findByText('Job Intelligence may be out of date for the current job facts. Run AI enrichment again to refresh it.')).toBeInTheDocument();
+    expect(screen.getByText('Builds internal platform services and backend APIs.')).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Skills', exact: true })).toHaveTextContent('Python');
+    expect(screen.getByText('Operate Kubernetes clusters')).toBeInTheDocument();
+  });
+
   it('shows explicit empty-state copy when ai enrichment ran but extracted no values', async () => {
     renderModalWithPayload(
       createJobPayload({

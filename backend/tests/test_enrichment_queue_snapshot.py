@@ -8,11 +8,13 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
+from app.job_intelligence.enrichment_evidence import source_enrichment_input_fingerprint
 from app.models import (
     Company, EnrichmentRun, EnrichmentRunItem, Job,
     JobSourceAttributeProjection, ManualJobEvidence,
 )
 from app.services.enrichment_run_service import EnrichmentRunService
+from app.models.related_jobs_snapshot import JobRelatedJobsSnapshot
 from scripts.bootstrap_db import bootstrap_database
 
 
@@ -61,6 +63,12 @@ def test_queue_snapshot_preserves_evidence_freshness_and_reservation_counts(queu
             queue_db.add(JobSourceAttributeProjection(
                 job_id=row.id, source_site=source, evidence_hash="a" * 64,
             ))
+            if enriched:
+                queue_db.add(JobRelatedJobsSnapshot(
+                    source_job_id=row.id,
+                    source_evidence_hash=source_enrichment_input_fingerprint(row, "a" * 64),
+                    model_provenance={},
+                ))
         if source == "manual" and ready:
             queue_db.add(ManualJobEvidence(
                 job_id=row.id, evidence_hash="a" * 64,

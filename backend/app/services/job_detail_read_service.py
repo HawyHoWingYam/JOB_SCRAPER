@@ -1,9 +1,16 @@
 from __future__ import annotations
 
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, undefer
 
+from app.job_intelligence.enrichment_evidence import (
+    source_enrichment_input_fingerprint,
+)
 from app.job_intelligence.product_read_model import JobIntelligenceProductReadModel
 from app.models.job import Job
+from app.models.manual_job import ManualJobEvidence
+from app.models.related_jobs_snapshot import JobRelatedJobsSnapshot
+from app.models.source_job_attributes import JobSourceAttributeProjection
 from app.schemas.job import JobDetailSchema, JobSchema
 
 
@@ -23,13 +30,32 @@ _JOB_DETAIL_SCALAR_FIELDS = (
 def compose_current_job_detail(db: Session, job: Job) -> JobDetailSchema:
     """Compose Job Detail without touching retired governed ORM relationships."""
 
+    # Read facts and their saved/current input markers from one database snapshot.
+    # Source success writes a marker even when its Related Jobs selection is empty.
+    job, saved_source_hash, attribute_hash, saved_manual_hash, manual_hash = db.execute(
+        select(
+            Job,
+            JobRelatedJobsSnapshot.source_evidence_hash,
+            JobSourceAttributeProjection.evidence_hash,
+            ManualJobEvidence.enriched_evidence_hash,
+            ManualJobEvidence.evidence_hash,
+        )
+        .outerjoin(JobRelatedJobsSnapshot, JobRelatedJobsSnapshot.source_job_id == Job.id)
+        .outerjoin(JobSourceAttributeProjection, JobSourceAttributeProjection.job_id == Job.id)
+        .outerjoin(ManualJobEvidence, ManualJobEvidence.job_id == Job.id)
+        .where(Job.id == job.id)
+        .options(undefer(Job.source_site), undefer(Job.source_job_id))
+        .execution_options(populate_existing=True)
+    ).one()
     is_manual = str(job.source_site or "").strip().lower() == "manual"
-    manual_evidence = job.manual_evidence if is_manual else None
-    is_stale = bool(
-        manual_evidence is not None
-        and manual_evidence.enriched_evidence_hash is not None
-        and manual_evidence.enriched_evidence_hash != manual_evidence.evidence_hash
-    )
+    if is_manual:
+        is_stale = saved_manual_hash is not None and saved_manual_hash != manual_hash
+    else:
+        is_stale = job.ai_enriched_at is not None and (
+            saved_source_hash is None
+            or attribute_hash is None
+            or source_enrichment_input_fingerprint(job, attribute_hash) != saved_source_hash
+        )
     if is_stale:
         freshness = "stale"
     elif job.ai_enriched_at is not None:

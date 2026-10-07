@@ -47,6 +47,7 @@ test('a pathless Origin runs enrichment and shows truthful AI ranking and curren
   const detail = await (await page.request.get(`/api/jobs/${original.id}`)).json();
   expect(detail.source_classification_paths).toEqual([]);
   expect(detail.ai_summary).toBe('Current Python source role.');
+  expect(detail.job_intelligence_freshness).toBe('current');
   // Completed work leaves the selectable pending population, not the corpus.
   expect(await (await page.request.get('/api/ai/pending/filter-options')).json()).toEqual({ sources: [] });
   const empty = await page.request.post('/api/ai/pending/preview', { data: { filters: { source_sites: ['jobsdb'] }, limit: 10 } });
@@ -85,6 +86,12 @@ test('a pathless Origin runs enrichment and shows truthful AI ranking and curren
       && current.snapshot_hash !== current.input_fingerprint
       && current.document_text.includes('Operate Kubernetes clusters');
   }, { timeout: 30_000 }).toBe(true);
+  const retained = await (await page.request.get(`/api/jobs/${original.id}`)).json();
+  expect(retained.job_intelligence_freshness).toBe('stale');
+  expect(retained.description).toBe('<p>Operate Kubernetes clusters</p>');
+  expect(retained.ai_summary).toBe(detail.ai_summary);
+  expect(retained.ai_enriched_at).toBe(detail.ai_enriched_at);
+  expect(retained.skill_state.skills.map((skill) => skill.name)).toEqual(['Python']);
   const similarityHttp = await page.request.get(`/api/jobs/${original.id}/similar`);
   expect(similarityHttp.ok()).toBeTruthy();
   const similarity = await similarityHttp.json();
@@ -97,13 +104,46 @@ test('a pathless Origin runs enrichment and shows truthful AI ranking and curren
   await page.getByRole('button', { name: 'View Source AI Platform Engineer at Source AI Canary Company', exact: true }).click();
   await expect(dialog).toContainText('Suggested by job similarity');
   await expect(dialog).not.toContainText('Current Python responsibilities');
+  const staleMessage = dialog.getByText('Job Intelligence may be out of date for the current job facts. Run AI enrichment again to refresh it.', { exact: true });
+  await expect(staleMessage).toBeVisible();
+  await expect(dialog).toContainText('Current Python source role.');
+  await expect(dialog.getByRole('region', { name: 'Skills', exact: true })).toContainText('Python');
   for (const width of [1366, 760]) {
     await page.setViewportSize({ width, height: 900 });
     await related.scrollIntoViewIfNeeded();
     await expect(related.locator('.related-job-score')).toHaveText(`${Math.round(score * 100)}%`);
     await page.screenshot({ path: `/tmp/job-scraper-related-similarity-${width}.png` });
+    await staleMessage.scrollIntoViewIfNeeded();
+    await expect(staleMessage).toBeVisible();
+    await page.screenshot({ path: `/tmp/job-scraper-source-stale-${width}.png` });
   }
   expect((await state()).inputs).toHaveLength(1);
   expect((await state()).success_events).toBe(1);
+  await page.getByRole('button', { name: 'Close job details' }).click();
+  await page.goto('/#ai');
+  await expect(page.getByLabel('jobsdb', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Run 1 filtered jobs', exact: true })).toBeEnabled();
+  const refreshResponse = page.waitForResponse((response) => response.url().endsWith('/api/ai/runs') && response.request().method() === 'POST');
+  await page.getByRole('button', { name: 'Run 1 filtered jobs', exact: true }).click();
+  const refreshHttp = await refreshResponse;
+  expect(refreshHttp.ok()).toBeTruthy();
+  const refreshRun = await refreshHttp.json();
+  expect(refreshRun.job_ids).toEqual([original.id]);
+  await expect.poll(async () => (await (await page.request.get(`/api/ai/runs/${refreshRun.id}`)).json()).status).toBe('completed');
+  const refreshed = await (await page.request.get(`/api/jobs/${original.id}`)).json();
+  expect(refreshed.job_intelligence_freshness).toBe('current');
+  expect(refreshed.ai_summary).toBe('Current Kubernetes source role.');
+  expect(refreshed.skill_state.skills.map((skill) => skill.name)).toEqual(['Kubernetes']);
+  expect(await (await page.request.get('/api/ai/pending/filter-options')).json()).toEqual({ sources: [] });
+  await page.goto('/#jobs');
+  await page.getByRole('button', { name: 'View Source AI Platform Engineer at Source AI Canary Company', exact: true }).click();
+  await expect(dialog).toContainText('Current Kubernetes source role.');
+  await expect(dialog.getByRole('region', { name: 'Skills', exact: true })).toContainText('Kubernetes');
+  await expect(dialog).not.toContainText('Job Intelligence may be out of date');
+  await expect(dialog).toContainText('Current Kubernetes responsibilities');
+  const final = await state();
+  expect(final.inputs.map((input) => input.description)).toEqual(['Build reliable Python platforms', '<p>Operate Kubernetes clusters</p>']);
+  expect(final.snapshot_hash).toBe(final.input_fingerprint);
+  expect(final.success_events).toBe(2);
   expect(errors).toEqual([]);
 });

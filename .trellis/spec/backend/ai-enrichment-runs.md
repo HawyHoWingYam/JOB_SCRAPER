@@ -12,6 +12,7 @@ enrichment is separate.
 AIEnrichmentService.enrich_job(job, db) -> dict
 EnrichmentRunService.get_pending_filter_options() -> list[dict[str, object]]
 source_enrichment_input_fingerprint(job, source_evidence_hash) -> str
+source_enrichment_input_fingerprint_expression(source_evidence_hash) -> ColumnElement[str]
 JobInsightExtractor.extract(
     title,
     description,
@@ -96,6 +97,21 @@ Persistence adds one current snapshot per source Job in
   Classification-specific filters continue to exclude pathless Jobs.
 - Historical successful Jobs are not automatically reset or queued when this
   contract changes.
+- Stale/unverifiable successfully enriched Source Jobs are eligible for the
+  existing explicit filtered pending run, alongside unenriched Jobs. Verified
+  current successes remain absent. Missing Source evidence remains ineligible.
+  Candidate counts, options, oldest-first limit and run freezing share the same
+  predicate; reservation and all-pending acknowledgement remain unchanged.
+- Compare saved Source snapshot fingerprints against current complete input in
+  PostgreSQL before count/limit. Python publication and SQL selection share one
+  input-field inventory. SQL serializes scalar JSON with sorted keys and compact
+  separators, then uses native `sha256(convert_to(..., 'UTF8'))` and hex `encode`.
+  Preserve Unicode/escaped contents and the full Description. Do not compare only
+  the attribute hash or Python-filter an already limited candidate list.
+- Keep stale timestamps and outputs until successful explicit replacement; reads
+  never enqueue work. Legacy timestamp-only or attribute-only successes cannot
+  prove currentness and may be explicitly refreshed. No separate refresh route,
+  automatic re-enrichment or SQLite hash emulation is introduced.
 
 ## 4. Validation & Error Matrix
 
@@ -112,6 +128,8 @@ Persistence adds one current snapshot per source Job in
 | Source title/full Description/role facts/attribute evidence changes, disappears, or Job is deleted during generation | Fail as `job_evidence_changed`; retain newer facts and prior intelligence |
 | Source salary/location changes with identical prompt facts | Publish normally against unchanged input fingerprint |
 | Source snapshot has an old attribute-only hash or changed/missing current evidence | Return deterministic similarity without old AI reasons or a provider call |
+| Successfully enriched Source has changed input or missing/historical marker with valid current evidence | Include in explicit pending preview/options/run; retain prior output |
+| Successfully enriched Source full input matches marker | Exclude from pending selection |
 | Manual facts remain identical through another edit receipt | Publish normally against the unchanged evidence hash |
 | Manual edit reaches the final publication transaction | Wait for Job lock, then preserve its newer facts as stale intelligence |
 | Empty explicit filters without acknowledgement | `422` |
@@ -135,6 +153,8 @@ Persistence adds one current snapshot per source Job in
 - Bad: update `job.ai_summary` before discovering that a Related Job ID was
   invented.
 - Bad: issue a second provider request to correct Skills or rank Related Jobs.
+- Bad: tell an operator to refresh stale output while timestamp-only pending
+  selection excludes that Job from every run.
 
 ## 6. Tests Required
 
@@ -174,6 +194,15 @@ Persistence adds one current snapshot per source Job in
   pathless Origin, preview and create the exact scoped run without all-pending
   acknowledgement, complete actual Redis worker execution, and inspect current
   Summary, Skills and Related Jobs. Successful work leaves pending options.
+- `test_ai_enrichment_runs.py` now uses guarded real PostgreSQL with
+  `JOB_INTELLIGENCE_TEST_DATABASE_URL`, bootstrap and owned teardown. Enriched
+  Source fixtures include matching complete snapshot markers. Retain real FK
+  constraints rather than compatibility functions or orphan run-item fixtures.
+- `test_source_ai_lifecycle.py` proves complete-input Detail/preview agreement
+  including Unicode/quotes/backslashes/control characters/full Description tail,
+  stale metadata distinctions, current empty selections and explicit replacement.
+  `aiOriginWorkflow.spec.js` refreshes through the real existing filtered-run UI,
+  verifies two explicit successes and no extraction caused by intervening reads.
 
 ## 7. Wrong vs Correct
 

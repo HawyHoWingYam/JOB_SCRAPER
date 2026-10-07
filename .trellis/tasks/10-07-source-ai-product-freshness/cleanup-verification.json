@@ -1,0 +1,36 @@
+{
+  "databases": {
+    "source_freshness_lifecycle_test": {
+      "connections_before_drop": 0,
+      "existed_before": true,
+      "absent_after": true
+    },
+    "source_freshness_browser_test": {
+      "connections_before_drop": 0,
+      "existed_before": true,
+      "absent_after": true
+    }
+  },
+  "redis": {
+    "source-ai-browser-test:7116e822-39c7-4143-af46-24bc199a2d53:": {
+      "keys_after_graceful_drain": 0
+    },
+    "source-ai-browser-test:40286ae6-7620-47ff-a2ea-ad42017eab82:": {
+      "terminal_failed_startup_empty_streams_deleted": 2,
+      "keys_after": 0
+    }
+  },
+  "shared_jobsdb_oid_before": 16384,
+  "shared_jobsdb_oid_after": 16384,
+  "canary": {
+    "status_before_remove": "exited",
+    "exit_code": 0,
+    "graceful_drain": true,
+    "removed": true
+  },
+  "owned_model_cache": {
+    "path": "/tmp/source-freshness-model-cache",
+    "removed": true,
+    "exact_resolved_path_guard": true
+  }
+}

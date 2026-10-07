@@ -1,0 +1,44 @@
+{
+  "backend-api": {
+    "id": "ede94a4b7b3dc0f92625734028fd5bd6322429dca31ca2a79c90d672d5ff31c6",
+    "image": "sha256:a02c3d396c7c6e3cfa8bd6e9c6e90849a6f33f98b6a7142226c4ca788f9a08c0",
+    "started_at": "2026-10-07T08:07:08.732924219Z",
+    "status": "running"
+  },
+  "frontend-ui": {
+    "id": "6ce292dbc8b12ae7dbdd98a529ff1ebee71e6cb1c88172cdc5e04ac51d2b659f",
+    "image": "sha256:e3c5c531b4af91f32c7015ec8d6dd4b6be495c23383466c6c06c9693ee30a3a3",
+    "started_at": "2026-10-07T08:57:52.986918211Z",
+    "status": "running"
+  },
+  "job_scraper-enrichment-worker-1": {
+    "id": "f117e6b8abf4c5b76f3f8482e9756867dd0c9c094012474a25d78426bdc7755c",
+    "image": "sha256:a57bac3267da08f40209bebe60f601df426c3d706551fe377f536afa4d292c0d",
+    "started_at": "2026-10-07T08:07:17.669928459Z",
+    "status": "running"
+  },
+  "job_scraper-recommendation-api-1": {
+    "id": "f00b86bac4180d7715e048ff1e834b47c3ac3b0e388f318a29c1e8de677ebb48",
+    "image": "sha256:489cbcf50c62527d956ea4abaeeef3d975c68958020c5daf3a57c36b4902a0e5",
+    "started_at": "2026-10-07T07:16:44.21201043Z",
+    "status": "running"
+  },
+  "job_scraper-embedding-worker-1": {
+    "id": "1cb434a02243901ae9a35e7899c12dfc06ed5cc02a93f27ae871f9df2411a032",
+    "image": "sha256:2d25b4cc521d3ecba044139d56437915546b90dddee13cd3581331df16b80cd6",
+    "started_at": "2026-10-07T06:36:23.678970629Z",
+    "status": "running"
+  },
+  "job_scraper-retrieval-api-1": {
+    "id": "08bd5763ca75713d6ed041ee1ee08d2b23e02adf47ec1c530ba0d08a7464eb07",
+    "image": "sha256:ef572964a4634220a34b582750c0b50768c88b0fd6e651ac700228f68a780a24",
+    "started_at": "2026-10-07T05:09:37.037826385Z",
+    "status": "running"
+  },
+  "job_scraper-db-bootstrap-1": {
+    "id": "e508bab2bc527b54924a8256754cfbfbbd1b0a51cea370e58188b9a5ae87f960",
+    "image": "sha256:8093deb9c8a39645b4307454d5a83b6f1426192d8cfb744c5841d9f0ea8967d9",
+    "started_at": "2026-10-07T06:36:10.792511345Z",
+    "status": "exited"
+  }
+}

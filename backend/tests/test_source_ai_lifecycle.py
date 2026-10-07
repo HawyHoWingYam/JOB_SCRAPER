@@ -6,12 +6,15 @@ import os
 from threading import Event
 import time
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy import create_engine, delete, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
-from app.database import Base
+from app.api import ai as ai_api, jobs as jobs_api
+from app.database import Base, get_db
 from app.job_intelligence.current_taxonomies.enrichment import CurrentSkillEnrichment
 from app.job_intelligence.enrichment_evidence import JobEnrichmentEvidence
 from app.job_intelligence.source_attributes import (
@@ -37,6 +40,7 @@ from app.models.related_jobs_snapshot import (
 from app.repositories.job_repository import JobRepository
 from app.services.ai_enrichment_service import AIEnrichmentService
 from app.services.jobsdb_detail_repair_service import JobsDBDetailRepairService
+from app.services.job_detail_read_service import compose_current_job_detail
 from app.services.related_jobs_service import RelatedJobsService
 from app.services.embedding_document_builder import EmbeddingDocumentBuilder
 from app.search.embedding_contract import EMBEDDING_DIMENSIONS
@@ -93,6 +97,21 @@ def _evidence(source_site="jobsdb", **changes):
         employment_labels=(),
         **changes,
     )
+
+
+@pytest.fixture()
+def client(database):
+    app = FastAPI()
+    app.include_router(ai_api.router)
+    app.include_router(jobs_api.router, prefix="/api")
+
+    def override_db():
+        with database() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = override_db
+    with TestClient(app) as http:
+        yield http
 
 
 def _create(database, *, source_site="jobsdb", description="Build Python platforms"):
@@ -176,6 +195,127 @@ def _service(monkeypatch, database, extractor):
     service = AIEnrichmentService()
     service.insight_extractor = extractor
     return service
+
+
+def test_source_detail_marks_retained_intelligence_stale_after_description_repair(
+    database, client, monkeypatch
+):
+    identity = _create(database)
+    extractor = _Extractor()
+    service = _service(monkeypatch, database, extractor)
+    assert asyncio.run(service.enrich_job_id(identity))["status"] == "success"
+    original = client.get(f"/api/jobs/{identity}")
+    assert original.status_code == 200
+    original = original.json()
+    assert original["job_intelligence_freshness"] == "current"
+    assert original["ai_summary"] == "Current Python source summary"
+    selection = {"filters": {"source_sites": ["jobsdb"]}, "limit": 10}
+    assert client.post("/api/ai/pending/preview", json=selection).json()["effective_item_count"] == 0
+    with database() as db:
+        prior = _intelligence(db, identity)
+        JobsDBDetailRepairService(db).apply_parsed_detail(
+            db.get(Job, identity),
+            {
+                "description_html": "Operate Kubernetes clusters",
+                "source_attribute_evidence": _evidence().to_payload(),
+            },
+        )
+        db.commit()
+    repaired = client.get(f"/api/jobs/{identity}")
+    assert repaired.status_code == 200
+    repaired = repaired.json()
+    assert repaired["description"] == "Operate Kubernetes clusters"
+    assert repaired["ai_summary"] == original["ai_summary"]
+    assert repaired["ai_enriched_at"] == original["ai_enriched_at"]
+    assert [skill["name"] for skill in repaired["skill_state"]["skills"]] == ["Python"]
+    assert repaired["job_intelligence_freshness"] == "stale"
+    preview = client.post("/api/ai/pending/preview", json=selection)
+    assert preview.status_code == 200
+    assert preview.json()["effective_item_count"] == 1
+    assert client.get("/api/ai/pending/filter-options").json() == {"sources": [{
+        "source_site": "jobsdb", "classification_paths": [], "classifications": [],
+    }]}
+    with database() as db:
+        assert _intelligence(db, identity) == prior
+    assert len(extractor.inputs) == 1
+    assert asyncio.run(service.enrich_job_id(identity))["status"] == "success"
+    replacement = client.get(f"/api/jobs/{identity}").json()
+    assert replacement["job_intelligence_freshness"] == "current"
+    assert replacement["ai_summary"] == "Current Kubernetes source summary"
+    assert [skill["name"] for skill in replacement["skill_state"]["skills"]] == ["Kubernetes"]
+    assert client.post("/api/ai/pending/preview", json=selection).json()["effective_item_count"] == 0
+
+
+@pytest.mark.parametrize("source", ["jobsdb", "ctgoodjobs", "offertoday"])
+@pytest.mark.parametrize("mutation", ["title", "description_tail", "role", "attributes", "metadata", "identical"])
+def test_source_detail_and_pending_selection_share_complete_input_freshness(
+    database, client, monkeypatch, source, mutation
+):
+    description = 'Build Python platforms. "香港\\路径"\n\t' * 110
+    identity = _create(database, source_site=source, description=description)
+    with database() as db:
+        job = db.get(Job, identity)
+        job.title = '工程師 "Python" / 日本語 🚀'
+        job.source_classification_name = '科技\n平台'
+        job.source_subclassification_name = '研发\\服務'
+        db.commit()
+    extractor = _Extractor()
+    service = _service(monkeypatch, database, extractor)
+    assert asyncio.run(service.enrich_job_id(identity))["status"] == "success"
+    selection = {"filters": {"source_sites": [source]}, "limit": 1}
+    assert client.get(f"/api/jobs/{identity}").json()["job_intelligence_freshness"] == "current"
+    assert client.post("/api/ai/pending/preview", json=selection).json()["effective_item_count"] == 0
+    with database() as db:
+        job = db.get(Job, identity)
+        prior = _intelligence(db, identity)
+        if mutation == "attributes":
+            SourceJobAttributes(db).project(identity, _evidence(source, work_arrangements=("Remote",)))
+        else:
+            changes = {
+                "title": {"title": '工程師 "Kubernetes"'},
+                "description_tail": {"description": description + "Requires Kubernetes"},
+                "role": {"source_subclassification_name": "Accounting"},
+                "metadata": {"location": "Updated location", "salary_min": 35000},
+                "identical": {"description": description},
+            }[mutation]
+            for field, value in changes.items():
+                setattr(job, field, value)
+        db.commit()
+    detail = client.get(f"/api/jobs/{identity}").json()
+    stale = mutation not in {"metadata", "identical"}
+    assert detail["job_intelligence_freshness"] == ("stale" if stale else "current")
+    assert detail["enrichment_eligibility"] == ("stale" if stale else "current")
+    preview = client.post("/api/ai/pending/preview", json=selection)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["matching_pending_count"] == int(stale)
+    assert preview.json()["effective_item_count"] == int(stale)
+    with database() as db:
+        assert _intelligence(db, identity) == prior
+    assert len(extractor.inputs) == 1
+
+
+@pytest.mark.parametrize("marker", ["historical_hash", "missing_snapshot", "missing_attributes"])
+def test_source_detail_does_not_claim_unverifiable_intelligence_current(
+    database, client, monkeypatch, marker
+):
+    identity = _create(database)
+    extractor = _Extractor()
+    service = _service(monkeypatch, database, extractor)
+    assert asyncio.run(service.enrich_job_id(identity))["status"] == "success"
+    with database() as db:
+        if marker == "historical_hash":
+            db.get(JobRelatedJobsSnapshot, identity).source_evidence_hash = SourceJobAttributes(db).get(identity).evidence_hash
+        elif marker == "missing_snapshot":
+            db.delete(db.get(JobRelatedJobsSnapshot, identity))
+        else:
+            db.delete(db.get(JobSourceAttributeProjection, identity))
+        db.commit()
+    detail = client.get(f"/api/jobs/{identity}").json()
+    assert detail["job_intelligence_freshness"] == "stale"
+    assert detail["ai_summary"] == "Current Python source summary"
+    preview = client.post("/api/ai/pending/preview", json={"filters": {"source_sites": ["jobsdb"]}, "limit": 1})
+    assert preview.json()["effective_item_count"] == (0 if marker == "missing_attributes" else 1)
+    assert len(extractor.inputs) == 1
 
 
 def test_source_repair_during_generation_discards_old_description_response(
@@ -541,6 +681,9 @@ def test_source_capture_and_snapshot_read_refresh_preloaded_facts_and_projection
             )
             writer.commit()
         assert preloaded.title == "Current Source Role"
+        detail = compose_current_job_detail(db, preloaded)
+        assert detail.title == "Newer title"
+        assert detail.job_intelligence_freshness == "stale"
         assert (
             RelatedJobsService(db).recommend_for_job(identity)["result_source"]
             == "similarity"

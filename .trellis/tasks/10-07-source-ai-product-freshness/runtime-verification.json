@@ -1,0 +1,135 @@
+{
+  "services": {
+    "backend-api": {
+      "status": "running",
+      "health": "healthy",
+      "id": "ede94a4b7b3dc0f92625734028fd5bd6322429dca31ca2a79c90d672d5ff31c6",
+      "image": "sha256:a02c3d396c7c6e3cfa8bd6e9c6e90849a6f33f98b6a7142226c4ca788f9a08c0",
+      "started_at": "2026-10-07T09:46:41.067259761Z",
+      "hashes": {
+        "backend/app/job_intelligence/enrichment_evidence.py": "bb2c5e11094c43874e5e63cd1ebccfe8a7b7a85a19df10201cf8d8e092008b68",
+        "backend/app/services/enrichment_run_service.py": "2d4e2d3384d822b166fff17e8fd70d2caa7ce420b7a14253cde2cbb9163017cc",
+        "backend/app/services/job_detail_read_service.py": "e01768634ce3bd27f9235f2f022dacb36041397e31c664fb684f163f8794e9fb"
+      }
+    },
+    "job_scraper-enrichment-worker-1": {
+      "status": "running",
+      "health": null,
+      "id": "0e3bca2fc8cbe50565a77462177d0bc5041a2c6c4bbe4040cdb0bd21955b321b",
+      "image": "sha256:969f47262abbf5fd3296457c4c5ac528c83ca128a74cb4c9259025cc414cb03a",
+      "started_at": "2026-10-07T09:46:39.966011219Z",
+      "hashes": {
+        "backend/app/job_intelligence/enrichment_evidence.py": "bb2c5e11094c43874e5e63cd1ebccfe8a7b7a85a19df10201cf8d8e092008b68",
+        "backend/app/services/enrichment_run_service.py": "2d4e2d3384d822b166fff17e8fd70d2caa7ce420b7a14253cde2cbb9163017cc"
+      }
+    },
+    "job_scraper-recommendation-api-1": {
+      "status": "running",
+      "health": "healthy",
+      "id": "3720b5b9697e86243e4327e0ed821142c49c74534c040b2bbb895c3f10ac0345",
+      "image": "sha256:f1ebd0a69c549a1debc0fe6c06e23ca6e21d2229fa6bb9643a88de084ee0976b",
+      "started_at": "2026-10-07T09:46:39.977942094Z",
+      "hashes": {
+        "backend/app/job_intelligence/enrichment_evidence.py": "bb2c5e11094c43874e5e63cd1ebccfe8a7b7a85a19df10201cf8d8e092008b68"
+      }
+    },
+    "frontend-ui": {
+      "status": "running",
+      "health": "healthy",
+      "id": "6ce292dbc8b12ae7dbdd98a529ff1ebee71e6cb1c88172cdc5e04ac51d2b659f",
+      "image": "sha256:e3c5c531b4af91f32c7015ec8d6dd4b6be495c23383466c6c06c9693ee30a3a3",
+      "started_at": "2026-10-07T09:46:41.434563303Z",
+      "hashes": {
+        "frontend/src/components/JobDetailModal.jsx": "6cbe5e6e1874138d833bb9012146f17dee2104d07a632e079d5814acb014cf0b"
+      }
+    }
+  },
+  "preserved_services": {
+    "job_scraper-embedding-worker-1": {
+      "same_container": true,
+      "same_started_at": true,
+      "status": "running"
+    },
+    "job_scraper-retrieval-api-1": {
+      "same_container": true,
+      "same_started_at": true,
+      "status": "running"
+    },
+    "job_scraper-db-bootstrap-1": {
+      "same_container": true,
+      "same_started_at": true,
+      "status": "exited"
+    }
+  },
+  "public_reads": [
+    {
+      "path": "/health",
+      "status": 200,
+      "seconds": 0.029,
+      "response": {
+        "status": "healthy",
+        "service": "backend-api"
+      }
+    },
+    {
+      "path": "/api/ai/stats",
+      "status": 200,
+      "seconds": 0.03,
+      "response": {
+        "total_jobs": 22772,
+        "enriched_jobs": 21715,
+        "eligible_enriched_jobs": 21715,
+        "ai_eligible_jobs": 22772,
+        "ineligible_jobs": 0,
+        "pending_jobs": 22772,
+        "enrichment_rate": 95.4
+      }
+    },
+    {
+      "path": "/api/ai/pending/filter-options",
+      "status": 200,
+      "seconds": 0.429,
+      "sources": [
+        "ctgoodjobs",
+        "jobsdb",
+        "offertoday"
+      ]
+    },
+    {
+      "path": "/api/ai/pending/preview",
+      "status": 200,
+      "seconds": 0.069,
+      "response": {
+        "matching_pending_count": 10930,
+        "selected_item_count": 10,
+        "effective_item_count": 10,
+        "excluded_item_count": 0,
+        "excluded_items": [],
+        "filters": {
+          "source_sites": [
+            "jobsdb"
+          ],
+          "source_classification_ids": [],
+          "source_subclassification_ids": [],
+          "source_classification_names": [],
+          "source_subclassification_names": [],
+          "posted_date_from": null,
+          "posted_date_to": null
+        },
+        "all_pending_acknowledgement_required": false
+      }
+    },
+    {
+      "path": "/api/jobs/94d90819-6cc8-4aa2-a3c0-b63c183f11a3",
+      "status": 200,
+      "seconds": 0.014,
+      "freshness": "stale",
+      "retained_summary_present": true,
+      "enriched_at_present": true
+    }
+  ],
+  "database": {
+    "jobsdb_oid": 16384,
+    "source_detail_id": "94d90819-6cc8-4aa2-a3c0-b63c183f11a3"
+  }
+}
