@@ -35,6 +35,7 @@ This directory contains guidelines for frontend development. Fill in each file w
 | [Manual Job Search and Projections](../backend/manual-job-search-projections.md) | Manual Entry filtering, URLs, atomic embedding invalidation, snapshot freshness, and edit refresh | Active |
 | [Manual Job Save Recovery](./manual-job-save-recovery.md) | Same-tab submitted command retention, explicit replay, response loss, cancellation and storage failure | Active |
 | [Related Job Detail Navigation](./related-job-detail-navigation.md) | Single dialog hops, current rereads, unavailable-target recovery, Manual edit focus and Browser continuity | Active |
+| [Modal Interaction](./modal-interaction.md) | Native background isolation, contained keyboard focus, owner-controlled closure and logical return | Active |
 | [Job Detail Evidence](./job-detail-evidence.md) | Posting-first provenance, governed field states, Manual ownership, section focus and read recovery | Active |
 | [Job Browser Search](../backend/job-browser-search.md) | Layered scope, contextual facets, selector behavior, pagination, and same-tab restoration | Active |
 

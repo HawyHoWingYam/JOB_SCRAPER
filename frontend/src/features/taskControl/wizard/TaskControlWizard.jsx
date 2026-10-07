@@ -481,8 +481,8 @@ export default function TaskControlWizard({ hash = window.location.hash }) {
         </aside>
       </div>
 
-      {state.dialog?.kind === 'discard' && <ConfirmActionDialog title="Discard this draft?" summary="This clears only the browser draft. It does not mutate an Automation, plan, or run." confirmLabel="Discard draft" pending={false} error={null} restoreFocusRef={dialogTriggerRef} onCancel={() => dispatch({ type: 'dialogClosed' })} onConfirm={discard} />}
-      {state.dialog?.kind === 'cancel-conflict' && <ConfirmActionDialog title="Cancel conflicting detail run?" summary="Cancellation is acknowledged in two phases. Committed work stays visible and unfinished work returns to backend-owned backlog." confirmLabel="Request cancellation" pending={busy} error={state.mutation.error} restoreFocusRef={dialogTriggerRef} onCancel={() => dispatch({ type: 'dialogClosed' })} onConfirm={confirmCancel} />}
+      {state.dialog?.kind === 'discard' && <ConfirmActionDialog title="Discard this draft?" summary="This clears only the browser draft. It does not mutate an Automation, plan, or run." confirmLabel="Discard draft" pending={false} error={null} restoreFocusRef={dialogTriggerRef} onRestoreFocus={() => headingRef.current?.focus()} onCancel={() => dispatch({ type: 'dialogClosed' })} onConfirm={discard} />}
+      {state.dialog?.kind === 'cancel-conflict' && <ConfirmActionDialog title="Cancel conflicting detail run?" summary="Cancellation is acknowledged in two phases. Committed work stays visible and unfinished work returns to backend-owned backlog." confirmLabel="Request cancellation" pending={busy} error={state.mutation.error} restoreFocusRef={dialogTriggerRef} onRestoreFocus={() => headingRef.current?.focus()} onCancel={() => dispatch({ type: 'dialogClosed' })} onConfirm={confirmCancel} />}
     </section>
   );
 }

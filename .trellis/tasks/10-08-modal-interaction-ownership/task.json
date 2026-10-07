@@ -1,0 +1,29 @@
+{
+  "id": "modal-interaction-ownership",
+  "name": "modal-interaction-ownership",
+  "title": "Preserve modal keyboard and background interaction ownership",
+  "description": "Verify current modal background and pending keyboard behavior against actual workflows, correct evidenced gaps and preserve focus/read/mutation ownership.",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P1",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-08",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "10-07-ui-ux-improvement-program",
+  "relatedFiles": [],
+  "notes": "",
+  "meta": {
+    "github_issue": 112,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/112"
+  }
+}

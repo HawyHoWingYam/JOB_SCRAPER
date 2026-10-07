@@ -1,5 +1,12 @@
 import '@testing-library/jest-dom/vitest';
 
+// JSDOM does not implement native top-layer/inert behavior. Shim lifecycle only;
+// actual browser regressions prove background isolation and empty-dialog focus.
+if (!HTMLDialogElement.prototype.showModal) {
+  HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); };
+  HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); };
+}
+
 function createMemoryStorage() {
   const values = new Map();
   return {

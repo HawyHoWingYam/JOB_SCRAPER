@@ -1,7 +1,11 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { X } from 'lucide-react';
+import useModalDialog from '../../hooks/useModalDialog';
 
-function CompanyDetailModal({ company, statusLabel, statusClassName, descriptionText, failureMessage, onClose }) {
+function CompanyDetailModal({ company, statusLabel, statusClassName, descriptionText, failureMessage, onClose, onRestoreFocus }) {
+    const dialogRef = useRef(null);
+    const closeRef = useRef(null);
+    useModalDialog(dialogRef, { initialFocusRef: closeRef, onRequestClose: onClose, onRestoreFocus, active: Boolean(company) });
     const handleOverlayClick = (event) => {
         if (event.target.className === 'modal-overlay') {
             onClose();
@@ -13,9 +17,9 @@ function CompanyDetailModal({ company, statusLabel, statusClassName, description
     }
 
     return (
-        <div className="modal-overlay" onClick={handleOverlayClick}>
-            <div className="modal-content company-detail-modal" role="dialog" aria-modal="true" aria-labelledby="company-detail-title">
-                <button type="button" className="modal-close" onClick={onClose} aria-label="Close company details">
+        <dialog ref={dialogRef} className="modal-overlay" onClick={handleOverlayClick} aria-modal="true" aria-labelledby="company-detail-title">
+            <div className="modal-content company-detail-modal">
+                <button ref={closeRef} type="button" className="modal-close" onClick={onClose} aria-label="Close company details">
                     <X size={18} />
                 </button>
 
@@ -49,7 +53,7 @@ function CompanyDetailModal({ company, statusLabel, statusClassName, description
                     </div>
                 </div>
             </div>
-        </div>
+        </dialog>
     );
 }
 

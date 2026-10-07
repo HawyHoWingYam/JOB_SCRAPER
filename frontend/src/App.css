@@ -230,6 +230,29 @@
   background: rgba(0, 0, 0, 0.62);
 }
 
+dialog.modal-overlay,
+dialog.control-dialog-overlay {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  box-sizing: border-box;
+  color: var(--color-text-primary);
+  overscroll-behavior: contain;
+}
+
+dialog.modal-overlay:not([open]),
+dialog.control-dialog-overlay:not([open]) {
+  display: none;
+}
+
+dialog.modal-overlay::backdrop,
+dialog.control-dialog-overlay::backdrop {
+  background: transparent;
+}
+
 .modal-content {
   width: min(90vw, 820px);
   max-height: 90vh;

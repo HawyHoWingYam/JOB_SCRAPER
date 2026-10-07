@@ -1,0 +1,64 @@
+{
+  "sources": [
+    {
+      "path": "src/hooks/useModalDialog.js",
+      "sha256": "67376ddc7a3d37bd17dc88f7eced15f46f036c50f0aa9430e53841ce2260907d",
+      "served_source_map_body_matches_except_vite_import": true
+    },
+    {
+      "path": "src/components/JobDetailModal.jsx",
+      "sha256": "ce1b8e02f6b6823c07cbbe9c266c499d777cedd9e892be0b2bcbc8b381ec8c58",
+      "served_source_map_matches": true
+    },
+    {
+      "path": "src/components/companies/CompanyDetailModal.jsx",
+      "sha256": "84155563afaed90c1081d3de2dcab42f70c7237eaae94b37b8ba0afef1d5fbc3",
+      "served_source_map_matches": true
+    },
+    {
+      "path": "src/components/companies/CompaniesPage.jsx",
+      "sha256": "13fece86e4b82718a4e1d53a8b1bd6011ff4dc640e9ca0dd61d702cfaedc92be",
+      "served_source_map_matches": true
+    },
+    {
+      "path": "src/features/taskControl/shared/ConfirmActionDialog.jsx",
+      "sha256": "5aca0738b8975ebe638abfcf3d09225ac495faf760b596ed549e460051c84575",
+      "served_source_map_matches": true
+    },
+    {
+      "path": "src/features/taskControl/board/TaskControlBoardPage.jsx",
+      "sha256": "0456999cb5fba66b9bc598a1e8fe68f58ec265de791a15599201ffd29cbe9d8a",
+      "served_source_map_matches": true
+    },
+    {
+      "path": "src/features/taskControl/wizard/TaskControlWizard.jsx",
+      "sha256": "d3be7f93dcd35c24dcb44788274864720848ebcb3af586e59bd8ede9c81c4bf2",
+      "served_source_map_matches": true
+    },
+    {
+      "path": "src/App.css",
+      "sha256": "efee7b0bbed37660a579b7984f469618114465c34d5375a64b796097a1fdfbe3",
+      "served_css_matches": true
+    }
+  ],
+  "retained_other_owners": [
+    "backend-api",
+    "db-bootstrap",
+    "embedding-worker",
+    "enrichment-worker",
+    "ingest-worker",
+    "recommendation-api",
+    "retrieval-api",
+    "scheduler-worker",
+    "postgres-db",
+    "redis-mq",
+    "scrapyd"
+  ],
+  "frontend_only_restart": true,
+  "untouched_bootstrap_state": {
+    "status": "exited",
+    "exit_code": 1,
+    "finished_at": "2026-10-07T06:36:11.389183137Z"
+  },
+  "frontend_health_http_200": true
+}

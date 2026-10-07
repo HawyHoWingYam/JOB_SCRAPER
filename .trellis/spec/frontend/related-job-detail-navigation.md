@@ -7,6 +7,8 @@ keyboard focus, or the Job Browser owner that opens the dialog. Keep the product
 read contract in `../backend/job-intelligence-product-surfaces.md` and the shared
 request deadlines in `page-loading.md`. Submitted Manual commands retain the
 independent `manual-job-save-recovery.md` contract.
+Modal lifecycle/background ownership follows `modal-interaction.md`; keep the
+inner content scroll ref distinct from the native outer dialog.
 
 ## Session and read ownership
 

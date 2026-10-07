@@ -1,0 +1,99 @@
+{
+  "dropped_databases": [
+    "modal_ownership_contract_test",
+    "modal_ownership_browser_test",
+    "modal_manual_contract_test",
+    "modal_manual_browser_test"
+  ],
+  "connections_before_drop": {
+    "modal_ownership_contract_test": 0,
+    "modal_ownership_browser_test": 0,
+    "modal_manual_contract_test": 0,
+    "modal_manual_browser_test": 0
+  },
+  "shared_jobsdb_oid": 16384,
+  "exact_own_stream_keys_absent": 6,
+  "manual_browser_keys_remaining": 0,
+  "root_redis_delete_count": 0,
+  "canaries": [
+    {
+      "name": "modal-manual-canary",
+      "exit_code": 0,
+      "removed": true
+    },
+    {
+      "name": "modal-ownership-canary",
+      "exit_code": 0,
+      "removed": true
+    }
+  ],
+  "owned_offline_model_copy_removed": true,
+  "owned_vite_ports_stopped": [
+    5174,
+    5175
+  ],
+  "temporary_runner_configs_removed": true,
+  "manual_initial_drain": {
+    "outbox_unpublished": 0,
+    "keys": [
+      "manual-browser-test:1a27dda8-afcc-4ae9-a97d-dac458513fb3:job-intelligence-projections",
+      "manual-browser-test:1a27dda8-afcc-4ae9-a97d-dac458513fb3:stream.job.embedding",
+      "manual-browser-test:1a27dda8-afcc-4ae9-a97d-dac458513fb3:stream.job.lifecycle"
+    ],
+    "groups": {
+      "manual-browser-test:1a27dda8-afcc-4ae9-a97d-dac458513fb3:job-intelligence-projections": [
+        {
+          "name": "embedding-workers",
+          "consumers": 1,
+          "pending": 0,
+          "last-delivered-id": "0-0",
+          "entries-read": null,
+          "lag": 0
+        }
+      ],
+      "manual-browser-test:1a27dda8-afcc-4ae9-a97d-dac458513fb3:stream.job.embedding": [],
+      "manual-browser-test:1a27dda8-afcc-4ae9-a97d-dac458513fb3:stream.job.lifecycle": [
+        {
+          "name": "embedding-workers",
+          "consumers": 1,
+          "pending": 0,
+          "last-delivered-id": "1791401981656-0",
+          "entries-read": 7,
+          "lag": 0
+        }
+      ]
+    }
+  },
+  "manual_loaded_drain": {
+    "unpublished": 0,
+    "keys": [
+      "manual-browser-test:c6c5065d-1d72-497e-809a-2ff9c964d69a:job-intelligence-projections",
+      "manual-browser-test:c6c5065d-1d72-497e-809a-2ff9c964d69a:stream.job.embedding",
+      "manual-browser-test:c6c5065d-1d72-497e-809a-2ff9c964d69a:stream.job.lifecycle"
+    ],
+    "groups": {
+      "manual-browser-test:c6c5065d-1d72-497e-809a-2ff9c964d69a:job-intelligence-projections": [
+        {
+          "name": "embedding-workers",
+          "consumers": 1,
+          "pending": 0,
+          "last-delivered-id": "0-0",
+          "entries-read": null,
+          "lag": 0
+        }
+      ],
+      "manual-browser-test:c6c5065d-1d72-497e-809a-2ff9c964d69a:stream.job.embedding": [],
+      "manual-browser-test:c6c5065d-1d72-497e-809a-2ff9c964d69a:stream.job.lifecycle": [
+        {
+          "name": "embedding-workers",
+          "consumers": 1,
+          "pending": 0,
+          "last-delivered-id": "1791402587402-0",
+          "entries-read": 7,
+          "lag": 0
+        }
+      ]
+    }
+  },
+  "cleanup_guard_note": "macOS /tmp resolves to /private/tmp; original absolute-string guard stopped after DB/canary removal. Verified the owned regular directory against its resolved parent before removing the copy; final evidence rechecked."
+}

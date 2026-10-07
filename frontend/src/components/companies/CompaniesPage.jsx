@@ -22,6 +22,8 @@ function CompaniesPage() {
   const [selectedCompanyId, setSelectedCompanyId] = useState(null);
   const mountedRef = useRef(true);
   const listControllerRef = useRef(null);
+  const searchRef = useRef(null);
+  const headingRef = useRef(null);
 
   const loadCompanies = useCallback(async ({
     query = appliedQuery,
@@ -166,7 +168,7 @@ function CompaniesPage() {
       <section className="companies-hero glass-panel">
         <div className="companies-hero-copy">
           <p className="companies-eyebrow">Company Intelligence</p>
-          <h2>Companies</h2>
+          <h2 ref={headingRef} tabIndex={-1}>Companies</h2>
           <p className="companies-subtitle">
             Find companies, review their descriptions, and generate missing company information.
           </p>
@@ -252,6 +254,7 @@ function CompaniesPage() {
             </label>
             <div className="companies-filter-row">
               <input
+                ref={searchRef}
                 id="company-search"
                 aria-label="Search companies"
                 className="companies-search-input"
@@ -428,6 +431,11 @@ function CompaniesPage() {
           descriptionText={selectedCompanyState.descriptionText}
           failureMessage={selectedCompanyState.failureMessage}
           onClose={() => setSelectedCompanyId(null)}
+          onRestoreFocus={() => {
+            const target = searchRef.current;
+            if (target && !target.disabled) target.focus();
+            else headingRef.current?.focus();
+          }}
         />
       )}
     </div>

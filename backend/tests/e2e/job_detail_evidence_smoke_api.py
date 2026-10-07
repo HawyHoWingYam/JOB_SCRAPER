@@ -2,6 +2,7 @@
 
 from contextlib import asynccontextmanager
 from pathlib import Path
+import os
 import sys
 from uuid import uuid4
 
@@ -105,6 +106,8 @@ def seed_evidence_state(db):
         name="Evidence Company",
         ai_description="Saved generated Company description.",
     )
+    if os.environ.get("MODAL_INTERACTION_EVIDENCE") == "1":
+        source_company.ai_description += " 中文與 English saved Company details." * 120
     manual_company = Company(
         company_id="manual:evidence-company",
         source_site="manual",
@@ -215,8 +218,6 @@ def seed_evidence_state(db):
     jobs[
         "stale"
     ].description = "<p>Updated saved posting evidence; retained Python analysis.</p>"
-    import os
-
     if os.getenv("MANUAL_PRODUCT_EVIDENCE") == "1":
         from app.models.job_embedding import JobEmbedding
 
@@ -237,7 +238,7 @@ def seed_evidence_state(db):
     }
 
 
-def evidence_snapshot(db):
+def evidence_snapshot(db, additional_tables=()):
     tables = (
         "jobs",
         "companies",
@@ -264,7 +265,7 @@ def evidence_snapshot(db):
         )
         .scalars()
         .all()
-        for table in tables
+        for table in (*tables, *additional_tables)
     }
 
 
@@ -274,6 +275,7 @@ def create_app():
 
     if not (make_url(settings.database_url).database or "").endswith("_test"):
         raise RuntimeError("Evidence smoke API requires a dedicated *_test database")
+    from app.api import companies as companies_api
     from app.api import jobs as jobs_api
     from app.api.internal_recommendations import get_similar_jobs_internal
     from app.database import Base, SessionLocal, engine
@@ -327,6 +329,7 @@ def create_app():
         return response
 
     app.include_router(jobs_api.router, prefix="/api")
+    app.include_router(companies_api.router, prefix="/api")
     app.add_api_route(
         "/api/jobs/{job_id}/similar", get_similar_jobs_internal, methods=["GET"]
     )
@@ -348,7 +351,14 @@ def create_app():
         with SessionLocal() as db:
             return {
                 "identities": identities,
-                "snapshot": evidence_snapshot(db),
+                "snapshot": evidence_snapshot(
+                    db,
+                    (
+                        "company_enrichment_runs",
+                        "company_enrichment_run_items",
+                        "app_runtime_settings",
+                    ),
+                ),
                 "export_requests": list(export_requests),
                 "manual_requests": list(manual_requests),
             }

@@ -1,11 +1,14 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
+import { forwardCanaryApi } from './liveCanaryRoutes';
 
 test('recovers committed create, edit and duplicate approval after dropped responses', async ({ page }) => {
   test.skip(!process.env.VITE_PROXY_TARGET, 'Requires the isolated manual_recovery_smoke_api.py service');
   test.setTimeout(120_000);
-  const health = await page.request.get(`${process.env.VITE_PROXY_TARGET}/health`);
+  const api = process.env.VITE_PROXY_TARGET;
+  const health = await page.request.get(`${api}/health`);
   expect((await health.json()).service).toBe('manual-recovery-smoke-api');
+  if (process.env.LIVE_BROWSER_CANARY === '1') await forwardCanaryApi(page, api);
   const errors = [];
   page.on('pageerror', (error) => errors.push(error.message));
   const attempts = [];
@@ -13,11 +16,12 @@ test('recovers committed create, edit and duplicate approval after dropped respo
   let committed;
   await page.route('**/api/jobs/manual**', async (route) => {
     const request = route.request();
-    if (!['POST', 'PATCH'].includes(request.method())) return route.continue();
+    if (!['POST', 'PATCH'].includes(request.method())) return route.fallback();
     attempts.push({ method: request.method(), body: request.postData(), key: request.headers()['idempotency-key'] });
-    if (!dropNext) return route.continue();
+    if (!dropNext) return route.fallback();
     dropNext = false;
-    const actual = await route.fetch();
+    const url = new URL(request.url());
+    const actual = await route.fetch({ url: `${api}${url.pathname}${url.search}` });
     expect(actual.ok()).toBeTruthy();
     committed = await actual.json();
     await route.abort('failed');
@@ -40,7 +44,7 @@ test('recovers committed create, edit and duplicate approval after dropped respo
   await expect(page.getByRole('alert')).toContainText(/fetch/i);
   const originalId = committed.id;
   const state = async () => {
-    const result = await page.request.get(`/api/test/manual-recovery?job_id=${originalId}`);
+    const result = await page.request.get(`${api}/api/test/manual-recovery?job_id=${originalId}`);
     expect(result.ok()).toBeTruthy();
     return result.json();
   };
@@ -100,7 +104,7 @@ test('recovers committed create, edit and duplicate approval after dropped respo
   expect(csv).toContain('Operate Kubernetes clusters');
   for (const retrieval_mode of ['semantic', 'hybrid']) {
     await expect.poll(async () => {
-      const result = await page.request.post('/api/jobs/search', { data: {
+      const result = await page.request.post(`${api}/api/jobs/search`, { data: {
         scope: { layers: [{ client_id: 'manual', text_expression: 'Kubernetes', structured_filters: { source_site: 'manual' } }] },
         retrieval_mode, include_facets: false,
       } });
@@ -132,7 +136,7 @@ test('recovers committed create, edit and duplicate approval after dropped respo
   await expect(page.getByRole('status')).toContainText('was added successfully');
   expect(attempts.at(-1)).toEqual(approvedAttempt);
   expect(await state()).toMatchObject({ manual_jobs: 2, companies: 2, created_events: 1, updated_events: 1 });
-  const duplicateState = await (await page.request.get(`/api/test/manual-recovery?job_id=${duplicateId}`)).json();
+  const duplicateState = await (await page.request.get(`${api}/api/test/manual-recovery?job_id=${duplicateId}`)).json();
   expect(duplicateState.created_events).toBe(1);
   expect(duplicateState.receipts).toHaveLength(1);
   expect(errors).toEqual([]);

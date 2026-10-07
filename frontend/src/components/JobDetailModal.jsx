@@ -6,6 +6,7 @@ import ManualJobForm from './jobs/ManualJobForm';
 import { formatExperienceDisplay } from '../utils/experienceDisplay';
 import { formatSalaryDisplay } from '../utils/salaryDisplay';
 import { apiFetchJson } from '../api/client';
+import useModalDialog from '../hooks/useModalDialog';
 
 const RELATED_JOBS_UNAVAILABLE_MESSAGE = 'Related jobs are unavailable in the current runtime profile.';
 
@@ -137,9 +138,8 @@ function relatedEmploymentTypesLabel(relatedJob) {
 
 function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated, capabilities = null, capabilitiesLoading = false }) {
   const dialogRef = useRef(null);
+  const contentRef = useRef(null);
   const closeButtonRef = useRef(null);
-  const onCloseRef = useRef(onClose);
-  const restoreFocusRef = useRef(onRestoreFocus);
   const editButtonRef = useRef(null);
   const editFormRef = useRef(null);
   const editExitGuardRef = useRef(null);
@@ -162,58 +162,10 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
   const [detailRevision, setDetailRevision] = useState(0);
   const recommendationsAvailable = capabilities?.recommendations?.similar_jobs?.available !== false;
 
-  useEffect(() => {
-    onCloseRef.current = onClose;
-    restoreFocusRef.current = onRestoreFocus;
-  }, [onClose, onRestoreFocus]);
-
-  useEffect(() => {
-    const previouslyFocused = document.activeElement;
-    closeButtonRef.current?.focus();
-
-    const handleKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        if (!editExitGuardRef.current || editExitGuardRef.current()) onCloseRef.current();
-        return;
-      }
-
-      if (event.key !== 'Tab') {
-        return;
-      }
-
-      const focusable = Array.from(dialogRef.current?.querySelectorAll(
-        'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
-      ) || []).filter((element) => element.getAttribute('aria-hidden') !== 'true');
-      if (focusable.length === 0) {
-        return;
-      }
-
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      const activeElement = document.activeElement;
-      const focusIsOutsideDialog = !dialogRef.current?.contains(activeElement);
-
-      if (event.shiftKey && (activeElement === first || focusIsOutsideDialog)) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && (activeElement === last || focusIsOutsideDialog)) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-      if (previouslyFocused instanceof HTMLElement && previouslyFocused.isConnected) {
-        previouslyFocused.focus();
-      } else {
-        restoreFocusRef.current?.();
-      }
-    };
-  }, []);
+  const requestClose = () => {
+    if (!editExitGuardRef.current || editExitGuardRef.current()) onClose();
+  };
+  useModalDialog(dialogRef, { initialFocusRef: closeButtonRef, onRequestClose: requestClose, onRestoreFocus });
 
   useEffect(() => {
     let isActive = true;
@@ -318,9 +270,6 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
     editButtonRef.current?.focus();
     setIsEditing(false);
   };
-  const requestClose = () => {
-    if (!editExitGuardRef.current || editExitGuardRef.current()) onClose();
-  };
 
   const prepareNavigation = () => {
     detailControllerRef.current?.abort();
@@ -333,7 +282,7 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
     setLoading(true);
     setRelatedJobsLoading(true);
     closeButtonRef.current?.focus();
-    if (dialogRef.current) dialogRef.current.scrollTop = 0;
+    if (contentRef.current) contentRef.current.scrollTop = 0;
   };
 
   const openRelatedJob = (relatedJob) => {
@@ -395,14 +344,12 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
   };
 
   return (
-    <div className="modal-overlay" onClick={handleOverlayClick}>
+    <dialog ref={dialogRef} className="modal-overlay" onClick={handleOverlayClick}
+      aria-modal="true" aria-labelledby={job ? 'job-detail-title' : undefined}
+      aria-label={job ? undefined : 'Job details'}>
       <div
-        ref={dialogRef}
+        ref={contentRef}
         className="modal-content job-detail-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={job ? 'job-detail-title' : undefined}
-        aria-label={job ? undefined : 'Job details'}
       >
         <button
           ref={closeButtonRef}
@@ -708,7 +655,7 @@ function JobDetailDialog({ jobId, apiUrl, onClose, onRestoreFocus, onJobUpdated,
           </>
         )}
       </div>
-    </div>
+    </dialog>
   );
 }
 

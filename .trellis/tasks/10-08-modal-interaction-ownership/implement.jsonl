@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/related-job-detail-navigation.md", "reason": "Existing focus/read/hop ownership"}
+{"file": ".trellis/spec/frontend/manual-job-save-recovery.md", "reason": "Dirty exits and unconfirmed command identity"}
+{"file": ".trellis/spec/frontend/page-loading.md", "reason": "Bounded read/command transport"}
+{"file": ".trellis/tasks/10-08-modal-interaction-ownership/research/modal-baseline.md", "reason": "Verified actual baseline and primary native modal sources"}
+{"file": ".trellis/spec/frontend/modal-interaction.md", "reason": "Verified shared native modal and keyboard lifecycle contract"}

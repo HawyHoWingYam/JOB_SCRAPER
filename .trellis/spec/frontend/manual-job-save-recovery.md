@@ -8,6 +8,8 @@ Edit, navigating away or reloading must preserve the submitted command identity.
 `ManualJobForm` owns explicit replay and the active request. This retains only
 submitted unconfirmed commands, scoped by HTTP method and API URL including Job
 ID. It does not persist every draft or synchronize unrelated tabs.
+Detail modal keyboard/background ownership follows `modal-interaction.md` and
+must continue consulting the live exit guard before closing.
 
 ## Command contract
 
