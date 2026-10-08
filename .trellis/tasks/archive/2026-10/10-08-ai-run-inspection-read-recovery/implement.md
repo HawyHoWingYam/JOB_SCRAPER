@@ -10,7 +10,7 @@
   shrink/zero/filter/route/keyboard/reload at desktop and narrow/enlarged widths.
 - [x] Run appropriate actual PostgreSQL run/origin contracts in guarded owned DB;
   verify runtime/data snapshots and cleanup, inspect rendered screenshots.
-- [ ] Root final check/spec update, work commit, child archive, existing issue
+- [x] Root final check/spec update, work commit, child archive, existing issue
   completion comment evidence, parent goal coverage and session journal.
 
 Commands: npm test -- src/components/ai/AIEnrichmentHistory.test.jsx;
