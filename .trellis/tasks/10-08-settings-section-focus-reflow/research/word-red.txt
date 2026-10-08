@@ -1,0 +1,58 @@
+(node:66365) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[WebServer] (node:66394) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+
+Running 1 test using 1 worker
+
+(node:66396) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:66396) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:66396) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[1/1] e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 320/200%
+  1) e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 320/200%
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 4
+
+    - Array []
+    + Array [
+    +   "configuration",
+    +   "configuration",
+    + ]
+
+       at settingsReflowAssertions.js:38
+
+      36 |     return result;
+      37 |   });
+    > 38 |   expect(splitWords).toEqual([]);
+         |                      ^
+      39 | }
+      40 |
+      41 | export async function expectSettingsDestination(page, id) {
+        at expectSettingsActionWords (/Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/settingsReflowAssertions.js:38:22)
+        at expectSettingsBounds (/Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/settingsReflowAssertions.js:17:3)
+        at /Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/settingsSectionReflow.spec.js:55:7
+
+    Error Context: ../../../../../../tmp/job-scraper-live-playwright/settingsSectionReflow-Sett-acfe1-ocus-and-reflow-at-320-200-/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../../../../../tmp/job-scraper-live-playwright/settingsSectionReflow-Sett-acfe1-ocus-and-reflow-at-320-200-/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../../../../../tmp/job-scraper-live-playwright/settingsSectionReflow-Sett-acfe1-ocus-and-reflow-at-320-200-/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+  1 failed
+    e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 320/200%

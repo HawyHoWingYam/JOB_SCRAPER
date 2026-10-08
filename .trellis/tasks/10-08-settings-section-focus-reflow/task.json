@@ -1,0 +1,33 @@
+{
+  "id": "settings-section-focus-reflow",
+  "name": "settings-section-focus-reflow",
+  "title": "Keep Settings sections and forms readable with enlarged text",
+  "description": "Measured section headings scroll outside viewport; enlarged Settings grids and source badges overflow. Preserve actual profile and pacing workflows.",
+  "status": "in_progress",
+  "dev_type": "frontend",
+  "scope": "settings",
+  "package": null,
+  "priority": "P2",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-08",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "10-07-ui-ux-improvement-program",
+  "relatedFiles": [
+    "frontend/src/components/settings/AISettingsPage.jsx",
+    "frontend/src/components/settings/AISettingsPage.css",
+    "frontend/e2e/settingsProfileReadiness.spec.js"
+  ],
+  "notes": "Verified Settings focus/reflow: frontend457/46 lint/build, dev browser13, final loaded19 including actual PG/API6 and GET-only6/controlled original7; actual PG contracts7; loaded named deep links18; strict whole-word/action-gap/header/native/width checks. Five shared row digests and12 original owners retained/two source hashes equal. Canary exited0/removed/two exact DBs0connections dropped/Vite/config removed. Root final review/scout thread limit; no independent/full-backend/blanket AT/zoom/provider claim. Issue121 OPEN manual QA pending; parent and broad goal remain active/unfinished.",
+  "meta": {
+    "github_issue": 121,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/121"
+  }
+}

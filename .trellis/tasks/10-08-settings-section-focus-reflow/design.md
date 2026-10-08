@@ -1,0 +1,9 @@
+# Design
+
+Keep the existing Settings owner, DOM/native controls, saved/draft state and source identity. Reuse the project section navigation pattern from JobDetailModal: intentional block-start scrolling followed by focus with preventScroll. One local helper serves both route-selected focus and jump buttons; guard a missing target and optional scrollIntoView for non-layout test environments.
+
+Place runtime section navigation in normal document flow. This removes a measured333px overlay and avoids coupling focus offsets to dynamic navigation height. Section targets use bounded scroll margin and retain their existing visible outline; named actions remain in the same DOM/Tab order. No layout observer or alternate navigation state is needed.
+
+Constrain Settings flex/grid children and native fieldsets with zero minima; use minmax(0,1fr) for narrow single tracks. Bound nested token padding by available viewport and permit text/legends/previews/buttons to wrap without hiding overflow or reducing text. Native fields/selects use project rem text so actual200% sizing scales values. Use rem-based grid floors and wrap section headings/actions; reset the row flex basis in narrow column layouts to avoid artificial vertical gaps. Wrap Pacing heading/state pairs so enlarged badge/text stay within each card. Preserve styles elsewhere by scoping to Settings.
+
+Verification reuses existing production Settings smoke API and guarded empty test DB plus production route tests; external providers remain deterministic. Existing source-pacing fixture covers UI mutation/history/reset without shared writes; actual shared GET-only inspection checks current data and no commands. No service restart is planned for bind-mounted frontend; prove local/container source hashes and loaded behavior. Rollback is the small frontend diff; owned canary and DBs must be removed before completion.

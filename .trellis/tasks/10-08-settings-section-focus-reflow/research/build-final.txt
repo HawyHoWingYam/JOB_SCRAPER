@@ -1,0 +1,52 @@
+
+> jobsdb-scraper-frontend@0.1.0 build
+> vite build
+
+vite v5.4.21 building for production...
+transforming...
+✓ 1827 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                        0.46 kB │ gzip:  0.29 kB
+dist/assets/ConfirmActionDialog-BV2thw7w.css           0.43 kB │ gzip:  0.29 kB
+dist/assets/OfferTodayKeywordPacksPage-BoCxc11d.css    0.82 kB │ gzip:  0.36 kB
+dist/assets/TaskControlBoardPage-DfSFDLAi.css          3.48 kB │ gzip:  1.10 kB
+dist/assets/TaskControlWizard-BTCAbjJa.css             6.78 kB │ gzip:  1.89 kB
+dist/assets/Dashboard-DeSFUQJ2.css                     9.73 kB │ gzip:  1.78 kB
+dist/assets/ManualJobForm-CtqArOGk.css                 9.95 kB │ gzip:  2.22 kB
+dist/assets/CompaniesPage-DBK1k5bv.css                10.03 kB │ gzip:  2.06 kB
+dist/assets/CrawlTasksPage-BqWYPqLb.css               10.72 kB │ gzip:  1.97 kB
+dist/assets/AIEnrichmentPage--V0Jzc58.css             11.70 kB │ gzip:  2.18 kB
+dist/assets/AISettingsPage-BEaFS0OQ.css               12.25 kB │ gzip:  2.25 kB
+dist/assets/JobBrowser-UZSqKmeh.css                   14.50 kB │ gzip:  2.84 kB
+dist/assets/index-DAErNhIA.css                        17.45 kB │ gzip:  3.83 kB
+dist/assets/chevron-right-B6tSKB6R.js                  0.30 kB │ gzip:  0.25 kB
+dist/assets/x-B_elp4HJ.js                              0.33 kB │ gzip:  0.26 kB
+dist/assets/Dashboard-BaaCHGoR.js                      0.34 kB │ gzip:  0.27 kB
+dist/assets/rotate-ccw-Chf_Zkjx.js                     0.37 kB │ gzip:  0.29 kB
+dist/assets/activity-CvFs76Zm.js                       0.41 kB │ gzip:  0.31 kB
+dist/assets/refresh-ccw-DfOJ3FKL.js                    0.49 kB │ gzip:  0.33 kB
+dist/assets/controlTime-C7mTGanW.js                    0.54 kB │ gzip:  0.37 kB
+dist/assets/sparkles-BTsEbkSC.js                       0.67 kB │ gzip:  0.39 kB
+dist/assets/settingsRoute-CHBixlAV.js                  1.06 kB │ gzip:  0.62 kB
+dist/assets/boardRoute-Bls5GHU0.js                     1.11 kB │ gzip:  0.65 kB
+dist/assets/PaginationControl-CLnjnHN-.js              1.25 kB │ gzip:  0.67 kB
+dist/assets/AddJobPage-CrKLgyOY.js                     1.35 kB │ gzip:  0.73 kB
+dist/assets/wizardDraft-DgYVpj3L.js                    2.22 kB │ gzip:  0.98 kB
+dist/assets/useModalDialog-CUDgSHa1.js                 2.64 kB │ gzip:  1.21 kB
+dist/assets/ConfirmActionDialog-iGGgl1xs.js            3.36 kB │ gzip:  1.42 kB
+dist/assets/client-bObmCJzA.js                         4.26 kB │ gzip:  1.75 kB
+dist/assets/OfferTodayKeywordPacksPage-D8CJm5HT.js     4.89 kB │ gzip:  1.90 kB
+dist/assets/controlApi-CYMEBoMC.js                     5.03 kB │ gzip:  1.81 kB
+dist/assets/boardApi-DsTUBPau.js                       7.31 kB │ gzip:  2.32 kB
+dist/assets/TaskControlBoardPage-BmqhrnKr.js          16.04 kB │ gzip:  4.98 kB
+dist/assets/Dashboard-BEnZrZsA.js                     16.96 kB │ gzip:  4.91 kB
+dist/assets/ManualJobForm-Ci4ZLHY1.js                 17.40 kB │ gzip:  5.24 kB
+dist/assets/CompaniesPage-DpBiDH1Z.js                 23.18 kB │ gzip:  7.11 kB
+dist/assets/AISettingsPage-Cdn1jEGl.js                38.18 kB │ gzip: 11.16 kB
+dist/assets/AIEnrichmentPage-BcfLk3n2.js              38.75 kB │ gzip: 11.06 kB
+dist/assets/TaskControlWizard-UW3jKdYN.js             41.23 kB │ gzip: 10.49 kB
+dist/assets/CrawlTasksPage-BlKV-9gr.js                44.77 kB │ gzip: 12.27 kB
+dist/assets/JobBrowser-B3j8AAmp.js                    82.78 kB │ gzip: 26.28 kB
+dist/assets/index-CMW7_A2L.js                        213.51 kB │ gzip: 66.89 kB
+✓ built in 1.69s

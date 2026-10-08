@@ -27,6 +27,12 @@ const PROFILE_LABELS = {
 // attempts. Leave margin for transport retry delays and response consumption.
 const PROFILE_PROBE_TIMEOUT_MS = 660000;
 
+function focusRuntimeSection(id) {
+  const section = document.getElementById(`settings-${id}`);
+  section?.scrollIntoView?.({ block: "start", inline: "nearest" });
+  section?.focus({ preventScroll: true });
+}
+
 function requireSettingsPayload(payload) {
   if (!['persisted_config', 'effective_config', 'provider_catalog'].every(key =>
     payload?.[key] && typeof payload[key] === 'object' && !Array.isArray(payload[key]))) {
@@ -617,6 +623,12 @@ function ProfileSection({
     selectedProvider,
   );
   const customApiFormatOptions = getCustomApiFormatOptions(settingsPayload);
+  const selectedApiFormat = normalizeApiFormatValue(
+    providerValues.api_format || "", settingsPayload,
+  );
+  const selectedApiFormatLabel = customApiFormatOptions.find(
+    option => option.value === selectedApiFormat,
+  )?.label || selectedApiFormat;
   const showProviderSetupHint =
     providerFields.length === 0 && !secretRequestKey;
   const draftChanged = JSON.stringify(formState) !== JSON.stringify(createProfileState(settingsPayload, profileKey));
@@ -693,28 +705,30 @@ function ProfileSection({
             <label className="ai-settings-field" key={field.key}>
               <span>{field.label}</span>
               {field.key === "api_format" ? (
-                <select
-                  aria-label={`${profileLabel} ${field.label}`}
-                  value={normalizeApiFormatValue(
-                    providerValues[field.key] || "",
-                    settingsPayload,
-                  )}
-                  onChange={(event) =>
-                    updateProfileField(
-                      profileKey,
-                      selectedProvider,
-                      field.key,
-                      event.target.value,
-                    )
-                  }
-                  disabled={saving}
-                >
-                  {customApiFormatOptions.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
+                <>
+                  <select
+                    aria-label={`${profileLabel} ${field.label}`}
+                    value={selectedApiFormat}
+                    onChange={(event) =>
+                      updateProfileField(
+                        profileKey,
+                        selectedProvider,
+                        field.key,
+                        event.target.value,
+                      )
+                    }
+                    disabled={saving}
+                  >
+                    {customApiFormatOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                  <span className="ai-settings-field-hint" aria-hidden="true">
+                    Selected format: {selectedApiFormatLabel}
+                  </span>
+                </>
               ) : (
                 <input
                   aria-label={`${profileLabel} ${field.label}`}
@@ -844,7 +858,7 @@ function AIRuntimeSettings({ profileFocus }) {
   }, [dirty]);
   useEffect(() => {
     if (!loading && profileFocus) {
-      document.getElementById(`settings-${profileFocus}`)?.focus();
+      focusRuntimeSection(profileFocus);
     }
   }, [loading, profileFocus]);
 
@@ -1117,7 +1131,7 @@ function AIRuntimeSettings({ profileFocus }) {
       </div>
 
       <nav className="ai-settings-jump-nav" aria-label="Runtime configuration sections">
-        {[["jobs", "AI Enrichment profile"], ["companies", "Companies profile"], ["throughput", "Throughput"]].map(([id, label]) => <button type="button" key={id} onClick={() => document.getElementById(`settings-${id}`)?.focus()}>{label}</button>)}
+        {[["jobs", "AI Enrichment profile"], ["companies", "Companies profile"], ["throughput", "Throughput"]].map(([id, label]) => <button type="button" key={id} onClick={() => focusRuntimeSection(id)}>{label}</button>)}
       </nav>
       <section className="ai-settings-summary-grid">
         <SummaryCard

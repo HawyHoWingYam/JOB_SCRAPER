@@ -1,0 +1,51 @@
+(node:67352) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[WebServer] (node:67384) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+
+Running 1 test using 1 worker
+
+(node:67388) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:67388) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:67388) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[1/1] e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 320/200%
+  1) e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 320/200%
+
+    Error: expect(received).toBeLessThanOrEqual(expected)
+
+    Expected: <= 64
+    Received:    292.8125
+
+       at settingsReflowAssertions.js:79
+
+      77 |   expect(bounds.headingHit).toBe(true);
+      78 |   expect(bounds.outline).not.toBe("none");
+    > 79 |   if (bounds.actionGap !== null) expect(bounds.actionGap).toBeLessThanOrEqual(bounds.maximumActionGap);
+         |                                                           ^
+      80 | }
+      81 |
+      82 | export async function setSettingsTextSize(page, scale) {
+        at expectSettingsDestination (/Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/settingsReflowAssertions.js:79:59)
+        at /Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/settingsSectionReflow.spec.js:54:7
+
+    Error Context: ../../../../../../tmp/job-scraper-live-playwright/settingsSectionReflow-Sett-acfe1-ocus-and-reflow-at-320-200-/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../../../../../tmp/job-scraper-live-playwright/settingsSectionReflow-Sett-acfe1-ocus-and-reflow-at-320-200-/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../../../../../tmp/job-scraper-live-playwright/settingsSectionReflow-Sett-acfe1-ocus-and-reflow-at-320-200-/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+  1 failed
+    e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 320/200%

@@ -1,0 +1,20 @@
+{
+  "canary": {
+    "name": "settings-section-reflow-canary",
+    "exit_code": 0,
+    "removed": true
+  },
+  "databases": {
+    "settings_section_reflow_contract_test": {
+      "connections_before_drop": 0,
+      "present_after": false
+    },
+    "settings_section_reflow_browser_test": {
+      "connections_before_drop": 0,
+      "present_after": false
+    }
+  },
+  "shared_jobsdb_oid": 16384,
+  "temporary_vite_5174_absent": true,
+  "owned_configs_removed": true
+}

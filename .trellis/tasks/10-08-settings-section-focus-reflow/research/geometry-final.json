@@ -1,0 +1,746 @@
+[
+  {
+    "width": 1366,
+    "scale": 1,
+    "initial": {
+      "rootSize": "16px",
+      "main": {
+        "x": 228,
+        "y": 0,
+        "width": 1138,
+        "height": 900,
+        "right": 1366,
+        "bottom": 900,
+        "client": 1138,
+        "scroll": 1138
+      },
+      "nav": {
+        "x": 252,
+        "y": 381.671875,
+        "width": 1090,
+        "height": 58,
+        "right": 1342,
+        "bottom": 439.671875,
+        "client": 1088,
+        "scroll": 1088
+      },
+      "focused": "",
+      "targets": {
+        "jobs": {
+          "x": 252,
+          "y": 737.0625,
+          "width": 1090,
+          "height": 967.546875,
+          "right": 1342,
+          "bottom": 1704.609375,
+          "client": 1088,
+          "scroll": 1088
+        },
+        "companies": {
+          "x": 252,
+          "y": 1720.609375,
+          "width": 1090,
+          "height": 1005.140625,
+          "right": 1342,
+          "bottom": 2725.75,
+          "client": 1088,
+          "scroll": 1088
+        },
+        "throughput": {
+          "x": 252,
+          "y": 2741.75,
+          "width": 1090,
+          "height": 399.78125,
+          "right": 1342,
+          "bottom": 3141.53125,
+          "client": 1088,
+          "scroll": 1088
+        }
+      },
+      "overflow": []
+    },
+    "jump": {
+      "rootSize": "16px",
+      "main": {
+        "x": 228,
+        "y": 0,
+        "width": 1138,
+        "height": 900,
+        "right": 1366,
+        "bottom": 900,
+        "client": 1138,
+        "scroll": 1138
+      },
+      "nav": {
+        "x": 252,
+        "y": -1323.328125,
+        "width": 1090,
+        "height": 58,
+        "right": 1342,
+        "bottom": -1265.328125,
+        "client": 1088,
+        "scroll": 1088
+      },
+      "focused": "settings-companies",
+      "targets": {
+        "jobs": {
+          "x": 252,
+          "y": -967.9375,
+          "width": 1090,
+          "height": 967.546875,
+          "right": 1342,
+          "bottom": -0.390625,
+          "client": 1088,
+          "scroll": 1088
+        },
+        "companies": {
+          "x": 252,
+          "y": 15.609375,
+          "width": 1090,
+          "height": 1005.140625,
+          "right": 1342,
+          "bottom": 1020.75,
+          "client": 1088,
+          "scroll": 1088
+        },
+        "throughput": {
+          "x": 252,
+          "y": 1036.75,
+          "width": 1090,
+          "height": 399.78125,
+          "right": 1342,
+          "bottom": 1436.53125,
+          "client": 1088,
+          "scroll": 1088
+        }
+      },
+      "overflow": []
+    },
+    "pacing": {
+      "client": 1138,
+      "scroll": 1138,
+      "overflow": []
+    },
+    "mutations": []
+  },
+  {
+    "width": 1366,
+    "scale": 2,
+    "initial": {
+      "rootSize": "32px",
+      "main": {
+        "x": 228,
+        "y": 0,
+        "width": 1138,
+        "height": 900,
+        "right": 1366,
+        "bottom": 900,
+        "client": 1138,
+        "scroll": 1138
+      },
+      "nav": {
+        "x": 276,
+        "y": 818.984375,
+        "width": 1042,
+        "height": 101,
+        "right": 1318,
+        "bottom": 919.984375,
+        "client": 1040,
+        "scroll": 1040
+      },
+      "focused": "",
+      "targets": {
+        "jobs": {
+          "x": 276,
+          "y": 1920.578125,
+          "width": 1042,
+          "height": 2561.5625,
+          "right": 1318,
+          "bottom": 4482.140625,
+          "client": 1040,
+          "scroll": 1040
+        },
+        "companies": {
+          "x": 276,
+          "y": 4514.140625,
+          "width": 1042,
+          "height": 2681.546875,
+          "right": 1318,
+          "bottom": 7195.6875,
+          "client": 1040,
+          "scroll": 1040
+        },
+        "throughput": {
+          "x": 276,
+          "y": 7227.6875,
+          "width": 1042,
+          "height": 753.59375,
+          "right": 1318,
+          "bottom": 7981.28125,
+          "client": 1040,
+          "scroll": 1040
+        }
+      },
+      "overflow": []
+    },
+    "jump": {
+      "rootSize": "32px",
+      "main": {
+        "x": 228,
+        "y": 0,
+        "width": 1138,
+        "height": 900,
+        "right": 1366,
+        "bottom": 900,
+        "client": 1138,
+        "scroll": 1138
+      },
+      "nav": {
+        "x": 276,
+        "y": -3663.015625,
+        "width": 1042,
+        "height": 101,
+        "right": 1318,
+        "bottom": -3562.015625,
+        "client": 1040,
+        "scroll": 1040
+      },
+      "focused": "settings-companies",
+      "targets": {
+        "jobs": {
+          "x": 276,
+          "y": -2561.421875,
+          "width": 1042,
+          "height": 2561.5625,
+          "right": 1318,
+          "bottom": 0.140625,
+          "client": 1040,
+          "scroll": 1040
+        },
+        "companies": {
+          "x": 276,
+          "y": 32.140625,
+          "width": 1042,
+          "height": 2681.546875,
+          "right": 1318,
+          "bottom": 2713.6875,
+          "client": 1040,
+          "scroll": 1040
+        },
+        "throughput": {
+          "x": 276,
+          "y": 2745.6875,
+          "width": 1042,
+          "height": 753.59375,
+          "right": 1318,
+          "bottom": 3499.28125,
+          "client": 1040,
+          "scroll": 1040
+        }
+      },
+      "overflow": []
+    },
+    "pacing": {
+      "client": 1138,
+      "scroll": 1138,
+      "overflow": []
+    },
+    "mutations": []
+  },
+  {
+    "width": 760,
+    "scale": 1,
+    "initial": {
+      "rootSize": "16px",
+      "main": {
+        "x": 0,
+        "y": 76,
+        "width": 760,
+        "height": 824,
+        "right": 760,
+        "bottom": 900,
+        "client": 760,
+        "scroll": 760
+      },
+      "nav": {
+        "x": 16,
+        "y": 449.671875,
+        "width": 728,
+        "height": 58,
+        "right": 744,
+        "bottom": 507.671875,
+        "client": 726,
+        "scroll": 726
+      },
+      "focused": "",
+      "targets": {
+        "jobs": {
+          "x": 16,
+          "y": 1080.0625,
+          "width": 728,
+          "height": 1231.328125,
+          "right": 744,
+          "bottom": 2311.390625,
+          "client": 726,
+          "scroll": 726
+        },
+        "companies": {
+          "x": 16,
+          "y": 2327.390625,
+          "width": 728,
+          "height": 1291.3125,
+          "right": 744,
+          "bottom": 3618.703125,
+          "client": 726,
+          "scroll": 726
+        },
+        "throughput": {
+          "x": 16,
+          "y": 3634.703125,
+          "width": 728,
+          "height": 399.78125,
+          "right": 744,
+          "bottom": 4034.484375,
+          "client": 726,
+          "scroll": 726
+        }
+      },
+      "overflow": []
+    },
+    "jump": {
+      "rootSize": "16px",
+      "main": {
+        "x": 0,
+        "y": 76,
+        "width": 760,
+        "height": 824,
+        "right": 760,
+        "bottom": 900,
+        "client": 760,
+        "scroll": 760
+      },
+      "nav": {
+        "x": 16,
+        "y": -1785.328125,
+        "width": 728,
+        "height": 58,
+        "right": 744,
+        "bottom": -1727.328125,
+        "client": 726,
+        "scroll": 726
+      },
+      "focused": "settings-companies",
+      "targets": {
+        "jobs": {
+          "x": 16,
+          "y": -1154.9375,
+          "width": 728,
+          "height": 1231.328125,
+          "right": 744,
+          "bottom": 76.390625,
+          "client": 726,
+          "scroll": 726
+        },
+        "companies": {
+          "x": 16,
+          "y": 92.390625,
+          "width": 728,
+          "height": 1291.3125,
+          "right": 744,
+          "bottom": 1383.703125,
+          "client": 726,
+          "scroll": 726
+        },
+        "throughput": {
+          "x": 16,
+          "y": 1399.703125,
+          "width": 728,
+          "height": 399.78125,
+          "right": 744,
+          "bottom": 1799.484375,
+          "client": 726,
+          "scroll": 726
+        }
+      },
+      "overflow": []
+    },
+    "pacing": {
+      "client": 760,
+      "scroll": 760,
+      "overflow": []
+    },
+    "mutations": []
+  },
+  {
+    "width": 760,
+    "scale": 2,
+    "initial": {
+      "rootSize": "32px",
+      "main": {
+        "x": 0,
+        "y": 76,
+        "width": 760,
+        "height": 824,
+        "right": 760,
+        "bottom": 900,
+        "client": 760,
+        "scroll": 760
+      },
+      "nav": {
+        "x": 30.390625,
+        "y": 902.953125,
+        "width": 699.21875,
+        "height": 184,
+        "right": 729.609375,
+        "bottom": 1086.953125,
+        "client": 697,
+        "scroll": 697
+      },
+      "focused": "",
+      "targets": {
+        "jobs": {
+          "x": 30.390625,
+          "y": 2791.234375,
+          "width": 699.21875,
+          "height": 3271.40625,
+          "right": 729.609375,
+          "bottom": 6062.640625,
+          "client": 697,
+          "scroll": 697
+        },
+        "companies": {
+          "x": 30.390625,
+          "y": 6094.640625,
+          "width": 699.21875,
+          "height": 3480.984375,
+          "right": 729.609375,
+          "bottom": 9575.625,
+          "client": 697,
+          "scroll": 697
+        },
+        "throughput": {
+          "x": 30.390625,
+          "y": 9607.625,
+          "width": 699.21875,
+          "height": 865.96875,
+          "right": 729.609375,
+          "bottom": 10473.59375,
+          "client": 697,
+          "scroll": 697
+        }
+      },
+      "overflow": []
+    },
+    "jump": {
+      "rootSize": "32px",
+      "main": {
+        "x": 0,
+        "y": 76,
+        "width": 760,
+        "height": 824,
+        "right": 760,
+        "bottom": 900,
+        "client": 760,
+        "scroll": 760
+      },
+      "nav": {
+        "x": 30.390625,
+        "y": -5084.046875,
+        "width": 699.21875,
+        "height": 184,
+        "right": 729.609375,
+        "bottom": -4900.046875,
+        "client": 697,
+        "scroll": 697
+      },
+      "focused": "settings-companies",
+      "targets": {
+        "jobs": {
+          "x": 30.390625,
+          "y": -3195.765625,
+          "width": 699.21875,
+          "height": 3271.40625,
+          "right": 729.609375,
+          "bottom": 75.640625,
+          "client": 697,
+          "scroll": 697
+        },
+        "companies": {
+          "x": 30.390625,
+          "y": 107.640625,
+          "width": 699.21875,
+          "height": 3480.984375,
+          "right": 729.609375,
+          "bottom": 3588.625,
+          "client": 697,
+          "scroll": 697
+        },
+        "throughput": {
+          "x": 30.390625,
+          "y": 3620.625,
+          "width": 699.21875,
+          "height": 865.96875,
+          "right": 729.609375,
+          "bottom": 4486.59375,
+          "client": 697,
+          "scroll": 697
+        }
+      },
+      "overflow": []
+    },
+    "pacing": {
+      "client": 760,
+      "scroll": 760,
+      "overflow": []
+    },
+    "mutations": []
+  },
+  {
+    "width": 320,
+    "scale": 1,
+    "initial": {
+      "rootSize": "16px",
+      "main": {
+        "x": 0,
+        "y": 76,
+        "width": 320,
+        "height": 824,
+        "right": 320,
+        "bottom": 900,
+        "client": 320,
+        "scroll": 320
+      },
+      "nav": {
+        "x": 12.796875,
+        "y": 641.234375,
+        "width": 294.40625,
+        "height": 106,
+        "right": 307.203125,
+        "bottom": 747.234375,
+        "client": 292,
+        "scroll": 292
+      },
+      "focused": "",
+      "targets": {
+        "jobs": {
+          "x": 12.796875,
+          "y": 1660.96875,
+          "width": 294.40625,
+          "height": 2103.046875,
+          "right": 307.203125,
+          "bottom": 3764.015625,
+          "client": 292,
+          "scroll": 292
+        },
+        "companies": {
+          "x": 12.796875,
+          "y": 3780.015625,
+          "width": 294.40625,
+          "height": 2153.03125,
+          "right": 307.203125,
+          "bottom": 5933.046875,
+          "client": 292,
+          "scroll": 292
+        },
+        "throughput": {
+          "x": 12.796875,
+          "y": 5949.046875,
+          "width": 294.40625,
+          "height": 535.15625,
+          "right": 307.203125,
+          "bottom": 6484.203125,
+          "client": 292,
+          "scroll": 292
+        }
+      },
+      "overflow": []
+    },
+    "jump": {
+      "rootSize": "16px",
+      "main": {
+        "x": 0,
+        "y": 76,
+        "width": 320,
+        "height": 824,
+        "right": 320,
+        "bottom": 900,
+        "client": 320,
+        "scroll": 320
+      },
+      "nav": {
+        "x": 12.796875,
+        "y": -3046.765625,
+        "width": 294.40625,
+        "height": 106,
+        "right": 307.203125,
+        "bottom": -2940.765625,
+        "client": 292,
+        "scroll": 292
+      },
+      "focused": "settings-companies",
+      "targets": {
+        "jobs": {
+          "x": 12.796875,
+          "y": -2027.03125,
+          "width": 294.40625,
+          "height": 2103.046875,
+          "right": 307.203125,
+          "bottom": 76.015625,
+          "client": 292,
+          "scroll": 292
+        },
+        "companies": {
+          "x": 12.796875,
+          "y": 92.015625,
+          "width": 294.40625,
+          "height": 2153.03125,
+          "right": 307.203125,
+          "bottom": 2245.046875,
+          "client": 292,
+          "scroll": 292
+        },
+        "throughput": {
+          "x": 12.796875,
+          "y": 2261.046875,
+          "width": 294.40625,
+          "height": 535.15625,
+          "right": 307.203125,
+          "bottom": 2796.203125,
+          "client": 292,
+          "scroll": 292
+        }
+      },
+      "overflow": []
+    },
+    "pacing": {
+      "client": 320,
+      "scroll": 320,
+      "overflow": []
+    },
+    "mutations": []
+  },
+  {
+    "width": 320,
+    "scale": 2,
+    "initial": {
+      "rootSize": "32px",
+      "main": {
+        "x": 0,
+        "y": 76,
+        "width": 320,
+        "height": 824,
+        "right": 320,
+        "bottom": 900,
+        "client": 320,
+        "scroll": 320
+      },
+      "nav": {
+        "x": 12.796875,
+        "y": 1496.15625,
+        "width": 294.40625,
+        "height": 333,
+        "right": 307.203125,
+        "bottom": 1829.15625,
+        "client": 292,
+        "scroll": 292
+      },
+      "focused": "",
+      "targets": {
+        "jobs": {
+          "x": 12.796875,
+          "y": 3967.703125,
+          "width": 294.40625,
+          "height": 4592.25,
+          "right": 307.203125,
+          "bottom": 8559.953125,
+          "client": 292,
+          "scroll": 292
+        },
+        "companies": {
+          "x": 12.796875,
+          "y": 8591.953125,
+          "width": 294.40625,
+          "height": 4682.421875,
+          "right": 307.203125,
+          "bottom": 13274.375,
+          "client": 292,
+          "scroll": 292
+        },
+        "throughput": {
+          "x": 12.796875,
+          "y": 13306.375,
+          "width": 294.40625,
+          "height": 1387.96875,
+          "right": 307.203125,
+          "bottom": 14694.34375,
+          "client": 292,
+          "scroll": 292
+        }
+      },
+      "overflow": []
+    },
+    "jump": {
+      "rootSize": "32px",
+      "main": {
+        "x": 0,
+        "y": 76,
+        "width": 320,
+        "height": 824,
+        "right": 320,
+        "bottom": 900,
+        "client": 320,
+        "scroll": 320
+      },
+      "nav": {
+        "x": 12.796875,
+        "y": -6987.84375,
+        "width": 294.40625,
+        "height": 333,
+        "right": 307.203125,
+        "bottom": -6654.84375,
+        "client": 292,
+        "scroll": 292
+      },
+      "focused": "settings-companies",
+      "targets": {
+        "jobs": {
+          "x": 12.796875,
+          "y": -4516.296875,
+          "width": 294.40625,
+          "height": 4592.25,
+          "right": 307.203125,
+          "bottom": 75.953125,
+          "client": 292,
+          "scroll": 292
+        },
+        "companies": {
+          "x": 12.796875,
+          "y": 107.953125,
+          "width": 294.40625,
+          "height": 4682.421875,
+          "right": 307.203125,
+          "bottom": 4790.375,
+          "client": 292,
+          "scroll": 292
+        },
+        "throughput": {
+          "x": 12.796875,
+          "y": 4822.375,
+          "width": 294.40625,
+          "height": 1387.96875,
+          "right": 307.203125,
+          "bottom": 6210.34375,
+          "client": 292,
+          "scroll": 292
+        }
+      },
+      "overflow": []
+    },
+    "pacing": {
+      "client": 320,
+      "scroll": 320,
+      "overflow": []
+    },
+    "mutations": []
+  }
+]

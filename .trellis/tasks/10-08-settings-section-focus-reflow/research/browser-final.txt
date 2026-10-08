@@ -1,0 +1,32 @@
+(node:67559) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[WebServer] (node:67607) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+
+Running 13 tests using 1 worker
+
+(node:67616) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:67616) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:67616) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[1/13] e2e/scheduler/settingsWorkflow.spec.js:20:3 › Settings retry, draft continuity, save/test and return at 1366/100%
+[2/13] e2e/scheduler/settingsWorkflow.spec.js:20:3 › Settings retry, draft continuity, save/test and return at 1440/100%
+[3/13] e2e/scheduler/settingsWorkflow.spec.js:20:3 › Settings retry, draft continuity, save/test and return at 760/100%
+[4/13] e2e/scheduler/settingsWorkflow.spec.js:20:3 › Settings retry, draft continuity, save/test and return at 320/100%
+[5/13] e2e/scheduler/settingsWorkflow.spec.js:20:3 › Settings retry, draft continuity, save/test and return at 1366/200%
+[6/13] e2e/scheduler/settingsWorkflow.spec.js:20:3 › Settings retry, draft continuity, save/test and return at 760/200%
+[7/13] e2e/scheduler/settingsWorkflow.spec.js:20:3 › Settings retry, draft continuity, save/test and return at 320/200%
+[8/13] e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 1366/100%
+[9/13] e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 1366/200%
+[10/13] e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 760/100%
+[11/13] e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 760/200%
+[12/13] e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 320/100%
+[13/13] e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 320/200%
+  13 passed (35.4s)

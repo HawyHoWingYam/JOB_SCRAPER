@@ -1,0 +1,9 @@
+{
+  "model_calls": 145,
+  "search_calls": 0,
+  "external_boundary": "deterministic",
+  "control": {
+    "failed_scope": null,
+    "search_mode": "unsupported"
+  }
+}

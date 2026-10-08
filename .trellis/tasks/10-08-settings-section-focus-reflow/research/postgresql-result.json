@@ -1,0 +1,9 @@
+{
+  "tests": "tests/test_settings_profile_lifecycle.py",
+  "passed": 7,
+  "warnings": 64,
+  "seconds": 1.17,
+  "database": "settings_section_reflow_contract_test",
+  "external_probes": "deterministic",
+  "source": "authoritative exec session 42782 exit0; unchanged production routes/services"
+}

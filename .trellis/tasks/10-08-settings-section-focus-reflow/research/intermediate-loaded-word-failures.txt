@@ -1,0 +1,180 @@
+(node:66774) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+
+Running 19 tests using 1 worker
+
+(node:66776) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:66776) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:66776) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[1/19] e2e/scheduler/settingsWorkflow.spec.js:20:3 › Settings retry, draft continuity, save/test and return at 1366/100%
+[2/19] e2e/scheduler/settingsWorkflow.spec.js:20:3 › Settings retry, draft continuity, save/test and return at 1440/100%
+[3/19] e2e/scheduler/settingsWorkflow.spec.js:20:3 › Settings retry, draft continuity, save/test and return at 760/100%
+[4/19] e2e/scheduler/settingsWorkflow.spec.js:20:3 › Settings retry, draft continuity, save/test and return at 320/100%
+[5/19] e2e/scheduler/settingsWorkflow.spec.js:20:3 › Settings retry, draft continuity, save/test and return at 1366/200%
+[6/19] e2e/scheduler/settingsWorkflow.spec.js:20:3 › Settings retry, draft continuity, save/test and return at 760/200%
+  1) e2e/scheduler/settingsWorkflow.spec.js:20:3 › Settings retry, draft continuity, save/test and return at 760/200%
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 4
+
+    - Array []
+    + Array [
+    +   "configuration",
+    +   "configuration",
+    + ]
+
+       at settingsReflowAssertions.js:45
+
+      43 |       return result;
+      44 |     });
+    > 45 |   expect(splitWords).toEqual([]);
+         |                      ^
+      46 | }
+      47 |
+      48 | export async function expectSettingsDestination(page, id) {
+        at expectSettingsActionWords (/Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/settingsReflowAssertions.js:45:22)
+        at expectSettingsBounds (/Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/settingsReflowAssertions.js:17:3)
+        at /Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/scheduler/settingsWorkflow.spec.js:42:5
+
+    Error Context: ../../../../../../tmp/settings-reflow-loaded-playwright/scheduler-settingsWorkflow-480c1-test-and-return-at-760-200-/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../../../../../tmp/settings-reflow-loaded-playwright/scheduler-settingsWorkflow-480c1-test-and-return-at-760-200-/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../../../../../tmp/settings-reflow-loaded-playwright/scheduler-settingsWorkflow-480c1-test-and-return-at-760-200-/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+(node:66843) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:66843) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:66843) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[7/19] e2e/scheduler/settingsWorkflow.spec.js:20:3 › Settings retry, draft continuity, save/test and return at 320/200%
+[8/19] e2e/settingsProfileReadiness.spec.js:14:3 › Settings actual draft/test/save/failure/read recovery at 1366/100%
+[9/19] e2e/settingsProfileReadiness.spec.js:14:3 › Settings actual draft/test/save/failure/read recovery at 1366/200%
+[10/19] e2e/settingsProfileReadiness.spec.js:14:3 › Settings actual draft/test/save/failure/read recovery at 760/100%
+[11/19] e2e/settingsProfileReadiness.spec.js:14:3 › Settings actual draft/test/save/failure/read recovery at 760/200%
+  2) e2e/settingsProfileReadiness.spec.js:14:3 › Settings actual draft/test/save/failure/read recovery at 760/200%
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 4
+
+    - Array []
+    + Array [
+    +   "configuration",
+    +   "configuration",
+    + ]
+
+       at settingsReflowAssertions.js:45
+
+      43 |       return result;
+      44 |     });
+    > 45 |   expect(splitWords).toEqual([]);
+         |                      ^
+      46 | }
+      47 |
+      48 | export async function expectSettingsDestination(page, id) {
+        at expectSettingsActionWords (/Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/settingsReflowAssertions.js:45:22)
+        at expectSettingsBounds (/Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/settingsReflowAssertions.js:17:3)
+        at /Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/settingsProfileReadiness.spec.js:71:5
+
+    Error Context: ../../../../../../tmp/settings-reflow-loaded-playwright/settingsProfileReadiness-S-49711-e-read-recovery-at-760-200-/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../../../../../tmp/settings-reflow-loaded-playwright/settingsProfileReadiness-S-49711-e-read-recovery-at-760-200-/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../../../../../tmp/settings-reflow-loaded-playwright/settingsProfileReadiness-S-49711-e-read-recovery-at-760-200-/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+(node:66873) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:66873) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:66873) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[12/19] e2e/settingsProfileReadiness.spec.js:14:3 › Settings actual draft/test/save/failure/read recovery at 320/100%
+[13/19] e2e/settingsProfileReadiness.spec.js:14:3 › Settings actual draft/test/save/failure/read recovery at 320/200%
+[14/19] e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 1366/100%
+[15/19] e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 1366/200%
+[16/19] e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 760/100%
+[17/19] e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 760/200%
+  3) e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 760/200%
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  - 1
+    + Received  + 4
+
+    - Array []
+    + Array [
+    +   "configuration",
+    +   "configuration",
+    + ]
+
+       at settingsReflowAssertions.js:45
+
+      43 |       return result;
+      44 |     });
+    > 45 |   expect(splitWords).toEqual([]);
+         |                      ^
+      46 | }
+      47 |
+      48 | export async function expectSettingsDestination(page, id) {
+        at expectSettingsActionWords (/Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/settingsReflowAssertions.js:45:22)
+        at expectSettingsBounds (/Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/settingsReflowAssertions.js:17:3)
+        at /Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/settingsSectionReflow.spec.js:55:7
+
+    Error Context: ../../../../../../tmp/settings-reflow-loaded-playwright/settingsSectionReflow-Sett-fdbec-ocus-and-reflow-at-760-200-/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../../../../../tmp/settings-reflow-loaded-playwright/settingsSectionReflow-Sett-fdbec-ocus-and-reflow-at-760-200-/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../../../../../tmp/settings-reflow-loaded-playwright/settingsSectionReflow-Sett-fdbec-ocus-and-reflow-at-760-200-/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+(node:66899) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:66899) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:66899) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[18/19] e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 320/100%
+[19/19] e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 320/200%
+  3 failed
+    e2e/scheduler/settingsWorkflow.spec.js:20:3 › Settings retry, draft continuity, save/test and return at 760/200%
+    e2e/settingsProfileReadiness.spec.js:14:3 › Settings actual draft/test/save/failure/read recovery at 760/200%
+    e2e/settingsSectionReflow.spec.js:14:5 › Settings actual read-only focus and reflow at 760/200%
+  16 passed (48.6s)
