@@ -1,0 +1,1531 @@
+
+> jobsdb-scraper-frontend@0.1.0 test
+> vitest run
+
+
+ RUN  v2.1.9 /Users/karashawy/Documents/github/JOB_SCRAPER/frontend
+
+(node:72014) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72018) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72015) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72016) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72017) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72020) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72019) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+stderr | src/components/settings/AISettingsPage.test.jsx > AISettingsPage > keeps the settings form unavailable while loading or when its initial request fails
+APP_MONITOR api.request_failed {
+  requestId: 'req-011be76f-2c90-483d-986e-873ecd054782',
+  method: 'GET',
+  status: 503,
+  url: '/api/settings/ai',
+  durationMs: 38,
+  detail: 'Request failed with status 503'
+}
+
+stderr | src/components/settings/AISettingsPage.test.jsx > AISettingsPage > ends a hanging settings read and permits retry
+APP_MONITOR api.request_failed {
+  requestId: 'req-faf8b096-b355-46f7-a9eb-8cb473350546',
+  method: 'GET',
+  url: '/api/settings/ai',
+  durationMs: 15000,
+  detail: 'Request timed out after 15000 ms'
+}
+
+stderr | src/components/companies/CompaniesPage.test.jsx > CompaniesPage > shows list loading and failure separately from an empty successful search
+APP_MONITOR api.request_failed {
+  requestId: 'req-db6e7e98-e0c5-4199-ad82-e5e90ac73262',
+  method: 'GET',
+  url: '/api/companies?status=pending&page=1&page_size=25',
+  durationMs: 14,
+  detail: 'Company list unavailable'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > recovers a shrinking result page and keeps the selected task and filters
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-3739cacd-e58b-4d17-9a9e-0e45ede24ff5',
+  url: '/api/crawl-jobs/tasks?page=3&page_size=10&time_range=all&status=running&source_site=jobsdb'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > recovers a shrinking result page and keeps the selected task and filters
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-e92062f6-b550-4791-8c17-ea0f8706e17c',
+  url: '/api/crawl-jobs/tasks?page=2&page_size=10&time_range=all&status=running&source_site=jobsdb'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-e92062f6-b550-4791-8c17-ea0f8706e17c',
+  itemCount: 1,
+  total: 20
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > canonicalizes an empty result to page one and preserves the audit view
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-a437d2f1-92f4-48db-92ae-0b78dae4fe09',
+  url: '/api/crawl-jobs/tasks?page=99&page_size=10&time_range=all&status=failed'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > canonicalizes an empty result to page one and preserves the audit view
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-45deae4d-ff0c-4d4b-8cca-d7208859da32',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all&status=failed'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-45deae4d-ff0c-4d4b-8cca-d7208859da32',
+  itemCount: 0,
+  total: 0
+}
+
+stderr | src/components/ai/AIEnrichmentPage.test.jsx > AIEnrichmentPage > keeps partial bootstrap truthful when one console request times out
+APP_MONITOR api.request_failed {
+  requestId: 'req-26f24e9b-46dd-43fd-b026-89d87aba0517',
+  method: 'GET',
+  url: '/api/ai/overview',
+  durationMs: 8000,
+  detail: 'Request timed out after 8000 ms'
+}
+
+stderr | src/components/ai/AIEnrichmentPage.test.jsx > AIEnrichmentPage > does not fabricate queue metrics when both bootstrap requests fail
+APP_MONITOR api.request_failed {
+  requestId: 'req-aa355e73-3ab9-40f9-9c1f-37d1d1b120ee',
+  method: 'GET',
+  url: '/api/ai/overview',
+  durationMs: 0,
+  detail: 'bootstrap unavailable'
+}
+APP_MONITOR api.request_failed {
+  requestId: 'req-3caf80cd-5d6a-49e6-9157-6fbe2f7da8af',
+  method: 'GET',
+  url: '/api/ai/runs?monitor=true',
+  durationMs: 0,
+  detail: 'bootstrap unavailable'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > ignores a late shrinking response after navigating to a different scope
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-c89d5320-43db-4a8c-b1b7-5deda870fb4e',
+  url: '/api/crawl-jobs/tasks?page=3&page_size=10&time_range=all'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > ignores a late shrinking response after navigating to a different scope
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-d5e04c2e-3dde-415d-81b2-d952108bd0b1',
+  url: '/api/crawl-jobs/tasks?page=2&page_size=10&time_range=all&status=running'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-d5e04c2e-3dde-415d-81b2-d952108bd0b1',
+  itemCount: 1,
+  total: 20
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > invalidates the old list synchronously at the hashchange boundary
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-1a8dd1bc-b925-440b-bde2-4bd469ed1077',
+  url: '/api/crawl-jobs/tasks?page=3&page_size=10&time_range=all'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > invalidates the old list synchronously at the hashchange boundary
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-59091540-5a49-4558-bbb6-f1faf0f90ad0',
+  url: '/api/crawl-jobs/tasks?page=2&page_size=10&time_range=all&status=running'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-59091540-5a49-4558-bbb6-f1faf0f90ad0',
+  itemCount: 1,
+  total: 20
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > does not let a pending list correction reopen Crawl Tasks after leaving
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-63efa500-5ce6-4677-9e48-e1173b34c4cd',
+  url: '/api/crawl-jobs/tasks?page=3&page_size=10&time_range=all'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > retains a task and audit view opened immediately before a shrinking response
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-905c12cf-8eaa-4715-a580-3f8acf1416bd',
+  url: '/api/crawl-jobs/tasks?page=3&page_size=10&time_range=all'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > retains a task and audit view opened immediately before a shrinking response
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-12857f97-6029-4204-b44f-d82ead5671a5',
+  url: '/api/crawl-jobs/tasks?page=2&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-12857f97-6029-4204-b44f-d82ead5671a5',
+  itemCount: 1,
+  total: 20
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > keeps slow cancelling list and detail polls single-flight and cancels both on exit
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-4797f4c3-bae0-4d5d-9f9a-5147d18c847b',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-4797f4c3-bae0-4d5d-9f9a-5147d18c847b',
+  itemCount: 1,
+  total: 1
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > keeps slow cancelling list and detail polls single-flight and cancels both on exit
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'poll',
+  requestId: 'req-6d05916d-9507-4df7-87ec-fefc48582b53',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > keeps slow cancelling list and detail polls single-flight and cancels both on exit
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'poll',
+  requestId: 'req-6d05916d-9507-4df7-87ec-fefc48582b53',
+  itemCount: 1,
+  total: 1
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > keeps slow cancelling list and detail polls single-flight and cancels both on exit
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'poll',
+  requestId: 'req-d7b66729-9b42-402b-a6a3-6d37a38c4215',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+
+stderr | src/components/JobDetailModal.test.jsx > JobDetailModal > cancels both obsolete target reads and ignores late failure during a current Back read
+APP_MONITOR api.request_failed {
+  requestId: 'req-7314ce66-eb90-4339-9123-6b81a420843c',
+  method: 'GET',
+  url: 'http://localhost/api/jobs/job-2',
+  durationMs: 0,
+  detail: 'Obsolete detail failure'
+}
+APP_MONITOR api.request_failed {
+  requestId: 'req-8a1809b7-667e-4dbe-817f-0fcafdcdab8d',
+  method: 'GET',
+  url: 'http://localhost/api/jobs/job-2/similar',
+  durationMs: 0,
+  detail: 'Obsolete related failure'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > uses a one-minute refresh interval and keeps manual refresh
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-22496d33-bd3e-4b40-a3e5-1153866b972a',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-22496d33-bd3e-4b40-a3e5-1153866b972a',
+  itemCount: 1,
+  total: 1
+}
+
+stderr | src/components/JobDetailModal.test.jsx > JobDetailModal > shows current target failure 404 with Back and an explicit complete retry
+APP_MONITOR api.request_failed {
+  requestId: 'req-94b9b066-d5c4-4acc-a1aa-ac0d7fac3651',
+  method: 'GET',
+  url: 'http://localhost/api/jobs/job-2/similar',
+  durationMs: 0,
+  detail: 'Related temporarily unavailable'
+}
+APP_MONITOR api.request_failed {
+  requestId: 'req-26067758-8c26-40ff-bdb2-dc61dc00fa72',
+  method: 'GET',
+  status: 404,
+  url: 'http://localhost/api/jobs/job-2',
+  durationMs: 0,
+  detail: 'Detail temporarily unavailable'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > uses a one-minute refresh interval and keeps manual refresh
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'manual_refresh',
+  requestId: 'req-88a46a4f-febf-4501-bf74-f05283f7b2ce',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'manual_refresh',
+  requestId: 'req-88a46a4f-febf-4501-bf74-f05283f7b2ce',
+  itemCount: 1,
+  total: 1
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > shows raw IDs only when the list snapshot contains the optional field
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-5232d1e4-7da1-4377-b5c2-d8ab66e500da',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-5232d1e4-7da1-4377-b5c2-d8ab66e500da',
+  itemCount: 1,
+  total: 1
+}
+
+stderr | src/components/companies/CompaniesPage.test.jsx > CompaniesPage > resets to page 1 when search or status filters change
+APP_MONITOR api.request_failed {
+  requestId: 'req-bddde751-f824-411e-b46a-1a633641b477',
+  method: 'GET',
+  url: '/api/companies?status=all&page=1&page_size=25',
+  durationMs: 2,
+  detail: 'Unhandled companies query: status=all&q=&page=1&page_size=25'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > shows raw IDs only when the list snapshot contains the optional field
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-2aca0941-d00b-47e3-aebd-e3b901e61dca',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-2aca0941-d00b-47e3-aebd-e3b901e61dca',
+  itemCount: 1,
+  total: 1
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > keeps list metrics while rendering normalized detail data separately
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-a06590bf-8764-45d8-9d64-cf1f38c4b6c0',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-a06590bf-8764-45d8-9d64-cf1f38c4b6c0',
+  itemCount: 1,
+  total: 1
+}
+
+stderr | src/components/JobDetailModal.test.jsx > JobDetailModal > shows current target failure 503 with Back and an explicit complete retry
+APP_MONITOR api.request_failed {
+  requestId: 'req-f6bbf9ec-d081-4e2c-ae27-a77c6c6409c9',
+  method: 'GET',
+  url: 'http://localhost/api/jobs/job-2/similar',
+  durationMs: 0,
+  detail: 'Related temporarily unavailable'
+}
+APP_MONITOR api.request_failed {
+  requestId: 'req-a785d82f-7631-488d-8057-b09a54cb40b9',
+  method: 'GET',
+  status: 503,
+  url: 'http://localhost/api/jobs/job-2',
+  durationMs: 0,
+  detail: 'Detail temporarily unavailable'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > renders observed zero values for common detail list metrics
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-14f669b9-2f30-4855-9967-c99cef5e410c',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-14f669b9-2f30-4855-9967-c99cef5e410c',
+  itemCount: 1,
+  total: 1
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > separates an OfferToday segment from the remaining global backlog
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-a48f133e-8433-49da-8f61-7f20fc0cd7dc',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-a48f133e-8433-49da-8f61-7f20fc0cd7dc',
+  itemCount: 1,
+  total: 1
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > distinguishes a completed partial listing from a complete crawl
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-d80f6e2f-9842-4ed3-a1dd-260d23099289',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-d80f6e2f-9842-4ed3-a1dd-260d23099289',
+  itemCount: 1,
+  total: 1
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage list projections > keeps cancelled partial listings labelled by their terminal status
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-495553b5-5591-43b3-ba9d-e1e9e03efa1d',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-495553b5-5591-43b3-ba9d-e1e9e03efa1d',
+  itemCount: 1,
+  total: 1
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage normalized Task Details > labels terminal detail backlog without offering a recovery run
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-aa36a248-ed53-4b16-a1c0-8fac5e55e14a',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-aa36a248-ed53-4b16-a1c0-8fac5e55e14a',
+  itemCount: 1,
+  total: 1
+}
+
+stderr | src/components/JobDetailModal.test.jsx > JobDetailModal > bounds hanging target reads and returns safely after both deadlines
+APP_MONITOR api.request_failed {
+  requestId: 'req-54eb0fc9-f672-4cb8-a207-faf0f0246113',
+  method: 'GET',
+  url: 'http://localhost/api/jobs/job-2/similar',
+  durationMs: 10000,
+  detail: 'Request timed out after 10000 ms'
+}
+
+stderr | src/components/JobDetailModal.test.jsx > JobDetailModal > bounds hanging target reads and returns safely after both deadlines
+APP_MONITOR api.request_failed {
+  requestId: 'req-7bafbcdd-f4a0-42ac-8e69-0f3057bce2d2',
+  method: 'GET',
+  url: 'http://localhost/api/jobs/job-2',
+  durationMs: 15000,
+  detail: 'Request timed out after 15000 ms'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage normalized Task Details > loads a deep-linked task directly even when it is absent from the list
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-4ba5d1ab-0d68-405b-8b36-6675ac03280e',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-4ba5d1ab-0d68-405b-8b36-6675ac03280e',
+  itemCount: 0,
+  total: 0
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage normalized Task Details > shows a structured error for an unknown deep-linked task
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-87caaeb9-4846-409f-a255-dda5c3162690',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-87caaeb9-4846-409f-a255-dda5c3162690',
+  itemCount: 0,
+  total: 0
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage normalized Task Details > renders only safe normalized issue and manual-action guidance
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-071e0041-6111-4b62-ac99-873d1ca56846',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-071e0041-6111-4b62-ac99-873d1ca56846',
+  itemCount: 1,
+  total: 1
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage normalized Task Details > refreshes the list and normalized jobsdb details after explicit recovery
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-755b0bd8-abe9-42a8-8665-241ab8487003',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-755b0bd8-abe9-42a8-8665-241ab8487003',
+  itemCount: 1,
+  total: 1
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage normalized Task Details > refreshes the list and normalized jobsdb details after explicit recovery
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'recovery',
+  requestId: 'req-79f723bd-3e1e-43a7-995a-a9b7b0ab3eb0',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'recovery',
+  requestId: 'req-79f723bd-3e1e-43a7-995a-a9b7b0ab3eb0',
+  itemCount: 1,
+  total: 1
+}
+
+stderr | src/components/companies/CompaniesPage.test.jsx > CompaniesPage > keeps a list read failure independent from a successful run start
+APP_MONITOR api.request_failed {
+  requestId: 'req-61d561e0-cd6c-4bec-baec-f89bb1bdd4e5',
+  method: 'GET',
+  url: '/api/capabilities',
+  durationMs: 3,
+  detail: 'Unhandled fetch: /api/capabilities'
+}
+APP_MONITOR api.request_failed {
+  requestId: 'req-c1b397be-409d-42c5-a31f-58fb46091f13',
+  method: 'GET',
+  status: 503,
+  url: '/api/companies?status=pending&page=1&page_size=25',
+  durationMs: 3,
+  detail: 'Failed to load companies'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage normalized Task Details > refreshes the list and normalized ctgoodjobs details after explicit recovery
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-7de2c79b-4fe7-4559-b7da-5c11512b0eb1',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-7de2c79b-4fe7-4559-b7da-5c11512b0eb1',
+  itemCount: 1,
+  total: 1
+}
+
+stderr | src/components/companies/CompaniesPage.test.jsx > CompaniesPage > keeps a list read failure independent from a successful run start
+APP_MONITOR api.request_failed {
+  requestId: 'req-96c403e9-4a05-4470-801a-a5d0c672d869',
+  method: 'GET',
+  url: '/api/companies/enrichment-runs/run-1/items',
+  durationMs: 1,
+  detail: 'Unhandled fetch: /api/companies/enrichment-runs/run-1/items'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage normalized Task Details > refreshes the list and normalized ctgoodjobs details after explicit recovery
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'recovery',
+  requestId: 'req-bec2f0a5-cb01-4601-b9ed-dbee214bfc9c',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'recovery',
+  requestId: 'req-bec2f0a5-cb01-4601-b9ed-dbee214bfc9c',
+  itemCount: 1,
+  total: 1
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage normalized Task Details > shows the fail-closed Reset diagnostic when profile liveness is unknown
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-6572a094-0244-4733-a537-42dbf9dac413',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-6572a094-0244-4733-a537-42dbf9dac413',
+  itemCount: 1,
+  total: 1
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage normalized Task Details > offers a reviewed one-off run for capped Query Targets
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-c5241448-ff61-494c-a7c1-456b22e17c5f',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-c5241448-ff61-494c-a7c1-456b22e17c5f',
+  itemCount: 1,
+  total: 1
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage normalized Task Details > uses an accessible cancellation dialog and restores focus
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-07dbd259-ccd3-4bc6-9228-c9b98df68313',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-07dbd259-ccd3-4bc6-9228-c9b98df68313',
+  itemCount: 1,
+  total: 1
+}
+
+stderr | src/components/JobBrowser.test.jsx > JobBrowser governed filters > recovers facet counts while filters are closed without resubmitting Jobs or the draft mode
+APP_MONITOR api.request_failed {
+  requestId: 'req-43ff83d9-cf8b-429d-88b4-ceaaee662c30',
+  method: 'POST',
+  status: 503,
+  url: '/api/jobs/search/facets',
+  durationMs: 0,
+  detail: 'Counts unavailable'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage normalized Task Details > uses an accessible cancellation dialog and restores focus
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'cancel',
+  requestId: 'req-7da31935-4fab-45a0-82b3-0e43dc78c337',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'cancel',
+  requestId: 'req-7da31935-4fab-45a0-82b3-0e43dc78c337',
+  itemCount: 1,
+  total: 1
+}
+
+stderr | src/components/companies/CompaniesPage.test.jsx > CompaniesPage > shows why retry was rejected and allows a later explicit retry
+APP_MONITOR api.request_failed {
+  requestId: 'req-79cfe302-722a-45cb-a4cd-442e00b11371',
+  method: 'POST',
+  status: 409,
+  url: '/api/companies/enrichment-runs/failed-run/retry-failed',
+  durationMs: 5,
+  detail: 'Test the current Company profile to verify Web Search support.'
+}
+
+stderr | src/components/JobDetailModal.test.jsx > JobDetailModal > retries a recommendation-only 503 failure without abandoning an edit draft
+APP_MONITOR api.request_failed {
+  requestId: 'req-0eb12ee0-a827-4efd-8318-b280563cb33a',
+  method: 'GET',
+  status: 503,
+  url: 'http://localhost/api/jobs/job-2/similar',
+  durationMs: 0,
+  detail: 'Recommendations temporarily unavailable'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > CrawlTasksPage normalized Task Details > polls cancelling details every second and cleans the interval on unmount
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-2e4894a3-71cb-4f31-ad79-7ab8f26835a0',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-2e4894a3-71cb-4f31-ad79-7ab8f26835a0',
+  itemCount: 0,
+  total: 0
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > Crawl Tasks navigation continuity > opens Scheduler event links in app and returns with the same list context
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-5e1b84ee-d082-4c92-a917-0f6d0cdc9379',
+  url: '/api/crawl-jobs/tasks?page=2&page_size=10&time_range=all&status=failed&source_site=jobsdb'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-5e1b84ee-d082-4c92-a917-0f6d0cdc9379',
+  itemCount: 0,
+  total: 20
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > Crawl Tasks navigation continuity > recovers an event request failure without leaving the selected task
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-23016652-a4e7-4075-b675-b08985a7df55',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-23016652-a4e7-4075-b675-b08985a7df55',
+  itemCount: 0,
+  total: 0
+}
+
+stderr | src/components/JobDetailModal.test.jsx > JobDetailModal > retries a recommendation-only timeout failure without abandoning an edit draft
+APP_MONITOR api.request_failed {
+  requestId: 'req-ec5b62ec-aea2-4b8d-9ba8-2a218231c018',
+  method: 'GET',
+  url: 'http://localhost/api/jobs/job-2/similar',
+  durationMs: 10000,
+  detail: 'Request timed out after 10000 ms'
+}
+
+stdout | src/components/scraper/CrawlTasksPage.test.jsx > shows an accepted recovery attempt and prevents duplicate resume while pending
+APP_MONITOR crawl_tasks.load_started {
+  reason: 'initial',
+  requestId: 'req-ffcf58f4-fb94-418f-91f3-db09530baf65',
+  url: '/api/crawl-jobs/tasks?page=1&page_size=10&time_range=all'
+}
+APP_MONITOR crawl_tasks.load_succeeded {
+  reason: 'initial',
+  requestId: 'req-ffcf58f4-fb94-418f-91f3-db09530baf65',
+  itemCount: 1,
+  total: 1
+}
+
+ ✓ src/components/scraper/CrawlTasksPage.test.jsx (27 tests) 1987ms
+stderr | src/components/JobDetailModal.test.jsx > JobDetailModal > ends a hanging detail read and cancels it when the modal closes
+APP_MONITOR api.request_failed {
+  requestId: 'req-890cedfb-9ae5-480d-8c7a-88bfd6da113d',
+  method: 'GET',
+  url: 'http://localhost:8000/api/jobs/job-1',
+  durationMs: 15000,
+  detail: 'Request timed out after 15000 ms'
+}
+
+stderr | src/components/JobDetailModal.test.jsx > JobDetailModal > announces a job detail request failure
+APP_MONITOR api.request_failed {
+  requestId: 'req-9cae1d40-a3a1-450d-861d-818f29710b2e',
+  method: 'GET',
+  status: 404,
+  url: 'http://localhost:8000/api/jobs/missing-job',
+  durationMs: 0,
+  detail: 'Job not found'
+}
+APP_MONITOR api.request_failed {
+  requestId: 'req-bb360f23-8af6-426a-b74b-ace525b666ec',
+  method: 'GET',
+  status: 404,
+  url: 'http://localhost:8000/api/jobs/missing-job/similar',
+  durationMs: 0,
+  detail: 'Job not found'
+}
+
+stderr | src/components/companies/CompaniesPage.test.jsx > CompaniesPage > keeps polling after a refresh failure and recovers on a later poll
+APP_MONITOR api.request_failed {
+  requestId: 'req-e2ea40ad-ad70-42b6-91a3-bca4139f4a99',
+  method: 'GET',
+  url: '/api/companies/enrichment-runs/run-1',
+  durationMs: 0,
+  detail: 'network down'
+}
+
+ ✓ src/features/taskControl/wizard/TaskControlWizard.test.jsx (16 tests) 2917ms
+   ✓ TaskControlWizard > cancels a conflicting detail run and prepares fresh authority only after cancelled acknowledgement 1139ms
+stderr | src/components/companies/CompaniesPage.test.jsx > CompaniesPage > pauses company run polling while the page is hidden and refreshes immediately when visible again
+APP_MONITOR api.request_failed {
+  requestId: 'req-91454710-a97e-4f78-a722-e554ccd9346e',
+  method: 'GET',
+  url: '/api/capabilities',
+  durationMs: 0,
+  detail: 'Unhandled fetch: /api/capabilities'
+}
+APP_MONITOR api.request_failed {
+  requestId: 'req-4af66cc9-e1dc-43e8-bd0b-8c9760c7c3d8',
+  method: 'GET',
+  url: '/api/companies/enrichment-runs/run-current/items',
+  durationMs: 0,
+  detail: 'Unhandled fetch: /api/companies/enrichment-runs/run-current/items'
+}
+
+stderr | src/components/companies/CompaniesPage.test.jsx > CompaniesPage > pauses company run polling while the page is hidden and refreshes immediately when visible again
+APP_MONITOR api.request_failed {
+  requestId: 'req-9e430ef2-67ab-493c-95af-1daa25bb8058',
+  method: 'GET',
+  url: '/api/companies/enrichment-runs/run-current/items',
+  durationMs: 0,
+  detail: 'Unhandled fetch: /api/companies/enrichment-runs/run-current/items'
+}
+
+stderr | src/components/companies/CompaniesPage.test.jsx > CompaniesPage > pauses company run polling while the page is hidden and refreshes immediately when visible again
+APP_MONITOR api.request_failed {
+  requestId: 'req-b6e2159a-8a7f-4083-ad95-6104dddd9c5a',
+  method: 'GET',
+  url: '/api/companies/enrichment-runs/run-current/items',
+  durationMs: 0,
+  detail: 'Unhandled fetch: /api/companies/enrichment-runs/run-current/items'
+}
+
+stderr | src/components/companies/CompaniesPage.test.jsx > CompaniesPage > does not start a second company run refresh while the visibility-resume refresh is still in flight
+APP_MONITOR api.request_failed {
+  requestId: 'req-f5904d76-c730-4ed6-b384-57d1bbbd3a20',
+  method: 'GET',
+  url: '/api/capabilities',
+  durationMs: 0,
+  detail: 'Unhandled fetch: /api/capabilities'
+}
+
+stderr | src/components/companies/CompaniesPage.test.jsx > CompaniesPage > does not start a second company run refresh while the visibility-resume refresh is still in flight
+APP_MONITOR api.request_failed {
+  requestId: 'req-08a34ae0-25e3-4639-9a18-07db7610a83e',
+  method: 'GET',
+  url: '/api/companies/enrichment-runs/run-current/items',
+  durationMs: 0,
+  detail: 'Unhandled fetch: /api/companies/enrichment-runs/run-current/items'
+}
+
+ ✓ src/components/companies/CompaniesPage.test.jsx (34 tests) 3026ms
+(node:72083) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72089) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+stderr | src/components/Dashboard.test.jsx > Dashboard > ends a hung section with a retry action and aborts the request
+APP_MONITOR api.request_failed {
+  requestId: 'req-84eb5c03-69d4-4f57-8da1-374df2358907',
+  method: 'GET',
+  url: '/api/stats/overview',
+  durationMs: 15000,
+  detail: 'Request timed out after 15000 ms'
+}
+
+(node:72091) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+stderr | src/components/Dashboard.test.jsx > Dashboard > ends hung Manual telemetry without presenting a false empty queue
+APP_MONITOR api.request_failed {
+  requestId: 'req-fb054f88-c952-4dcf-b9b7-4175c95bd3d2',
+  method: 'GET',
+  url: '/api/ai/overview',
+  durationMs: 15000,
+  detail: 'Request timed out after 15000 ms'
+}
+
+ ✓ src/components/JobDetailModal.test.jsx (38 tests) 4035ms
+   ✓ JobDetailModal > returns one hop at a time and closes the session to its original keyboard opener 615ms
+   ✓ JobDetailModal > edits the current related Manual Job while guarding its draft from Back navigation 440ms
+   ✓ JobDetailModal > edits operator-authored fields only for a Manual Job 399ms
+stderr | src/components/Dashboard.test.jsx > Dashboard > distinguishes initial loading and failure from a successfully loaded empty corpus
+APP_MONITOR api.request_failed {
+  requestId: 'req-c48c8956-6495-4b89-8e46-ec042587d975',
+  method: 'GET',
+  url: '/api/stats/overview',
+  durationMs: 25,
+  detail: 'Overview offline'
+}
+APP_MONITOR api.request_failed {
+  requestId: 'req-27255dba-2b59-467b-928d-22d29b45c1d9',
+  method: 'GET',
+  url: '/api/ai/overview',
+  durationMs: 25,
+  detail: 'Overview offline'
+}
+APP_MONITOR api.request_failed {
+  requestId: 'req-5449cfa5-2f76-4253-b2d2-0df3bc24e715',
+  method: 'GET',
+  url: '/api/stats/skills?limit=30',
+  durationMs: 25,
+  detail: 'Overview offline'
+}
+
+stderr | src/components/Dashboard.test.jsx > Dashboard > does not present missing AI telemetry as zero activity or empty history
+APP_MONITOR api.request_failed {
+  requestId: 'req-e3085801-836f-499e-bc6f-682d2d3d63f7',
+  method: 'GET',
+  url: '/api/ai/overview',
+  durationMs: 4,
+  detail: 'AI overview offline'
+}
+
+stderr | src/components/Dashboard.test.jsx > Dashboard > keeps AI telemetry readable when the operational overview fails
+APP_MONITOR api.request_failed {
+  requestId: 'req-9b4c4bdc-95c0-4c36-9292-02a97e5bab6c',
+  method: 'GET',
+  url: '/api/stats/overview',
+  durationMs: 4,
+  detail: 'Corpus offline'
+}
+
+stderr | src/components/settings/AISettingsPage.test.jsx > AISettingsPage > shows the server diagnostic when either profile configuration test returns 422
+APP_MONITOR api.request_failed {
+  requestId: 'req-45559e7d-15a3-4b00-8c00-a24ecf63fed5',
+  method: 'POST',
+  status: 422,
+  url: '/api/settings/ai/test',
+  durationMs: 9,
+  detail: '[object Object]'
+}
+
+stderr | src/components/Dashboard.test.jsx > Dashboard > shows Manual readiness and its honest repair entry when the corpus overview is unavailable
+APP_MONITOR api.request_failed {
+  requestId: 'req-85c5a7a8-6914-4485-9fe1-4d523af61e3c',
+  method: 'GET',
+  url: '/api/stats/overview',
+  durationMs: 5,
+  detail: 'Corpus offline'
+}
+
+stderr | src/components/settings/AISettingsPage.test.jsx > AISettingsPage > shows the server diagnostic when either profile configuration test returns 422
+APP_MONITOR api.request_failed {
+  requestId: 'req-27403def-6f9f-4bc6-9fa0-edd4be580b27',
+  method: 'POST',
+  status: 422,
+  url: '/api/settings/ai/test',
+  durationMs: 7,
+  detail: '[object Object]'
+}
+
+stderr | src/components/Dashboard.test.jsx > Dashboard > retains stale Manual counts and retries only AI telemetry before showing genuine zero
+APP_MONITOR api.request_failed {
+  requestId: 'req-b0c67c67-8a54-457d-bcaf-d8f1025f6613',
+  method: 'GET',
+  url: '/api/ai/overview',
+  durationMs: 8,
+  detail: 'AI offline'
+}
+
+stderr | src/components/jobs/ManualJobForm.test.jsx > Manual Job command recovery > allows correction after a definitive rejection and uses a new key for changed facts
+APP_MONITOR api.request_failed {
+  requestId: 'req-20b1021c-fd15-41e0-955f-5139b6832f64',
+  method: 'POST',
+  status: 422,
+  url: '/api/jobs/manual',
+  durationMs: 48,
+  detail: 'Invalid experience range'
+}
+
+stderr | src/components/Dashboard.test.jsx > Dashboard > refreshes all sections while retaining and marking a failed section stale
+APP_MONITOR api.request_failed {
+  requestId: 'req-672ee4e9-2ed5-418e-bd65-8ae443ad7f65',
+  method: 'GET',
+  url: '/api/stats/skills?limit=30',
+  durationMs: 6,
+  detail: 'skills offline'
+}
+
+ ✓ src/components/Dashboard.test.jsx (12 tests) 995ms
+stderr | src/components/jobs/ManualJobForm.test.jsx > Manual Job command recovery > replays an explicitly confirmed duplicate after remount without losing its approval
+APP_MONITOR api.request_failed {
+  requestId: 'req-2961772b-0ed1-4f54-b505-a343daaa1058',
+  method: 'POST',
+  status: 409,
+  url: '/api/jobs/manual',
+  durationMs: 13,
+  detail: 'Possible duplicate'
+}
+
+stderr | src/components/jobs/ManualJobForm.test.jsx > Manual Job command recovery > replays an explicitly confirmed duplicate after remount without losing its approval
+APP_MONITOR api.request_failed {
+  requestId: 'req-7814d0a3-1405-4e1d-9abe-1fcd9dd717cd',
+  method: 'POST',
+  url: '/api/jobs/manual',
+  durationMs: 6,
+  detail: 'Lost approved response'
+}
+
+stderr | src/components/ai/AIEnrichmentPage.test.jsx > AIEnrichmentPage > exposes rejected and mixed stored conditions through search and preserves exact scoped submission
+APP_MONITOR api.request_failed {
+  requestId: 'req-4a2b18ac-9114-4370-92b3-9ff71a66c04b',
+  method: 'POST',
+  status: 422,
+  url: '/api/ai/pending/preview',
+  durationMs: 1,
+  detail: 'Unknown Origin selection'
+}
+
+ ✓ src/components/ai/AIEnrichmentHistory.test.jsx (13 tests) 968ms
+(node:72096) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+stderr | src/components/jobs/ManualJobForm.test.jsx > Manual Job command recovery > isolates per-Job edit recovery from another edit and create, including endpoint changes
+APP_MONITOR api.request_failed {
+  requestId: 'req-52d56993-b0fb-4fb7-883d-130748f2c0a6',
+  method: 'PATCH',
+  url: '/api/jobs/manual/one',
+  durationMs: 7,
+  detail: 'Lost edit response'
+}
+
+ ✓ src/api/client.test.js (22 tests) 34ms
+stderr | src/components/jobs/ManualJobForm.test.jsx > Manual Job command recovery > isolates per-Job edit recovery from another edit and create, including endpoint changes
+APP_MONITOR api.request_failed {
+  requestId: 'req-28198d2b-1092-46c7-9841-db829d829ba2',
+  method: 'PATCH',
+  url: '/api/jobs/manual/one',
+  durationMs: 2,
+  detail: 'Lost edit response'
+}
+
+stderr | src/components/jobs/ManualJobForm.test.jsx > Manual Job command recovery > aborts on unmount and ignores a late old acknowledgement while a new command is pending
+APP_MONITOR api.request_failed {
+  requestId: 'req-c02d9d49-9037-4b6b-8422-527656ceabbe',
+  method: 'POST',
+  url: '/api/jobs/manual',
+  durationMs: 7,
+  detail: 'New command still pending'
+}
+
+(node:72105) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+stderr | src/components/jobs/ManualJobForm.test.jsx > Manual Job command recovery > bounds a hanging fetch and retains the exact command for retry
+APP_MONITOR api.request_failed {
+  requestId: 'req-0d2bc9fb-f389-4c00-8624-04da108fafed',
+  method: 'POST',
+  url: '/api/jobs/manual',
+  durationMs: 15000,
+  detail: 'Request timed out after 15000 ms'
+}
+
+stderr | src/components/jobs/ManualJobForm.test.jsx > Manual Job command recovery > bounds a hanging body and retains the exact command for retry
+APP_MONITOR api.request_failed {
+  requestId: 'req-a15dc607-7694-42f7-b777-fddb25c926df',
+  method: 'POST',
+  url: '/api/jobs/manual',
+  durationMs: 15000,
+  detail: 'Request timed out after 15000 ms'
+}
+
+(node:72107) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+stderr | src/components/jobs/ManualJobForm.test.jsx > Manual Job command recovery > retains an unconfirmed command on 408/'request_timeout'
+APP_MONITOR api.request_failed {
+  requestId: 'req-2cf6b502-3a19-44d4-9729-434204e6c0f4',
+  method: 'POST',
+  status: 408,
+  url: '/api/jobs/manual',
+  durationMs: 9,
+  detail: 'Unconfirmed result'
+}
+
+stderr | src/components/jobs/ManualJobForm.test.jsx > Manual Job command recovery > retains an unconfirmed command on 409/'idempotency_key_conflict'
+APP_MONITOR api.request_failed {
+  requestId: 'req-4eff415b-cf5b-47cd-bd81-4cb1ff99d734',
+  method: 'POST',
+  status: 409,
+  url: '/api/jobs/manual',
+  durationMs: 8,
+  detail: 'Unconfirmed result'
+}
+
+stderr | src/components/settings/AISettingsPage.test.jsx > AISettingsPage > renders backend validation errors from a 422 response
+APP_MONITOR api.request_failed {
+  requestId: 'req-17e7570b-8cb0-42ca-b9df-abcbd5defc45',
+  method: 'PUT',
+  status: 422,
+  url: '/api/settings/ai',
+  durationMs: 9,
+  detail: 'ai_enrichment_run_concurrency: Input should be greater than or equal to 1; company_ai_enrichment_run_concurrency: Input should be greater than or equal to 1; gemini_model: Input should be a valid string'
+}
+
+(node:72109) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+stderr | src/components/ai/AIEnrichmentPage.test.jsx > AIEnrichmentPage > retains selections during metadata loading and failure and marks absence only after successful retry
+APP_MONITOR api.request_failed {
+  requestId: 'req-f7bb0d83-9250-45c3-8051-a9c0a263da8d',
+  method: 'GET',
+  status: 503,
+  url: '/api/ai/pending/filter-options',
+  durationMs: 36,
+  detail: 'Request failed with status 503'
+}
+
+stderr | src/components/jobs/ManualJobForm.test.jsx > Manual Job command recovery > preserves malformed saved recovery without crashing or overwriting it
+APP_MONITOR api.request_failed {
+  requestId: 'req-d45c1c1c-8e10-4200-a437-d95113cd45e8',
+  method: 'POST',
+  url: '/api/jobs/manual',
+  durationMs: 5,
+  detail: 'Lost response'
+}
+
+stderr | src/components/companies/CompanyListReadRecovery.test.jsx > Company list read recovery > retains successful rows and pagination after a current refresh failure and retries only GET
+APP_MONITOR api.request_failed {
+  requestId: 'req-ed72a401-d326-449c-9bf4-1057fb07f6f5',
+  method: 'GET',
+  status: 503,
+  url: '/api/companies?status=pending&page=1&page_size=25',
+  durationMs: 3,
+  detail: 'Company list delivery unavailable'
+}
+
+stderr | src/components/companies/CompanyListReadRecovery.test.jsx > Company list read recovery > distinguishes unavailable counts from a successful empty search
+APP_MONITOR api.request_failed {
+  requestId: 'req-688a6997-fdd3-4ded-87ef-45eabe3f44d2',
+  method: 'GET',
+  status: 503,
+  url: '/api/companies?status=pending&page=1&page_size=25',
+  durationMs: 4,
+  detail: 'Initial read unavailable'
+}
+
+ ✓ src/components/jobs/ManualJobForm.test.jsx (14 tests) 1451ms
+   ✓ Manual Job command recovery > allows correction after a definitive rejection and uses a new key for changed facts 474ms
+stderr | src/components/companies/CompanyListReadRecovery.test.jsx > Company list read recovery > labels the retained page separately after a failed page request and retries that requested page
+APP_MONITOR api.request_failed {
+  requestId: 'req-25969be4-9b66-42f4-9878-e1674707f2a6',
+  method: 'GET',
+  status: 503,
+  url: '/api/companies?status=pending&page=2&page_size=25',
+  durationMs: 2,
+  detail: 'Page two unavailable'
+}
+
+stderr | src/components/settings/AISettingsReadiness.test.jsx > Settings saved readiness and draft test ownership > rereads failed-probe state instead of retaining the old ready header
+APP_MONITOR api.request_failed {
+  requestId: 'req-842ff98c-96ed-412b-8245-c2f2d1ee0f76',
+  method: 'POST',
+  status: 422,
+  url: '/api/settings/ai/test',
+  durationMs: 15,
+  detail: '[object Object]'
+}
+
+stderr | src/components/companies/CompanyListReadRecovery.test.jsx > Company list read recovery > keeps draft and requested query/status separate from retained rows until success
+APP_MONITOR api.request_failed {
+  requestId: 'req-82417fa3-cbb4-47e3-b762-644522bb8862',
+  method: 'GET',
+  status: 503,
+  url: '/api/companies?status=all&page=1&page_size=25',
+  durationMs: 5,
+  detail: 'Changed search unavailable'
+}
+
+stderr | src/components/companies/CompanyListReadRecovery.test.jsx > Company list read recovery > keeps draft and requested query/status separate from retained rows until success
+APP_MONITOR api.request_failed {
+  requestId: 'req-11eaf9b5-dc09-4bca-80cc-1de846cdcf98',
+  method: 'GET',
+  status: 503,
+  url: '/api/companies?status=all&page=1&page_size=25&q=beta',
+  durationMs: 6,
+  detail: 'Changed search unavailable'
+}
+
+stderr | src/components/companies/CompanyListReadRecovery.test.jsx > Company list read recovery > keeps an open saved detail through terminal background refresh failure and inside-dialog retry
+APP_MONITOR api.request_failed {
+  requestId: 'req-0d8cd7d2-5200-4b15-b556-339cb131a4e1',
+  method: 'GET',
+  status: 503,
+  url: '/api/companies?status=all&page=1&page_size=25',
+  durationMs: 0,
+  detail: 'Background Company list failed'
+}
+
+(node:72118) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+stderr | src/components/companies/CompanyListReadRecovery.test.jsx > Company list read recovery > allows independent list recovery while the Company run remains active
+APP_MONITOR api.request_failed {
+  requestId: 'req-90cd6ef3-a021-470b-b740-be2a03746811',
+  method: 'GET',
+  status: 503,
+  url: '/api/companies?status=pending&page=1&page_size=25',
+  durationMs: 2,
+  detail: 'Active-run list read unavailable'
+}
+
+ ✓ src/features/taskControl/board/TaskControlBoardPage.test.jsx (11 tests) 525ms
+stderr | src/components/settings/AISettingsReadiness.test.jsx > Settings saved readiness and draft test ownership > marks failed status rereads unavailable and recovers without replaying the probe
+APP_MONITOR api.request_failed {
+  requestId: 'req-65a022c7-ee2c-4662-9d59-f439a62eed2e',
+  method: 'GET',
+  url: '/api/settings/ai',
+  durationMs: 0,
+  detail: 'Status connection lost'
+}
+
+stderr | src/components/companies/CompanyListReadRecovery.test.jsx > Company list read recovery > does not present a previous empty cohort as a successful changed search after failure
+APP_MONITOR api.request_failed {
+  requestId: 'req-a3082d9a-091a-480c-bafb-c99e981731d2',
+  method: 'GET',
+  status: 503,
+  url: '/api/companies?status=pending&page=1&page_size=25&q=new+cohort',
+  durationMs: 1,
+  detail: 'New cohort unavailable'
+}
+
+stderr | src/components/settings/AISettingsReadiness.test.jsx > Settings saved readiness and draft test ownership > bounds a hanging provider test, refreshes status and permits an explicit later action
+APP_MONITOR api.request_failed {
+  requestId: 'req-21026b76-3e0c-4328-b2cb-ffa3d721c67c',
+  method: 'POST',
+  url: '/api/settings/ai/test',
+  durationMs: 26,
+  detail: 'Request timed out after 660000 ms'
+}
+
+ ✓ src/components/companies/CompanyListReadRecovery.test.jsx (10 tests) 1059ms
+ ✓ src/components/settings/AISettingsReadiness.test.jsx (13 tests) 1000ms
+(node:72122) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+stderr | src/components/jobs/AddJobPage.test.jsx > AddJobPage manual persistence > recovers the original submitted command after a lost response and form remount
+APP_MONITOR api.request_failed {
+  requestId: 'req-beac10a0-3911-4f70-95b9-e5ca5aeef043',
+  method: 'POST',
+  url: '/api/jobs/manual',
+  durationMs: 6,
+  detail: 'Failed to fetch'
+}
+
+stderr | src/components/settings/AISettingsPage.test.jsx > AISettingsPage > retries initial settings failure and preserves a bounded return link
+APP_MONITOR api.request_failed {
+  requestId: 'req-9bb628cd-7e7d-4958-bc70-c5128e4de7f3',
+  method: 'GET',
+  status: 503,
+  url: '/api/settings/ai',
+  durationMs: 2,
+  detail: 'Request failed with status 503'
+}
+
+ ✓ src/components/settings/AISettingsPage.test.jsx (22 tests) 6779ms
+   ✓ AISettingsPage > loads ai runtime settings on mount and renders the shell with masked provider details 346ms
+   ✓ AISettingsPage > navigates between AI Runtime and Scraper Pacing settings sections 302ms
+   ✓ AISettingsPage > adds the settings view to app navigation and opens the settings shell from the sidebar footer 351ms
+   ✓ AISettingsPage > saves edited settings and refreshes the runtime summary from the PUT response 496ms
+   ✓ AISettingsPage > switches providers and submits only the selected provider fields 1251ms
+   ✓ AISettingsPage > tests the current draft profile before save and shows probe feedback 913ms
+   ✓ AISettingsPage > preserves the existing stored secret when the secret input is left blank 310ms
+   ✓ AISettingsPage > lets jobs and companies use separate providers and submits both profiles in one save 1006ms
+stderr | src/components/jobs/AddJobPage.test.jsx > AddJobPage manual persistence > ends a hanging company suggestion lookup without losing the job draft
+APP_MONITOR api.request_failed {
+  requestId: 'req-5f234e48-2208-4174-8142-4b4e8a15b9ac',
+  method: 'GET',
+  url: '/api/companies?q=Slow+company&status=all&page_size=10&page=1',
+  durationMs: 15000,
+  detail: 'Request timed out after 15000 ms'
+}
+
+(node:72124) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72125) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72128) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+stderr | src/components/companies/CompanyRunOutcome.test.jsx > Company run outcomes and read recovery > recovers an initial failed run read using GET only
+APP_MONITOR api.request_failed {
+  requestId: 'req-3749d6aa-cc9a-4f66-9393-7b62e5d6465f',
+  method: 'GET',
+  url: '/api/companies/enrichment-runs/current',
+  durationMs: 5,
+  detail: 'Run connection lost'
+}
+
+stderr | src/components/companies/CompanyRunOutcome.test.jsx > Company run outcomes and read recovery > retains known failed items on a failed item read and recovers explicitly
+APP_MONITOR api.request_failed {
+  requestId: 'req-132dd2e6-5c8d-4572-9306-e97b18d3caa4',
+  method: 'GET',
+  url: '/api/companies/enrichment-runs/run-a/items',
+  durationMs: 1,
+  detail: 'Item connection lost'
+}
+
+ ✓ src/components/JobDetailEvidence.test.jsx (17 tests) 678ms
+stderr | src/components/companies/CompanyRunOutcome.test.jsx > Company run outcomes and read recovery > ignores a late failed manual read after a new retry run is acknowledged
+APP_MONITOR api.request_failed {
+  requestId: 'req-3e56d989-960b-40c2-9356-9c3ae406fb38',
+  method: 'GET',
+  url: '/api/companies/enrichment-runs/run-a',
+  durationMs: 19,
+  detail: 'Late old-run read failure'
+}
+
+ ✓ src/components/companies/CompanyRunOutcome.test.jsx (9 tests) 342ms
+ ✓ src/components/offertoday/OfferTodayKeywordPacksPage.test.jsx (5 tests) 177ms
+(node:72132) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72133) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72136) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ src/components/charts/SkillChart.test.jsx (4 tests) 145ms
+stderr | src/components/settings/ScraperPacingSettings.test.jsx > ScraperPacingSettings > renders backend validation details as an alert
+APP_MONITOR api.request_failed {
+  requestId: 'req-fdf54b38-c35c-42e1-8542-d0681c28f553',
+  method: 'PUT',
+  status: 422,
+  url: '/api/settings/scraper-pacing/jobsdb',
+  durationMs: 3,
+  detail: 'source setting was rejected'
+}
+
+stderr | src/components/settings/ScraperPacingSettings.test.jsx > ScraperPacingSettings > retries a failed read without inventing defaults
+APP_MONITOR api.request_failed {
+  requestId: 'req-aa8c0056-77dd-4650-b20f-4d58c149ed79',
+  method: 'GET',
+  url: '/api/settings/scraper-pacing',
+  durationMs: 1,
+  detail: 'Pacing unavailable'
+}
+
+ ✓ src/components/settings/ScraperPacingSettings.test.jsx (7 tests) 258ms
+stderr | src/components/jobs/ManualJobExit.test.jsx > unsent Manual input > allows recoverable unconfirmed commands to leave without discarding their identity
+APP_MONITOR api.request_failed {
+  requestId: 'req-86c07772-f95f-4a7b-883d-c9f161522888',
+  method: 'POST',
+  url: '/api/jobs/manual',
+  durationMs: 6,
+  detail: 'Lost response'
+}
+
+stderr | src/components/JobBrowser.test.jsx > JobBrowser governed filters > keeps successful rows and scope when recovery is unavailable
+APP_MONITOR api.request_failed {
+  requestId: 'req-889a768c-f88f-4f28-8494-073a83fdca20',
+  method: 'POST',
+  status: 503,
+  url: '/api/jobs/search',
+  durationMs: 0,
+  detail: 'Search temporarily unavailable'
+}
+
+stderr | src/components/jobs/AddJobPage.test.jsx > AddJobPage manual persistence > keeps one idempotency key through duplicate review and explicit confirmation
+APP_MONITOR api.request_failed {
+  requestId: 'req-bdf38f8a-b864-4f21-a2f5-93e1251a2506',
+  method: 'POST',
+  status: 409,
+  url: '/api/jobs/manual',
+  durationMs: 5,
+  detail: 'Possible duplicate'
+}
+
+(node:72140) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72142) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+stderr | src/components/jobs/AddJobPage.test.jsx > AddJobPage manual persistence > keeps the draft and idempotency key when a failed save is retried
+APP_MONITOR api.request_failed {
+  requestId: 'req-10a840e5-a23d-4001-8966-c1583c9b1b05',
+  method: 'POST',
+  status: 503,
+  url: '/api/jobs/manual',
+  durationMs: 17,
+  detail: 'Service temporarily unavailable'
+}
+
+ ✓ src/hooks/useModalDialog.test.jsx (5 tests) 158ms
+ ✓ src/components/jobs/AddJobPage.test.jsx (7 tests) 2498ms
+   ✓ AddJobPage manual persistence > recovers the original submitted command after a lost response and form remount 574ms
+   ✓ AddJobPage manual persistence > submits an existing Company with governed fields and an idempotency key 638ms
+   ✓ AddJobPage manual persistence > keeps a New Company draft local and submits it atomically with the Job 365ms
+   ✓ AddJobPage manual persistence > keeps one idempotency key through duplicate review and explicit confirmation 501ms
+stderr | src/components/JobBrowser.test.jsx > JobBrowser governed filters > cancels a recovery on a new route and ignores late failure
+APP_MONITOR api.request_failed {
+  requestId: 'req-1ac9abad-9b29-4481-a66e-e0dea89b6e46',
+  method: 'POST',
+  url: '/api/jobs/search',
+  durationMs: 15,
+  detail: 'Stale recovery failed'
+}
+
+stderr | src/components/ai/AIEnrichmentPage.test.jsx > retries unavailable filter choices without requiring a page reload
+APP_MONITOR api.request_failed {
+  requestId: 'req-f05024b6-a23f-467d-b958-85af845c3dbe',
+  method: 'GET',
+  status: 503,
+  url: '/api/ai/pending/filter-options',
+  durationMs: 1,
+  detail: 'Request failed with status 503'
+}
+
+ ✓ src/components/ai/AIEnrichmentPage.test.jsx (31 tests) 8827ms
+   ✓ AIEnrichmentPage > previews filters and submits the normalized filtered pending payload 544ms
+   ✓ AIEnrichmentPage > shows actionable Jobs profile readiness feedback for a 409 443ms
+   ✓ AIEnrichmentPage > preserves the active-run ID for a structured 409 conflict 482ms
+   ✓ AIEnrichmentPage > submits source-qualified path IDs when different Sources reuse a label 489ms
+   ✓ AIEnrichmentPage > requires ephemeral acknowledgement and confirmation for an all-pending run 583ms
+   ✓ AIEnrichmentPage > keeps a stored absent Origin visible and requires acknowledgement after explicit removal 417ms
+   ✓ AIEnrichmentPage > removes only the requested condition while Manual-only classification controls are hidden 790ms
+   ✓ AIEnrichmentPage > exposes rejected and mixed stored conditions through search and preserves exact scoped submission 958ms
+   ✓ AIEnrichmentPage > clears prior all-pending acknowledgement when the final summary condition is removed 449ms
+   ✓ AIEnrichmentPage > treats Manual Entry as an Origin without Source classification filters 405ms
+   ✓ AIEnrichmentPage > launches a scoped jobsdb run without classification evidence 434ms
+   ✓ AIEnrichmentPage > launches a scoped ctgoodjobs run without classification evidence 426ms
+   ✓ AIEnrichmentPage > launches a scoped offertoday run without classification evidence 443ms
+   ✓ uses actual created membership rather than the preview in its receipt 412ms
+   ✓ invalidates an existing preview immediately when its limit changes 434ms
+stderr | src/components/JobBrowser.test.jsx > JobBrowser governed filters > ends a hanging recovery with the shared deadline and preserves previous results
+APP_MONITOR api.request_failed {
+  requestId: 'req-7d91731e-a5e7-471f-8deb-1ce406f890b9',
+  method: 'POST',
+  url: '/api/jobs/search',
+  durationMs: 15000,
+  detail: 'Request timed out after 15000 ms'
+}
+
+ ✓ src/components/jobs/ManualJobExit.test.jsx (13 tests) 2026ms
+ ✓ src/components/FilterPanel.test.jsx (2 tests) 376ms
+(node:72145) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72146) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ src/features/taskControl/wizard/wizardReducer.test.js (5 tests) 4ms
+ ✓ src/features/taskControl/wizard/wizardCommands.test.js (4 tests) 5ms
+(node:72149) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ src/components/scraper/recoveryAttemptUtils.test.js (4 tests) 3ms
+ ✓ src/App.test.jsx (5 tests) 1486ms
+   ✓ keeps the draft and accepted URL on refused Sidebar/hash navigation and asks only once on acceptance 957ms
+(node:72152) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72154) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72157) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ src/monitoring.test.js (3 tests) 12ms
+(node:72155) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ src/components/PaginationControl.test.jsx (5 tests) 103ms
+(node:72158) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ src/appRoute.test.js (5 tests) 4ms
+ ✓ src/components/scraper/ManualActionRecoveryPanel.test.jsx (1 test) 126ms
+(node:72162) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ src/features/taskControl/shared/ConfirmActionDialog.test.jsx (1 test) 243ms
+(node:72165) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72164) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72166) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+stderr | src/components/JobBrowser.test.jsx > JobBrowser governed filters > keeps successful Jobs visible when facets fail and retries only the counts
+APP_MONITOR api.request_failed {
+  requestId: 'req-9de51eea-f33e-4dc2-a1c5-d8f3bfc03016',
+  method: 'POST',
+  status: undefined,
+  url: '/api/jobs/search/facets',
+  durationMs: 0,
+  detail: 'Facet service offline'
+}
+
+ ✓ src/features/taskControl/board/boardDecoders.test.js (6 tests) 2ms
+ ✓ src/features/taskControl/shared/controlRoute.test.js (2 tests) 41ms
+ ✓ src/features/taskControl/wizard/wizardDraft.test.js (2 tests) 7ms
+(node:72170) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ src/components/companies/CompanyDetailModal.test.jsx (2 tests) 187ms
+ ✓ src/components/jobBrowserScopeUtils.test.js (1 test) 2ms
+(node:72172) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ src/utils/experienceDisplay.test.js (8 tests) 2ms
+stderr | src/components/JobBrowser.test.jsx > JobBrowser governed filters > keeps the newest search response when an older request finishes later
+APP_MONITOR api.request_failed {
+  requestId: 'req-3f30840f-dd57-41bd-a450-77acf862fcd6',
+  method: 'POST',
+  url: '/api/jobs/search/facets',
+  durationMs: 0,
+  detail: "Cannot read properties of undefined (reading 'ok')"
+}
+
+stderr | src/components/JobBrowser.test.jsx > JobBrowser governed filters > ends a hanging search read with a retryable timeout
+APP_MONITOR api.request_failed {
+  requestId: 'req-f7393765-6a67-476d-b862-54de00aff5e9',
+  method: 'POST',
+  url: '/api/jobs/search',
+  durationMs: 15000,
+  detail: 'Request timed out after 15000 ms'
+}
+
+(node:72176) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72178) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72177) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+stderr | src/components/JobBrowser.test.jsx > JobBrowser governed filters > ends a hanging facets read with a retryable timeout
+APP_MONITOR api.request_failed {
+  requestId: 'req-6f1a4402-b4e8-4647-8b07-736b187ce99d',
+  method: 'POST',
+  url: '/api/jobs/search/facets',
+  durationMs: 15000,
+  detail: 'Request timed out after 15000 ms'
+}
+
+ ✓ src/components/jobBrowserSessionStorage.test.js (1 test) 2ms
+ ✓ src/components/scraper/ipBlockGuidance.test.js (4 tests) 3ms
+ ✓ src/features/taskControl/board/boardRoute.test.js (3 tests) 7ms
+(node:72183) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+(node:72182) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ src/api/currentTaxonomies.test.js (1 test) 4ms
+(node:72192) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ src/components/jobBrowserLayerSummary.test.js (1 test) 2ms
+ ✓ src/components/SkillTags.test.jsx (1 test) 110ms
+stderr | src/components/JobBrowser.test.jsx > JobBrowser governed filters > blocks unchanged server-rejected scope until a successful result refresh
+APP_MONITOR api.request_failed {
+  requestId: 'req-fa0ce0cd-928b-477a-8ec9-d25a0bf1f940',
+  method: 'POST',
+  status: 422,
+  url: '/api/jobs/search/export',
+  durationMs: 12,
+  detail: 'Collection grew. Narrow the scope before exporting.'
+}
+
+(node:72197) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ src/components/filterFacetUtils.test.js (1 test) 4ms
+(node:72196) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ src/features/taskControl/board/boardReducer.test.js (1 test) 1ms
+stderr | src/components/JobBrowser.test.jsx > JobBrowser governed filters > blocks unchanged server-rejected scope until a successful result refresh
+APP_MONITOR api.request_failed {
+  requestId: 'req-68cf8bfe-b3f6-4e23-9ce7-4321c7dbd2bc',
+  method: 'POST',
+  status: 503,
+  url: '/api/jobs/search',
+  durationMs: 4,
+  detail: 'Search unavailable for this attempt'
+}
+
+(node:72195) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ src/components/settings/settingsRoute.test.js (2 tests) 2ms
+stderr | src/components/JobBrowser.test.jsx > JobBrowser governed filters > ends a hanging export headers with an error and successful retry
+APP_MONITOR api.request_failed {
+  requestId: 'req-3403f7e1-29ab-4546-9df9-07546b951390',
+  method: 'POST',
+  url: '/api/jobs/search/export',
+  durationMs: 60000,
+  detail: 'Request timed out after 60000 ms'
+}
+
+stderr | src/components/JobBrowser.test.jsx > JobBrowser governed filters > ends a hanging export body with an error and successful retry
+APP_MONITOR api.request_failed {
+  requestId: 'req-86a119f6-5bc0-4854-8a0a-b7108b1514f0',
+  method: 'POST',
+  url: '/api/jobs/search/export',
+  durationMs: 60000,
+  detail: 'Request timed out after 60000 ms'
+}
+
+stderr | src/components/JobBrowser.test.jsx > JobBrowser governed filters > disables export while applying a scope and restores it after failure
+APP_MONITOR api.request_failed {
+  requestId: 'req-182fa21d-c9ca-4ebc-81be-c6f5560297db',
+  method: 'POST',
+  status: 503,
+  url: '/api/jobs/search',
+  durationMs: 11,
+  detail: 'Search unavailable'
+}
+
+stderr | src/components/JobBrowser.test.jsx > JobBrowser governed filters > announces a job result request failure
+APP_MONITOR api.request_failed {
+  requestId: 'req-71494656-700d-4714-9209-1afb2ad89fb6',
+  method: 'POST',
+  url: '/api/jobs/search',
+  durationMs: 8,
+  detail: 'Search service offline'
+}
+
+ ✓ src/components/JobBrowser.test.jsx (61 tests) 12029ms
+   ✓ JobBrowser governed filters > keeps filters discoverable, keyboard operable and draft-only when collapsed 651ms
+   ✓ JobBrowser governed filters > opens and focuses the editor for a layer and keeps validation visible when filters close 526ms
+   ✓ JobBrowser governed filters > restores usable Browser focus after a saved edit leaves its original card removed 452ms
+   ✓ JobBrowser governed filters > restores usable Browser focus after a saved edit leaves its original card replaced 494ms
+   ✓ JobBrowser governed filters > restores usable Browser focus after a saved edit leaves its original card loading 410ms
+   ✓ JobBrowser governed filters > preserves applied paging, mode, draft and export while navigating Related Jobs 1284ms
+   ✓ JobBrowser governed filters > adds, edits, removes, and clears applied layers in place 500ms
+   ✓ JobBrowser governed filters > makes Enter follow the visible replace action while edit Enter saves in place 595ms
+   ✓ JobBrowser governed filters > recovers repeated shrink with the applied lexical scope and export 392ms
+   ✓ JobBrowser governed filters > recovers repeated shrink with the applied semantic scope and export 493ms
+   ✓ JobBrowser governed filters > recovers repeated shrink with the applied hybrid scope and export 304ms
+   ✓ JobBrowser governed filters > shows runtime search reasons and retains applied Meaning results when a capability retry fails 639ms
+   ✓ JobBrowser governed filters > ignores an older facet response after a newer scope has fresh counts 308ms
+
+ Test Files  47 passed (47)
+      Tests  462 passed (462)
+   Start at  08:57:33
+   Duration  14.09s (transform 2.72s, setup 2.06s, collect 9.79s, tests 54.65s, environment 15.75s, prepare 2.71s)

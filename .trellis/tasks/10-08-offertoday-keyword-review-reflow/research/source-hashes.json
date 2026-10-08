@@ -1,0 +1,12 @@
+{
+  "src/components/offertoday/OfferTodayKeywordPacksPage.jsx": {
+    "local": "c2a5e0031abb194e90fde30603a451de366f5b9b2ff8f5ec667aa84d391146e2",
+    "container": "c2a5e0031abb194e90fde30603a451de366f5b9b2ff8f5ec667aa84d391146e2",
+    "served_transformed": "3fdb2dd3c3291a2d5cd8cee8496888b9a7fbac3b6d372a1769166c607f333533"
+  },
+  "src/components/offertoday/OfferTodayKeywordPacksPage.css": {
+    "local": "1a33bec8aea523ea5f04a5470af85a66d7d5690535b0e7f412145b78ad68d063",
+    "container": "1a33bec8aea523ea5f04a5470af85a66d7d5690535b0e7f412145b78ad68d063",
+    "served_transformed": "b7e9c8edfe2fb31e567fd65856a87127f78d2eab2219623311bb14f131a9742c"
+  }
+}

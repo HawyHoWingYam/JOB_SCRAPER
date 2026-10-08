@@ -1,0 +1,15 @@
+
+> jobsdb-scraper-frontend@0.1.0 test
+> vitest run --run src/components/offertoday/OfferTodayKeywordPacksPage.test.jsx
+
+
+ RUN  v2.1.9 /Users/karashawy/Documents/github/JOB_SCRAPER/frontend
+
+(node:71016) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ✓ src/components/offertoday/OfferTodayKeywordPacksPage.test.jsx (5 tests) 136ms
+
+ Test Files  1 passed (1)
+      Tests  5 passed (5)
+   Start at  08:54:13
+   Duration  709ms (transform 47ms, setup 38ms, collect 82ms, tests 136ms, environment 255ms, prepare 58ms)

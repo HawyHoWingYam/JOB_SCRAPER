@@ -1,0 +1,47 @@
+[
+  {
+    "name": "app-main",
+    "client": 1138,
+    "scroll": 1138
+  },
+  {
+    "name": "keyword-pack-page",
+    "client": 1042,
+    "scroll": 1042
+  },
+  {
+    "name": "keyword-pack-toolbar glass-panel",
+    "client": 1040,
+    "scroll": 1040
+  },
+  {
+    "name": "keyword-pack-preview glass-panel",
+    "client": 1040,
+    "scroll": 1040
+  },
+  {
+    "name": "",
+    "client": 974,
+    "scroll": 974
+  },
+  {
+    "name": "",
+    "client": 974,
+    "scroll": 974
+  },
+  {
+    "name": "",
+    "client": 974,
+    "scroll": 974
+  },
+  {
+    "name": "",
+    "client": 974,
+    "scroll": 974
+  },
+  {
+    "name": "keyword-pack-catalog glass-panel",
+    "client": 1040,
+    "scroll": 1040
+  }
+]

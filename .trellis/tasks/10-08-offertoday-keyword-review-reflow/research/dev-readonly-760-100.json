@@ -1,0 +1,22 @@
+[
+  {
+    "name": "app-main",
+    "client": 760,
+    "scroll": 760
+  },
+  {
+    "name": "keyword-pack-page",
+    "client": 728,
+    "scroll": 728
+  },
+  {
+    "name": "keyword-pack-toolbar glass-panel",
+    "client": 726,
+    "scroll": 726
+  },
+  {
+    "name": "keyword-pack-catalog glass-panel",
+    "client": 726,
+    "scroll": 726
+  }
+]

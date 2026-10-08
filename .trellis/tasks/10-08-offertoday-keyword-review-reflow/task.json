@@ -1,0 +1,32 @@
+{
+  "id": "offertoday-keyword-review-reflow",
+  "name": "offertoday-keyword-review-reflow",
+  "title": "Make OfferToday keyword CSV review readable and keep narrow controls usable",
+  "description": "Actual 320px page grows to335px/655px at100%/200%; CSV preview hides per-row proposals and counts unchanged rows as changes.",
+  "status": "in_progress",
+  "dev_type": "frontend",
+  "scope": "offertoday-keywords",
+  "package": null,
+  "priority": "P2",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-08",
+  "completedAt": null,
+  "branch": "codex/offertoday-it-coverage-20260702",
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "10-07-ui-ux-improvement-program",
+  "relatedFiles": [
+    "frontend/src/components/offertoday/OfferTodayKeywordPacksPage.jsx",
+    "frontend/src/components/offertoday/OfferTodayKeywordPacksPage.css"
+  ],
+  "notes": "Frontend462/47 lint/build;5 causal component failures and intact-word browser failure corrected. Dev19/loaded same19 browser cases:6 actual shared readonly +6 owned PG full CSV flows +no-op/invalid +stale recovery +5 existing usability. Existing catalog8 pass (SQLite; not PG evidence); actual guarded PG final rows/log/reviews verified. Nine shared full-row digests/12 original owners unchanged;2 sources local-container-served verified. Canary exit0/removed;exact owned DB0connections dropped;Vite/config removed. Root reviewed code/geometry/screenshots/contracts;scout cumulative thread limit. Issue122 OPEN manual QA pending;parent and broad goal remain unfinished;no security/API/backend product/schema/dispatch/provider change or push.",
+  "meta": {
+    "github_issue": 122,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/122"
+  }
+}

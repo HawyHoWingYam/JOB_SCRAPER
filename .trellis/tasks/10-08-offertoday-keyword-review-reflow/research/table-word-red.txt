@@ -1,0 +1,73 @@
+(node:72692) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[WebServer] (node:72717) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+
+Running 1 test using 1 worker
+
+(node:72719) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:72719) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:72719) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[1/1] e2e/offertodayKeywordReview.spec.js:166:5 › keyword actual read-only catalog and keyboard at 320/200%
+  1) e2e/offertodayKeywordReview.spec.js:166:5 › keyword actual read-only catalog and keyboard at 320/200%
+
+    Error: expect(received).toEqual(expected) // deep equality
+
+    - Expected  -  1
+    + Received  + 22
+
+    - Array []
+    + Array [
+    +   "Classification",
+    +   "Duplicate",
+    +   "Technology",
+    +   "administrator",
+    +   "automation",
+    +   "blockchain",
+    +   "consultant",
+    +   "coordinator",
+    +   "cybersecurity",
+    +   "Databricks",
+    +   "embedded",
+    +   "infrastructure",
+    +   "Kubernetes",
+    +   "microservice",
+    +   "penetration",
+    +   "PostgreSQL",
+    +   "programmer",
+    +   "technician",
+    +   "telecommunications",
+    +   "TensorFlow",
+    + ]
+
+      122 |     return [...new Set(split)];
+      123 |   });
+    > 124 |   expect(splitWords).toEqual([]);
+          |                      ^
+      125 | }
+      126 |
+      127 | async function upload(page, content, keyboard = false) {
+        at inspectColumns (/Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/offertodayKeywordReview.spec.js:124:22)
+        at /Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/offertodayKeywordReview.spec.js:205:7
+
+    Error Context: ../../../../../../tmp/job-scraper-live-playwright/offertodayKeywordReview-ke-77f0d-og-and-keyboard-at-320-200-/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../../../../../tmp/job-scraper-live-playwright/offertodayKeywordReview-ke-77f0d-og-and-keyboard-at-320-200-/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../../../../../tmp/job-scraper-live-playwright/offertodayKeywordReview-ke-77f0d-og-and-keyboard-at-320-200-/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+  1 failed
+    e2e/offertodayKeywordReview.spec.js:166:5 › keyword actual read-only catalog and keyboard at 320/200%

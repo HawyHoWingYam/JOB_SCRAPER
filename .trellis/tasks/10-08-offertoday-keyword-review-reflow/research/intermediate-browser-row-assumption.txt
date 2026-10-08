@@ -1,0 +1,152 @@
+(node:72010) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[WebServer] (node:72053) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+
+Running 19 tests using 1 worker
+
+(node:72058) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:72058) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:72058) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[1/19] e2e/offertodayKeywordReview.spec.js:149:5 › keyword actual read-only catalog and keyboard at 1366/100%
+[2/19] e2e/offertodayKeywordReview.spec.js:198:5 › keyword actual PostgreSQL download-review-confirm-reload at 1366/100%
+  1) e2e/offertodayKeywordReview.spec.js:198:5 › keyword actual PostgreSQL download-review-confirm-reload at 1366/100%
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('region', { name: 'CSV preview', exact: true }).getByRole('heading', { name: 'Row 5 · Unchanged' })
+    Expected: visible
+    Timeout: 10000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 10000ms
+      - waiting for getByRole('region', { name: 'CSV preview', exact: true }).getByRole('heading', { name: 'Row 5 · Unchanged' })
+
+
+      276 |       await expect(
+      277 |         previewRegion.getByRole("heading", { name: "Row 5 · Unchanged" }),
+    > 278 |       ).toBeVisible();
+          |         ^
+      279 |       await bounds(page, scale);
+      280 |       await previewRegion
+      281 |         .getByRole("button", { name: "Confirm and apply" })
+        at /Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/offertodayKeywordReview.spec.js:278:9
+
+    Error Context: ../../../../../../tmp/job-scraper-live-playwright/offertodayKeywordReview-ke-a391a-confirm-reload-at-1366-100-/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../../../../../tmp/job-scraper-live-playwright/offertodayKeywordReview-ke-a391a-confirm-reload-at-1366-100-/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../../../../../tmp/job-scraper-live-playwright/offertodayKeywordReview-ke-a391a-confirm-reload-at-1366-100-/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+(node:72230) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:72230) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:72230) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[3/19] e2e/offertodayKeywordReview.spec.js:149:5 › keyword actual read-only catalog and keyboard at 1366/200%
+[4/19] e2e/offertodayKeywordReview.spec.js:198:5 › keyword actual PostgreSQL download-review-confirm-reload at 1366/200%
+  2) e2e/offertodayKeywordReview.spec.js:198:5 › keyword actual PostgreSQL download-review-confirm-reload at 1366/200%
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('region', { name: 'CSV preview', exact: true }).getByRole('heading', { name: 'Row 5 · Unchanged' })
+    Expected: visible
+    Timeout: 10000ms
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 10000ms
+      - waiting for getByRole('region', { name: 'CSV preview', exact: true }).getByRole('heading', { name: 'Row 5 · Unchanged' })
+
+
+      276 |       await expect(
+      277 |         previewRegion.getByRole("heading", { name: "Row 5 · Unchanged" }),
+    > 278 |       ).toBeVisible();
+          |         ^
+      279 |       await bounds(page, scale);
+      280 |       await previewRegion
+      281 |         .getByRole("button", { name: "Confirm and apply" })
+        at /Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/offertodayKeywordReview.spec.js:278:9
+
+    Error Context: ../../../../../../tmp/job-scraper-live-playwright/offertodayKeywordReview-ke-51111-confirm-reload-at-1366-200-/error-context.md
+
+    attachment #2: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../../../../../tmp/job-scraper-live-playwright/offertodayKeywordReview-ke-51111-confirm-reload-at-1366-200-/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../../../../../tmp/job-scraper-live-playwright/offertodayKeywordReview-ke-51111-confirm-reload-at-1366-200-/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+(node:72266) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:72266) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:72266) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[5/19] e2e/offertodayKeywordReview.spec.js:149:5 › keyword actual read-only catalog and keyboard at 760/100%
+[6/19] e2e/offertodayKeywordReview.spec.js:198:5 › keyword actual PostgreSQL download-review-confirm-reload at 760/100%
+  3) e2e/offertodayKeywordReview.spec.js:198:5 › keyword actual PostgreSQL download-review-confirm-reload at 760/100%
+
+    Test was interrupted.
+
+    Error: expect(locator).toBeVisible() failed
+
+    Locator: getByRole('region', { name: 'CSV preview', exact: true }).getByRole('heading', { name: 'Row 5 · Unchanged' })
+    Expected: visible
+    Error: element(s) not found
+
+    Call log:
+      - Expect "toBeVisible" with timeout 10000ms
+      - waiting for getByRole('region', { name: 'CSV preview', exact: true }).getByRole('heading', { name: 'Row 5 · Unchanged' })
+
+
+      276 |       await expect(
+      277 |         previewRegion.getByRole("heading", { name: "Row 5 · Unchanged" }),
+    > 278 |       ).toBeVisible();
+          |         ^
+      279 |       await bounds(page, scale);
+      280 |       await previewRegion
+      281 |         .getByRole("button", { name: "Confirm and apply" })
+        at /Users/karashawy/Documents/github/JOB_SCRAPER/frontend/e2e/offertodayKeywordReview.spec.js:278:9
+
+    attachment #1: trace (application/zip) ─────────────────────────────────────────────────────────
+    ../../../../../../tmp/job-scraper-live-playwright/offertodayKeywordReview-ke-2c678--confirm-reload-at-760-100-/trace.zip
+    Usage:
+
+        npx playwright show-trace ../../../../../../tmp/job-scraper-live-playwright/offertodayKeywordReview-ke-2c678--confirm-reload-at-760-100-/trace.zip
+
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+
+  2 failed
+    e2e/offertodayKeywordReview.spec.js:198:5 › keyword actual PostgreSQL download-review-confirm-reload at 1366/100%
+    e2e/offertodayKeywordReview.spec.js:198:5 › keyword actual PostgreSQL download-review-confirm-reload at 1366/200%
+  1 interrupted
+    e2e/offertodayKeywordReview.spec.js:198:5 › keyword actual PostgreSQL download-review-confirm-reload at 760/100%
+  13 did not run
+  3 passed (37.7s)

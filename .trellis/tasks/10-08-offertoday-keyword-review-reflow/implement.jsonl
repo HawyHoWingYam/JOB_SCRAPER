@@ -1,0 +1,5 @@
+{"file": ".trellis/spec/frontend/page-loading.md", "reason": "Preserve command and request semantics"}
+{"file": ".trellis/spec/backend/offertoday-production-crawl.md", "reason": "Existing CSV authority and evidence contracts"}
+{"file": ".trellis/spec/backend/database-guidelines.md", "reason": "Owned PostgreSQL isolation"}
+{"file": ".trellis/tasks/10-08-offertoday-keyword-review-reflow/research/baseline.json", "reason": "Actual six-size causal geometry"}
+{"file": ".trellis/spec/frontend/offertoday-keyword-review.md", "reason": "Final CSV review/count/reflow and testing contracts"}

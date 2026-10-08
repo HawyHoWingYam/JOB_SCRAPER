@@ -1,0 +1,674 @@
+
+> jobsdb-scraper-frontend@0.1.0 test
+> vitest run --run src/components/offertoday/OfferTodayKeywordPacksPage.test.jsx
+
+
+ RUN  v2.1.9 /Users/karashawy/Documents/github/JOB_SCRAPER/frontend
+
+(node:70671) ExperimentalWarning: localStorage is not available because --localstorage-file was not provided.
+(Use `node --trace-warnings ...` to show where the warning was created)
+ ❯ src/components/offertoday/OfferTodayKeywordPacksPage.test.jsx (5 tests | 5 failed) 132ms
+   × OfferToday server-reviewed CSV proposals > shows every proposed authored value and counts only actual changes before explicit confirmation 60ms
+     → expect(element).toHaveTextContent()
+
+Expected element to have text content:
+  3 changes will be applied
+Received:
+  CSV preview4 changes will be applied together after confirmation.{ "offertoday:118000": 4 }Confirm and apply
+   × OfferToday server-reviewed CSV proposals > makes an unchanged round trip explicit and sends no confirmation 8ms
+     → expect(element).toHaveTextContent()
+
+Expected element to have text content:
+  No catalog changes
+Received:
+  CSV preview1 changes will be applied together after confirmation.{ "offertoday:118000": 4 }Confirm and apply
+   × OfferToday server-reviewed CSV proposals > invalidates a server-rejected stale token while retaining proposals and requiring another upload 17ms
+     → expect(element).toHaveTextContent()
+
+Expected element to have text content:
+  Upload the CSV again
+Received:
+  Review is stale
+   × OfferToday server-reviewed CSV proposals > explains stale classification labels with the row and current label 10ms
+     → expect(element).toHaveTextContent()
+
+Expected element to have text content:
+  Row 2
+Received:
+  CSV preview1 changes will be applied together after confirmation.CLASSIFICATION_LABEL_STALE{ "offertoday:118000": 4 }Confirm and apply
+   × OfferToday server-reviewed CSV proposals > keeps invalid row feedback and catalog inspection available without a command 37ms
+     → Unable to find an accessible element with the role "region" and name "Keyword catalog"
+
+Here are the accessible roles:
+
+  banner:
+
+  Name "":
+  <header />
+
+  --------------------------------------------------
+  heading:
+
+  Name "OfferToday Keyword Packs":
+  <h1 />
+
+  Name "CSV preview":
+  <h2 />
+
+  --------------------------------------------------
+  paragraph:
+
+  Name "":
+  <p />
+
+  Name "":
+  <p />
+
+  Name "":
+  <p
+    class="keyword-pack-error"
+  />
+
+  Name "":
+  <p />
+
+  --------------------------------------------------
+  button:
+
+  Name "Download CSV":
+  <button
+    type="button"
+  />
+
+  Name "Confirm and apply":
+  <button
+    class="primary-button"
+    disabled=""
+    type="button"
+  />
+
+  --------------------------------------------------
+  textbox:
+
+  Name "Filter keywords":
+  <input
+    aria-label="Filter keywords"
+    placeholder="Filter classifications, keywords, or notes"
+    value=""
+  />
+
+  --------------------------------------------------
+  region:
+
+  Name "CSV preview":
+  <section
+    aria-label="CSV preview"
+    class="keyword-pack-preview glass-panel"
+  />
+
+  --------------------------------------------------
+  table:
+
+  Name "":
+  <table />
+
+  --------------------------------------------------
+  rowgroup:
+
+  Name "":
+  <thead />
+
+  Name "":
+  <tbody />
+
+  --------------------------------------------------
+  row:
+
+  Name "Classification Keyword Enabled Notes New job IDs Duplicate rate Last run":
+  <tr />
+
+  Name "Information Technology offertoday:118000 Python Yes old — — —":
+  <tr />
+
+  --------------------------------------------------
+  columnheader:
+
+  Name "Classification":
+  <th />
+
+  Name "Keyword":
+  <th />
+
+  Name "Enabled":
+  <th />
+
+  Name "Notes":
+  <th />
+
+  Name "New job IDs":
+  <th />
+
+  Name "Duplicate rate":
+  <th />
+
+  Name "Last run":
+  <th />
+
+  --------------------------------------------------
+  cell:
+
+  Name "Information Technology offertoday:118000":
+  <td />
+
+  Name "Python":
+  <td />
+
+  Name "Yes":
+  <td />
+
+  Name "old":
+  <td />
+
+  Name "—":
+  <td />
+
+  Name "—":
+  <td />
+
+  Name "—":
+  <td />
+
+  --------------------------------------------------
+
+Ignored nodes: comments, script, style
+<body>
+  <div>
+    <section
+      class="keyword-pack-page"
+    >
+      <header>
+        <h1>
+          OfferToday Keyword Packs
+        </h1>
+        <p>
+          Browse supplemental keywords by source classification. To make changes, download the CSV, edit it, then upload and review before applying.
+        </p>
+      </header>
+      <div
+        class="keyword-pack-toolbar glass-panel"
+      >
+        <button
+          type="button"
+        >
+          Download CSV
+        </button>
+        <label
+          class="primary-button"
+        >
+          Upload CSV to preview
+          <input
+            accept=".csv,text/csv"
+            type="file"
+          />
+        </label>
+        <input
+          aria-label="Filter keywords"
+          placeholder="Filter classifications, keywords, or notes"
+          value=""
+        />
+      </div>
+      <section
+        aria-label="CSV preview"
+        class="keyword-pack-preview glass-panel"
+      >
+        <h2>
+          CSV preview
+        </h2>
+        <p>
+          The CSV contains errors. No changes have been applied.
+        </p>
+        <p
+          class="keyword-pack-error"
+        >
+          Row
+          3
+          :
+          Keyword duplicates another row
+        </p>
+        <pre>
+          {}
+        </pre>
+        <button
+          class="primary-button"
+          disabled=""
+          type="button"
+        >
+          Confirm and apply
+        </button>
+      </section>
+      <section
+        class="keyword-pack-table-wrap glass-panel"
+      >
+        <p>
+          Last updated:
+          Not available
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>
+                Classification
+              </th>
+              <th>
+                Keyword
+              </th>
+              <th>
+                Enabled
+              </th>
+              <th>
+                Notes
+              </th>
+              <th>
+                New job IDs
+              </th>
+              <th>
+                Duplicate rate
+              </th>
+              <th>
+                Last run
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                Information Technology
+                <small>
+                  offertoday:118000
+                </small>
+              </td>
+              <td>
+                Python
+              </td>
+              <td>
+                Yes
+              </td>
+              <td>
+                old
+              </td>
+              <td>
+                —
+              </td>
+              <td>
+                —
+              </td>
+              <td>
+                —
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </section>
+  </div>
+</body>
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 5 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/components/offertoday/OfferTodayKeywordPacksPage.test.jsx > OfferToday server-reviewed CSV proposals > shows every proposed authored value and counts only actual changes before explicit confirmation
+Error: expect(element).toHaveTextContent()
+
+Expected element to have text content:
+  3 changes will be applied
+Received:
+  CSV preview4 changes will be applied together after confirmation.{ "offertoday:118000": 4 }Confirm and apply
+ ❯ src/components/offertoday/OfferTodayKeywordPacksPage.test.jsx:43:20
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/5]⎯
+
+ FAIL  src/components/offertoday/OfferTodayKeywordPacksPage.test.jsx > OfferToday server-reviewed CSV proposals > makes an unchanged round trip explicit and sends no confirmation
+Error: expect(element).toHaveTextContent()
+
+Expected element to have text content:
+  No catalog changes
+Received:
+  CSV preview1 changes will be applied together after confirmation.{ "offertoday:118000": 4 }Confirm and apply
+ ❯ src/components/offertoday/OfferTodayKeywordPacksPage.test.jsx:59:20
+     57|     render(<OfferTodayKeywordPacksPage />);
+     58|     const region = await upload(preview([proposed('unchanged', 'Python…
+     59|     expect(region).toHaveTextContent('No catalog changes');
+       |                    ^
+     60|     const button = within(region).getByRole('button', { name: 'Confirm…
+     61|     expect(button).toBeDisabled();
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/5]⎯
+
+ FAIL  src/components/offertoday/OfferTodayKeywordPacksPage.test.jsx > OfferToday server-reviewed CSV proposals > invalidates a server-rejected stale token while retaining proposals and requiring another upload
+Error: expect(element).toHaveTextContent()
+
+Expected element to have text content:
+  Upload the CSV again
+Received:
+  Review is stale
+ ❯ src/components/offertoday/OfferTodayKeywordPacksPage.test.jsx:71:46
+     69|     const region = await upload(preview([proposed('add', 'Go', 2, 'Ret…
+     70|     fireEvent.click(within(region).getByRole('button', { name: 'Confir…
+     71|     expect(await screen.findByRole('alert')).toHaveTextContent('Upload…
+       |                                              ^
+     72|     await waitFor(() => expect(within(region).getByRole('button', { na…
+     73|     expect(region).toHaveTextContent('Retain proposed note');
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/5]⎯
+
+ FAIL  src/components/offertoday/OfferTodayKeywordPacksPage.test.jsx > OfferToday server-reviewed CSV proposals > explains stale classification labels with the row and current label
+Error: expect(element).toHaveTextContent()
+
+Expected element to have text content:
+  Row 2
+Received:
+  CSV preview1 changes will be applied together after confirmation.CLASSIFICATION_LABEL_STALE{ "offertoday:118000": 4 }Confirm and apply
+ ❯ src/components/offertoday/OfferTodayKeywordPacksPage.test.jsx:85:20
+     83|     payload.warnings = [{ row: 2, code: 'CLASSIFICATION_LABEL_STALE', …
+     84|     const region = await upload(payload);
+     85|     expect(region).toHaveTextContent('Row 2');
+       |                    ^
+     86|     expect(region).toHaveTextContent('Old label');
+     87|     expect(region).toHaveTextContent('Information Technology');
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/5]⎯
+
+ FAIL  src/components/offertoday/OfferTodayKeywordPacksPage.test.jsx > OfferToday server-reviewed CSV proposals > keeps invalid row feedback and catalog inspection available without a command
+TestingLibraryElementError: Unable to find an accessible element with the role "region" and name "Keyword catalog"
+
+Here are the accessible roles:
+
+  banner:
+
+  Name "":
+  <header />
+
+  --------------------------------------------------
+  heading:
+
+  Name "OfferToday Keyword Packs":
+  <h1 />
+
+  Name "CSV preview":
+  <h2 />
+
+  --------------------------------------------------
+  paragraph:
+
+  Name "":
+  <p />
+
+  Name "":
+  <p />
+
+  Name "":
+  <p
+    class="keyword-pack-error"
+  />
+
+  Name "":
+  <p />
+
+  --------------------------------------------------
+  button:
+
+  Name "Download CSV":
+  <button
+    type="button"
+  />
+
+  Name "Confirm and apply":
+  <button
+    class="primary-button"
+    disabled=""
+    type="button"
+  />
+
+  --------------------------------------------------
+  textbox:
+
+  Name "Filter keywords":
+  <input
+    aria-label="Filter keywords"
+    placeholder="Filter classifications, keywords, or notes"
+    value=""
+  />
+
+  --------------------------------------------------
+  region:
+
+  Name "CSV preview":
+  <section
+    aria-label="CSV preview"
+    class="keyword-pack-preview glass-panel"
+  />
+
+  --------------------------------------------------
+  table:
+
+  Name "":
+  <table />
+
+  --------------------------------------------------
+  rowgroup:
+
+  Name "":
+  <thead />
+
+  Name "":
+  <tbody />
+
+  --------------------------------------------------
+  row:
+
+  Name "Classification Keyword Enabled Notes New job IDs Duplicate rate Last run":
+  <tr />
+
+  Name "Information Technology offertoday:118000 Python Yes old — — —":
+  <tr />
+
+  --------------------------------------------------
+  columnheader:
+
+  Name "Classification":
+  <th />
+
+  Name "Keyword":
+  <th />
+
+  Name "Enabled":
+  <th />
+
+  Name "Notes":
+  <th />
+
+  Name "New job IDs":
+  <th />
+
+  Name "Duplicate rate":
+  <th />
+
+  Name "Last run":
+  <th />
+
+  --------------------------------------------------
+  cell:
+
+  Name "Information Technology offertoday:118000":
+  <td />
+
+  Name "Python":
+  <td />
+
+  Name "Yes":
+  <td />
+
+  Name "old":
+  <td />
+
+  Name "—":
+  <td />
+
+  Name "—":
+  <td />
+
+  Name "—":
+  <td />
+
+  --------------------------------------------------
+
+Ignored nodes: comments, script, style
+<body>
+  <div>
+    <section
+      class="keyword-pack-page"
+    >
+      <header>
+        <h1>
+          OfferToday Keyword Packs
+        </h1>
+        <p>
+          Browse supplemental keywords by source classification. To make changes, download the CSV, edit it, then upload and review before applying.
+        </p>
+      </header>
+      <div
+        class="keyword-pack-toolbar glass-panel"
+      >
+        <button
+          type="button"
+        >
+          Download CSV
+        </button>
+        <label
+          class="primary-button"
+        >
+          Upload CSV to preview
+          <input
+            accept=".csv,text/csv"
+            type="file"
+          />
+        </label>
+        <input
+          aria-label="Filter keywords"
+          placeholder="Filter classifications, keywords, or notes"
+          value=""
+        />
+      </div>
+      <section
+        aria-label="CSV preview"
+        class="keyword-pack-preview glass-panel"
+      >
+        <h2>
+          CSV preview
+        </h2>
+        <p>
+          The CSV contains errors. No changes have been applied.
+        </p>
+        <p
+          class="keyword-pack-error"
+        >
+          Row
+          3
+          :
+          Keyword duplicates another row
+        </p>
+        <pre>
+          {}
+        </pre>
+        <button
+          class="primary-button"
+          disabled=""
+          type="button"
+        >
+          Confirm and apply
+        </button>
+      </section>
+      <section
+        class="keyword-pack-table-wrap glass-panel"
+      >
+        <p>
+          Last updated:
+          Not available
+        </p>
+        <table>
+          <thead>
+            <tr>
+              <th>
+                Classification
+              </th>
+              <th>
+                Keyword
+              </th>
+              <th>
+                Enabled
+              </th>
+              <th>
+                Notes
+              </th>
+              <th>
+                New job IDs
+              </th>
+              <th>
+                Duplicate rate
+              </th>
+              <th>
+                Last run
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                Information Technology
+                <small>
+                  offertoday:118000
+                </small>
+              </td>
+              <td>
+                Python
+              </td>
+              <td>
+                Yes
+              </td>
+              <td>
+                old
+              </td>
+              <td>
+                —
+              </td>
+              <td>
+                —
+              </td>
+              <td>
+                —
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
+    </section>
+  </div>
+</body>
+ ❯ Object.getElementError node_modules/@testing-library/dom/dist/config.js:37:19
+ ❯ node_modules/@testing-library/dom/dist/query-helpers.js:76:38
+ ❯ node_modules/@testing-library/dom/dist/query-helpers.js:52:17
+ ❯ node_modules/@testing-library/dom/dist/query-helpers.js:95:19
+ ❯ src/components/offertoday/OfferTodayKeywordPacksPage.test.jsx:97:19
+     95|     expect(region).toHaveTextContent('Row 3: Keyword duplicates anothe…
+     96|     expect(within(region).getByRole('button', { name: 'Confirm and app…
+     97|     expect(screen.getByRole('region', { name: 'Keyword catalog' })).to…
+       |                   ^
+     98|     expect(api.confirmOfferTodayKeywordPacksCsv).not.toHaveBeenCalled(…
+     99|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/5]⎯
+
+ Test Files  1 failed (1)
+      Tests  5 failed (5)
+   Start at  08:53:12
+   Duration  783ms (transform 43ms, setup 48ms, collect 82ms, tests 132ms, environment 291ms, prepare 49ms)

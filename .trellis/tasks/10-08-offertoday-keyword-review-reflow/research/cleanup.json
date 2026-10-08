@@ -1,0 +1,11 @@
+{
+  "owned_database": "keyword_review_browser_test",
+  "connections_before_drop": 0,
+  "database_removed": true,
+  "shared_jobsdb_oid": 16384,
+  "canary_id": "eb530f609bf5ae6d1652036020b85bd27eb2315c628f4750e99f3fca94cc707d",
+  "canary_exit": 0,
+  "canary_removed": true,
+  "temporary_config_removed": true,
+  "vite_5174_absent": true
+}

@@ -1,0 +1,266 @@
+[
+  {
+    "width": 1366,
+    "scale": 1,
+    "rootSize": "16px",
+    "main": {
+      "left": 228,
+      "right": 1366,
+      "width": 1138,
+      "client": 1138,
+      "scroll": 1138
+    },
+    "page": {
+      "left": 252,
+      "right": 1342,
+      "width": 1090,
+      "client": 1090,
+      "scroll": 1090
+    },
+    "toolbar": {
+      "left": 252,
+      "right": 1342,
+      "width": 1090,
+      "client": 1088,
+      "scroll": 1088
+    },
+    "filter": {
+      "left": 843.21875,
+      "right": 1131.21875,
+      "width": 288,
+      "client": 286,
+      "scroll": 286
+    },
+    "filterSize": "13.3333px",
+    "table": {
+      "left": 252,
+      "right": 1342,
+      "width": 1090,
+      "client": 1088,
+      "scroll": 1088
+    },
+    "rows": 134,
+    "alert": null,
+    "mutations": 0
+  },
+  {
+    "width": 1366,
+    "scale": 2,
+    "rootSize": "32px",
+    "main": {
+      "left": 228,
+      "right": 1366,
+      "width": 1138,
+      "client": 1138,
+      "scroll": 1138
+    },
+    "page": {
+      "left": 276,
+      "right": 1318,
+      "width": 1042,
+      "client": 1042,
+      "scroll": 1042
+    },
+    "toolbar": {
+      "left": 276,
+      "right": 1318,
+      "width": 1042,
+      "client": 1040,
+      "scroll": 1040
+    },
+    "filter": {
+      "left": 309,
+      "right": 885,
+      "width": 576,
+      "client": 574,
+      "scroll": 574
+    },
+    "filterSize": "13.3333px",
+    "table": {
+      "left": 276,
+      "right": 1318,
+      "width": 1042,
+      "client": 1040,
+      "scroll": 1473
+    },
+    "rows": 134,
+    "alert": null,
+    "mutations": 0
+  },
+  {
+    "width": 760,
+    "scale": 1,
+    "rootSize": "16px",
+    "main": {
+      "left": 0,
+      "right": 760,
+      "width": 760,
+      "client": 760,
+      "scroll": 760
+    },
+    "page": {
+      "left": 16,
+      "right": 744,
+      "width": 728,
+      "client": 728,
+      "scroll": 728
+    },
+    "toolbar": {
+      "left": 16,
+      "right": 744,
+      "width": 728,
+      "client": 726,
+      "scroll": 726
+    },
+    "filter": {
+      "left": 33,
+      "right": 321,
+      "width": 288,
+      "client": 286,
+      "scroll": 286
+    },
+    "filterSize": "13.3333px",
+    "table": {
+      "left": 16,
+      "right": 744,
+      "width": 728,
+      "client": 726,
+      "scroll": 760
+    },
+    "rows": 134,
+    "alert": null,
+    "mutations": 0
+  },
+  {
+    "width": 760,
+    "scale": 2,
+    "rootSize": "32px",
+    "main": {
+      "left": 0,
+      "right": 760,
+      "width": 760,
+      "client": 760,
+      "scroll": 760
+    },
+    "page": {
+      "left": 30.390625,
+      "right": 729.609375,
+      "width": 699.21875,
+      "client": 699,
+      "scroll": 699
+    },
+    "toolbar": {
+      "left": 30.390625,
+      "right": 729.609375,
+      "width": 699.21875,
+      "client": 697,
+      "scroll": 697
+    },
+    "filter": {
+      "left": 63.390625,
+      "right": 639.390625,
+      "width": 576,
+      "client": 574,
+      "scroll": 574
+    },
+    "filterSize": "13.3333px",
+    "table": {
+      "left": 30.390625,
+      "right": 729.609375,
+      "width": 699.21875,
+      "client": 697,
+      "scroll": 1473
+    },
+    "rows": 134,
+    "alert": null,
+    "mutations": 0
+  },
+  {
+    "width": 320,
+    "scale": 1,
+    "rootSize": "16px",
+    "main": {
+      "left": 0,
+      "right": 320,
+      "width": 320,
+      "client": 320,
+      "scroll": 335
+    },
+    "page": {
+      "left": 12.796875,
+      "right": 307.203125,
+      "width": 294.40625,
+      "client": 294,
+      "scroll": 322
+    },
+    "toolbar": {
+      "left": 12.796875,
+      "right": 334.796875,
+      "width": 322,
+      "client": 320,
+      "scroll": 320
+    },
+    "filter": {
+      "left": 29.796875,
+      "right": 317.796875,
+      "width": 288,
+      "client": 286,
+      "scroll": 286
+    },
+    "filterSize": "13.3333px",
+    "table": {
+      "left": 12.796875,
+      "right": 334.796875,
+      "width": 322,
+      "client": 320,
+      "scroll": 760
+    },
+    "rows": 134,
+    "alert": null,
+    "mutations": 0
+  },
+  {
+    "width": 320,
+    "scale": 2,
+    "rootSize": "32px",
+    "main": {
+      "left": 0,
+      "right": 320,
+      "width": 320,
+      "client": 320,
+      "scroll": 655
+    },
+    "page": {
+      "left": 12.796875,
+      "right": 307.203125,
+      "width": 294.40625,
+      "client": 294,
+      "scroll": 642
+    },
+    "toolbar": {
+      "left": 12.796875,
+      "right": 654.796875,
+      "width": 642,
+      "client": 640,
+      "scroll": 640
+    },
+    "filter": {
+      "left": 45.796875,
+      "right": 621.796875,
+      "width": 576,
+      "client": 574,
+      "scroll": 574
+    },
+    "filterSize": "13.3333px",
+    "table": {
+      "left": 12.796875,
+      "right": 654.796875,
+      "width": 642,
+      "client": 640,
+      "scroll": 1473
+    },
+    "rows": 134,
+    "alert": null,
+    "mutations": 0
+  }
+]

@@ -53,12 +53,12 @@ test('keyword retry restores the catalog and CSV changes require explicit confir
   });
   await page.route('**/api/offertoday-keyword-packs/csv/preview', async (route) => {
     expect(route.request().postDataJSON()).toEqual({ csv_content: 'keyword\nPython\n' });
-    await route.fulfill({ json: { valid: true, diff: [{ keyword: 'Python' }], confirmation_token: 'preview-token', csv_hash: 'preview-hash', resulting_enabled_counts: { 'offertoday:118000': 1 } } });
+    await route.fulfill({ json: { valid: true, diff: [{ row: 2, classification_id: 'offertoday:118000', normalized_keyword: 'python', keyword: 'Python', action: 'update', enabled: true, notes: 'Reviewed note' }], confirmation_token: 'preview-token', csv_hash: 'preview-hash', resulting_enabled_counts: { 'offertoday:118000': 1 } } });
   });
   await page.route('**/api/offertoday-keyword-packs/csv/confirm', async (route) => {
     confirmations += 1;
     expect(route.request().postDataJSON()).toEqual({ confirmation_token: 'preview-token', csv_hash: 'preview-hash' });
-    await route.fulfill({ json: { applied: true } });
+    await route.fulfill({ json: { added: 0, updated: 1, disabled: 0, csv_hash: 'preview-hash', resulting_enabled_counts: { 'offertoday:118000': 1 } } });
   });
   await page.goto('/#offertoday-keywords');
   await expect(page.getByRole('alert')).toContainText('Catalog temporarily unavailable');
@@ -70,7 +70,8 @@ test('keyword retry restores the catalog and CSV changes require explicit confir
   await expect(page.getByText('No matching keywords. Try a different filter.')).toBeVisible();
   await page.getByRole('textbox', { name: 'Filter keywords' }).clear();
   await page.getByLabel('Upload CSV to preview').setInputFiles({ name: 'keywords.csv', mimeType: 'text/csv', buffer: Buffer.from('keyword\nPython\n') });
-  await expect(page.getByRole('region', { name: 'CSV preview' })).toContainText('1 changes');
+  await expect(page.getByRole('region', { name: 'CSV preview' })).toContainText('1 change');
+  await expect(page.getByRole('region', { name: 'CSV preview' })).toContainText('Reviewed note');
   expect(confirmations).toBe(0);
   await page.getByRole('button', { name: 'Confirm and apply' }).click();
   await expect(page.getByRole('status').filter({ hasText: 'Keyword changes applied successfully.' })).toBeVisible();

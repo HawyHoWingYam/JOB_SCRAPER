@@ -39,7 +39,8 @@
     "10-08-company-list-read-recovery",
     "10-08-dashboard-telemetry-read-state",
     "10-08-ai-run-inspection-read-recovery",
-    "10-08-settings-section-focus-reflow"
+    "10-08-settings-section-focus-reflow",
+    "10-08-offertoday-keyword-review-reflow"
   ],
   "parent": null,
   "relatedFiles": [

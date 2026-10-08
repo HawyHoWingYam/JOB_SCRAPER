@@ -1,0 +1,38 @@
+(node:72864) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[WebServer] (node:72901) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+
+Running 19 tests using 1 worker
+
+(node:72903) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:72903) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:72903) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[1/19] e2e/offertodayKeywordReview.spec.js:181:5 › keyword actual read-only catalog and keyboard at 1366/100%
+[2/19] e2e/offertodayKeywordReview.spec.js:230:5 › keyword actual PostgreSQL download-review-confirm-reload at 1366/100%
+[3/19] e2e/offertodayKeywordReview.spec.js:181:5 › keyword actual read-only catalog and keyboard at 1366/200%
+[4/19] e2e/offertodayKeywordReview.spec.js:230:5 › keyword actual PostgreSQL download-review-confirm-reload at 1366/200%
+[5/19] e2e/offertodayKeywordReview.spec.js:181:5 › keyword actual read-only catalog and keyboard at 760/100%
+[6/19] e2e/offertodayKeywordReview.spec.js:230:5 › keyword actual PostgreSQL download-review-confirm-reload at 760/100%
+[7/19] e2e/offertodayKeywordReview.spec.js:181:5 › keyword actual read-only catalog and keyboard at 760/200%
+[8/19] e2e/offertodayKeywordReview.spec.js:230:5 › keyword actual PostgreSQL download-review-confirm-reload at 760/200%
+[9/19] e2e/offertodayKeywordReview.spec.js:181:5 › keyword actual read-only catalog and keyboard at 320/100%
+[10/19] e2e/offertodayKeywordReview.spec.js:230:5 › keyword actual PostgreSQL download-review-confirm-reload at 320/100%
+[11/19] e2e/offertodayKeywordReview.spec.js:181:5 › keyword actual read-only catalog and keyboard at 320/200%
+[12/19] e2e/offertodayKeywordReview.spec.js:230:5 › keyword actual PostgreSQL download-review-confirm-reload at 320/200%
+[13/19] e2e/offertodayKeywordReview.spec.js:372:1 › actual no-op and invalid CSV leave authored catalog and audit log untouched
+[14/19] e2e/offertodayKeywordReview.spec.js:407:1 › actual stale PostgreSQL review blocks reuse and recovers with an explicit fresh upload
+[15/19] e2e/usability.spec.js:3:1 › all navigation destinations remain directly accessible
+[16/19] e2e/usability.spec.js:26:1 › empty AI queue explains why no new run can start
+[17/19] e2e/usability.spec.js:35:1 › keyword catalog failures remain actionable and never look like an empty catalog
+[18/19] e2e/usability.spec.js:45:1 › keyword retry restores the catalog and CSV changes require explicit confirmation
+[19/19] e2e/usability.spec.js:82:1 › invalid keyword CSV cannot be confirmed
+  19 passed (24.6s)
