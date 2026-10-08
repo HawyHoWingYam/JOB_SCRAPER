@@ -1,0 +1,46 @@
+(node:63176) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[WebServer] (node:63202) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+[WebServer] (Use `node --trace-warnings ...` to show where the warning was created)
+
+
+Running 9 tests using 1 worker
+
+(node:63204) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+(node:63204) [DEP0205] DeprecationWarning: `module.register()` is deprecated. Use `module.registerHooks()` instead.
+
+(node:63204) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.
+(Use `node --trace-warnings ...` to show where the warning was created)
+
+
+[1/9] e2e/aiRunInspectionReadRecovery.spec.js:12:3 › actual run inspection recovery at 1366px / 100% text
+e2e/aiRunInspectionReadRecovery.spec.js:12:3 › actual run inspection recovery at 1366px / 100% text
+{"width":1366,"textSize":100,"runId":"7cdf1e49-8b72-427e-be88-6f3bc29fb167","actualFailedItems":272,"restoredItems":50,"geometry":{"mainClient":1138,"mainScroll":1138,"panelClient":1056,"panelScroll":1056,"selectLeft":380.75,"selectRight":502.75,"panelLeft":269,"panelRight":1325},"mutations":[]}
+
+[2/9] e2e/aiRunInspectionReadRecovery.spec.js:12:3 › actual run inspection recovery at 1366px / 200% text
+e2e/aiRunInspectionReadRecovery.spec.js:12:3 › actual run inspection recovery at 1366px / 200% text
+{"width":1366,"textSize":200,"runId":"7cdf1e49-8b72-427e-be88-6f3bc29fb167","actualFailedItems":272,"restoredItems":50,"geometry":{"mainClient":1138,"mainScroll":1138,"panelClient":976,"panelScroll":976,"selectLeft":521.015625,"selectRight":731.015625,"panelLeft":309,"panelRight":1285},"mutations":[]}
+
+[3/9] e2e/aiRunInspectionReadRecovery.spec.js:12:3 › actual run inspection recovery at 760px / 100% text
+e2e/aiRunInspectionReadRecovery.spec.js:12:3 › actual run inspection recovery at 760px / 100% text
+{"width":760,"textSize":100,"runId":"7cdf1e49-8b72-427e-be88-6f3bc29fb167","actualFailedItems":272,"restoredItems":50,"geometry":{"mainClient":760,"mainScroll":760,"panelClient":694,"panelScroll":694,"selectLeft":144.75,"selectRight":266.75,"panelLeft":33,"panelRight":727},"mutations":[]}
+
+[4/9] e2e/aiRunInspectionReadRecovery.spec.js:12:3 › actual run inspection recovery at 760px / 200% text
+e2e/aiRunInspectionReadRecovery.spec.js:12:3 › actual run inspection recovery at 760px / 200% text
+{"width":760,"textSize":200,"runId":"7cdf1e49-8b72-427e-be88-6f3bc29fb167","actualFailedItems":272,"restoredItems":50,"geometry":{"mainClient":760,"mainScroll":760,"panelClient":633,"panelScroll":633,"selectLeft":275.40625,"selectRight":485.40625,"panelLeft":63.390625,"panelRight":696.609375},"mutations":[]}
+
+[5/9] e2e/aiRunInspectionReadRecovery.spec.js:12:3 › actual run inspection recovery at 320px / 100% text
+e2e/aiRunInspectionReadRecovery.spec.js:12:3 › actual run inspection recovery at 320px / 100% text
+{"width":320,"textSize":100,"runId":"7cdf1e49-8b72-427e-be88-6f3bc29fb167","actualFailedItems":272,"restoredItems":50,"geometry":{"mainClient":320,"mainScroll":320,"panelClient":260,"panelScroll":260,"selectLeft":141.546875,"selectRight":263.546875,"panelLeft":29.796875,"panelRight":290.203125},"mutations":[]}
+
+[6/9] e2e/aiRunInspectionReadRecovery.spec.js:12:3 › actual run inspection recovery at 320px / 200% text
+e2e/aiRunInspectionReadRecovery.spec.js:12:3 › actual run inspection recovery at 320px / 200% text
+{"width":320,"textSize":200,"runId":"7cdf1e49-8b72-427e-be88-6f3bc29fb167","actualFailedItems":272,"restoredItems":50,"geometry":{"mainClient":320,"mainScroll":320,"panelClient":228,"panelScroll":228,"selectLeft":45.796875,"selectRight":255.796875,"panelLeft":45.796875,"panelRight":274.203125},"mutations":[]}
+
+[7/9] e2e/scheduler/aiWorkflow.spec.js:7:3 › AI preview, actual receipt, inspection, stop and scoped retry at 1366
+[8/9] e2e/scheduler/aiWorkflow.spec.js:7:3 › AI preview, actual receipt, inspection, stop and scoped retry at 760
+[9/9] e2e/scheduler/aiWorkflow.spec.js:36:1 › waiting history links to the exact upstream crawl and survives reload
+  9 passed (30.2s)

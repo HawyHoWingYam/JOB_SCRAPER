@@ -30,6 +30,7 @@ This directory contains guidelines for frontend development. Fill in each file w
 | [Task Control Wizard UI](./task-control-wizard-ui.md) | History-visible authoring, recoverable drafts, server review/plan authority, cancellation, and focus | Active |
 | [Task Control Board UI](./task-control-board-ui.md) | Source-scoped operations, normalized Task deep links, lifecycle actions, and acknowledged cancellation | Active |
 | [AI Enrichment Operations Console](./ai-enrichment-console.md) | Monitoring-first two-slot UI, filtered preview, persistence, retry, and cooperative Stop | Active |
+| [AI Run Inspection Recovery](./ai-run-inspection-read-recovery.md) | Scoped retained run/item reads, shrink recovery, idle polling and native narrow controls | Active |
 | [Source Job Attribute Contracts](../backend/source-job-attributes.md) | Cross-layer filter options, compatibility seam, and code-authoritative Source Job Attribute reads | Active |
 | [Ordinary Current Taxonomies](../backend/ordinary-current-taxonomies.md) | Governed Skill routes, stable-code reads, Candidate evidence, and no Company Industry product path | Active |
 | [Job Intelligence Product Reads](../backend/job-intelligence-product-surfaces.md) | Source evidence, Company/Skill composition, Candidate visibility, Related Jobs, and fixture parity | Active |

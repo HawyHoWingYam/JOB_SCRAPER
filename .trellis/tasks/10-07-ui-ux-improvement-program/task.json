@@ -37,7 +37,8 @@
     "10-08-crawl-recovery-contrast",
     "10-08-company-browse-reflow",
     "10-08-company-list-read-recovery",
-    "10-08-dashboard-telemetry-read-state"
+    "10-08-dashboard-telemetry-read-state",
+    "10-08-ai-run-inspection-read-recovery"
   ],
   "parent": null,
   "relatedFiles": [

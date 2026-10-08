@@ -1,0 +1,68 @@
+{
+  "runId": "7cdf1e49-8b72-427e-be88-6f3bc29fb167",
+  "actualFailedCount": 272,
+  "before": {
+    "shownItems": 50,
+    "page": "Page 2 of 6"
+  },
+  "after": {
+    "shownItems": 0,
+    "pageText": 0
+  },
+  "itemReads": 3,
+  "mutationRequests": [],
+  "widths": [
+    {
+      "viewport": 1366,
+      "fontSize": "16px",
+      "mainClient": 1138,
+      "mainScroll": 1138,
+      "panelClient": 1056,
+      "panelScroll": 1056
+    },
+    {
+      "viewport": 760,
+      "fontSize": "32px",
+      "mainClient": 760,
+      "mainScroll": 760,
+      "panelClient": 633,
+      "panelScroll": 633
+    },
+    {
+      "viewport": 320,
+      "fontSize": "16px",
+      "mainClient": 320,
+      "mainScroll": 320,
+      "panelClient": 260,
+      "panelScroll": 260
+    },
+    {
+      "viewport": 320,
+      "fontSize": "32px",
+      "mainClient": 320,
+      "mainScroll": 370,
+      "panelClient": 228,
+      "panelScroll": 280
+    }
+  ],
+  "overflow": [
+    {
+      "tag": "LABEL",
+      "className": "ai-history-filter",
+      "text": "Item outcome failedexcludedcancelledcompletedpendingrunningAll outcomes",
+      "left": 45.796875,
+      "right": 274.203125,
+      "client": 228,
+      "scroll": 280
+    },
+    {
+      "tag": "SELECT",
+      "className": "",
+      "text": "failedexcludedcancelledcompletedpendingrunningAll outcomes",
+      "left": 190.765625,
+      "right": 325.765625,
+      "client": 133,
+      "scroll": 133
+    }
+  ]
+}

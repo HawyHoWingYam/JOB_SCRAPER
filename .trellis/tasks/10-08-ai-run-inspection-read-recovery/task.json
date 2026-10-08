@@ -1,0 +1,35 @@
+{
+  "id": "ai-run-inspection-read-recovery",
+  "name": "ai-run-inspection-read-recovery",
+  "title": "Retain AI run inspection through read failures and shrinking results",
+  "description": "Preserve scoped run-item evidence through pending/failed reads, recover pagination and enlarged native outcome control.",
+  "status": "in_progress",
+  "dev_type": "frontend",
+  "scope": "ai-run-inspection",
+  "package": null,
+  "priority": "P1",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-10-08",
+  "completedAt": null,
+  "branch": "codex/offertoday-it-coverage-20260702",
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": "10-07-ui-ux-improvement-program",
+  "relatedFiles": [
+    "frontend/src/components/ai/AIEnrichmentHistory.jsx",
+    "frontend/src/components/ai/AIEnrichmentHistory.test.jsx",
+    "frontend/src/components/ai/AIEnrichmentPage.css",
+    "frontend/e2e/aiRunInspectionReadRecovery.spec.js",
+    "frontend/src/components/ai/AIEnrichmentPage.jsx"
+  ],
+  "notes": "Actual loaded baseline8b124d72 run272 failed/page2 50->0 on controlled item503; final retains50 pending/failed, scope-tagged data/errors, item-only GET retry, selected inspection GET retry, shrink/zero page correction and bounded idle/visible polling. Pending/stale run details disable exact Retry/Stop until read recovery. Actual320px200% main370/client320 fixed via native select wrapping/rem fontsize13->28, title wrapping/zero panel-track minima/bounded spacing/narrow metric values. Component13/fullfrontend457/46/lint/build/final browser9(actual read6+controlled original3), loaded same6 at1366/760/320100%/200%, guarded PG21 pass. Actual public saved data, selected503/shrink/zero deliveries controlled. Shared4-table full-row digests and all12 Compose IDs/images/start retained/health; exact owned testDB0connections dropped/no canary/config/model/cache/Redis/provider/security change. Root exact code/spec/screenshots review; scout thread limit; issue120 OPEN manual QA pending. Broad goal/parent unfinished.",
+  "meta": {
+    "github_issue": 120,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/120"
+  }
+}

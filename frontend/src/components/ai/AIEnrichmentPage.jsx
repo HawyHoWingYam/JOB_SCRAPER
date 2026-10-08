@@ -922,7 +922,7 @@ export default function AIEnrichmentPage() {
   }
 
   return (
-    <section className="dashboard-container">
+    <section className="dashboard-container ai-enrichment-page">
       <header className="dashboard-header">
         <div>
           <h2>AI Enrichment</h2>

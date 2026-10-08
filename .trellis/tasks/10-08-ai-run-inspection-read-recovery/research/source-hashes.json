@@ -1,0 +1,17 @@
+{
+  "frontend/src/components/ai/AIEnrichmentHistory.jsx": {
+    "local": "2bbc37dc56fac4b5860476a5db3063a4fca195921f28558ab6f04da5b6bf0830",
+    "container": "2bbc37dc56fac4b5860476a5db3063a4fca195921f28558ab6f04da5b6bf0830",
+    "matched": true
+  },
+  "frontend/src/components/ai/AIEnrichmentPage.jsx": {
+    "local": "69befabf7a25234a75fc0541a00c3f33a8c75df26cb51b7b1f63558189a5c974",
+    "container": "69befabf7a25234a75fc0541a00c3f33a8c75df26cb51b7b1f63558189a5c974",
+    "matched": true
+  },
+  "frontend/src/components/ai/AIEnrichmentPage.css": {
+    "local": "d02c5cb3deaa8635323b1d8ea296b9e8a4e114e2dd9c095551492837cc3996f6",
+    "container": "d02c5cb3deaa8635323b1d8ea296b9e8a4e114e2dd9c095551492837cc3996f6",
+    "matched": true
+  }
+}

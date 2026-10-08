@@ -1,0 +1,18 @@
+{
+  "frontendTests": 457,
+  "frontendFiles": 46,
+  "inspectionTests": 13,
+  "lint": "passed",
+  "build": "passed",
+  "browserFinal": {
+    "passed": 9,
+    "actualReadsControlledDelivery": 6,
+    "originalControlledCommandFlows": 3
+  },
+  "loadedBrowserFinal": 6,
+  "postgresqlTests": 21,
+  "baselineComponentFailures": 6,
+  "rootReview": true,
+  "independentReview": false,
+  "scoutRejected": "cumulative thread limit"
+}
