@@ -607,3 +607,50 @@ Delivered independent Dashboard telemetry availability, section freshness and GE
 
 - Continue evidence-led hierarchy/focus/contrast/touch/reflow and validated efficiency audits under the accepted updated recommendation source.
 - Keep issue119 OPEN pending explicit manual QA; preserve ten unrelated tasks and the security exclusion.
+
+
+## Session 105: Retained AI run inspection and native enlarged reflow
+
+**Date**: 2026-10-08
+**Task**: Retained AI run inspection and native enlarged reflow
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Delivered retained scoped run reads, isolated recovery, valid item pages and idle polling; real browser/PostgreSQL checks pass; active goal preserved.
+
+### Main Changes
+
+**Outcome.** Continued active autonomous UI/UX goal under accepted851-line source SHA `f1e00c8427d157c0be7220dc185df352bc260175a2bf5a0f621222cbf6b14b20`, unchanged. Actual persisted272-failed-item run/page2 50->0 on controlled item503 reproduced. Scoped retained run/item state now preserves50 through pending/failure; item-only and selected-detail GET recovery, shrink/zero page correction, new-scope/late-response isolation, stale Retry/Stop gating and idle/visible selected polling implemented. Exact run callbacks and existing routes remain.
+
+**Reflow.** Native320px200% select overflow and persistent console main370/client320 reproduced. Wrapped native control/project14px/28px value, zero panel/grid minima, bounded spacing, title/legend wrapping and narrow metric value rows yield main320/client320, panel228/client228. Root inspected complete native All outcomes210px within228; enlarged text preserved.
+
+**Validation.** Six causal component failures before change; final inspection13/full frontend457/46 files, lint/build pass. Final browser9(actual public-read6 with controlled503/shrink/zero delivery plus original intercepted command flows3); loaded frontend repeats same6 at1366/760/320100%/200%. Exact retained IDs/page, Enter item-only GET counts, native typeahead/computed sizes, shrink/zero/restore/Close/reopen/reload pass. Browser live-read cases explicitly opt in with a populated readonly API; skips and early harness failures are excluded. Guarded actual PostgreSQL queue/origin21 pass. Original command flows are controlled fixtures, not shared mutations.
+
+**Data/runtime/cleanup.** Shared four-table readonly full-row digests/counts unchanged (1 run,1067 items,1 settings,22793 outbox). All12 Compose IDs/images/start/health retained;3 local/container changed sources match and loaded behavior verified. Owned exact testDB0connections before drop/absent after; shared jobsdb untouched. Temporary Vite5174/config cleaned; no canary/provider/model/cache/Redis/security/backend/schema/query change.
+
+**Review/limits.** Root owns exact code/tests/spec/screenshots/final verification; scout rejected at cumulative thread limit. No independent/full-backend/real-provider-outage/blanket WCAG/AT/browser-zoom claim. Root text resizing is scoped Chromium evidence; early nominal200% initialization/native End adapter and shell-path failures are not passing evidence.
+
+**Tracking.** Work`bc6b7b0d`; archive`dab53605`; parent evidence`20d06c73`. Child archived; one existing issue120 completion comment`6049455858` updated, OPEN for explicit manual QA; no branch push. Parent planning/unfinished now21 local code deliveries/20 completed linked children; ten unrelated tasks preserved. Broad goal remains ACTIVE. Continue evidence-led hierarchy/focus/contrast/touch/reflow and validated efficiency audits; security excluded.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `bc6b7b0d` | (see git log) |
+| `20d06c73` | (see git log) |
+
+### Testing
+
+- Inspection 13; frontend 457 across 46 files; lint/build; browser 9 (actual-read 6 plus controlled original flows 3); loaded same 6; actual PostgreSQL 21 passed.
+- Scoped retained-state/page/keyboard/text-size/width checks and runtime/data/owned cleanup verified; limits recorded above.
+
+### Status
+
+[OK] **AI inspection child completed and archived; parent program and broad goal remain active.**
+
+### Next Steps
+
+- Continue evidence-led hierarchy/focus/contrast/touch/reflow and validated efficiency audits under the accepted updated recommendation source.
+- Keep issue 120 OPEN pending explicit manual QA; preserve ten unrelated tasks and the security exclusion.
