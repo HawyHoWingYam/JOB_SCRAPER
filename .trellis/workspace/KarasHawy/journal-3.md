@@ -654,3 +654,48 @@ Delivered retained scoped run reads, isolated recovery, valid item pages and idl
 
 - Continue evidence-led hierarchy/focus/contrast/touch/reflow and validated efficiency audits under the accepted updated recommendation source.
 - Keep issue 120 OPEN pending explicit manual QA; preserve ten unrelated tasks and the security exclusion.
+
+
+## Session 106: Visible Settings destinations and enlarged native forms
+
+**Date**: 2026-10-08
+**Task**: Visible Settings destinations and enlarged native forms
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Delivered visible named Settings focus and readable enlarged forms; actual browser/PostgreSQL workflows verified, shared state retained, active goal preserved.
+
+### Main Changes
+
+**Outcome.** Continued autonomous goal under unchanged accepted851-line recommendation SHA. Reproduced actual loaded negative Companies section destinations at all six sizes,333px sticky overlay and320200 AI348/Pacing344 overflow. Explicit scroll/focus and normal-flow navigation now show named headings/outline; rem adaptive grids/zero minima/bounded spacing/wrapped heading-state-actions and14/28px native fields fit. Exact long catalog format caption conveys the complete choice while retaining native select. Strict configuration word and292.8px artificial action-gap regressions caught/corrected.
+
+**Validation.** Frontend457/46 files, lint/build; development13(actual shared GET-only6+controlled original pacing7); latest running frontend19(actual production API/owned PostgreSQL6+shared readonly6+controlled original7), no skips. Named actual loaded Jobs/Companies/Throughput deep links18 and six-size geometry pass;320200 mains320 and Companies top108. Actual PostgreSQL original contracts7 passed. Original independent edit/test/save/fail/retest/warning/lost-response/read-recovery/reload and pacing validation/history/Save/Reset refusal-confirmation/AI return retained. External probes deterministic;145 model probes across cycles,0 real provider calls. Browser repetitions not extra distinct scenarios.
+
+**Data/runtime/cleanup.** Five shared full-row digests/counts unchanged (settings1,pacing3,run1,items1067,outbox22793), including after extra deep-link audit. All12 original Compose IDs/images/starts/status/health retained;two source host/container hashes match and loaded behavior verified. Owned canaryexit0/removed/two exact *_test DBs0connections dropped;shared jobsdbOID16384 retained;Vite5174 absent/configs removed. No backend/schema/query/security/model/cache/Redis/provider transport or production Settings/pacing changes.
+
+**Review/limits.** Root owns exact code/spec/screenshots/final verification; fresh scout rejected by cumulative thread limit. No independent/full backend/blanket WCAG/AT/browser-zoom/provider-outage claim. Root-text sizing is scoped Chromium evidence. Initial shell-path/auxiliary screenshot harness failures excluded; all selected final gates pass. Submission initially continued past saved-log whitespace diagnostics; root normalized ANSI/trailing whitespace and amended the unpublished work commit, then verified staged and committed whitespace gates before archive. Product tests/data outcomes unchanged.
+
+**Tracking.** Work628cc6b2; archived9487d41; parent record070913fa. Child archived; one existing issue121 completion comment6049765123 updated, OPEN/manual QA pending/no push. Parent22 local code deliveries/21 completed linked children remains planning/unfinished;ten unrelated tasks preserved. Broad goal ACTIVE. Continue evidence-led hierarchy/focus/contrast/touch/reflow and validated efficiency audits under the updated source/security exclusion.
+
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `628cc6b2` | (see git log) |
+| `070913fa` | (see git log) |
+
+### Testing
+
+- Frontend 457/46; lint/build; development browser 13; final loaded 19 (actual API/owned PostgreSQL 6, shared read-only 6, controlled original pacing 7); named loaded deep links 18; actual PostgreSQL contracts 7 passed.
+- Strict heading/outline/hit-testing, action words/spacing, native text/value and width checks; shared data/runtime/source hashes and exact owned cleanup verified. Limits recorded above.
+
+### Status
+
+[OK] **Settings child completed and archived; parent program and broad goal remain active.**
+
+### Next Steps
+
+- Continue evidence-led hierarchy/focus/contrast/touch/reflow and validated efficiency audits under the accepted updated recommendation source.
+- Keep issue 121 OPEN pending explicit manual QA; preserve ten unrelated tasks and the security exclusion.

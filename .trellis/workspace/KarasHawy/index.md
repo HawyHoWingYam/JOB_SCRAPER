@@ -8,7 +8,7 @@
 
 <!-- @@@auto:current-status -->
 - **Active File**: `journal-3.md`
-- **Total Sessions**: 105
+- **Total Sessions**: 106
 - **Last Active**: 2026-10-08
 <!-- @@@/auto:current-status -->
 
@@ -19,7 +19,7 @@
 <!-- @@@auto:active-documents -->
 | File | Lines | Status |
 |------|-------|--------|
-| `journal-3.md` | ~656 | Active |
+| `journal-3.md` | ~701 | Active |
 | `journal-2.md` | ~1972 | Archived |
 | `journal-1.md` | ~1968 | Archived |
 <!-- @@@/auto:active-documents -->
@@ -31,6 +31,7 @@
 <!-- @@@auto:session-history -->
 | # | Date | Title | Commits | Branch |
 |---|------|-------|---------|--------|
+| 106 | 2026-10-08 | Visible Settings destinations and enlarged native forms | `628cc6b2`, `070913fa` | `codex/offertoday-it-coverage-20260702` |
 | 105 | 2026-10-08 | Retained AI run inspection and native enlarged reflow | `bc6b7b0d`, `20d06c73` | `codex/offertoday-it-coverage-20260702` |
 | 104 | 2026-10-08 | Truthful Dashboard telemetry freshness and recovery | `a81ced3d`, `2704b006` | `codex/offertoday-it-coverage-20260702` |
 | 103 | 2026-10-08 | Retain Company browsing through read failures | `24ec1253`, `41dec737` | `codex/offertoday-it-coverage-20260702` |
