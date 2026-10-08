@@ -1,7 +1,7 @@
 import json, subprocess, sys
 from pathlib import Path
 ROOT=Path('/Users/karashawy/Documents/github/JOB_SCRAPER')
-ART=ROOT/'.trellis/tasks/10-08-offertoday-keyword-review-reflow/research'
+ART=Path(__file__).resolve().parent
 OWNED='keyword_review_browser_test'
 NAME='keyword-review-canary'
 def run_python(code):
