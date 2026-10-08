@@ -699,3 +699,47 @@ Delivered visible named Settings focus and readable enlarged forms; actual brows
 
 - Continue evidence-led hierarchy/focus/contrast/touch/reflow and validated efficiency audits under the accepted updated recommendation source.
 - Keep issue 121 OPEN pending explicit manual QA; preserve ten unrelated tasks and the security exclusion.
+
+
+## Session 107: Readable OfferToday keyword review and narrow native controls
+
+**Date**: 2026-10-08
+**Task**: Readable OfferToday keyword review and narrow native controls
+**Branch**: `codex/offertoday-it-coverage-20260702`
+
+### Summary
+
+Delivered accurate server-reviewed CSV proposals and narrow native controls; actual PostgreSQL/API/browser flow verified, shared state retained and broad goal active.
+
+### Main Changes
+
+**Outcome.** Continued the active autonomous goal using the unchanged accepted851-line recommendation SHA. Actual134-row OfferToday catalog at320px grew to335/655px under100%/200% root text, with fixed13.333px native text. CSV preview hid proposed rows and counted unchanged entries as changes. Page now shows server-authored add/update/disable values, separate unchanged disclosure, server enabled impact, human label warnings and merge/runtime-evidence guidance. No-op confirm disabled; known stale token invalidated and fresh upload required while proposed text remains. Bounded rem14/28 native controls, zero track minima and named keyboard table scroll fit320px. Root image audit found table words split after width checks passed; causal Range gate and normal table wrapping now retain whole words.
+
+**Validation.** Five component causal failures corrected; fullfrontend462/47 files, lint/build; final development19 and actual loaded same19 browser cases pass without skips (shared actual GET-only6, owned PostgreSQL full CSV6, no-op/invalid1, stale recovery1, existing usability5). Native Enter file chooser/disclosure/confirm and arrow scroll pass at1366/760/320100%/200%; long mixed-language/multiline notes readable. Original catalog8 pass on original SQLite fixture, explicitly not PostgreSQL evidence. New standalone canary Ruff/compile and refusal-before-engine0 pass. Actual router/service/PostgreSQL flows cover download, non-mutating catalog/log preview, exact token/hash confirm,1add/1update/1disable audit, consumed review, reload,409 replay, omitted/unchanged row preservation and runtime-column immunity. Direct final owned PostgreSQL read confirms5 tables/5 entries/1 audit/2 reviews.
+
+**Data/runtime/cleanup.** Nine shared complete-row digest/count snapshots unchanged (classifications544,keywords134,reviews0,log1,runs1,items1067,outbox22793,settings1,pacing3). All12 original owners ID/image/start/status retained (11 running and already-stopped model retained), health and2 product source local/container/served/proxy checks pass; no original restart. Owned canaryexit0/removed; exact keyword_review_browser_test had0connections before drop and is absent; shared jobsdbOID16384 retained. Vite5174 absent/temporary loaded config removed. No backend product/API/schema/dispatch/security/Redis/model/provider change.
+
+**Review/limits.** Root reviewed exact code, server contracts, geometry and screenshots; fresh scout rejected at cumulative thread limit. No independent/full-backend/blanket WCAG/AT/browser-zoom/expiry/concurrency/provider claim. Initial canary Python import-path failure fixed before API tests; early multiline CSV row-index fixture failures/interruption excluded. Final tests use actual server physical rows. New-log EOF diagnostics prevented commit; normalized logs and passed staged/committed whitespace gates. Repeated browser runs are not extra distinct cases.
+
+**Tracking.** Work2a2c7747/archivef25af7db; parent delivery record9e81d23e. Child archived, issue122 one automatic completion comment6050061173 OPEN for explicit manual QA; branch not pushed. Parent23 local code deliveries/22 completed linked children remains planning/unfinished; ten unrelated tasks preserved. Broad goal ACTIVE. Continue separate bounded CSV acquisition/cancellation, independent post-confirm catalog recovery and read ownership audits, alongside remaining hierarchy/focus/contrast/touch/reflow and measured efficiency work. Source untouched.
+
+### Git Commits
+
+| Hash | Message |
+|------|---------|
+| `2a2c7747` | Keyword CSV review and narrow controls |
+| `9e81d23e` | Goal coverage and remaining lifecycle audits |
+
+### Testing
+
+- Frontend462/47, lint/build, dev19 and loaded same19; original catalog8 SQLite regression and actual guarded PostgreSQL/API/browser CSV persistence/recovery gates pass.
+- Six-size native keyboard/text/width/whole-word checks, shared exact row digests, runtime/source identity and owned cleanup verified; scoped limits above.
+
+### Status
+
+[OK] **Keyword review child completed and archived; parent program and broad goal remain active.**
+
+### Next Steps
+
+- Continue download/read lifecycle and broader evidence-led UI/UX audits under the accepted updated source.
+- Keep issue122 OPEN pending explicit manual QA; preserve unrelated tasks and the security exclusion.
