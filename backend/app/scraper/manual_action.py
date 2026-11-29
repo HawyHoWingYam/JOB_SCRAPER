@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import socket
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
 
 from app.services.source_sites import SOURCE_LABELS
@@ -47,6 +48,35 @@ _CLASSIFICATION_CODES: dict[tuple[str, str], int] = {
     ("offertoday", "auth_expired"): 1002,
     ("offertoday", "ip_blocked"): -1000035,
 }
+
+SOURCE_BROWSER_PROFILE_DIR_NAMES: dict[str, str] = {
+    "jobsdb": "jobsdb-browser-profile",
+    "jobstreet_sg": "jobstreet-sg-browser-profile",
+    "ctgoodjobs": "ctgoodjobs-browser-profile",
+    "offertoday": "offertoday-browser-profile",
+}
+
+
+def derive_source_browser_profile_path(
+    source_site: str | None,
+    default_browser_profile_path: str | None,
+) -> str | None:
+    """Derive a source-isolated automation browser profile directory from a shared base path."""
+    base = str(default_browser_profile_path or "").strip()
+    if not base:
+        return None
+    normalized_source = str(source_site or "").strip().lower()
+    target_dir_name = SOURCE_BROWSER_PROFILE_DIR_NAMES.get(normalized_source)
+    if not target_dir_name:
+        return base
+    base_path = Path(base)
+    if base_path.name == target_dir_name:
+        return base
+    if normalized_source in {"jobstreet_sg", "ctgoodjobs"}:
+        if base_path.name in SOURCE_BROWSER_PROFILE_DIR_NAMES.values():
+            return str(base_path.with_name(target_dir_name))
+        return str(base_path.parent / target_dir_name)
+    return base
 
 
 def manual_action_source_display_name(source_site: str | None) -> str:
@@ -280,7 +310,10 @@ def normalize_manual_action_payload(
             not normalized.get("browser_profile_path")
             and default_browser_profile_path
         ):
-            normalized["browser_profile_path"] = default_browser_profile_path
+            normalized["browser_profile_path"] = derive_source_browser_profile_path(
+                normalized_source,
+                default_browser_profile_path,
+            )
 
     reuse_supported = normalized.get("reuse_open_browser_supported")
     if not isinstance(reuse_supported, bool):

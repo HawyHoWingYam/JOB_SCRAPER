@@ -23,6 +23,43 @@ DEFAULT_DETAIL_PACING = DetailPacingConfig(
     burst_size=20,
     burst_pause_seconds=30.0,
 )
+POLITE_PACING_BY_SOURCE: dict[str, DetailPacingConfig] = {
+    "jobsdb": DetailPacingConfig(
+        interval_min_seconds=4.0,
+        interval_max_seconds=8.0,
+        burst_size=10,
+        burst_pause_seconds=60.0,
+    ),
+    "jobstreet_sg": DetailPacingConfig(
+        interval_min_seconds=4.0,
+        interval_max_seconds=8.0,
+        burst_size=10,
+        burst_pause_seconds=60.0,
+    ),
+    "ctgoodjobs": DetailPacingConfig(
+        interval_min_seconds=3.5,
+        interval_max_seconds=7.0,
+        burst_size=12,
+        burst_pause_seconds=60.0,
+    ),
+    "linkedin": DetailPacingConfig(
+        interval_min_seconds=5.0,
+        interval_max_seconds=10.0,
+        burst_size=8,
+        burst_pause_seconds=90.0,
+    ),
+    "offertoday": DetailPacingConfig(
+        interval_min_seconds=2.5,
+        interval_max_seconds=5.0,
+        burst_size=15,
+        burst_pause_seconds=45.0,
+    ),
+}
+
+
+def get_polite_pacing(source_site: str) -> DetailPacingConfig:
+    normalized = ScraperPacingSettingsService.normalize_supported_source(source_site)
+    return POLITE_PACING_BY_SOURCE.get(normalized, DEFAULT_DETAIL_PACING)
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,6 +138,19 @@ class ScraperPacingSettingsService:
 
     def reset(self, source_site: str) -> ScraperPacingSettings:
         return self.update(source_site, DEFAULT_DETAIL_PACING.model_dump())
+
+    def apply_polite_preset(
+        self,
+        source_site: str | None = None,
+    ) -> list[ScraperPacingSettings]:
+        if source_site is not None:
+            normalized = self.normalize_supported_source(source_site)
+            preset = get_polite_pacing(normalized)
+            return [self.update(normalized, preset.model_dump())]
+        return [
+            self.update(source, get_polite_pacing(source).model_dump())
+            for source in SUPPORTED_PACING_SOURCES
+        ]
 
     def _get_or_create(
         self,

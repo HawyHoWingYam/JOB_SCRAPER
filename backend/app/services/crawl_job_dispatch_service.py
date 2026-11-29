@@ -554,7 +554,7 @@ class CrawlJobDispatchService:
         )
         DispatchPlanService.require_worker_runtime_supported(
             execution_authority,
-            supported_phases=("detail",),
+            supported_phases=("listing", "detail"),
         )
 
         if crawl_job.status != "manual_action_required":
@@ -671,6 +671,7 @@ class CrawlJobDispatchService:
                 source_site=crawl_job.source_site,
                 crawl_phase=plan.content.crawl_phase,
                 crawl_mode=effective_crawl_mode,
+                idempotency_suffix=f"resume-{latest_event.sequence_no}",
             )
             if trigger_result.flow_run_id:
                 crawl_job.prefect_flow_run_id = trigger_result.flow_run_id

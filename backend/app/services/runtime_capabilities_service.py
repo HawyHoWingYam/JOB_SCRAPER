@@ -156,6 +156,12 @@ def _host_manual_action_helper_capability() -> dict[str, Any]:
             "python3 scripts/prepare_headed_crawl_worker_host.py && "
             ".host_worker_venv/bin/python -m app.workers.run_manual_action_helper"
         ),
+        "quick_start_command": (
+            "python3 backend/scripts/prepare_headed_crawl_worker_host.py --serve"
+        ),
+        "windows_start_command": (
+            "py -3 backend\\scripts\\prepare_headed_crawl_worker_host.py --serve"
+        ),
         "open_browser_supported": True,
         "reuse_open_browser_supported": True,
         "close_profile_windows_supported": True,

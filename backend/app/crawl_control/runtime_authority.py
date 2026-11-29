@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,6 +22,37 @@ from app.crawl_control.listing_runtime import (
 )
 from app.repositories.crawl_job_repository import CrawlJobRepository
 
+_SHARED_WORKER_SOURCE_GROUPS: tuple[frozenset[str], ...] = (
+    frozenset({"jobsdb", "jobstreet_sg"}),
+)
+
+
+def _resolve_expected_source_site(
+    *,
+    crawl_job_source_site: str | None,
+    default_source_site: str,
+    allowed_source_sites: Collection[str] | None = None,
+) -> str:
+    normalized_default = str(default_source_site or "").strip().lower()
+    normalized_job = str(crawl_job_source_site or "").strip().lower()
+    if not normalized_job:
+        return normalized_default
+    if not normalized_default or normalized_job == normalized_default:
+        return normalized_job
+    if allowed_source_sites is not None:
+        normalized_allowed = {
+            str(source or "").strip().lower()
+            for source in allowed_source_sites
+            if str(source or "").strip()
+        }
+        if normalized_job in normalized_allowed:
+            return normalized_job
+        return normalized_default
+    for group in _SHARED_WORKER_SOURCE_GROUPS:
+        if normalized_default in group and normalized_job in group:
+            return normalized_job
+    return normalized_default
+
 
 @dataclass(frozen=True)
 class WorkerStartupInput:
@@ -41,6 +73,7 @@ def load_worker_startup_input(
     crawl_job_id,
     default_source_site: str,
     allow_missing: bool = False,
+    allowed_source_sites: Collection[str] | None = None,
 ) -> WorkerStartupInput:
     """Load current Crawl Job input and validate any immutable execution authority."""
 
@@ -83,10 +116,15 @@ def load_worker_startup_input(
             plan_id=authority.dispatch_plan.plan_id,
             reason="resume_context_invalid",
         ) from exc
+    effective_source = _resolve_expected_source_site(
+        crawl_job_source_site=crawl_job.source_site,
+        default_source_site=default_source_site,
+        allowed_source_sites=allowed_source_sites,
+    )
     if authority.dispatch_plan.content.crawl_phase == "listing":
         listing_runtime_plan = build_listing_runtime_plan(
             authority,
-            expected_source_site=default_source_site,
+            expected_source_site=effective_source,
         )
         detail_runtime_plan = None
         source_site = listing_runtime_plan.source_site
@@ -95,7 +133,7 @@ def load_worker_startup_input(
         try:
             detail_runtime_plan = build_detail_runtime_plan(
                 authority,
-                expected_source_site=default_source_site,
+                expected_source_site=effective_source,
                 resume_context=resume_context,
             )
         except DispatchPlanStaleError:

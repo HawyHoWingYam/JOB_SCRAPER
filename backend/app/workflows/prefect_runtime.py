@@ -208,6 +208,7 @@ class PrefectOrchestrator:
         source_site: str | None = None,
         crawl_phase: str | None = None,
         crawl_mode: str | None = None,
+        idempotency_suffix: str | None = None,
     ) -> PrefectTriggerResult:
         """Trigger Prefect crawl execution one-way for an authoritative CrawlJob."""
         tags = ["crawl"]
@@ -217,6 +218,12 @@ class PrefectOrchestrator:
             tags.append(f"phase:{crawl_phase}")
         if crawl_mode:
             tags.append(f"mode:{crawl_mode}")
+        normalized_suffix = str(idempotency_suffix or "").strip()
+        idempotency_key = (
+            f"crawl-job:{crawl_job_id}:{normalized_suffix}"
+            if normalized_suffix
+            else f"crawl-job:{crawl_job_id}"
+        )
         return self._trigger_deployment(
             deployment_name=CRAWL_DEPLOYMENT_NAME,
             work_pool=CRAWLER_WORK_POOL,
@@ -228,7 +235,7 @@ class PrefectOrchestrator:
             },
             tags=tags,
             run_name=f"crawl-{source_site or 'job'}-{str(crawl_job_id)[:8]}",
-            idempotency_key=f"crawl-job:{crawl_job_id}",
+            idempotency_key=idempotency_key,
         )
 
     def trigger_job_enrichment_flow(

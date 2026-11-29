@@ -34,7 +34,7 @@ The SPA is organized into a Dual-Zone 5-Workspace workstation plus Settings:
   - **Jobs** (`#/jobs`): Sticky Meilisearch bar, collapsible left Facet Rail (`Country HK/SG`, `Source`, 2-level `Company Industry`, 1-click `Direct Employers Only`, `Fold Duplicate Sources`, `Skill`, `Company`, `Effective Currency` & `Normalized Monthly Salary`, `Saved/Recent Searches`), virtualized list, Master-Detail split preview with `J`/`K` keyboard stepping, `Hiring Contact Evidence` cards for promoted social posts, 1-click **Enrich This Job**, and `+ Add Job` / `Edit Job` slide-over drawer.
   - **Companies** (`#/companies`): Global **Canonical Employers** grouped across sources and HK/SG, unlocked search/filters during active AI runs, 1-click links into filtered `Jobs`, and inline operator overrides for 2-level `Company Industry` and `employer_kind` (`direct` | `agency`).
 - **System Ops**
-  - **Collection** (`#/collection`): Unified 4-tab control plane — `Automations` (schedules & one-off dispatch), `Crawl Runs` (live status, Prefect 3 Web UI run links, collapsible `Technical Details`), `Keywords` (inline toggle/add/edit/delete + bulk CSV preview/confirm for OfferToday & LinkedIn), and `Pacing & Proxy` (per-source pacing & proxy policy status).
+  - **Collection** (`#/collection`): Unified 4-tab control plane — `Automations` (schedules & one-off dispatch), `Crawl Runs` (live status, Prefect 3 Web UI run links, interactive local Host Helper verification browser recovery controls, collapsible `Technical Details`), `Keywords` (inline toggle/add/edit/delete + bulk CSV preview/confirm for OfferToday & LinkedIn), and `Pacing & Proxy` (per-source pacing with 1-click **Polite Anti-Rate-Limit Pacing Preset** & proxy policy status).
   - **AI & Leads** (`#/ai-leads`): Unified Job AI Enrichment & Canonical Employer AI consoles (with interactive vs **50% Batch API** mode) plus the **LinkedIn Lead Inbox** (`Review`, `Match Employer`, `Promote to Jobs`, `Dismiss`, and opt-in auto-promote toggle).
 - **Footer**
   - **Settings** (`#/settings`): `LLM Providers`, `Proxy Policy`, `Search & Orchestration` (Meilisearch & Prefect 3 status), and `Lead Inbox Policy`.
@@ -53,7 +53,12 @@ docker compose up -d
 # Start Prefect workers for background AI/ingest flows and crawlers
 docker compose --profile workers up -d prefect-worker-default
 docker compose --profile crawler up -d prefect-worker-crawler
+
+# Or serve Prefect 3 crawl/AI flow deployments directly from a local Python host/container
+python3 backend/scripts/serve_prefect_flows.py    # Windows: py -3 backend\scripts\serve_prefect_flows.py
 ```
+
+Tip: Before running large multi-source sweeps, open **Collection -> Pacing & Proxy** (`#/collection?tab=pacing`) and click **Apply Polite Preset (All Sources)** (or per-source **Polite Preset**) to apply widened anti-rate-limit intervals and burst pauses (`JobsDB`/`JobStreet SG` `4-8s / 10 / 60s`, `CTgoodjobs` `3.5-7s / 12 / 60s`, `LinkedIn` `5-10s / 8 / 90s`, `OfferToday` `2.5-5s / 15 / 45s`).
 
 ### Local Service Endpoints
 
@@ -81,17 +86,23 @@ docker compose run --rm --no-deps backend-api python -m scripts.reindex_meilisea
 
 ## Headed Browser Challenge Recovery (Optional Host Helper)
 
-For sources that encounter interactive anti-bot challenges (e.g. JobsDB or CTgoodjobs `manual_action_required` runs), run the host-side headed browser helper so you can solve challenges in a dedicated browser profile and resume the run from **Collection -> Crawl Runs**:
+For sources that encounter interactive anti-bot challenges (e.g. JobsDB or CTgoodjobs `manual_action_required` runs), start the host-side headed browser helper in 1 step so you can launch a visible desktop browser directly from **Collection -> Crawl Runs -> Manual Action Recovery**:
 
 ```bash
-# macOS / Linux
-python3 backend/scripts/prepare_headed_crawl_worker_host.py
+# Windows (1-step setup + start local helper on http://127.0.0.1:47652)
+py -3 backend\scripts\prepare_headed_crawl_worker_host.py --serve
 
-# Windows
-py -3 backend\scripts\prepare_headed_crawl_worker_host.py
+# macOS / Linux (1-step setup + start local helper on http://127.0.0.1:47652)
+python3 backend/scripts/prepare_headed_crawl_worker_host.py --serve
 ```
 
+Once the helper is running, **Collection -> Crawl Runs** shows **Helper Connected** and unlocks the 1-2-3 recovery toolbar:
+1. Click **Open Verification Browser** to launch the dedicated profile directly on the blocked URL (automatically selects `Reuse Open Browser` in `Resume Strategy`).
+2. Complete verification in the desktop browser window and optionally click **Verify Browser Ready** to confirm the live session.
+3. Click **Resume with Strategy** (or **Close Browser Windows** first before switching to `Fresh Browser Profile`).
+
 Notes:
+- Default local helper URL is `http://127.0.0.1:47652` (overridable in the frontend via `VITE_MANUAL_ACTION_HELPER_URL`).
 - Use a dedicated profile directory via `JOBSDB_HEADED_BROWSER_USER_DATA_DIR`.
 - Install Playwright Chromium once if needed: `python3 -m playwright install chromium`.
 - When Docker provides PostgreSQL, the helper maps `postgres-db:5432` to `127.0.0.1:5433` automatically.
@@ -147,7 +158,7 @@ docker compose run --rm backend-api python -m pytest -q tests
 | `GET /api/task-control-board`, `POST /api/automations`, `POST /api/dispatch-plans` | Scheduled automations and frozen one-off crawl dispatch plans |
 | `GET /api/crawl-jobs/tasks`, `POST /api/crawl-jobs/{id}/resume` | Crawl run history, Prefect 3 links, and manual-action recovery |
 | `GET /api/{offertoday,linkedin}-keyword-packs`, `POST/PATCH/DELETE .../entries` | Inline & bulk CSV keyword pack management |
-| `GET/PUT /api/settings/scraper-pacing`, `GET /api/settings/proxy-policy` | Per-source pacing & proxy routing status |
+| `GET/PUT /api/settings/scraper-pacing`, `POST /api/settings/scraper-pacing[/<source>]/polite-preset`, `GET /api/settings/proxy-policy` | Per-source pacing, 1-click polite anti-rate-limit presets & proxy routing status |
 | `POST /api/ai/runs`, `POST /api/companies/enrichment-runs` | Job & Canonical Employer AI enrichment (interactive & 50% Batch API) |
 | `GET /api/leads`, `POST /api/leads/{id}/promote`, `POST /api/leads/{id}/dismiss` | LinkedIn Hiring Posts Lead Inbox triage |
 | `GET/PUT /api/settings/ai`, `GET /api/capabilities` | LLM providers, auto-promote policy, and runtime health capabilities |

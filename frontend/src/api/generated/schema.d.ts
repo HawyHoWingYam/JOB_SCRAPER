@@ -1611,6 +1611,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/scraper-pacing/polite-preset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply All Polite Scraper Pacing Presets */
+        post: operations["apply_all_polite_scraper_pacing_presets_api_settings_scraper_pacing_polite_preset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/settings/scraper-pacing/{source_site}": {
         parameters: {
             query?: never;
@@ -1622,6 +1639,23 @@ export interface paths {
         /** Update Scraper Pacing Settings */
         put: operations["update_scraper_pacing_settings_api_settings_scraper_pacing__source_site__put"];
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/scraper-pacing/{source_site}/polite-preset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Source Polite Scraper Pacing Preset */
+        post: operations["apply_source_polite_scraper_pacing_preset_api_settings_scraper_pacing__source_site__polite_preset_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8022,6 +8056,26 @@ export interface operations {
             };
         };
     };
+    apply_all_polite_scraper_pacing_presets_api_settings_scraper_pacing_polite_preset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScraperPacingSettingsListResponse"];
+                };
+            };
+        };
+    };
     update_scraper_pacing_settings_api_settings_scraper_pacing__source_site__put: {
         parameters: {
             query?: never;
@@ -8036,6 +8090,37 @@ export interface operations {
                 "application/json": components["schemas"]["ScraperPacingSettingsUpdate"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScraperPacingSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_source_polite_scraper_pacing_preset_api_settings_scraper_pacing__source_site__polite_preset_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                source_site: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {

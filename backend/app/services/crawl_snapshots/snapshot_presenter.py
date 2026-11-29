@@ -522,7 +522,7 @@ def build_crawl_task_snapshot(
     raw_manual_action = _event_manual_action(manual_action_event)
     source_uses_shared_headed_browser_defaults = str(
         crawl_job.source_site or ""
-    ).strip().lower() in {"jobsdb", "ctgoodjobs"}
+    ).strip().lower() in {"jobsdb", "jobstreet_sg", "ctgoodjobs"}
     manual_action = (
         normalize_manual_action_payload(
             raw_manual_action,

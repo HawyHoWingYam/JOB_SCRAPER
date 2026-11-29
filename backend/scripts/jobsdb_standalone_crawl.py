@@ -41,6 +41,7 @@ from app.scraper.manual_action import (  # noqa: E402
     ManualActionRequiredError,
     RESUME_STRATEGY_FRESH_PROFILE,
     SUPPORTED_RESUME_STRATEGIES,
+    derive_source_browser_profile_path,
 )
 from app.services.crawl_job_runtime import CrawlJobRuntime, ListingBatchPersistResult  # noqa: E402
 from app.services.crawl_cancellation_token import (  # noqa: E402
@@ -49,7 +50,11 @@ from app.services.crawl_cancellation_token import (  # noqa: E402
     resolve_cancellation_token,
 )
 from app.services.detail_pacing import build_detail_pacing_controller  # noqa: E402
-from app.sources.contracts import build_jobsdb_canonical_job  # noqa: E402
+from app.sources.contracts import (  # noqa: E402
+    build_jobsdb_canonical_job,
+    build_seek_canonical_job,
+)
+from app.sources.seek.config import get_seek_site_config  # noqa: E402
 from app.source_classifications.runtime import load_source_query_plan  # noqa: E402
 from app.workflows.ingest_service import (  # noqa: E402
     InvalidIngestPayloadError,
@@ -57,12 +62,18 @@ from app.workflows.ingest_service import (  # noqa: E402
 )
 
 JOBSDB_SOURCE_SITE = "jobsdb"
+SUPPORTED_SEEK_SOURCES: tuple[str, ...] = ("jobsdb", "jobstreet_sg")
 DEFAULT_DETAIL_STATUSES = ["pending", "manual_action_required"]
 
 
 def _build_argument_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Standalone JobsDB crawler")
+    parser = argparse.ArgumentParser(description="Standalone SEEK APAC (JobsDB / JobStreet SG) crawler")
     parser.add_argument("--crawl-job-id", type=str, default="")
+    parser.add_argument(
+        "--source-site",
+        choices=list(SUPPORTED_SEEK_SOURCES),
+        default=JOBSDB_SOURCE_SITE,
+    )
     parser.add_argument("--execution-generation", type=str, default="")
     parser.add_argument("--category-ids", type=str, default="")
     parser.add_argument("--max-pages", type=int, default=1)
@@ -81,9 +92,18 @@ def _build_argument_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _resolve_source_site(args) -> str:
+    raw_source = getattr(args, "source_site", None) or JOBSDB_SOURCE_SITE
+    normalized = str(raw_source).strip().lower()
+    if normalized in SUPPORTED_SEEK_SOURCES:
+        return normalized
+    return JOBSDB_SOURCE_SITE
+
+
 def _load_runtime_input(
     crawl_job_id: str,
     *,
+    default_source_site: str = JOBSDB_SOURCE_SITE,
     allow_missing: bool = False,
 ) -> WorkerStartupInput:
     db = SessionLocal()
@@ -91,8 +111,9 @@ def _load_runtime_input(
         return load_worker_startup_input(
             db,
             crawl_job_id=crawl_job_id,
-            default_source_site=JOBSDB_SOURCE_SITE,
+            default_source_site=default_source_site,
             allow_missing=allow_missing,
+            allowed_source_sites=SUPPORTED_SEEK_SOURCES,
         )
     finally:
         db.close()
@@ -113,10 +134,10 @@ def _parse_category_ids(raw_value) -> list[int | str]:
             category_ids.append(int(value))
             continue
         prefix, separator, native_id = value.partition(":")
-        if separator and prefix == "jobsdb" and native_id.isdigit():
+        if separator and prefix in SUPPORTED_SEEK_SOURCES and native_id.isdigit():
             category_ids.append(value)
             continue
-        raise ValueError(f"Invalid JobsDB Source Classification ID: {value}")
+        raise ValueError(f"Invalid SEEK Source Classification ID: {value}")
     return category_ids
 
 
@@ -161,6 +182,7 @@ def _apply_listing_runtime_plan(
     args.listing_runtime_plan = runtime_plan
     if runtime_plan is None:
         return
+    args.source_site = runtime_plan.source_site
     args.category_ids = [target.classification_id for target in runtime_plan.targets]
     args.max_pages = runtime_plan.page_depth
     args.crawl_mode = runtime_plan.crawl_mode
@@ -176,6 +198,7 @@ def _apply_detail_runtime_plan(
     args.detail_runtime_plan = runtime_plan
     if runtime_plan is None:
         return
+    args.source_site = runtime_plan.source_site
     args.category_ids = list(runtime_plan.classification_ids)
     args.crawl_mode = runtime_plan.crawl_mode
     args.crawl_phase = "detail"
@@ -273,6 +296,7 @@ def _build_manual_action_payload(
     *,
     crawl_phase: str,
 ) -> dict[str, Any]:
+    source_site = _resolve_source_site(args)
     payload = exc.to_payload(
         crawl_mode=args.crawl_mode,
         browser_channel=(
@@ -281,7 +305,10 @@ def _build_manual_action_payload(
         ),
         browser_profile_path=(
             dict(exc.resume_context or {}).get("browser_profile_path")
-            or settings.jobsdb_headed_browser_user_data_dir
+            or derive_source_browser_profile_path(
+                source_site,
+                settings.jobsdb_headed_browser_user_data_dir,
+            )
         ),
     )
     runtime_plan = getattr(args, "listing_runtime_plan", None)
@@ -313,6 +340,8 @@ def _build_manual_action_payload(
 
 
 async def run_listing_phase(args, crawl_runtime: CrawlJobRuntime) -> ListingBatchPersistResult:
+    source_site = _resolve_source_site(args)
+    site_config = get_seek_site_config(source_site)
     runtime_plan: ListingRuntimePlan | None = getattr(
         args,
         "listing_runtime_plan",
@@ -320,7 +349,7 @@ async def run_listing_phase(args, crawl_runtime: CrawlJobRuntime) -> ListingBatc
     )
     if runtime_plan is None:
         query_plan = load_source_query_plan(
-            JOBSDB_SOURCE_SITE,
+            source_site,
             args.category_ids,
         )
         native_category_ids = [
@@ -339,12 +368,15 @@ async def run_listing_phase(args, crawl_runtime: CrawlJobRuntime) -> ListingBatc
         for target in runtime_plan.targets:
             parameters = target.query_target.parameters
             if not isinstance(parameters, JobsDBQueryTargetParametersV1):
-                raise RuntimeError("JobsDB Dispatch Plan contains another adapter")
+                raise RuntimeError("SEEK Dispatch Plan contains another adapter")
             native_category_ids.append(parameters.native_id)
             classification_by_native[parameters.native_id] = (
                 target.classification_id
             )
-    scraper = CategoryListScraper()
+    try:
+        scraper = CategoryListScraper(source_site=source_site)
+    except TypeError:
+        scraper = CategoryListScraper()
     if runtime_plan is not None:
         scraper.reuse_first_page = True
     cancellation_token = resolve_cancellation_token(args)
@@ -396,7 +428,7 @@ async def run_listing_phase(args, crawl_runtime: CrawlJobRuntime) -> ListingBatc
         logger.info(
             build_scrape_log_event(
                 "SCRAPE_LISTING_PAGE_START",
-                source=JOBSDB_SOURCE_SITE,
+                source=source_site,
                 crawl_job_id=args.crawl_job_id,
                 crawl_phase="listing",
                 crawl_mode=args.crawl_mode,
@@ -419,7 +451,7 @@ async def run_listing_phase(args, crawl_runtime: CrawlJobRuntime) -> ListingBatc
         page_payloads = [
             {
                 "source_job_id": source_job_id,
-                "source_url": f"https://hk.jobsdb.com/job/{source_job_id}",
+                "source_url": site_config.job_detail_url(source_job_id),
                 "source_classification_id": classification_by_native[category_id],
                 "source_classification_name": None,
                 "listing_page": page,
@@ -430,7 +462,7 @@ async def run_listing_phase(args, crawl_runtime: CrawlJobRuntime) -> ListingBatc
         ]
         batch_result = crawl_runtime.stage_listing_batch(
             crawl_job_id=args.crawl_job_id,
-            source_site=JOBSDB_SOURCE_SITE,
+            source_site=source_site,
             payloads=page_payloads,
             skip_existing=args.skip_existing,
         )
@@ -461,7 +493,7 @@ async def run_listing_phase(args, crawl_runtime: CrawlJobRuntime) -> ListingBatc
         logger.info(
             build_scrape_log_event(
                 "SCRAPE_LISTING_BATCH_STAGED",
-                source=JOBSDB_SOURCE_SITE,
+                source=source_site,
                 crawl_job_id=args.crawl_job_id,
                 crawl_phase="listing",
                 crawl_mode=args.crawl_mode,
@@ -484,7 +516,7 @@ async def run_listing_phase(args, crawl_runtime: CrawlJobRuntime) -> ListingBatc
         crawl_runtime.write_progress_event(
             crawl_job_id=args.crawl_job_id,
             event_type="crawl.page_processed",
-            emitted_by="jobsdb-crawl",
+            emitted_by=f"{source_site}-crawl",
             payload={
                 "phase": 1,
                 "category_id": category_id,
@@ -502,7 +534,7 @@ async def run_listing_phase(args, crawl_runtime: CrawlJobRuntime) -> ListingBatc
             logger.info(
                 build_scrape_log_event(
                     "SCRAPE_LISTING_CATEGORY_START",
-                    source=JOBSDB_SOURCE_SITE,
+                    source=source_site,
                     crawl_job_id=args.crawl_job_id,
                     crawl_phase="listing",
                     crawl_mode=args.crawl_mode,
@@ -522,7 +554,7 @@ async def run_listing_phase(args, crawl_runtime: CrawlJobRuntime) -> ListingBatc
         logger.warning(
             build_scrape_log_event(
                 "SCRAPE_LISTING_MANUAL_ACTION",
-                source=JOBSDB_SOURCE_SITE,
+                source=source_site,
                 crawl_job_id=args.crawl_job_id,
                 crawl_phase="listing",
                 crawl_mode=args.crawl_mode,
@@ -545,7 +577,7 @@ async def run_listing_phase(args, crawl_runtime: CrawlJobRuntime) -> ListingBatc
         logger.warning(
             build_scrape_log_event(
                 "SCRAPE_LISTING_PAGE_FAIL",
-                source=JOBSDB_SOURCE_SITE,
+                source=source_site,
                 crawl_job_id=args.crawl_job_id,
                 crawl_phase="listing",
                 crawl_mode=args.crawl_mode,
@@ -564,7 +596,7 @@ async def run_listing_phase(args, crawl_runtime: CrawlJobRuntime) -> ListingBatc
         logger.info(
             build_scrape_log_event(
                 "SCRAPE_LISTING_DONE",
-                source=JOBSDB_SOURCE_SITE,
+                source=source_site,
                 crawl_job_id=args.crawl_job_id,
                 crawl_phase="listing",
                 crawl_mode=args.crawl_mode,
@@ -599,6 +631,7 @@ async def run_listing_phase(args, crawl_runtime: CrawlJobRuntime) -> ListingBatc
 def _build_detail_scraper_request_payload(args) -> dict[str, Any]:
     return {
         "crawl_job_id": args.crawl_job_id,
+        "source_site": _resolve_source_site(args),
         "crawl_phase": "detail",
         "crawl_mode": args.crawl_mode,
         "is_resume": args.is_resume,
@@ -615,7 +648,9 @@ def _build_detail_scraper_request_payload(args) -> dict[str, Any]:
 
 @asynccontextmanager
 async def _detail_scraper_context(args) -> AsyncIterator[Any]:
+    source_site = _resolve_source_site(args)
     async with JobsDBBrowserDetailScraper(
+        source_site=source_site,
         request_payload=_build_detail_scraper_request_payload(args),
         browser_channel=(
             getattr(args, "manual_action_browser_channel", "") or None
@@ -629,6 +664,7 @@ async def _detail_scraper_context(args) -> AsyncIterator[Any]:
 
 
 async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, int]:
+    source_site = _resolve_source_site(args)
     cancellation_token = resolve_cancellation_token(args)
     detail_pacing_controller = build_detail_pacing_controller(
         request_payload={"detail_pacing": getattr(args, "detail_pacing", None)},
@@ -639,7 +675,7 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
     phase_started_at = time.perf_counter()
     try:
         detail_targets = crawl_runtime.load_detail_targets(
-            source_site=JOBSDB_SOURCE_SITE,
+            source_site=source_site,
             request_payload=_build_detail_request_payload(args),
             detail_crawl_job_id=args.crawl_job_id,
             detail_runtime_plan=getattr(
@@ -652,7 +688,7 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
         logger.info(
             build_scrape_log_event(
                 "SCRAPE_DETAIL_DONE",
-                source=JOBSDB_SOURCE_SITE,
+                source=source_site,
                 crawl_job_id=args.crawl_job_id,
                 crawl_phase="detail",
                 crawl_mode=args.crawl_mode,
@@ -676,7 +712,7 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
     logger.info(
         build_scrape_log_event(
             "SCRAPE_DETAIL_TARGETS_LOADED",
-            source=JOBSDB_SOURCE_SITE,
+            source=source_site,
             crawl_job_id=args.crawl_job_id,
             crawl_phase="detail",
             crawl_mode=args.crawl_mode,
@@ -699,7 +735,7 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
         logger.info(
             build_scrape_log_event(
                 "SCRAPE_DETAIL_TARGETS_EMPTY",
-                source=JOBSDB_SOURCE_SITE,
+                source=source_site,
                 crawl_job_id=args.crawl_job_id,
                 crawl_phase="detail",
                 crawl_mode=args.crawl_mode,
@@ -713,7 +749,7 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
         logger.info(
             build_scrape_log_event(
                 "SCRAPE_DETAIL_DONE",
-                source=JOBSDB_SOURCE_SITE,
+                source=source_site,
                 crawl_job_id=args.crawl_job_id,
                 crawl_phase="detail",
                 crawl_mode=args.crawl_mode,
@@ -750,7 +786,7 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
                 logger.info(
                     build_scrape_log_event(
                         "SCRAPE_DETAIL_ITEM_START",
-                        source=JOBSDB_SOURCE_SITE,
+                        source=source_site,
                         crawl_job_id=args.crawl_job_id,
                         crawl_phase="detail",
                         crawl_mode=args.crawl_mode,
@@ -773,12 +809,19 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
                         await detail_pacing_controller.before_attempt()
                     detail = await detail_scraper.fetch_job_detail(target["source_job_id"])
                     if detail is None:
-                        raise RuntimeError("JobsDB detail returned no payload")
+                        raise RuntimeError(f"{source_site} detail returned no payload")
 
-                    canonical = build_jobsdb_canonical_job(
-                        detail,
-                        source_url=target["source_url"],
-                    ).to_dict()
+                    if source_site == JOBSDB_SOURCE_SITE:
+                        canonical = build_jobsdb_canonical_job(
+                            detail,
+                            source_url=target["source_url"],
+                        ).to_dict()
+                    else:
+                        canonical = build_seek_canonical_job(
+                            detail,
+                            source_url=target["source_url"],
+                            source_site=source_site,
+                        ).to_dict()
                     if ingest_service is None:
                         ingest_service = JobIngestService()
                     try:
@@ -807,7 +850,7 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
                     except Exception as exc:
                         db.rollback()
                         raise DetailPersistenceError(
-                            source_site=JOBSDB_SOURCE_SITE,
+                            source_site=source_site,
                             source_job_id=target["source_job_id"],
                         ) from exc
                     published_job_id = saved_job.id
@@ -821,7 +864,7 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
                     logger.info(
                         build_scrape_log_event(
                             "SCRAPE_DETAIL_ITEM_OK",
-                            source=JOBSDB_SOURCE_SITE,
+                            source=source_site,
                             crawl_job_id=args.crawl_job_id,
                             crawl_phase="detail",
                             crawl_mode=args.crawl_mode,
@@ -862,7 +905,7 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
                     logger.warning(
                         build_scrape_log_event(
                             "SCRAPE_DETAIL_ITEM_MANUAL_ACTION",
-                            source=JOBSDB_SOURCE_SITE,
+                            source=source_site,
                             crawl_job_id=args.crawl_job_id,
                             crawl_phase="detail",
                             crawl_mode=args.crawl_mode,
@@ -917,7 +960,7 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
                     logger.warning(
                         build_scrape_log_event(
                             "SCRAPE_DETAIL_ITEM_FAIL",
-                            source=JOBSDB_SOURCE_SITE,
+                            source=source_site,
                             crawl_job_id=args.crawl_job_id,
                             crawl_phase="detail",
                             crawl_mode=args.crawl_mode,
@@ -947,7 +990,7 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
                 crawl_runtime.write_progress_event(
                     crawl_job_id=args.crawl_job_id,
                     event_type="crawl.detail_progress",
-                    emitted_by="jobsdb-crawl",
+                    emitted_by=f"{source_site}-crawl",
                     payload={
                         "phase": 2,
                         "detail_ok": counts["completed"],
@@ -970,7 +1013,7 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
         logger.info(
             build_scrape_log_event(
                 "SCRAPE_DETAIL_DONE",
-                source=JOBSDB_SOURCE_SITE,
+                source=source_site,
                 crawl_job_id=args.crawl_job_id,
                 crawl_phase="detail",
                 crawl_mode=args.crawl_mode,
@@ -1009,24 +1052,32 @@ async def main(argv: Sequence[str] | None = None) -> int:
     args.crawl_job_id = requested_crawl_job_id or str(uuid4())
     startup = _load_runtime_input(
         args.crawl_job_id,
+        default_source_site=_resolve_source_site(args),
         allow_missing=not requested_crawl_job_id,
     )
+    resolved_startup_source = str(
+        startup.source_site or args.source_site or JOBSDB_SOURCE_SITE
+    ).strip().lower()
+    if resolved_startup_source in SUPPORTED_SEEK_SOURCES:
+        args.source_site = resolved_startup_source
+    else:
+        logger.warning(
+            "SEEK executor received unsupported source_site=%s; continuing with jobsdb runtime",
+            startup.source_site,
+        )
+        args.source_site = JOBSDB_SOURCE_SITE
     _apply_request_payload_defaults(args, startup.request_payload)
     _apply_listing_runtime_plan(args, startup.listing_runtime_plan)
     _apply_detail_runtime_plan(args, startup.detail_runtime_plan)
+    source_site = _resolve_source_site(args)
     args.cancellation_token = CrawlCancellationToken(
         crawl_job_id=args.crawl_job_id,
         execution_generation=args.execution_generation or None,
     )
-    if str(startup.source_site).strip().lower() != JOBSDB_SOURCE_SITE:
-        logger.warning(
-            "JobsDB executor received source_site=%s; continuing with jobsdb runtime",
-            startup.source_site,
-        )
     logger.info(
         build_scrape_log_event(
             "SCRAPE_EXECUTOR_START",
-            source=JOBSDB_SOURCE_SITE,
+            source=source_site,
             crawl_job_id=args.crawl_job_id,
             crawl_phase=args.crawl_phase,
             crawl_mode=args.crawl_mode,
@@ -1046,7 +1097,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
         logger.info(
             build_scrape_log_event(
                 "SCRAPE_EXECUTOR_CANCELLED",
-                source=JOBSDB_SOURCE_SITE,
+                source=source_site,
                 crawl_job_id=args.crawl_job_id,
                 crawl_phase=args.crawl_phase,
                 crawl_mode=args.crawl_mode,
@@ -1055,7 +1106,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
         return 0
     crawl_runtime.mark_started(
         crawl_job_id=args.crawl_job_id,
-        source_site=JOBSDB_SOURCE_SITE,
+        source_site=source_site,
         payload=(
             _build_listing_request_payload(args)
             if args.crawl_phase == "listing"
@@ -1078,7 +1129,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
                 crawl_runtime.write_progress_event(
                     crawl_job_id=args.crawl_job_id,
                     event_type="listing_completed",
-                    emitted_by="jobsdb-crawl",
+                    emitted_by=f"{source_site}-crawl",
                     payload={
                         "phase": 1,
                         "job_ids_collected": int(listing_result.job_ids_seen),
@@ -1103,7 +1154,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
                 logger.warning(
                     build_scrape_log_event(
                         "SCRAPE_EXECUTOR_MANUAL_ACTION",
-                        source=JOBSDB_SOURCE_SITE,
+                        source=source_site,
                         crawl_job_id=args.crawl_job_id,
                         crawl_phase="listing",
                         crawl_mode=args.crawl_mode,
@@ -1115,7 +1166,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
                 )
                 crawl_runtime.mark_manual_action_required(
                     crawl_job_id=args.crawl_job_id,
-                    source_site=JOBSDB_SOURCE_SITE,
+                    source_site=source_site,
                     request_payload=_build_listing_request_payload(args),
                     payload=_build_manual_action_payload(args, exc, crawl_phase="listing"),
                     error_message=exc.message,
@@ -1130,7 +1181,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
                 logger.warning(
                     build_scrape_log_event(
                         "SCRAPE_EXECUTOR_MANUAL_ACTION",
-                        source=JOBSDB_SOURCE_SITE,
+                        source=source_site,
                         crawl_job_id=args.crawl_job_id,
                         crawl_phase="detail",
                         crawl_mode=args.crawl_mode,
@@ -1142,7 +1193,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
                 )
                 crawl_runtime.mark_manual_action_required(
                     crawl_job_id=args.crawl_job_id,
-                    source_site=JOBSDB_SOURCE_SITE,
+                    source_site=source_site,
                     request_payload=_build_detail_request_payload(args),
                     payload=_build_manual_action_payload(args, exc, crawl_phase="detail"),
                     error_message=exc.message,
@@ -1166,7 +1217,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
         }
         crawl_runtime.mark_completed(
             crawl_job_id=args.crawl_job_id,
-            source_site=JOBSDB_SOURCE_SITE,
+            source_site=source_site,
             payload=(
                 _build_listing_request_payload(args)
                 if args.crawl_phase == "listing"
@@ -1181,7 +1232,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
         logger.info(
             build_scrape_log_event(
                 "SCRAPE_EXECUTOR_DONE",
-                source=JOBSDB_SOURCE_SITE,
+                source=source_site,
                 crawl_job_id=args.crawl_job_id,
                 crawl_phase=args.crawl_phase,
                 crawl_mode=args.crawl_mode,
@@ -1198,7 +1249,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
         logger.info(
             build_scrape_log_event(
                 "SCRAPE_EXECUTOR_CANCELLED",
-                source=JOBSDB_SOURCE_SITE,
+                source=source_site,
                 crawl_job_id=args.crawl_job_id,
                 crawl_phase=args.crawl_phase,
                 crawl_mode=args.crawl_mode,
@@ -1209,7 +1260,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
         logger.exception(
             build_scrape_log_event(
                 "SCRAPE_EXECUTOR_FAIL",
-                source=JOBSDB_SOURCE_SITE,
+                source=source_site,
                 crawl_job_id=args.crawl_job_id,
                 crawl_phase=args.crawl_phase,
                 crawl_mode=args.crawl_mode,
@@ -1228,14 +1279,14 @@ async def main(argv: Sequence[str] | None = None) -> int:
         if active_phase == "detail":
             crawl_runtime.mark_detail_run_failed(
                 crawl_job_id=args.crawl_job_id,
-                source_site=JOBSDB_SOURCE_SITE,
+                source_site=source_site,
                 error_message=str(exc),
                 payload=failure_payload,
             )
         else:
             crawl_runtime.mark_failed(
                 crawl_job_id=args.crawl_job_id,
-                source_site=JOBSDB_SOURCE_SITE,
+                source_site=source_site,
                 error_message=str(exc),
                 payload=failure_payload,
             )

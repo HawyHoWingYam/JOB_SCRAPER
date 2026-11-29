@@ -18,6 +18,10 @@ class SeekSiteConfig:
     adapter_key: str
     profile_dir: str
 
+    @property
+    def search_api_url(self) -> str:
+        return self.listing_api_url
+
     def job_detail_url(self, job_id: str | int) -> str:
         raw_id = str(job_id or "").strip()
         prefix = f"{self.source_site}:"

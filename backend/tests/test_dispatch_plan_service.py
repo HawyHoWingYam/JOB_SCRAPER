@@ -319,8 +319,9 @@ class _RecordingPrefectOrchestrator(PrefectOrchestrator):
         source_site=None,
         crawl_phase=None,
         crawl_mode=None,
+        idempotency_suffix=None,
     ) -> PrefectTriggerResult:
-        _ = (dispatch_plan_id, source_site, crawl_phase, crawl_mode)
+        _ = (dispatch_plan_id, source_site, crawl_phase, crawl_mode, idempotency_suffix)
         if self.factory is not None:
             verification_db = self.factory()
             try:
@@ -1570,21 +1571,30 @@ def test_resume_cannot_rewrite_request_payload(dispatch_db):
     )
     original_payload = dict(crawl_job.request_payload)
 
-    with pytest.raises(DispatchPlanStaleError) as unsupported:
-        CrawlJobDispatchService().resume_crawl_job(
-            db,
-            crawl_job_id=crawl_job.id,
-            requested_by="operator@example.com",
-        )
-
-    assert unsupported.value.context["reason"] == (
-        "runtime_authority_adapter_required"
+    resumed = CrawlJobDispatchService(
+        prefect_orchestrator=_RecordingPrefectOrchestrator(),
+    ).resume_crawl_job(
+        db,
+        crawl_job_id=crawl_job.id,
+        requested_by="operator@example.com",
     )
-    db.rollback()
-    db.refresh(crawl_job)
-    assert crawl_job.status == "manual_action_required"
-    assert crawl_job.request_payload == original_payload
-    assert crawl_job.resume_context is None
+
+    assert resumed.status == "dispatching"
+    assert resumed.request_payload == original_payload
+    assert resumed.resume_context is not None
+    assert "category_ids" not in resumed.resume_context
+    assert "detail_limit" not in resumed.resume_context
+    startup = load_worker_startup_input(
+        db,
+        crawl_job_id=crawl_job.id,
+        default_source_site="jobsdb",
+    )
+    assert startup.listing_runtime_plan is not None
+    assert startup.listing_runtime_plan.page_depth == 2
+    assert [
+        target.classification_id
+        for target in startup.listing_runtime_plan.targets
+    ] == ["jobsdb:6281"]
 
 
 def test_one_off_detail_dispatch_commits_plan_job_event_outbox_and_claims_before_publish(

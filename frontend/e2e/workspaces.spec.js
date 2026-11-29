@@ -425,6 +425,7 @@ function createMockWorkspaceState(options = {}) {
     companyClassificationPatches: [],
     keywordPatches: [],
     keywordPosts: [],
+    politePresetPosts: [],
     aiRunPosts: [],
     leadPromotes: [],
     leadDismisses: [],
@@ -549,6 +550,62 @@ function createMockWorkspaceState(options = {}) {
 
 async function installMockApi(page, options = {}) {
   const state = createMockWorkspaceState(options);
+  const politePresetsBySource = {
+    jobsdb: { interval_min_seconds: 4, interval_max_seconds: 8, burst_size: 10, burst_pause_seconds: 60 },
+    jobstreet_sg: { interval_min_seconds: 4, interval_max_seconds: 8, burst_size: 10, burst_pause_seconds: 60 },
+    ctgoodjobs: { interval_min_seconds: 3.5, interval_max_seconds: 7, burst_size: 12, burst_pause_seconds: 60 },
+    linkedin: { interval_min_seconds: 5, interval_max_seconds: 10, burst_size: 8, burst_pause_seconds: 90 },
+    offertoday: { interval_min_seconds: 2.5, interval_max_seconds: 5, burst_size: 15, burst_pause_seconds: 45 },
+  };
+
+  await page.route('http://127.0.0.1:47652/**', async (route) => {
+    const reqUrl = new URL(route.request().url());
+    const pathname = reqUrl.pathname;
+    if (pathname === '/health') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          status: 'ok',
+          total_sessions: 0,
+          live_sessions: 0,
+          stale_sessions: 0,
+        }),
+      });
+    }
+    if (pathname === '/manual-actions/open-browser') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          browser_channel: 'msedge',
+          browser_profile_path: '/tmp/profile',
+          blocked_url: 'https://hk.jobsdb.com/jobs',
+          debug_port: 9222,
+          status: 'live',
+        }),
+      });
+    }
+    if (pathname === '/manual-actions/reuse-status') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ available: true, debug_port: 9222, status: 'live' }),
+      });
+    }
+    if (pathname === '/manual-actions/close-profile-windows') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ matched_processes: 1, closed_processes: 1 }),
+      });
+    }
+    return route.fulfill({
+      status: 404,
+      contentType: 'application/json',
+      body: JSON.stringify({ detail: 'Unhandled helper route' }),
+    });
+  });
 
   await page.route(
     (url) => url.pathname === '/api' || url.pathname.startsWith('/api/'),
@@ -966,7 +1023,26 @@ async function installMockApi(page, options = {}) {
     }
 
     if (pathname === '/api/settings/scraper-pacing' && method === 'GET') {
-      return fulfillJson({ items: state.pacingItems });
+      return fulfillJson({ active_detail_task_count: 0, items: state.pacingItems });
+    }
+
+    if (pathname === '/api/settings/scraper-pacing/polite-preset' && method === 'POST') {
+      state.recorded.politePresetPosts.push({ scope: 'all' });
+      state.pacingItems.forEach((item) => {
+        const preset = politePresetsBySource[item.source_site];
+        if (preset) Object.assign(item, preset);
+      });
+      return fulfillJson({ active_detail_task_count: 0, items: state.pacingItems });
+    }
+
+    const politeSourceMatch = pathname.match(/^\/api\/settings\/scraper-pacing\/([^/]+)\/polite-preset$/);
+    if (politeSourceMatch && method === 'POST') {
+      const sourceSite = decodeURIComponent(politeSourceMatch[1]);
+      state.recorded.politePresetPosts.push({ scope: sourceSite });
+      const target = state.pacingItems.find((item) => item.source_site === sourceSite);
+      const preset = politePresetsBySource[sourceSite];
+      if (target && preset) Object.assign(target, preset);
+      return fulfillJson(target ?? { source_site: sourceSite, ...(preset || {}) });
     }
 
     if (pathname === '/api/settings/proxy-policy' && method === 'GET') {
@@ -1303,6 +1379,11 @@ test.describe('Job Intelligence 5-Workspace E2E Workflows', () => {
     await page.getByRole('tab', { name: /Pacing & Proxy/i }).click();
     await expect(page.getByText(/Residential Gateway/i)).toBeVisible();
     await expect(page.getByText(/Sticky Session/i).first()).toBeVisible();
+    await page.getByRole('button', { name: /Apply Polite Preset \(All Sources\)/i }).click();
+    await expect.poll(() => state.recorded.politePresetPosts.length).toBe(1);
+    await expect(page.getByText('Polite anti-rate-limit preset applied.')).toBeVisible();
+    await expect(page.getByLabel('JobsDB Min Interval')).toHaveValue('4');
+    await expect(page.getByLabel('LinkedIn Jobs Min Interval')).toHaveValue('5');
   });
 
   test('e) AI & Leads (Batch API without lockout + Lead Inbox triage), Overview exception-first KPIs, and Settings', async ({

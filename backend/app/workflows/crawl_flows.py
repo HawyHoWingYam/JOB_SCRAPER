@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import subprocess
 import sys
@@ -59,7 +60,7 @@ def _execute_source_crawl_script(
     }
 
 
-@task(name="run-listing-task", retries=1, retry_delay_seconds=30)
+@task(name="run-listing-task", retries=0)
 def run_listing_task(
     crawl_job_id: str,
     dispatch_plan_id: str | None = None,
@@ -79,7 +80,7 @@ def run_listing_task(
     )
 
 
-@task(name="run-detail-task", retries=1, retry_delay_seconds=30)
+@task(name="run-detail-task", retries=0)
 def run_detail_task(
     crawl_job_id: str,
     dispatch_plan_id: str | None = None,
@@ -164,6 +165,78 @@ def _pause_for_manual_action(reason: str, timeout: int = 86_400) -> bool:
         return False
 
 
+def _run_linkedin_dispatch_flow(
+    *,
+    job_uuid: UUID,
+    resolved_plan_id: str,
+    crawl_phase: str,
+    authority: Any,
+    session_factory: Any,
+) -> dict[str, Any]:
+    from app.workflows.linkedin_flows import linkedin_jobs_crawl_flow
+
+    content = authority.dispatch_plan.content
+    query_targets = list(getattr(content.resolved_scope, "query_targets", ()) or ())
+    function_codes: list[str] = []
+    country_codes: list[str] = []
+    keywords: list[str] = []
+    time_range: str | None = "7d"
+    for target in query_targets:
+        params = getattr(target, "parameters", None)
+        func_code = str(getattr(params, "function_code", "") or "").strip().lower()
+        if func_code and func_code not in function_codes:
+            function_codes.append(func_code)
+        country = str(getattr(params, "country_code", "") or "").strip().upper()
+        if country and country not in country_codes:
+            country_codes.append(country)
+        keyword = str(getattr(params, "keyword", "") or "").strip()
+        if keyword and keyword not in keywords:
+            keywords.append(keyword)
+        target_time_range = getattr(params, "time_range", None)
+        if target_time_range:
+            time_range = str(target_time_range)
+
+    listing_settings = getattr(content, "listing_settings", None)
+    max_pages = int(getattr(listing_settings, "page_depth", None) or 3)
+
+    flow_fn = getattr(linkedin_jobs_crawl_flow, "fn", linkedin_jobs_crawl_flow)
+    try:
+        linkedin_result = asyncio.run(
+            flow_fn(
+                function_codes=tuple(function_codes) or ("it",),
+                country_codes=tuple(country_codes) or ("HK",),
+                time_range=time_range,
+                keywords=tuple(keywords),
+                max_pages=max_pages,
+                fetch_details=True,
+                crawl_job_id=str(job_uuid),
+                session_factory=session_factory,
+            )
+        )
+    except ManualActionRequiredError as exc:
+        paused = _pause_for_manual_action(str(exc))
+        return {
+            "status": "paused_for_manual_action",
+            "paused": paused,
+            "crawl_job_id": str(job_uuid),
+            "dispatch_plan_id": resolved_plan_id,
+            "source_site": "linkedin",
+            "crawl_phase": crawl_phase,
+            "reason": str(exc),
+        }
+
+    return {
+        "status": str(linkedin_result.get("status") or "completed"),
+        "crawl_job_id": str(job_uuid),
+        "dispatch_plan_id": resolved_plan_id,
+        "source_site": "linkedin",
+        "crawl_phase": crawl_phase,
+        "task_result": linkedin_result,
+        "meilisearch_sync": linkedin_result.get("meilisearch_sync")
+        or {"synced_count": 0, "job_ids": []},
+    }
+
+
 @flow(name="crawl-dispatch-flow", log_prints=True)
 def crawl_dispatch_flow(
     crawl_job_id: str,
@@ -200,6 +273,15 @@ def crawl_dispatch_flow(
     finally:
         db.close()
 
+    if normalize_source_site(source_site) == "linkedin":
+        return _run_linkedin_dispatch_flow(
+            job_uuid=job_uuid,
+            resolved_plan_id=resolved_plan_id,
+            crawl_phase=crawl_phase,
+            authority=authority,
+            session_factory=resolved_factory,
+        )
+
     try:
         if crawl_phase == "listing":
             task_result = run_listing_task.with_options(
@@ -227,6 +309,29 @@ def crawl_dispatch_flow(
             "source_site": source_site,
             "crawl_phase": crawl_phase,
             "reason": str(exc),
+        }
+
+    post_db = resolved_factory()
+    try:
+        refreshed_job = CrawlJobRepository().get_crawl_job_by_id(post_db, job_uuid)
+        post_status = refreshed_job.status if refreshed_job is not None else None
+        post_error = (
+            refreshed_job.error_message if refreshed_job is not None else None
+        )
+    finally:
+        post_db.close()
+
+    if post_status == "manual_action_required":
+        reason = post_error or "manual_action_required"
+        paused = _pause_for_manual_action(reason)
+        return {
+            "status": "paused_for_manual_action",
+            "paused": paused,
+            "crawl_job_id": str(job_uuid),
+            "dispatch_plan_id": resolved_plan_id,
+            "source_site": source_site,
+            "crawl_phase": crawl_phase,
+            "reason": reason,
         }
 
     ingested_job_ids = list(task_result.get("ingested_job_ids") or [])

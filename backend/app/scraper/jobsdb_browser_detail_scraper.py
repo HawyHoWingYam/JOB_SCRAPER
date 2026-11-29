@@ -27,9 +27,11 @@ from app.scraper.manual_action import (
     RESUME_STRATEGY_FRESH_PROFILE,
     RESUME_STRATEGY_REUSE_OPEN_BROWSER,
     build_session_recovery_manual_action,
+    derive_source_browser_profile_path,
     resolve_manual_action_cdp_connect_host,
 )
-from app.sources.jobsdb.parsers import parse_detail_page as parse_jobsdb_detail_page
+from app.sources.seek.config import SeekSiteConfig, get_seek_site_config
+from app.sources.seek.parsers import parse_seek_detail_page
 from app.services.crawl_cancellation_token import NoopCrawlCancellationToken
 
 
@@ -43,6 +45,7 @@ class JobsDBBrowserDetailScraper:
     def __init__(
         self,
         *,
+        source_site: str | SeekSiteConfig | None = None,
         request_payload: dict | None = None,
         page_content_fetcher: PageContentFetcher | None = None,
         sync_page_content_fetcher: SyncPageContentFetcher | None = None,
@@ -53,18 +56,33 @@ class JobsDBBrowserDetailScraper:
         cancellation_token=None,
     ):
         self.request_payload = dict(request_payload or {})
+        raw_source = (
+            source_site
+            if source_site is not None
+            else (self.request_payload.get("source_site") or "jobsdb")
+        )
+        self.site_config: SeekSiteConfig = get_seek_site_config(raw_source)
+        self.source_site: str = self.site_config.source_site
+        self.base_url: str = (
+            settings.jobsdb_base_url.rstrip("/")
+            if self.source_site == "jobsdb"
+            else self.site_config.base_url.rstrip("/")
+        )
         self.resume_strategy = self.request_payload.get("resume_strategy") or RESUME_STRATEGY_FRESH_PROFILE
         try:
             self.crawl_mode = resolve_crawl_mode(
-                "jobsdb",
+                self.source_site,
                 self.request_payload.get("crawl_mode"),
             )
         except ValueError:
-            self.crawl_mode = resolve_crawl_mode("jobsdb")
+            self.crawl_mode = resolve_crawl_mode(self.source_site)
         self.page_content_fetcher = page_content_fetcher
         self.sync_page_content_fetcher = sync_page_content_fetcher
         self.browser_channel = browser_channel or settings.jobsdb_headed_browser_channel
-        self.user_data_dir = user_data_dir or settings.jobsdb_headed_browser_user_data_dir
+        self.user_data_dir = user_data_dir or derive_source_browser_profile_path(
+            self.source_site,
+            settings.jobsdb_headed_browser_user_data_dir,
+        )
         self.executable_path = executable_path or settings.jobsdb_headed_browser_executable_path
         self.navigation_timeout_ms = (
             navigation_timeout_ms
@@ -88,7 +106,10 @@ class JobsDBBrowserDetailScraper:
 
     async def __aenter__(self):
         if self.page_content_fetcher is None and self.sync_page_content_fetcher is None:
-            self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="jobsdb-headed")
+            self._executor = ThreadPoolExecutor(
+                max_workers=1,
+                thread_name_prefix=f"{self.source_site}-headed",
+            )
             loop = asyncio.get_running_loop()
             try:
                 await loop.run_in_executor(self._executor, self._start_sync_runtime)
@@ -131,11 +152,11 @@ class JobsDBBrowserDetailScraper:
         return None
 
     async def fetch_job_detail(self, job_id: str, client=None) -> dict | None:
-        url = f"https://hk.jobsdb.com/job/{job_id}"
+        url = self.site_config.job_detail_url(job_id)
         logger.debug(
             build_scrape_log_event(
                 "SCRAPE_DETAIL_START",
-                source="jobsdb",
+                source=self.source_site,
                 crawl_job_id=self.request_payload.get("crawl_job_id"),
                 source_job_id=job_id,
                 url=url,
@@ -167,7 +188,7 @@ class JobsDBBrowserDetailScraper:
             logger.warning(
                 build_scrape_log_event(
                     "SCRAPE_DETAIL_MANUAL_ACTION",
-                    source="jobsdb",
+                    source=self.source_site,
                     crawl_job_id=self.request_payload.get("crawl_job_id"),
                     source_job_id=job_id,
                     url=url,
@@ -177,20 +198,20 @@ class JobsDBBrowserDetailScraper:
                 )
             )
             manual_action = build_session_recovery_manual_action(
-                source_site="jobsdb",
+                source_site=self.source_site,
                 stage="detail_page",
                 blocked_url=self._last_page_url or url,
-                referer=settings.jobsdb_base_url,
+                referer=self.base_url,
                 classification=classification,
                 evidence=evidence,
                 resume_context=self._browser_resume_context(),
             )
             raise manual_action
-        detail = parse_jobsdb_detail_page(html, job_id=job_id)
+        detail = parse_seek_detail_page(html, job_id=job_id, site_config=self.site_config)
         logger.debug(
             build_scrape_log_event(
                 "SCRAPE_DETAIL_OK",
-                source="jobsdb",
+                source=self.source_site,
                 crawl_job_id=self.request_payload.get("crawl_job_id"),
                 source_job_id=job_id,
                 url=url,
@@ -232,7 +253,7 @@ class JobsDBBrowserDetailScraper:
             extra={
                 "crawl_job_id": self.request_payload.get("crawl_job_id"),
                 "strategy": self.resume_strategy,
-                "source_site": "jobsdb",
+                "source_site": self.source_site,
                 "crawl_mode": self.crawl_mode,
             },
         )
@@ -298,7 +319,7 @@ class JobsDBBrowserDetailScraper:
         logger.info(
             build_scrape_log_event(
                 "manual_action_attach_attempt",
-                source="jobsdb",
+                source=self.source_site,
                 crawl_job_id=self.request_payload.get("crawl_job_id"),
                 strategy=self.resume_strategy,
                 crawl_mode=self.crawl_mode,
@@ -318,7 +339,7 @@ class JobsDBBrowserDetailScraper:
             logger.info(
                 build_scrape_log_event(
                     "manual_action_attach_failure",
-                    source="jobsdb",
+                    source=self.source_site,
                     crawl_job_id=self.request_payload.get("crawl_job_id"),
                     strategy=self.resume_strategy,
                     crawl_mode=self.crawl_mode,
@@ -336,7 +357,7 @@ class JobsDBBrowserDetailScraper:
             logger.info(
                 build_scrape_log_event(
                     "manual_action_attach_failure",
-                    source="jobsdb",
+                    source=self.source_site,
                     crawl_job_id=self.request_payload.get("crawl_job_id"),
                     strategy=self.resume_strategy,
                     crawl_mode=self.crawl_mode,
@@ -356,7 +377,7 @@ class JobsDBBrowserDetailScraper:
         logger.info(
             build_scrape_log_event(
                 "manual_action_attach_success",
-                source="jobsdb",
+                source=self.source_site,
                 crawl_job_id=self.request_payload.get("crawl_job_id"),
                 strategy=self.resume_strategy,
                 crawl_mode=self.crawl_mode,
@@ -392,9 +413,9 @@ class JobsDBBrowserDetailScraper:
 
     def _build_reuse_open_browser_unavailable_error(self, *, message: str) -> ManualActionRequiredError:
         return ManualActionRequiredError(
-            source_site="jobsdb",
+            source_site=self.source_site,
             stage="reuse_open_browser_unavailable",
-            blocked_url=settings.jobsdb_base_url,
+            blocked_url=self.base_url,
             message=message,
             instructions=[
                 "Reopen the visible browser for this automation profile and try Reuse Open Browser again.",
@@ -455,9 +476,9 @@ class JobsDBBrowserDetailScraper:
             return
 
         raise ManualActionRequiredError(
-            source_site="jobsdb",
+            source_site=self.source_site,
             stage="browser_profile_in_use",
-            blocked_url=settings.jobsdb_base_url,
+            blocked_url=self.base_url,
             message=(
                 "The headless worker browser profile could not start. Reset the "
                 "worker profile if it is stale, then resume this crawl."

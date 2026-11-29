@@ -19,6 +19,8 @@ from app.scraper.categories import JOBSDB_CATEGORIES, get_category_by_id, get_ca
 from app.scraper.log_events import build_scrape_log_event
 from app.scraper.manual_action import build_session_recovery_manual_action
 from app.sources.jobsdb.request import build_jobsdb_search_params
+from app.sources.seek.config import SeekSiteConfig, get_seek_site_config
+from app.sources.seek.request import build_seek_search_params
 from app.utils.anti_detection import get_stealth_headers
 from app.utils.time import utc_now
 
@@ -53,21 +55,36 @@ class JobsDBListingPaginationInconsistentError(RuntimeError):
 
 
 class CategoryListScraper:
-    """Scrapes job listings from JobsDB by category."""
+    """Scrapes job listings from SEEK APAC sites (JobsDB HK / JobStreet SG) by category."""
 
     BASE_URL = "https://hk.jobsdb.com/api/jobsearch/v5/search"
     PAGE_SIZE = 32  # Max allowed by API
 
-    def __init__(self, *, before_request=None, sleep=None):
-        jobsdb_origin = settings.jobsdb_base_url.rstrip("/")
+    def __init__(
+        self,
+        *,
+        source_site: str | SeekSiteConfig = "jobsdb",
+        before_request=None,
+        sleep=None,
+    ):
+        self.site_config: SeekSiteConfig = get_seek_site_config(source_site)
+        self.source_site: str = self.site_config.source_site
+        site_origin = (
+            settings.jobsdb_base_url.rstrip("/")
+            if self.source_site == "jobsdb"
+            else self.site_config.base_url.rstrip("/")
+        )
+        self.base_url: str = site_origin
+        self.search_api_url: str = self.site_config.search_api_url
+        self.BASE_URL = self.search_api_url
         self.headers = get_stealth_headers(
-            origin=jobsdb_origin,
-            referer=f"{jobsdb_origin}/",
+            origin=site_origin,
+            referer=f"{site_origin}/",
             accept="application/json, text/plain, */*",
             content_type=None,
         )
-        self.min_delay = getattr(settings, "scraper_min_delay", 2.0)
-        self.max_delay = getattr(settings, "scraper_max_delay", 5.0)
+        self.min_delay = getattr(settings, "scraper_min_delay", 3.0)
+        self.max_delay = getattr(settings, "scraper_max_delay", 6.0)
         self.before_request = before_request
         self.sleep = sleep or asyncio.sleep
         self.reuse_first_page = False
@@ -79,11 +96,19 @@ class CategoryListScraper:
         client: httpx.AsyncClient | None = None,
     ) -> dict[str, Any]:
         """Fetch a single page of job listings for a category."""
-        params = build_jobsdb_search_params(
-            classification_id,
-            page=page,
-            page_size=self.PAGE_SIZE,
-        )
+        if self.source_site == "jobsdb":
+            params = build_jobsdb_search_params(
+                classification_id,
+                page=page,
+                page_size=self.PAGE_SIZE,
+            )
+        else:
+            params = build_seek_search_params(
+                classification_id,
+                site_config=self.site_config,
+                page=page,
+                page_size=self.PAGE_SIZE,
+            )
 
         should_close = client is None
         if client is None:
@@ -94,7 +119,7 @@ class CategoryListScraper:
             for attempt in range(1, max_retries + 2):
                 try:
                     response = await client.get(
-                        self.BASE_URL,
+                        self.search_api_url,
                         params=params,
                         headers=self.headers,
                     )
@@ -106,7 +131,7 @@ class CategoryListScraper:
                     logger.warning(
                         build_scrape_log_event(
                             "SCRAPE_LISTING_PAGE_RETRY",
-                            source="jobsdb",
+                            source=self.source_site,
                             category_id=classification_id,
                             current_page=page,
                             attempt=attempt,
@@ -131,13 +156,13 @@ class CategoryListScraper:
             )
             if access_evidence is not None:
                 raise build_session_recovery_manual_action(
-                    source_site="jobsdb",
+                    source_site=self.source_site,
                     stage="category_page",
                     blocked_url=self._build_category_page_url(
                         classification_id,
                         page=page,
                     ),
-                    referer=settings.jobsdb_base_url,
+                    referer=self.base_url,
                     classification=access_evidence.classification,
                     evidence=access_evidence.to_payload(),
                 )
@@ -147,10 +172,10 @@ class CategoryListScraper:
             except ValueError as exc:
                 if self._looks_like_interstitial_response(response):
                     raise build_session_recovery_manual_action(
-                        source_site="jobsdb",
+                        source_site=self.source_site,
                         stage="category_page",
                         blocked_url=self._build_category_page_url(classification_id, page=page),
-                        referer=settings.jobsdb_base_url,
+                        referer=self.base_url,
                         classification="waf_challenge",
                         evidence={
                             "status_code": response.status_code,
@@ -178,9 +203,9 @@ class CategoryListScraper:
     def _build_category_page_url(self, classification_id: int, *, page: int) -> str:
         category = get_category_by_id(int(classification_id))
         if category is None:
-            return settings.jobsdb_base_url
+            return self.base_url
 
-        base_url = f"{settings.jobsdb_base_url}/jobs-in-{category.slug}"
+        base_url = f"{self.base_url}/jobs-in-{category.slug}"
         if int(page or 1) > 1:
             return f"{base_url}?page={int(page)}"
         return base_url
@@ -212,7 +237,7 @@ class CategoryListScraper:
         logger.info(
             build_scrape_log_event(
                 "SCRAPE_LISTING_START",
-                source="jobsdb",
+                source=self.source_site,
                 category_id=classification_id,
                 max_pages=max_pages,
             )

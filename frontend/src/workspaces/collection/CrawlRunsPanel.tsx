@@ -2,16 +2,20 @@ import * as React from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Copy,
   ExternalLink,
   Loader2,
+  Monitor,
   Play,
   RefreshCw,
   RotateCcw,
   Square,
   Wrench,
+  XCircle,
 } from 'lucide-react';
 import {
   Badge,
@@ -24,6 +28,7 @@ import {
 } from '@/components/ui';
 import {
   ACTIVE_SOURCES,
+  MANUAL_ACTION_HELPER_COMMANDS,
   extractErrorInfo,
   extractFailedAttentionState,
   extractPrefectLinkInfo,
@@ -38,11 +43,15 @@ import {
 } from './types';
 import {
   useCancelCrawlJobMutation,
+  useCheckBrowserReuseStatusMutation,
+  useCloseProfileWindowsMutation,
   useCrawlJobEventsQuery,
   useCrawlJobMetaQuery,
   useCrawlTaskDetailQuery,
   useCrawlTasksQuery,
   useDismissFailedAttentionMutation,
+  useManualActionHelperHealthQuery,
+  useOpenVerificationBrowserMutation,
   useResetBrowserProfileMutation,
   useResumeCrawlJobMutation,
 } from './useCollectionQueries';
@@ -83,12 +92,24 @@ export function CrawlRunsPanel({
   const [actionError, setActionError] = React.useState<ReturnType<
     typeof extractErrorInfo
   > | null>(null);
+  const [helperFeedback, setHelperFeedback] = React.useState<{
+    kind: 'success' | 'warning' | 'error';
+    text: string;
+  } | null>(null);
+  const [copiedCommand, setCopiedCommand] = React.useState<
+    'windows' | 'unix' | null
+  >(null);
 
   React.useEffect(() => {
     if (focusedRunId) {
       setSelectedRunId(focusedRunId);
     }
   }, [focusedRunId]);
+
+  React.useEffect(() => {
+    setHelperFeedback(null);
+    setCopiedCommand(null);
+  }, [selectedRunId]);
 
   const tasksQuery = useCrawlTasksQuery({
     page,
@@ -143,6 +164,9 @@ export function CrawlRunsPanel({
   const resumeMutation = useResumeCrawlJobMutation();
   const resetProfileMutation = useResetBrowserProfileMutation();
   const dismissFailedMutation = useDismissFailedAttentionMutation();
+  const openBrowserMutation = useOpenVerificationBrowserMutation();
+  const reuseStatusMutation = useCheckBrowserReuseStatusMutation();
+  const closeWindowsMutation = useCloseProfileWindowsMutation();
 
   const prefectInfo = extractPrefectLinkInfo(
     selectedTaskFromList,
@@ -157,6 +181,17 @@ export function CrawlRunsPanel({
   )
     .trim()
     .toLowerCase();
+
+  const isManualActionRequired = Boolean(
+    selectedRunId && effectiveStatus === 'manual_action_required',
+  );
+  const helperHealthQuery = useManualActionHelperHealthQuery(
+    isManualActionRequired,
+  );
+  const helperOnline = Boolean(helperHealthQuery.data?.online);
+  const helperHealthData = helperHealthQuery.data?.online
+    ? helperHealthQuery.data.data
+    : null;
 
   const effectiveSource =
     detail?.run.source_site ?? selectedTaskFromList?.source_site ?? '';
@@ -228,6 +263,11 @@ export function CrawlRunsPanel({
     resetProfileMutation.isPending ||
     dismissFailedMutation.isPending;
 
+  const isHelperMutating =
+    openBrowserMutation.isPending ||
+    reuseStatusMutation.isPending ||
+    closeWindowsMutation.isPending;
+
   const runAction = async (
     label: string,
     fn: () => Promise<unknown>,
@@ -239,6 +279,94 @@ export function CrawlRunsPanel({
       setActionFeedback(label);
     } catch (error) {
       setActionError(extractErrorInfo(error));
+    }
+  };
+
+  const handleCopyCommand = async (
+    target: 'windows' | 'unix',
+    command: string,
+  ) => {
+    try {
+      await navigator.clipboard?.writeText?.(command);
+      setCopiedCommand(target);
+    } catch {
+      // Clipboard API may be blocked in non-secure contexts
+    }
+  };
+
+  const handleOpenVerificationBrowser = async () => {
+    if (!selectedRunId) return;
+    setHelperFeedback(null);
+    try {
+      await openBrowserMutation.mutateAsync(selectedRunId);
+      if (availableStrategies.includes('reuse_open_browser')) {
+        setResumeStrategy('reuse_open_browser');
+      }
+      setHelperFeedback({
+        kind: 'success',
+        text: 'Verification browser opened — complete verification in the browser window, then click Resume.',
+      });
+    } catch (error) {
+      setHelperFeedback({
+        kind: 'error',
+        text: extractErrorInfo(error).message,
+      });
+    }
+  };
+
+  const handleCheckBrowserReuseStatus = async () => {
+    if (!selectedRunId) return;
+    setHelperFeedback(null);
+    try {
+      const status = await reuseStatusMutation.mutateAsync(selectedRunId);
+      if (status.available) {
+        if (availableStrategies.includes('reuse_open_browser')) {
+          setResumeStrategy('reuse_open_browser');
+        }
+        const portSuffix = status.debug_port
+          ? ` (port ${status.debug_port})`
+          : '';
+        setHelperFeedback({
+          kind: 'success',
+          text: `Verification browser session is live and ready to reuse${portSuffix}.`,
+        });
+      } else {
+        const reasonText = status.reason
+          ? ` (${formatStatusLabel(status.reason)})`
+          : '';
+        setHelperFeedback({
+          kind: 'warning',
+          text: `Open browser session is not ready${reasonText} — click Open Verification Browser to reopen.`,
+        });
+      }
+    } catch (error) {
+      setHelperFeedback({
+        kind: 'error',
+        text: extractErrorInfo(error).message,
+      });
+    }
+  };
+
+  const handleCloseProfileWindows = async () => {
+    if (!selectedRunId) return;
+    setHelperFeedback(null);
+    try {
+      const result = await closeWindowsMutation.mutateAsync(selectedRunId);
+      if (availableStrategies.includes('fresh_profile')) {
+        setResumeStrategy('fresh_profile');
+      }
+      setHelperFeedback({
+        kind: 'success',
+        text:
+          result.closed_processes > 0
+            ? `Closed ${result.closed_processes} automation browser window${result.closed_processes === 1 ? '' : 's'} — ready for Fresh Browser Profile.`
+            : 'No open automation browser windows matched this profile — ready for Fresh Browser Profile.',
+      });
+    } catch (error) {
+      setHelperFeedback({
+        kind: 'error',
+        text: extractErrorInfo(error).message,
+      });
     }
   };
 
@@ -646,6 +774,275 @@ export function CrawlRunsPanel({
                         ))}
                       </ol>
                     )}
+
+                    {/* Local Host Helper Status & Interactive Browser Controls */}
+                    <div className="space-y-2.5 rounded-md border border-border-subtle bg-surface-0/75 p-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-xs font-semibold text-ink-primary">
+                            Host Helper
+                          </span>
+                          {helperHealthQuery.isPending ? (
+                            <Badge variant="secondary">Checking Helper…</Badge>
+                          ) : helperOnline ? (
+                            <Badge variant="success">Helper Connected</Badge>
+                          ) : (
+                            <Badge variant="warning">Helper Offline</Badge>
+                          )}
+                          {helperOnline &&
+                            typeof helperHealthData?.live_sessions === 'number' &&
+                            helperHealthData.live_sessions > 0 && (
+                              <span className="text-[11px] text-ink-muted">
+                                {helperHealthData.live_sessions} live browser
+                                session
+                                {helperHealthData.live_sessions === 1 ? '' : 's'}
+                              </span>
+                            )}
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => void helperHealthQuery.refetch()}
+                          disabled={helperHealthQuery.isFetching}
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${helperHealthQuery.isFetching ? 'animate-spin' : ''}`}
+                            aria-hidden="true"
+                          />
+                          Recheck Helper
+                        </Button>
+                      </div>
+
+                      {!helperHealthQuery.isPending && !helperOnline && (
+                        <div
+                          aria-label="Host helper setup"
+                          className="space-y-1.5 rounded-md border border-status-warning/30 bg-status-warning/5 p-2.5 text-[11px]"
+                        >
+                          <p className="text-ink-secondary">
+                            Start the local verification browser helper in 1
+                            command, then click{' '}
+                            <span className="font-medium text-ink-primary">
+                              Recheck Helper
+                            </span>
+                            :
+                          </p>
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-2 rounded border border-border-subtle bg-surface-1 px-2 py-1">
+                              <div className="min-w-0 truncate font-mono text-[11px] text-ink-primary">
+                                <span className="mr-1.5 text-ink-muted">
+                                  Win:
+                                </span>
+                                <code>
+                                  {MANUAL_ACTION_HELPER_COMMANDS.windows}
+                                </code>
+                              </div>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                aria-label="Copy Windows helper command"
+                                className="h-6 min-h-6 shrink-0 px-2 text-[11px]"
+                                onClick={() =>
+                                  void handleCopyCommand(
+                                    'windows',
+                                    MANUAL_ACTION_HELPER_COMMANDS.windows,
+                                  )
+                                }
+                              >
+                                {copiedCommand === 'windows' ? (
+                                  <>
+                                    <Check
+                                      className="h-3 w-3"
+                                      aria-hidden="true"
+                                    />
+                                    Copied
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy
+                                      className="h-3 w-3"
+                                      aria-hidden="true"
+                                    />
+                                    Copy
+                                  </>
+                                )}
+                              </Button>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 rounded border border-border-subtle bg-surface-1 px-2 py-1">
+                              <div className="min-w-0 truncate font-mono text-[11px] text-ink-primary">
+                                <span className="mr-1.5 text-ink-muted">
+                                  macOS/Linux:
+                                </span>
+                                <code>
+                                  {MANUAL_ACTION_HELPER_COMMANDS.unix}
+                                </code>
+                              </div>
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                aria-label="Copy macOS/Linux helper command"
+                                className="h-6 min-h-6 shrink-0 px-2 text-[11px]"
+                                onClick={() =>
+                                  void handleCopyCommand(
+                                    'unix',
+                                    MANUAL_ACTION_HELPER_COMMANDS.unix,
+                                  )
+                                }
+                              >
+                                {copiedCommand === 'unix' ? (
+                                  <>
+                                    <Check
+                                      className="h-3 w-3"
+                                      aria-hidden="true"
+                                    />
+                                    Copied
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy
+                                      className="h-3 w-3"
+                                      aria-hidden="true"
+                                    />
+                                    Copy
+                                  </>
+                                )}
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
+                        <span className="font-medium text-ink-primary">
+                          1. Open Verification Browser
+                        </span>
+                        <span aria-hidden="true">→</span>
+                        <span>2. Complete Verification in Browser</span>
+                        <span aria-hidden="true">→</span>
+                        <span className="font-medium text-ink-primary">
+                          3. Resume Run
+                        </span>
+                      </div>
+
+                      <div
+                        role="toolbar"
+                        aria-label="Verification browser controls"
+                        className="flex flex-wrap items-center gap-2"
+                      >
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={!helperOnline || isHelperMutating}
+                          title={
+                            helperOnline
+                              ? 'Open a visible desktop browser right on the blocked URL'
+                              : 'Start the local Host Helper above to open the verification browser'
+                          }
+                          onClick={() => void handleOpenVerificationBrowser()}
+                        >
+                          {openBrowserMutation.isPending ? (
+                            <Loader2
+                              className="h-3.5 w-3.5 animate-spin"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Monitor
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                          )}
+                          Open Verification Browser
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={!helperOnline || isHelperMutating}
+                          title={
+                            helperOnline
+                              ? 'Verify whether the open verification browser session is live and ready to reuse'
+                              : 'Start the local Host Helper above to verify browser readiness'
+                          }
+                          onClick={() => void handleCheckBrowserReuseStatus()}
+                        >
+                          {reuseStatusMutation.isPending ? (
+                            <Loader2
+                              className="h-3.5 w-3.5 animate-spin"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <CheckCircle2
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                          )}
+                          Verify Browser Ready
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={!helperOnline || isHelperMutating}
+                          title={
+                            helperOnline
+                              ? 'Close automation browser windows cleanly before switching to Fresh Browser Profile'
+                              : 'Start the local Host Helper above to close automation browser windows'
+                          }
+                          onClick={() => void handleCloseProfileWindows()}
+                        >
+                          {closeWindowsMutation.isPending ? (
+                            <Loader2
+                              className="h-3.5 w-3.5 animate-spin"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <XCircle
+                              className="h-3.5 w-3.5"
+                              aria-hidden="true"
+                            />
+                          )}
+                          Close Browser Windows
+                        </Button>
+                      </div>
+
+                      {!helperHealthQuery.isPending && !helperOnline && (
+                        <p className="text-[11px] text-ink-muted">
+                          Visible-browser controls are disabled while the Host
+                          Helper is offline.
+                        </p>
+                      )}
+
+                      {helperFeedback && (
+                        <div
+                          role={
+                            helperFeedback.kind === 'error' ? 'alert' : 'status'
+                          }
+                          className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs ${
+                            helperFeedback.kind === 'error'
+                              ? 'border-status-danger/35 bg-status-danger/10 text-status-danger'
+                              : helperFeedback.kind === 'warning'
+                                ? 'border-status-warning/35 bg-status-warning/10 text-status-warning'
+                                : 'border-status-success/35 bg-status-success/10 text-status-success'
+                          }`}
+                        >
+                          {helperFeedback.kind === 'error' ? (
+                            <AlertCircle
+                              className="h-3.5 w-3.5 shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : helperFeedback.kind === 'warning' ? (
+                            <AlertTriangle
+                              className="h-3.5 w-3.5 shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <CheckCircle2
+                              className="h-3.5 w-3.5 shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>{helperFeedback.text}</span>
+                        </div>
+                      )}
+                    </div>
+
                     <div className="flex flex-wrap items-end gap-2 pt-1">
                       <label className="grid gap-1 text-[11px] font-medium text-ink-muted">
                         <span>Resume Strategy</span>

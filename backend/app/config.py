@@ -42,12 +42,14 @@ class Settings(BaseSettings):
     jobsdb_api_url: str = "https://hk.jobsdb.com/api/jobsearch/v5/search"
 
     # Scraper settings (stealth-first)
-    scraper_min_delay: float = 2.0
-    scraper_max_delay: float = 5.0
+    scraper_min_delay: float = 3.0
+    scraper_max_delay: float = 6.0
     scraper_max_retries: int = 3
     scraper_use_playwright_fallback: bool = True
     jobsdb_headed_browser_channel: str = "msedge"
-    jobsdb_headed_browser_user_data_dir: Optional[str] = None
+    jobsdb_headed_browser_user_data_dir: Optional[str] = str(
+        DEFAULT_RUNTIME_DIR / "manual_actions" / "jobsdb-browser-profile"
+    )
     jobsdb_headed_browser_executable_path: Optional[str] = None
     jobsdb_headed_navigation_timeout_ms: int = 60000
     offertoday_headed_browser_channel: str = "msedge"

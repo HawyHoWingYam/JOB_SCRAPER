@@ -75,6 +75,58 @@ export const DEFAULT_PACING_VALUES: ScraperPacingSettingsUpdate = {
   burst_pause_seconds: 30,
 };
 
+export const POLITE_PACING_PRESETS: Record<
+  ActiveSourceSite,
+  ScraperPacingSettingsUpdate
+> = {
+  jobsdb: {
+    interval_min_seconds: 4,
+    interval_max_seconds: 8,
+    burst_size: 10,
+    burst_pause_seconds: 60,
+  },
+  jobstreet_sg: {
+    interval_min_seconds: 4,
+    interval_max_seconds: 8,
+    burst_size: 10,
+    burst_pause_seconds: 60,
+  },
+  ctgoodjobs: {
+    interval_min_seconds: 3.5,
+    interval_max_seconds: 7,
+    burst_size: 12,
+    burst_pause_seconds: 60,
+  },
+  linkedin: {
+    interval_min_seconds: 5,
+    interval_max_seconds: 10,
+    burst_size: 8,
+    burst_pause_seconds: 90,
+  },
+  offertoday: {
+    interval_min_seconds: 2.5,
+    interval_max_seconds: 5,
+    burst_size: 15,
+    burst_pause_seconds: 45,
+  },
+};
+
+export function formatPacingPresetSummary(
+  preset: ScraperPacingSettingsUpdate,
+): string {
+  return `${preset.interval_min_seconds}-${preset.interval_max_seconds}s / ${preset.burst_size} / ${preset.burst_pause_seconds}s`;
+}
+
+export const MANUAL_ACTION_HELPER_URL = (
+  import.meta.env?.VITE_MANUAL_ACTION_HELPER_URL?.trim() ||
+  'http://127.0.0.1:47652'
+).replace(/\/+$/, '');
+
+export const MANUAL_ACTION_HELPER_COMMANDS = {
+  windows: 'py -3 backend\\scripts\\prepare_headed_crawl_worker_host.py --serve',
+  unix: 'python3 backend/scripts/prepare_headed_crawl_worker_host.py --serve',
+} as const;
+
 export const DEFAULT_ALLOWED_PROXY_MODES: Record<ActiveSourceSite, string[]> = {
   jobsdb: ['direct', 'sticky_session'],
   jobstreet_sg: ['direct', 'sticky_session'],
@@ -219,6 +271,39 @@ export interface ProxyPolicyResponse {
 
 export interface CapabilitiesFallbackResponse {
   proxy_policy?: ProxyPolicyResponse | null;
+}
+
+export interface ManualActionHelperHealthResponse {
+  status: string;
+  total_sessions?: number;
+  live_sessions?: number;
+  stale_sessions?: number;
+}
+
+export type ManualActionHelperHealthState =
+  | { online: true; data: ManualActionHelperHealthResponse }
+  | { online: false };
+
+export interface OpenVerificationBrowserResponse {
+  browser_channel?: string | null;
+  browser_profile_path?: string | null;
+  blocked_url?: string | null;
+  debug_port?: number | null;
+  status?: string | null;
+}
+
+export interface BrowserReuseStatusResponse {
+  available: boolean;
+  reason?: string | null;
+  debug_port?: number | null;
+  browser_profile_path?: string | null;
+  blocked_url?: string | null;
+  status?: string | null;
+}
+
+export interface CloseProfileWindowsResponse {
+  matched_processes: number;
+  closed_processes: number;
 }
 
 export interface QueryWithRequestId<T> {

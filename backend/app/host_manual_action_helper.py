@@ -35,6 +35,7 @@ from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.scraper.manual_action import (
     RESUME_STRATEGY_FRESH_PROFILE,
     RESUME_STRATEGY_REUSE_OPEN_BROWSER,
+    derive_source_browser_profile_path,
     normalize_manual_action_payload,
 )
 
@@ -113,19 +114,19 @@ def _resolve_host_browser_profile_path(browser_profile_path: str) -> Path:
     if raw_path.exists() or raw_path.parent.exists():
         return raw_path
 
-    marker = ".host_browser_profiles"
-    try:
-        marker_index = raw_path.parts.index(marker)
-    except ValueError:
-        return raw_path
+    for marker in (".host_browser_profiles", "runtime"):
+        try:
+            marker_index = raw_path.parts.index(marker)
+        except ValueError:
+            continue
 
-    suffix = raw_path.parts[marker_index + 1:]
-    if not suffix:
-        return raw_path
-    for root in (Path.cwd(), Path(__file__).resolve().parents[1]):
-        candidate = root / marker / Path(*suffix)
-        if candidate.exists() or candidate.parent.exists():
-            return candidate
+        suffix = raw_path.parts[marker_index + 1:]
+        if not suffix:
+            continue
+        for root in (Path.cwd(), Path(__file__).resolve().parents[1]):
+            candidate = root / marker / Path(*suffix)
+            if candidate.exists() or candidate.parent.exists():
+                return candidate
     return raw_path
 
 
@@ -170,6 +171,20 @@ def _load_manual_action_payload(
         raise HTTPException(status_code=409, detail="Crawl job has no resumable manual action payload")
 
     latest_event_payload = dict(latest_event.payload or {})
+    normalized_source = str(crawl_job.source_site or "").strip().lower()
+    default_profile_path = (
+        settings.offertoday_headed_browser_user_data_dir
+        if normalized_source == "offertoday"
+        else derive_source_browser_profile_path(
+            normalized_source,
+            settings.jobsdb_headed_browser_user_data_dir,
+        )
+    )
+    default_channel = (
+        settings.offertoday_headed_browser_channel
+        if normalized_source == "offertoday"
+        else settings.jobsdb_headed_browser_channel
+    )
     manual_action = normalize_manual_action_payload(
         latest_event_payload.get("manual_action"),
         source_site=crawl_job.source_site,
@@ -178,8 +193,8 @@ def _load_manual_action_payload(
             or crawl_job.request_payload
             or {}
         ),
-        default_browser_channel=settings.jobsdb_headed_browser_channel,
-        default_browser_profile_path=settings.jobsdb_headed_browser_user_data_dir,
+        default_browser_channel=default_channel,
+        default_browser_profile_path=default_profile_path,
     )
     if not manual_action:
         raise HTTPException(status_code=409, detail="Manual action payload is empty")

@@ -12,6 +12,7 @@ import {
 } from '@/api/client';
 import {
   hasActiveOrCancellingRuns,
+  MANUAL_ACTION_HELPER_URL,
   type ActiveSourceSite,
   type AutomationCreateRequest,
   type AutomationDeleteImpact,
@@ -20,7 +21,9 @@ import {
   type AutomationReview,
   type AutomationReviewRequest,
   type AutomationUpdateRequest,
+  type BrowserReuseStatusResponse,
   type CapabilitiesFallbackResponse,
+  type CloseProfileWindowsResponse,
   type CrawlJobEventsResponse,
   type CrawlJobRecord,
   type CrawlTaskDetailProjection,
@@ -35,7 +38,10 @@ import {
   type KeywordInlineMutation,
   type KeywordPackList,
   type KeywordSourceSite,
+  type ManualActionHelperHealthResponse,
+  type ManualActionHelperHealthState,
   type OneOffRunRequest,
+  type OpenVerificationBrowserResponse,
   type ProxyPolicyResponse,
   type QueryWithRequestId,
   type ResumeStrategy,
@@ -462,6 +468,137 @@ export function useDismissFailedAttentionMutation() {
 }
 
 // ---------------------------------------------------------------------------
+// Host Manual Action Helper (local desktop verification browser controls)
+// ---------------------------------------------------------------------------
+
+const MANUAL_ACTION_HELPER_HEALTH_TIMEOUT_MS = 2500;
+
+async function postManualActionHelper<T>(
+  path: string,
+  crawlJobId: string,
+): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${MANUAL_ACTION_HELPER_URL}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ crawl_job_id: crawlJobId }),
+    });
+  } catch {
+    throw new Error(
+      `Could not reach local host helper at ${MANUAL_ACTION_HELPER_URL}. Start it and retry.`,
+    );
+  }
+
+  const data = (await response.json().catch(() => null)) as {
+    detail?: unknown;
+    message?: unknown;
+  } | null;
+
+  if (!response.ok) {
+    const detailText =
+      typeof data?.detail === 'string' && data.detail.trim()
+        ? data.detail.trim()
+        : typeof data?.message === 'string' && data.message.trim()
+          ? data.message.trim()
+          : `Host helper request failed (HTTP ${response.status}).`;
+    throw new Error(detailText);
+  }
+
+  return data as T;
+}
+
+export function useManualActionHelperHealthQuery(enabled: boolean) {
+  return useQuery<ManualActionHelperHealthState>({
+    queryKey: ['collection', 'manual-action-helper', 'health'],
+    enabled,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const timeoutController = new AbortController();
+      const timeoutId = setTimeout(
+        () => timeoutController.abort(),
+        MANUAL_ACTION_HELPER_HEALTH_TIMEOUT_MS,
+      );
+      const onCallerAbort = () => timeoutController.abort();
+      if (signal) {
+        if (signal.aborted) {
+          timeoutController.abort();
+        } else {
+          signal.addEventListener('abort', onCallerAbort, { once: true });
+        }
+      }
+
+      try {
+        const response = await fetch(`${MANUAL_ACTION_HELPER_URL}/health`, {
+          method: 'GET',
+          signal: timeoutController.signal,
+        });
+        if (!response.ok) {
+          return { online: false };
+        }
+        const data = (await response.json().catch(() => null)) as
+          | ManualActionHelperHealthResponse
+          | null;
+        if (!data || typeof data !== 'object' || data.status !== 'ok') {
+          return { online: false };
+        }
+        return { online: true, data };
+      } catch {
+        return { online: false };
+      } finally {
+        clearTimeout(timeoutId);
+        signal?.removeEventListener('abort', onCallerAbort);
+      }
+    },
+  });
+}
+
+export function useOpenVerificationBrowserMutation() {
+  const queryClient = useQueryClient();
+  return useMutation<OpenVerificationBrowserResponse, unknown, string>({
+    mutationFn: async (crawlJobId) => {
+      return await postManualActionHelper<OpenVerificationBrowserResponse>(
+        '/manual-actions/open-browser',
+        crawlJobId,
+      );
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', 'manual-action-helper', 'health'],
+      });
+    },
+  });
+}
+
+export function useCheckBrowserReuseStatusMutation() {
+  return useMutation<BrowserReuseStatusResponse, unknown, string>({
+    mutationFn: async (crawlJobId) => {
+      return await postManualActionHelper<BrowserReuseStatusResponse>(
+        '/manual-actions/reuse-status',
+        crawlJobId,
+      );
+    },
+  });
+}
+
+export function useCloseProfileWindowsMutation() {
+  const queryClient = useQueryClient();
+  return useMutation<CloseProfileWindowsResponse, unknown, string>({
+    mutationFn: async (crawlJobId) => {
+      return await postManualActionHelper<CloseProfileWindowsResponse>(
+        '/manual-actions/close-profile-windows',
+        crawlJobId,
+      );
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', 'manual-action-helper', 'health'],
+      });
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Tab 3: Keywords (OfferToday & LinkedIn)
 // ---------------------------------------------------------------------------
 
@@ -649,6 +786,42 @@ export function useResetScraperPacingMutation() {
       return (await apiFetchJson(
         apiPath(
           `/settings/scraper-pacing/${encodeURIComponent(sourceSite)}/reset`,
+        ),
+        jsonRequestInit({}, 'POST'),
+      )) as ScraperPacingSettings;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', 'scraper-pacing'],
+      });
+    },
+  });
+}
+
+export function useApplyAllPolitePacingMutation() {
+  const queryClient = useQueryClient();
+  return useMutation<ScraperPacingSettingsListResponse, unknown, void>({
+    mutationFn: async () => {
+      return (await apiFetchJson(
+        apiPath('/settings/scraper-pacing/polite-preset'),
+        jsonRequestInit({}, 'POST'),
+      )) as ScraperPacingSettingsListResponse;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', 'scraper-pacing'],
+      });
+    },
+  });
+}
+
+export function useApplySourcePolitePacingMutation() {
+  const queryClient = useQueryClient();
+  return useMutation<ScraperPacingSettings, unknown, ActiveSourceSite>({
+    mutationFn: async (sourceSite) => {
+      return (await apiFetchJson(
+        apiPath(
+          `/settings/scraper-pacing/${encodeURIComponent(sourceSite)}/polite-preset`,
         ),
         jsonRequestInit({}, 'POST'),
       )) as ScraperPacingSettings;

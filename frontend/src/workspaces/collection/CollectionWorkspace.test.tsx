@@ -5,8 +5,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CollectionWorkspace } from './CollectionWorkspace';
 import {
+  MANUAL_ACTION_HELPER_COMMANDS,
+  MANUAL_ACTION_HELPER_URL,
+  POLITE_PACING_PRESETS,
   hasActiveOrCancellingRuns,
   resolvePrefectUrl,
+  type ActiveSourceSite,
   type CollectionTab,
   type KeywordEntry,
   type TaskControlBoardProjection,
@@ -247,7 +251,10 @@ function createApiMock(overrides?: {
   proxyPolicyStatus?: number;
   initialOfferTodayKeywords?: KeywordEntry[];
   initialLinkedInKeywords?: KeywordEntry[];
+  helperOnline?: boolean;
+  reuseAvailable?: boolean;
 }) {
+  let browserOpened = false;
   const offerTodayEntries: KeywordEntry[] =
     overrides?.initialOfferTodayKeywords ?? [
       {
@@ -412,6 +419,76 @@ function createApiMock(overrides?: {
         }
       }
       calls.push({ method, url, body: parsedBody });
+
+      // Local Host Manual Action Helper
+      if (url === `${MANUAL_ACTION_HELPER_URL}/health` && method === 'GET') {
+        if (!overrides?.helperOnline) {
+          throw new TypeError('Failed to fetch');
+        }
+        return jsonResponse({
+          status: 'ok',
+          total_sessions: browserOpened ? 1 : 0,
+          live_sessions: browserOpened ? 1 : 0,
+          stale_sessions: 0,
+        });
+      }
+
+      if (
+        url === `${MANUAL_ACTION_HELPER_URL}/manual-actions/open-browser` &&
+        method === 'POST'
+      ) {
+        if (!overrides?.helperOnline) {
+          throw new TypeError('Failed to fetch');
+        }
+        browserOpened = true;
+        return jsonResponse({
+          browser_channel: 'msedge',
+          browser_profile_path: '/tmp/profile-jobsdb',
+          blocked_url: 'https://hk.jobsdb.com/jobs',
+          debug_port: 9222,
+          status: 'live',
+        });
+      }
+
+      if (
+        url === `${MANUAL_ACTION_HELPER_URL}/manual-actions/reuse-status` &&
+        method === 'POST'
+      ) {
+        if (!overrides?.helperOnline) {
+          throw new TypeError('Failed to fetch');
+        }
+        const available = overrides?.reuseAvailable ?? browserOpened;
+        return jsonResponse(
+          available
+            ? {
+                available: true,
+                browser_channel: 'msedge',
+                browser_profile_path: '/tmp/profile-jobsdb',
+                blocked_url: 'https://hk.jobsdb.com/jobs',
+                debug_port: 9222,
+                status: 'live',
+              }
+            : {
+                available: false,
+                reason: 'live_browser_not_found',
+              },
+        );
+      }
+
+      if (
+        url ===
+          `${MANUAL_ACTION_HELPER_URL}/manual-actions/close-profile-windows` &&
+        method === 'POST'
+      ) {
+        if (!overrides?.helperOnline) {
+          throw new TypeError('Failed to fetch');
+        }
+        browserOpened = false;
+        return jsonResponse({
+          matched_processes: 1,
+          closed_processes: 1,
+        });
+      }
 
       // Task Control Board
       if (url.startsWith('/api/task-control-board') && method === 'GET') {
@@ -1181,6 +1258,41 @@ function createApiMock(overrides?: {
         });
       }
 
+      if (
+        url === '/api/settings/scraper-pacing/polite-preset' &&
+        method === 'POST'
+      ) {
+        for (const sourceSite of Object.keys(
+          POLITE_PACING_PRESETS,
+        ) as ActiveSourceSite[]) {
+          pacingBySource[sourceSite] = {
+            source_site: sourceSite,
+            ...POLITE_PACING_PRESETS[sourceSite],
+          };
+        }
+        return jsonResponse({
+          active_detail_task_count: 1,
+          items: Object.values(pacingBySource),
+        });
+      }
+
+      const pacingPoliteSourceMatch = url.match(
+        /^\/api\/settings\/scraper-pacing\/([^/]+)\/polite-preset$/,
+      );
+      if (pacingPoliteSourceMatch && method === 'POST') {
+        const sourceSite = decodeURIComponent(
+          pacingPoliteSourceMatch[1],
+        ) as ActiveSourceSite;
+        const preset = POLITE_PACING_PRESETS[sourceSite];
+        if (preset) {
+          pacingBySource[sourceSite] = {
+            source_site: sourceSite,
+            ...preset,
+          };
+        }
+        return jsonResponse(pacingBySource[sourceSite]);
+      }
+
       const pacingUpdateMatch = url.match(
         /^\/api\/settings\/scraper-pacing\/([^/]+)$/,
       );
@@ -1723,5 +1835,233 @@ describe('CollectionWorkspace', () => {
     expect(
       within(offertodayProxyCard).getAllByText('direct_or_static_only').length,
     ).toBeGreaterThanOrEqual(2);
+  });
+
+  it('applies polite anti-rate-limit pacing presets for all sources and per source', async () => {
+    const { fetchMock, calls } = createApiMock();
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    renderCollectionWorkspace({ initialTab: 'pacing' });
+
+    expect(
+      await screen.findByLabelText('JobsDB Min Interval'),
+    ).toHaveValue(1);
+
+    // Apply Polite Preset across all 5 sources
+    await user.click(
+      screen.getByRole('button', {
+        name: /Apply Polite Preset \(All Sources\)/i,
+      }),
+    );
+
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'POST' &&
+            call.url === '/api/settings/scraper-pacing/polite-preset',
+        ),
+      ).toBe(true);
+    });
+
+    expect(
+      await screen.findByText('Polite anti-rate-limit preset applied.'),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('JobsDB Min Interval')).toHaveValue(4);
+    expect(screen.getByLabelText('JobsDB Max Interval')).toHaveValue(8);
+    expect(screen.getByLabelText('JobsDB Burst Size')).toHaveValue(10);
+    expect(screen.getByLabelText('JobsDB Burst Pause')).toHaveValue(60);
+    expect(screen.getByLabelText('LinkedIn Jobs Min Interval')).toHaveValue(5);
+    expect(screen.getByLabelText('LinkedIn Jobs Max Interval')).toHaveValue(10);
+    expect(screen.getByLabelText('LinkedIn Jobs Burst Size')).toHaveValue(8);
+    expect(screen.getByLabelText('LinkedIn Jobs Burst Pause')).toHaveValue(90);
+    expect(screen.getByLabelText('OfferToday Min Interval')).toHaveValue(2.5);
+    expect(screen.getByLabelText('OfferToday Max Interval')).toHaveValue(5);
+
+    // Reset CTgoodjobs back to defaults, then apply per-source Polite Preset
+    await user.click(
+      screen.getByRole('button', { name: /Reset CTgoodjobs pacing/i }),
+    );
+    await waitFor(() => {
+      expect(screen.getByLabelText('CTgoodjobs Min Interval')).toHaveValue(1);
+    });
+
+    await user.click(
+      screen.getByRole('button', { name: /Polite Preset for CTgoodjobs/i }),
+    );
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'POST' &&
+            call.url ===
+              '/api/settings/scraper-pacing/ctgoodjobs/polite-preset',
+        ),
+      ).toBe(true);
+    });
+    expect(screen.getByLabelText('CTgoodjobs Min Interval')).toHaveValue(3.5);
+    expect(screen.getByLabelText('CTgoodjobs Max Interval')).toHaveValue(7);
+    expect(screen.getByLabelText('CTgoodjobs Burst Size')).toHaveValue(12);
+    expect(screen.getByLabelText('CTgoodjobs Burst Pause')).toHaveValue(60);
+    const ctCard = screen.getByLabelText('CTgoodjobs pacing settings');
+    expect(
+      within(ctCard).getByText('Polite anti-rate-limit preset applied.'),
+    ).toBeInTheDocument();
+  });
+
+  it('shows Host Helper offline setup commands and disabled browser toolbar when local helper is unreachable', async () => {
+    const { fetchMock, calls } = createApiMock({ helperOnline: false });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    renderCollectionWorkspace({ initialTab: 'runs' });
+
+    // Completed run selected initially -> MUST NOT probe helper /health
+    await screen.findByRole('link', { name: /Open in Prefect UI/i });
+    expect(
+      calls.some((call) => call.url === `${MANUAL_ACTION_HELPER_URL}/health`),
+    ).toBe(false);
+
+    // Select manual_action_required run -> probes /health and renders Helper Offline cleanly without error alert
+    await user.click(
+      screen.getByRole('button', { name: /JobsDB.*Manual Action Required/i }),
+    );
+
+    expect(await screen.findByText('Helper Offline')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(
+      screen.getByText(MANUAL_ACTION_HELPER_COMMANDS.windows),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(MANUAL_ACTION_HELPER_COMMANDS.unix),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Copy Windows helper command/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /Copy macOS\/Linux helper command/i }),
+    ).toBeInTheDocument();
+
+    // Visible-browser buttons disabled while offline
+    expect(
+      screen.getByRole('button', { name: /Open Verification Browser/i }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: /Verify Browser Ready/i }),
+    ).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: /Close Browser Windows/i }),
+    ).toBeDisabled();
+
+    // Recheck Helper probes /health again
+    const beforeHealthCount = calls.filter(
+      (call) => call.url === `${MANUAL_ACTION_HELPER_URL}/health`,
+    ).length;
+    await user.click(screen.getByRole('button', { name: /Recheck Helper/i }));
+    await waitFor(() => {
+      const afterHealthCount = calls.filter(
+        (call) => call.url === `${MANUAL_ACTION_HELPER_URL}/health`,
+      ).length;
+      expect(afterHealthCount).toBeGreaterThan(beforeHealthCount);
+    });
+  });
+
+  it('supports Host Helper connected flow: Open Verification Browser -> auto-select reuse_open_browser -> Verify Browser Ready -> Resume with Strategy & Close Browser Windows', async () => {
+    const { fetchMock, calls } = createApiMock({ helperOnline: true });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    renderCollectionWorkspace({ initialTab: 'runs' });
+
+    await screen.findByRole('link', { name: /Open in Prefect UI/i });
+    await user.click(
+      screen.getByRole('button', { name: /JobsDB.*Manual Action Required/i }),
+    );
+
+    // Helper Connected badge shown, offline setup box hidden
+    expect(await screen.findByText('Helper Connected')).toBeInTheDocument();
+    expect(
+      screen.queryByText(MANUAL_ACTION_HELPER_COMMANDS.windows),
+    ).not.toBeInTheDocument();
+
+    // Initial Resume Strategy is fresh_profile
+    const strategySelect = screen.getByLabelText('Resume Strategy');
+    expect(strategySelect).toHaveValue('fresh_profile');
+
+    // Step 1: Open Verification Browser -> auto-selects reuse_open_browser
+    await user.click(
+      screen.getByRole('button', { name: /Open Verification Browser/i }),
+    );
+    expect(
+      await screen.findByText(
+        'Verification browser opened — complete verification in the browser window, then click Resume.',
+      ),
+    ).toBeInTheDocument();
+    expect(strategySelect).toHaveValue('reuse_open_browser');
+    expect(
+      calls.some(
+        (call) =>
+          call.method === 'POST' &&
+          call.url ===
+            `${MANUAL_ACTION_HELPER_URL}/manual-actions/open-browser` &&
+          (call.body as { crawl_job_id?: string })?.crawl_job_id ===
+            'run-manual-1',
+      ),
+    ).toBe(true);
+
+    // Step 2: Verify Browser Ready -> confirms live session
+    await user.click(
+      screen.getByRole('button', { name: /Verify Browser Ready/i }),
+    );
+    expect(
+      await screen.findByText(
+        /Verification browser session is live and ready to reuse/i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      calls.some(
+        (call) =>
+          call.method === 'POST' &&
+          call.url ===
+            `${MANUAL_ACTION_HELPER_URL}/manual-actions/reuse-status` &&
+          (call.body as { crawl_job_id?: string })?.crawl_job_id ===
+            'run-manual-1',
+      ),
+    ).toBe(true);
+
+    // Step 3: Resume with Strategy sends reuse_open_browser
+    await user.click(
+      screen.getByRole('button', { name: /Resume with Strategy/i }),
+    );
+    await waitFor(() => {
+      const resumeCall = calls.find(
+        (call) =>
+          call.method === 'POST' &&
+          call.url === '/api/crawl-jobs/run-manual-1/resume',
+      );
+      expect(resumeCall?.body).toEqual({ strategy: 'reuse_open_browser' });
+    });
+
+    // Close Browser Windows cleans up and switches strategy back to fresh_profile
+    await user.click(
+      screen.getByRole('button', { name: /Close Browser Windows/i }),
+    );
+    expect(
+      await screen.findByText(
+        /Closed 1 automation browser window — ready for Fresh Browser Profile/i,
+      ),
+    ).toBeInTheDocument();
+    expect(strategySelect).toHaveValue('fresh_profile');
+    expect(
+      calls.some(
+        (call) =>
+          call.method === 'POST' &&
+          call.url ===
+            `${MANUAL_ACTION_HELPER_URL}/manual-actions/close-profile-windows` &&
+          (call.body as { crawl_job_id?: string })?.crawl_job_id ===
+            'run-manual-1',
+      ),
+    ).toBe(true);
   });
 });

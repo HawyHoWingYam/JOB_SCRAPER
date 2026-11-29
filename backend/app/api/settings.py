@@ -56,6 +56,26 @@ def get_scraper_pacing_settings(db: Session = DB_SESSION):
     }
 
 
+@router.post(
+    "/scraper-pacing/polite-preset",
+    response_model=ScraperPacingSettingsListResponse,
+)
+def apply_all_polite_scraper_pacing_presets(db: Session = DB_SESSION):
+    service = ScraperPacingSettingsService(db)
+    rows = service.apply_polite_preset()
+    active_detail_task_count = CrawlJobRepository().count_active_manual_detail_jobs(
+        db,
+        statuses=ACTIVE_MANUAL_DETAIL_STATUSES,
+    )
+    db.commit()
+    for row in rows:
+        db.refresh(row)
+    return {
+        "items": [serialize_scraper_pacing_row(row) for row in rows],
+        "active_detail_task_count": active_detail_task_count,
+    }
+
+
 @router.put(
     "/scraper-pacing/{source_site}",
     response_model=ScraperPacingSettingsResponse,
@@ -87,6 +107,25 @@ def reset_scraper_pacing_settings(
     service = ScraperPacingSettingsService(db)
     try:
         row = service.reset(source_site)
+        db.commit()
+        db.refresh(row)
+        return serialize_scraper_pacing_row(row)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post(
+    "/scraper-pacing/{source_site}/polite-preset",
+    response_model=ScraperPacingSettingsResponse,
+)
+def apply_source_polite_scraper_pacing_preset(
+    source_site: str,
+    db: Session = DB_SESSION,
+):
+    service = ScraperPacingSettingsService(db)
+    try:
+        row = service.apply_polite_preset(source_site)[0]
         db.commit()
         db.refresh(row)
         return serialize_scraper_pacing_row(row)

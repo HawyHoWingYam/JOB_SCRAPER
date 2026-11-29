@@ -8,13 +8,16 @@ import {
   RotateCcw,
   Save,
   Shield,
+  ShieldCheck,
 } from 'lucide-react';
 import { Badge, Button, Input, TechnicalDetails } from '@/components/ui';
 import {
   ACTIVE_SOURCES,
   DEFAULT_ALLOWED_PROXY_MODES,
   DEFAULT_PACING_VALUES,
+  POLITE_PACING_PRESETS,
   extractErrorInfo,
+  formatPacingPresetSummary,
   formatProxyModeLabel,
   getProxyModeBadgeVariant,
   type ActiveSourceSite,
@@ -22,6 +25,8 @@ import {
   type ScraperPacingSettingsUpdate,
 } from './types';
 import {
+  useApplyAllPolitePacingMutation,
+  useApplySourcePolitePacingMutation,
   useProxyPolicyQuery,
   useResetScraperPacingMutation,
   useScraperPacingQuery,
@@ -59,9 +64,15 @@ export function PacingProxyPanel() {
   const proxyPolicyQuery = useProxyPolicyQuery();
   const updatePacingMutation = useUpdateScraperPacingMutation();
   const resetPacingMutation = useResetScraperPacingMutation();
+  const applyAllPoliteMutation = useApplyAllPolitePacingMutation();
+  const applySourcePoliteMutation = useApplySourcePolitePacingMutation();
 
   const [drafts, setDrafts] =
     React.useState<Record<ActiveSourceSite, PacingDraft>>(buildInitialDrafts);
+  const [sectionFeedback, setSectionFeedback] = React.useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [sourceFeedback, setSourceFeedback] = React.useState<
     Partial<Record<ActiveSourceSite, { kind: 'success' | 'error'; text: string }>>
   >({});
@@ -169,12 +180,60 @@ export function PacingProxyPanel() {
   };
 
   const handleResetPacing = async (sourceSite: ActiveSourceSite) => {
+    setSectionFeedback(null);
     try {
       const reset = await resetPacingMutation.mutateAsync(sourceSite);
       setDrafts((prev) => ({ ...prev, [sourceSite]: toDraft(reset) }));
       setSourceFeedback((prev) => ({
         ...prev,
         [sourceSite]: { kind: 'success', text: 'Reset to defaults.' },
+      }));
+    } catch (error) {
+      setSourceFeedback((prev) => ({
+        ...prev,
+        [sourceSite]: { kind: 'error', text: extractErrorInfo(error).message },
+      }));
+    }
+  };
+
+  const handleApplyAllPolitePreset = async () => {
+    setSectionFeedback(null);
+    setSourceFeedback({});
+    try {
+      const result = await applyAllPoliteMutation.mutateAsync();
+      setDrafts((prev) => {
+        const next = { ...prev };
+        for (const item of result.items ?? []) {
+          const key = item.source_site.trim().toLowerCase() as ActiveSourceSite;
+          if (key in next) {
+            next[key] = toDraft(item);
+          }
+        }
+        return next;
+      });
+      setSectionFeedback({
+        kind: 'success',
+        text: 'Polite anti-rate-limit preset applied.',
+      });
+    } catch (error) {
+      setSectionFeedback({
+        kind: 'error',
+        text: extractErrorInfo(error).message,
+      });
+    }
+  };
+
+  const handleApplySourcePolitePreset = async (sourceSite: ActiveSourceSite) => {
+    setSectionFeedback(null);
+    try {
+      const updated = await applySourcePoliteMutation.mutateAsync(sourceSite);
+      setDrafts((prev) => ({ ...prev, [sourceSite]: toDraft(updated) }));
+      setSourceFeedback((prev) => ({
+        ...prev,
+        [sourceSite]: {
+          kind: 'success',
+          text: 'Polite anti-rate-limit preset applied.',
+        },
       }));
     } catch (error) {
       setSourceFeedback((prev) => ({
@@ -211,25 +270,68 @@ export function PacingProxyPanel() {
               </Badge>
             )}
           </div>
-          <Button
-            size="sm"
-            variant="ghost"
-            aria-label="Refresh pacing settings"
-            onClick={() => void pacingQuery.refetch()}
-            disabled={pacingQuery.isFetching}
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${pacingQuery.isFetching ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              title="Apply widened anti-rate-limit request intervals and burst pauses across all 5 active sources (JobsDB 4-8s, JobStreet SG 4-8s, CTgoodjobs 3.5-7s, LinkedIn 5-10s, OfferToday 2.5-5s)"
+              onClick={() => void handleApplyAllPolitePreset()}
+              disabled={
+                applyAllPoliteMutation.isPending ||
+                (pacingQuery.isLoading && !pacingQuery.data)
+              }
+            >
+              {applyAllPoliteMutation.isPending ? (
+                <Loader2
+                  className="h-3.5 w-3.5 animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {applyAllPoliteMutation.isPending
+                ? 'Applying…'
+                : 'Apply Polite Preset (All Sources)'}
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-label="Refresh pacing settings"
+              onClick={() => void pacingQuery.refetch()}
+              disabled={pacingQuery.isFetching}
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${pacingQuery.isFetching ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+            </Button>
+          </div>
         </div>
 
-        {activeDetailTasks > 0 && (
-          <p className="text-xs text-ink-secondary">
-            Saved pacing updates apply to newly dispatched detail runs; active
-            runs finish with their prepared settings.
-          </p>
+        <p className="text-xs text-ink-secondary">
+          Polite anti-rate-limit presets widen request intervals and burst
+          pauses per source to reduce CAPTCHA and throttling interruptions.
+          {activeDetailTasks > 0
+            ? ' Saved pacing updates apply to newly dispatched detail runs; active runs finish with their prepared settings.'
+            : ''}
+        </p>
+
+        {sectionFeedback && (
+          <div
+            role={sectionFeedback.kind === 'error' ? 'alert' : 'status'}
+            className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs ${
+              sectionFeedback.kind === 'error'
+                ? 'border-status-danger/40 bg-status-danger/10 text-status-danger'
+                : 'border-status-success/35 bg-status-success/10 text-status-success'
+            }`}
+          >
+            {sectionFeedback.kind === 'error' ? (
+              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+            <span>{sectionFeedback.text}</span>
+          </div>
         )}
 
         {pacingError && (
@@ -270,12 +372,19 @@ export function PacingProxyPanel() {
             {ACTIVE_SOURCES.map((source) => {
               const draft = drafts[source.value];
               const feedback = sourceFeedback[source.value];
+              const politePreset = POLITE_PACING_PRESETS[source.value];
+              const politeSummary = formatPacingPresetSummary(politePreset);
               const isSaving =
                 updatePacingMutation.isPending &&
                 updatePacingMutation.variables?.sourceSite === source.value;
               const isResetting =
                 resetPacingMutation.isPending &&
                 resetPacingMutation.variables === source.value;
+              const isApplyingPolite =
+                applyAllPoliteMutation.isPending ||
+                (applySourcePoliteMutation.isPending &&
+                  applySourcePoliteMutation.variables === source.value);
+              const isCardBusy = isSaving || isResetting || isApplyingPolite;
 
               return (
                 <div
@@ -383,12 +492,32 @@ export function PacingProxyPanel() {
                     </div>
                   )}
 
-                  <div className="mt-auto flex items-center justify-end gap-2 pt-1">
+                  <div className="text-[11px] text-ink-muted">
+                    Polite preset: <span className="font-mono">{politeSummary}</span>
+                  </div>
+
+                  <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-1">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      aria-label={`Polite Preset for ${source.label}`}
+                      title={`Apply polite anti-rate-limit preset (${politeSummary})`}
+                      disabled={isCardBusy}
+                      onClick={() =>
+                        void handleApplySourcePolitePreset(source.value)
+                      }
+                    >
+                      <ShieldCheck
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
+                      Polite Preset
+                    </Button>
                     <Button
                       size="sm"
                       variant="ghost"
                       aria-label={`Reset ${source.label} pacing`}
-                      disabled={isSaving || isResetting}
+                      disabled={isCardBusy}
                       onClick={() => void handleResetPacing(source.value)}
                     >
                       <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
@@ -398,7 +527,7 @@ export function PacingProxyPanel() {
                       size="sm"
                       variant="primary"
                       aria-label={`Save ${source.label} pacing`}
-                      disabled={isSaving || isResetting}
+                      disabled={isCardBusy}
                       onClick={() => void handleSavePacing(source.value)}
                     >
                       <Save className="h-3.5 w-3.5" aria-hidden="true" />
