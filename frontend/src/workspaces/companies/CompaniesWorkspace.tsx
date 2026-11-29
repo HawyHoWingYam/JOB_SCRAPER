@@ -1,0 +1,1102 @@
+import * as React from 'react';
+import { useNavigate, useSearch } from '@tanstack/react-router';
+import {
+  AlertCircle,
+  Briefcase,
+  Building2,
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  MapPin,
+  RefreshCw,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import type { CompaniesRouteSearch } from '@/router';
+import {
+  Badge,
+  Button,
+  Input,
+  NativeSelect,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  TechnicalDetails,
+} from '@/components/ui';
+import { EmployerDetailSheet } from './EmployerDetailSheet';
+import {
+  extractErrorInfo,
+  filterCanonicalEmployers,
+  findIndustryByCode,
+  formatIndustryDisplay,
+  formatSourceSiteLabel,
+  normalizeCanonicalEmployers,
+} from './industryCatalog';
+import {
+  isActiveEnrichmentRun,
+  isFailedEnrichmentRun,
+  useCompaniesListQuery,
+  useCompanyDetailQuery,
+  useCompanyEnrichmentRunQuery,
+  useCompanyIndustriesQuery,
+  useEnrichSingleCompanyMutation,
+  useRetryFailedCompanyEnrichmentMutation,
+  useStartCompanyEnrichmentMutation,
+  useUpdateCompanyClassificationMutation,
+} from './useCompanies';
+import type {
+  CanonicalEmployerView,
+  CompanyClassificationPayload,
+  CompanyStatusFilter,
+  CountryFilter,
+  EmployerKindFilter,
+} from './types';
+
+const PAGE_SIZE = 25;
+const SEARCH_DEBOUNCE_MS = 200;
+
+export interface CompaniesWorkspaceProps {
+  /** Optional override for enrichment run polling interval (defaults to 2500ms). */
+  enrichmentPollIntervalMs?: number;
+}
+
+function normalizeCountryParam(value: string | undefined): CountryFilter {
+  const upper = (value ?? '').trim().toUpperCase();
+  if (upper === 'HK' || upper === 'SG') return upper;
+  return 'all';
+}
+
+function normalizeKindParam(value: string | undefined): EmployerKindFilter {
+  const lower = (value ?? '').trim().toLowerCase();
+  if (lower === 'direct' || lower === 'agency') return lower;
+  return 'all';
+}
+
+function buildJobsHref(employer: CanonicalEmployerView): string {
+  const params = new URLSearchParams();
+  params.set('company_id', employer.primaryCompanyId);
+  params.set('q', employer.name);
+  return `#/jobs?${params.toString()}`;
+}
+
+export function CompaniesWorkspace({
+  enrichmentPollIntervalMs,
+}: CompaniesWorkspaceProps = {}) {
+  const routeSearch = useSearch({ strict: false }) as CompaniesRouteSearch;
+  const navigate = useNavigate();
+
+  const industriesQuery = useCompanyIndustriesQuery();
+  const industryCatalog = industriesQuery.data;
+
+  // Derive initial industry L1/L2 from route search param (?industry=...)
+  const resolvedRouteIndustry = React.useMemo(
+    () => findIndustryByCode(industryCatalog, routeSearch.industry),
+    [industryCatalog, routeSearch.industry],
+  );
+
+  const [searchInput, setSearchInput] = React.useState(routeSearch.q ?? '');
+  const [debouncedQuery, setDebouncedQuery] = React.useState(
+    routeSearch.q ?? '',
+  );
+  const [statusFilter, setStatusFilter] =
+    React.useState<CompanyStatusFilter>('all');
+  const [employerKindFilter, setEmployerKindFilter] =
+    React.useState<EmployerKindFilter>(() =>
+      normalizeKindParam(routeSearch.employer_kind),
+    );
+  const [countryFilter, setCountryFilter] = React.useState<CountryFilter>(() =>
+    normalizeCountryParam(routeSearch.country),
+  );
+  const [industryL1, setIndustryL1] = React.useState<string>(
+    () => resolvedRouteIndustry?.l1Code ?? '',
+  );
+  const [industryL2, setIndustryL2] = React.useState<string>(
+    () => resolvedRouteIndustry?.l2Code ?? '',
+  );
+  const [page, setPage] = React.useState(1);
+  const [selectedEmployerKey, setSelectedEmployerKey] = React.useState<
+    string | null
+  >(routeSearch.company_id ?? null);
+  const [emptyRunNotice, setEmptyRunNotice] = React.useState(false);
+  const [enrichingCompanyId, setEnrichingCompanyId] = React.useState<
+    string | null
+  >(null);
+  const [cardEnrichErrors, setCardEnrichErrors] = React.useState<
+    Record<string, ReturnType<typeof extractErrorInfo>>
+  >({});
+
+  const updateRouteSearch = React.useCallback(
+    (patch: Partial<CompaniesRouteSearch>) => {
+      void navigate({
+        to: '/companies',
+        replace: true,
+        search: (prev) => {
+          const next: CompaniesRouteSearch = {
+            ...(prev as CompaniesRouteSearch),
+            ...patch,
+          };
+          if (!next.q) delete next.q;
+          if (!next.company_id) delete next.company_id;
+          if (!next.country) delete next.country;
+          if (!next.employer_kind) delete next.employer_kind;
+          if (!next.industry) delete next.industry;
+          return next;
+        },
+      });
+    },
+    [navigate],
+  );
+
+  // Sync external URL navigation into local state
+  const prevRouteQRef = React.useRef(routeSearch.q ?? '');
+  React.useEffect(() => {
+    const nextQ = routeSearch.q ?? '';
+    if (nextQ !== prevRouteQRef.current) {
+      prevRouteQRef.current = nextQ;
+      setSearchInput(nextQ);
+      setDebouncedQuery(nextQ);
+      setPage(1);
+    }
+  }, [routeSearch.q]);
+
+  React.useEffect(() => {
+    if (routeSearch.company_id) {
+      setSelectedEmployerKey(routeSearch.company_id);
+    }
+  }, [routeSearch.company_id]);
+
+  // Debounce search query and sync to URL without ever locking input
+  React.useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed === debouncedQuery) return undefined;
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(trimmed);
+      setPage(1);
+      if ((trimmed || undefined) !== routeSearch.q) {
+        prevRouteQRef.current = trimmed;
+        updateRouteSearch({ q: trimmed || undefined });
+      }
+    }, SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [searchInput, debouncedQuery, routeSearch.q, updateRouteSearch]);
+
+  const queryParams = React.useMemo(
+    () => ({
+      q: debouncedQuery,
+      status: statusFilter,
+      employerKind: employerKindFilter,
+      country: countryFilter,
+      industryL1,
+      industryL2,
+      page,
+      pageSize: PAGE_SIZE,
+    }),
+    [
+      debouncedQuery,
+      statusFilter,
+      employerKindFilter,
+      countryFilter,
+      industryL1,
+      industryL2,
+      page,
+    ],
+  );
+
+  const companiesQuery = useCompaniesListQuery(queryParams);
+  const enrichmentRunQuery = useCompanyEnrichmentRunQuery({
+    pollIntervalMs: enrichmentPollIntervalMs,
+  });
+
+  const startEnrichmentMutation = useStartCompanyEnrichmentMutation();
+  const retryEnrichmentMutation = useRetryFailedCompanyEnrichmentMutation();
+  const enrichSingleMutation = useEnrichSingleCompanyMutation();
+  const updateClassificationMutation =
+    useUpdateCompanyClassificationMutation(industryCatalog);
+
+  const normalizedEmployers = React.useMemo(
+    () =>
+      normalizeCanonicalEmployers(
+        companiesQuery.data?.items ?? [],
+        industryCatalog,
+      ),
+    [companiesQuery.data?.items, industryCatalog],
+  );
+
+  const visibleEmployers = React.useMemo(
+    () =>
+      filterCanonicalEmployers(normalizedEmployers, {
+        employerKind: employerKindFilter,
+        country: countryFilter,
+        industryL1,
+        industryL2,
+      }),
+    [
+      normalizedEmployers,
+      employerKindFilter,
+      countryFilter,
+      industryL1,
+      industryL2,
+    ],
+  );
+
+  const selectedFromList = React.useMemo(() => {
+    if (!selectedEmployerKey) return null;
+    return (
+      normalizedEmployers.find(
+        (item) =>
+          item.key === selectedEmployerKey ||
+          item.primaryCompanyId === selectedEmployerKey ||
+          item.canonicalEmployerId === selectedEmployerKey ||
+          item.linkedCompanies.some((link) => link.id === selectedEmployerKey),
+      ) ?? null
+    );
+  }, [normalizedEmployers, selectedEmployerKey]);
+
+  const missingDetailId =
+    selectedEmployerKey && !selectedFromList ? selectedEmployerKey : null;
+  const companyDetailQuery = useCompanyDetailQuery(missingDetailId);
+
+  const selectedEmployer = React.useMemo(() => {
+    if (selectedFromList) return selectedFromList;
+    if (companyDetailQuery.data) {
+      return (
+        normalizeCanonicalEmployers(
+          [companyDetailQuery.data],
+          industryCatalog,
+        )[0] ?? null
+      );
+    }
+    return null;
+  }, [selectedFromList, companyDetailQuery.data, industryCatalog]);
+
+  const activeL1Group = React.useMemo(
+    () => industryCatalog.find((group) => group.code === industryL1) ?? null,
+    [industryCatalog, industryL1],
+  );
+
+  const currentRun = enrichmentRunQuery.data ?? null;
+  const runIsActive = isActiveEnrichmentRun(currentRun);
+  const runHasFailed = isFailedEnrichmentRun(currentRun);
+
+  const hasActiveFilters = Boolean(
+    searchInput.trim() ||
+      statusFilter !== 'all' ||
+      employerKindFilter !== 'all' ||
+      countryFilter !== 'all' ||
+      industryL1 ||
+      industryL2,
+  );
+
+  const handleOpenEmployer = (employer: CanonicalEmployerView) => {
+    updateClassificationMutation.reset();
+    enrichSingleMutation.reset();
+    setSelectedEmployerKey(employer.key);
+    updateRouteSearch({ company_id: employer.primaryCompanyId });
+  };
+
+  const handleSheetOpenChange = (open: boolean) => {
+    if (!open) {
+      setSelectedEmployerKey(null);
+      updateRouteSearch({ company_id: undefined });
+    }
+  };
+
+  const handleViewJobs = (employer: CanonicalEmployerView) => {
+    void navigate({
+      to: '/jobs',
+      search: {
+        company_id: employer.primaryCompanyId,
+        q: employer.name,
+      },
+    });
+  };
+
+  const handleCardJobsLinkClick = (
+    event: React.MouseEvent<HTMLAnchorElement>,
+    employer: CanonicalEmployerView,
+  ) => {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    handleViewJobs(employer);
+  };
+
+  const handleEmployerKindChange = (value: EmployerKindFilter) => {
+    setEmployerKindFilter(value);
+    setPage(1);
+    updateRouteSearch({
+      employer_kind: value === 'all' ? undefined : value,
+    });
+  };
+
+  const handleCountryChange = (value: CountryFilter) => {
+    setCountryFilter(value);
+    setPage(1);
+    updateRouteSearch({
+      country: value === 'all' ? undefined : value,
+    });
+  };
+
+  const handleIndustryL1Change = (value: string) => {
+    setIndustryL1(value);
+    setIndustryL2('');
+    setPage(1);
+    updateRouteSearch({ industry: value || undefined });
+  };
+
+  const handleIndustryL2Change = (value: string) => {
+    setIndustryL2(value);
+    setPage(1);
+    updateRouteSearch({ industry: value || industryL1 || undefined });
+  };
+
+  const handleClearFilters = () => {
+    setSearchInput('');
+    setDebouncedQuery('');
+    prevRouteQRef.current = '';
+    setStatusFilter('all');
+    setEmployerKindFilter('all');
+    setCountryFilter('all');
+    setIndustryL1('');
+    setIndustryL2('');
+    setPage(1);
+    updateRouteSearch({
+      q: undefined,
+      country: undefined,
+      employer_kind: undefined,
+      industry: undefined,
+    });
+  };
+
+  const handleStartEnrichmentRun = async () => {
+    setEmptyRunNotice(false);
+    try {
+      const result = await startEnrichmentMutation.mutateAsync(50);
+      if (result.status === 'empty') {
+        setEmptyRunNotice(true);
+      }
+    } catch {
+      // Rendered inline via startEnrichmentMutation.error
+    }
+  };
+
+  const handleRetryFailedRun = async () => {
+    if (!currentRun?.id) return;
+    setEmptyRunNotice(false);
+    try {
+      await retryEnrichmentMutation.mutateAsync(currentRun.id);
+    } catch {
+      // Rendered inline via retryEnrichmentMutation.error
+    }
+  };
+
+  const handleEnrichSingleCompany = async (
+    companyId: string,
+    force = false,
+  ) => {
+    setEnrichingCompanyId(companyId);
+    setCardEnrichErrors((prev) => {
+      if (!(companyId in prev)) return prev;
+      const next = { ...prev };
+      delete next[companyId];
+      return next;
+    });
+    try {
+      await enrichSingleMutation.mutateAsync({ companyId, force });
+    } catch (error) {
+      setCardEnrichErrors((prev) => ({
+        ...prev,
+        [companyId]: extractErrorInfo(error),
+      }));
+    } finally {
+      setEnrichingCompanyId((current) =>
+        current === companyId ? null : current,
+      );
+    }
+  };
+
+  const handleSaveClassification = async (
+    employer: CanonicalEmployerView,
+    payload: CompanyClassificationPayload,
+  ) => {
+    await updateClassificationMutation.mutateAsync({ employer, payload });
+  };
+
+  const listError = companiesQuery.isError
+    ? extractErrorInfo(companiesQuery.error)
+    : null;
+  const runActionError = startEnrichmentMutation.isError
+    ? extractErrorInfo(startEnrichmentMutation.error)
+    : retryEnrichmentMutation.isError
+      ? extractErrorInfo(retryEnrichmentMutation.error)
+      : null;
+
+  const totalPages = companiesQuery.data?.total_pages ?? 0;
+  const totalCount = companiesQuery.data?.total ?? 0;
+
+  return (
+    <section className="flex flex-col gap-5">
+      {/* Workspace Header */}
+      <header className="flex flex-col gap-3 border-b border-border-subtle pb-4 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-ink-primary">
+            Companies
+          </h1>
+          <p className="mt-1 text-sm text-ink-secondary">
+            Canonical employers across Hong Kong and Singapore sources.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Inline AI status pill: shown ONLY when active or failed (Quiet Health) */}
+          {runIsActive && currentRun && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="inline-flex items-center gap-2 rounded-full border border-brand/35 bg-brand/15 px-3 py-1.5 text-xs font-medium text-brand"
+            >
+              <Loader2
+                className="h-3.5 w-3.5 animate-spin shrink-0"
+                aria-hidden="true"
+              />
+              <span>
+                Enriching companies · {currentRun.completed_items}/
+                {currentRun.total_items}
+                {currentRun.current_company_name
+                  ? ` (${currentRun.current_company_name})`
+                  : ''}
+              </span>
+            </div>
+          )}
+
+          {runHasFailed && currentRun && (
+            <div
+              role="alert"
+              className="inline-flex flex-wrap items-center gap-2 rounded-lg border border-status-danger/40 bg-status-danger/10 px-3 py-1.5 text-xs text-ink-primary"
+            >
+              <AlertCircle
+                className="h-3.5 w-3.5 shrink-0 text-status-danger"
+                aria-hidden="true"
+              />
+              <span>
+                {currentRun.failed_items > 0
+                  ? `Enrichment finished with ${currentRun.failed_items} failed ${currentRun.failed_items === 1 ? 'company' : 'companies'}`
+                  : currentRun.error_message || 'Company enrichment run failed'}
+              </span>
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={retryEnrichmentMutation.isPending}
+                onClick={() => void handleRetryFailedRun()}
+              >
+                {retryEnrichmentMutation.isPending ? (
+                  <Loader2
+                    className="h-3 w-3 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                )}
+                Retry Failed
+              </Button>
+            </div>
+          )}
+
+          {emptyRunNotice && !runIsActive && (
+            <span className="text-xs text-ink-secondary">
+              All companies already have descriptions.
+            </span>
+          )}
+
+          <Button
+            variant="primary"
+            size="md"
+            disabled={runIsActive || startEnrichmentMutation.isPending}
+            onClick={() => void handleStartEnrichmentRun()}
+          >
+            {startEnrichmentMutation.isPending ? (
+              <Loader2
+                className="h-4 w-4 animate-spin"
+                aria-hidden="true"
+              />
+            ) : (
+              <Sparkles className="h-4 w-4" aria-hidden="true" />
+            )}
+            Enrich Missing Companies
+          </Button>
+        </div>
+      </header>
+
+      {/* Exception-only AI Run Error Alert */}
+      {runActionError && (
+        <div
+          role="alert"
+          className="flex flex-col gap-2 rounded-lg border border-status-danger/40 bg-status-danger/10 p-3.5 text-sm text-ink-primary"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertCircle
+                className="h-4 w-4 shrink-0 text-status-danger"
+                aria-hidden="true"
+              />
+              <span>{runActionError.message}</span>
+            </div>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() =>
+                void (runHasFailed
+                  ? handleRetryFailedRun()
+                  : handleStartEnrichmentRun())
+              }
+            >
+              Retry
+            </Button>
+          </div>
+          {(runActionError.requestId || runActionError.status) && (
+            <TechnicalDetails label="Technical Details">
+              <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+                {runActionError.requestId && (
+                  <>
+                    <dt className="text-ink-muted">Diagnostic ID</dt>
+                    <dd className="font-mono text-ink-primary">
+                      {runActionError.requestId}
+                    </dd>
+                  </>
+                )}
+                {runActionError.status && (
+                  <>
+                    <dt className="text-ink-muted">HTTP Status</dt>
+                    <dd className="font-mono text-ink-primary">
+                      {runActionError.status}
+                    </dd>
+                  </>
+                )}
+              </dl>
+            </TechnicalDetails>
+          )}
+        </div>
+      )}
+
+      {/* Non-Blocking Search & Filter Bar (always unlocked, even during active AI runs) */}
+      <div className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-surface-1 p-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="relative flex-1 max-w-md">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-ink-muted"
+              aria-hidden="true"
+            />
+            <Input
+              aria-label="Search employers"
+              placeholder="Search canonical employers..."
+              value={searchInput}
+              onChange={(event) => setSearchInput(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  const trimmed = searchInput.trim();
+                  setDebouncedQuery(trimmed);
+                  setPage(1);
+                  prevRouteQRef.current = trimmed;
+                  updateRouteSearch({ q: trimmed || undefined });
+                }
+              }}
+              className="pr-8 pl-9"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => {
+                  setSearchInput('');
+                  setDebouncedQuery('');
+                  setPage(1);
+                  prevRouteQRef.current = '';
+                  updateRouteSearch({ q: undefined });
+                }}
+                className="absolute top-1/2 right-2 -translate-y-1/2 rounded p-1 text-ink-muted hover:bg-surface-2 hover:text-ink-primary cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <Tabs
+            value={statusFilter}
+            onValueChange={(value) => {
+              setStatusFilter(value as CompanyStatusFilter);
+              setPage(1);
+            }}
+          >
+            <TabsList aria-label="Description status">
+              <TabsTrigger value="all">All</TabsTrigger>
+              <TabsTrigger value="ready">Enriched</TabsTrigger>
+              <TabsTrigger value="pending">Needs Description</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
+
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="flex flex-col gap-1">
+            <label
+              htmlFor="companies-filter-kind"
+              className="text-[11px] font-medium uppercase tracking-wider text-ink-muted"
+            >
+              Employer Kind
+            </label>
+            <NativeSelect
+              id="companies-filter-kind"
+              aria-label="Filter by employer kind"
+              value={employerKindFilter}
+              onChange={(event) =>
+                handleEmployerKindChange(
+                  event.target.value as EmployerKindFilter,
+                )
+              }
+            >
+              <option value="all">All Employers</option>
+              <option value="direct">Direct Employers</option>
+              <option value="agency">Recruitment Agencies</option>
+            </NativeSelect>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label
+              htmlFor="companies-filter-country"
+              className="text-[11px] font-medium uppercase tracking-wider text-ink-muted"
+            >
+              Region
+            </label>
+            <NativeSelect
+              id="companies-filter-country"
+              aria-label="Filter by country"
+              value={countryFilter}
+              onChange={(event) =>
+                handleCountryChange(event.target.value as CountryFilter)
+              }
+            >
+              <option value="all">All Regions (HK &amp; SG)</option>
+              <option value="HK">Hong Kong (HK)</option>
+              <option value="SG">Singapore (SG)</option>
+            </NativeSelect>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label
+              htmlFor="companies-filter-industry-l1"
+              className="text-[11px] font-medium uppercase tracking-wider text-ink-muted"
+            >
+              Industry Sector
+            </label>
+            <NativeSelect
+              id="companies-filter-industry-l1"
+              aria-label="Filter by industry sector"
+              value={industryL1}
+              onChange={(event) => handleIndustryL1Change(event.target.value)}
+            >
+              <option value="">All Industries</option>
+              {industryCatalog.map((group) => (
+                <option key={group.code} value={group.code}>
+                  {group.label}
+                </option>
+              ))}
+            </NativeSelect>
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label
+              htmlFor="companies-filter-industry-l2"
+              className="text-[11px] font-medium uppercase tracking-wider text-ink-muted"
+            >
+              Sub-Industry
+            </label>
+            <NativeSelect
+              id="companies-filter-industry-l2"
+              aria-label="Filter by sub-industry"
+              value={industryL2}
+              disabled={!activeL1Group}
+              onChange={(event) => handleIndustryL2Change(event.target.value)}
+            >
+              <option value="">
+                {activeL1Group
+                  ? `All ${activeL1Group.label}`
+                  : 'All Sub-Industries'}
+              </option>
+              {activeL1Group?.subSectors.map((sub) => (
+                <option key={sub.code} value={sub.code}>
+                  {sub.label}
+                </option>
+              ))}
+            </NativeSelect>
+          </div>
+        </div>
+
+        {hasActiveFilters && (
+          <div className="flex items-center justify-end">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={handleClearFilters}
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              Clear filters
+            </Button>
+          </div>
+        )}
+      </div>
+
+      {/* Directory Content */}
+      {listError ? (
+        <div
+          role="alert"
+          className="flex flex-col gap-3 rounded-xl border border-status-danger/40 bg-status-danger/10 p-5"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle
+                className="mt-0.5 h-5 w-5 shrink-0 text-status-danger"
+                aria-hidden="true"
+              />
+              <div>
+                <h2 className="text-sm font-semibold text-ink-primary">
+                  Unable to load companies
+                </h2>
+                <p className="mt-0.5 text-sm text-ink-secondary">
+                  {listError.message}
+                </p>
+              </div>
+            </div>
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => void companiesQuery.refetch()}
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              Retry
+            </Button>
+          </div>
+
+          <TechnicalDetails label="Technical Details">
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+              <dt className="text-ink-muted">Diagnostic ID</dt>
+              <dd className="font-mono text-ink-primary">
+                {listError.requestId ?? 'Unavailable'}
+              </dd>
+              {listError.status && (
+                <>
+                  <dt className="text-ink-muted">HTTP Status</dt>
+                  <dd className="font-mono text-ink-primary">
+                    {listError.status}
+                  </dd>
+                </>
+              )}
+              {listError.code && (
+                <>
+                  <dt className="text-ink-muted">Error Code</dt>
+                  <dd className="font-mono text-ink-primary">
+                    {listError.code}
+                  </dd>
+                </>
+              )}
+            </dl>
+          </TechnicalDetails>
+        </div>
+      ) : companiesQuery.isLoading ? (
+        <div
+          aria-label="Loading companies"
+          className="flex flex-col gap-3"
+        >
+          {Array.from({ length: 4 }).map((_, index) => (
+            <div
+              key={index}
+              className="h-28 animate-pulse rounded-xl border border-border-subtle bg-surface-1"
+            />
+          ))}
+        </div>
+      ) : visibleEmployers.length === 0 ? (
+        <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border-subtle bg-surface-1 px-6 py-12 text-center">
+          <Building2
+            className="h-8 w-8 text-ink-muted"
+            aria-hidden="true"
+          />
+          <div>
+            <h2 className="text-base font-semibold text-ink-primary">
+              No employers found
+            </h2>
+            <p className="mt-1 text-sm text-ink-secondary">
+              {hasActiveFilters
+                ? 'Try broadening your search or clearing active filters.'
+                : 'Employers will appear here once jobs are ingested.'}
+            </p>
+          </div>
+          {hasActiveFilters && (
+            <Button variant="secondary" size="sm" onClick={handleClearFilters}>
+              Clear filters
+            </Button>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {visibleEmployers.map((employer) => {
+            const industryText = formatIndustryDisplay(employer);
+            const isEnrichingCard =
+              enrichingCompanyId === employer.primaryCompanyId;
+            const cardError = cardEnrichErrors[employer.primaryCompanyId];
+            const jobsLinkText =
+              employer.jobCount != null
+                ? `View ${employer.jobCount} ${employer.jobCount === 1 ? 'Job' : 'Jobs'}`
+                : 'View Jobs';
+
+            return (
+              <article
+                key={employer.key}
+                className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-surface-1 p-4 transition-colors hover:border-border-strong"
+              >
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+                  <div className="flex min-w-0 flex-1 flex-col gap-2">
+                    {/* Title & identity badges */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEmployer(employer)}
+                        className="border-0 bg-transparent p-0 text-left text-base font-semibold text-ink-primary transition-colors hover:text-brand focus-visible:outline-none focus-visible:underline cursor-pointer"
+                      >
+                        {employer.name}
+                      </button>
+
+                      <Badge
+                        variant={
+                          employer.employerKind === 'agency'
+                            ? 'warning'
+                            : 'default'
+                        }
+                      >
+                        {employer.employerKind === 'agency'
+                          ? 'Recruitment Agency'
+                          : 'Direct Employer'}
+                      </Badge>
+
+                      {employer.countries.map((country) => (
+                        <Badge key={country} variant="outline">
+                          {country}
+                        </Badge>
+                      ))}
+
+                      {employer.sourceSites.map((site) => (
+                        <Badge key={site} variant="secondary">
+                          {formatSourceSiteLabel(site)}
+                        </Badge>
+                      ))}
+                    </div>
+
+                    {/* 2-level Industry & location metadata */}
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
+                      {industryText ? (
+                        <Badge variant="secondary">{industryText}</Badge>
+                      ) : (
+                        <span className="text-ink-muted">
+                          Unclassified industry
+                        </span>
+                      )}
+
+                      {employer.industryOverrideByOperator && (
+                        <Badge variant="success">
+                          <UserCheck className="h-3 w-3" aria-hidden="true" />
+                          Operator override
+                        </Badge>
+                      )}
+
+                      {employer.jobCount != null && (
+                        <Badge variant="secondary">
+                          <Briefcase className="h-3 w-3" aria-hidden="true" />
+                          {employer.jobCount}{' '}
+                          {employer.jobCount === 1 ? 'job' : 'jobs'}
+                        </Badge>
+                      )}
+
+                      {employer.locations.length > 0 && (
+                        <span className="inline-flex items-center gap-1 text-ink-muted">
+                          <MapPin className="h-3 w-3" aria-hidden="true" />
+                          {employer.locations.slice(0, 2).join(' · ')}
+                        </span>
+                      )}
+                    </div>
+
+                    {/* AI Description Excerpt */}
+                    {employer.aiDescription ? (
+                      <p className="line-clamp-2 text-sm leading-relaxed text-ink-secondary">
+                        {employer.aiDescription}
+                      </p>
+                    ) : (
+                      <p className="text-xs text-ink-muted">
+                        No AI description yet.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Card Actions */}
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {!employer.aiDescription && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={isEnrichingCard}
+                        onClick={() =>
+                          void handleEnrichSingleCompany(
+                            employer.primaryCompanyId,
+                            false,
+                          )
+                        }
+                      >
+                        {isEnrichingCard ? (
+                          <Loader2
+                            className="h-3.5 w-3.5 animate-spin"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <Sparkles
+                            className="h-3.5 w-3.5"
+                            aria-hidden="true"
+                          />
+                        )}
+                        Enrich Description
+                      </Button>
+                    )}
+
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => handleOpenEmployer(employer)}
+                    >
+                      <SlidersHorizontal
+                        className="h-3.5 w-3.5"
+                        aria-hidden="true"
+                      />
+                      Edit Classification
+                    </Button>
+
+                    <Button asChild variant="primary" size="sm">
+                      <a
+                        href={buildJobsHref(employer)}
+                        onClick={(event) =>
+                          handleCardJobsLinkClick(event, employer)
+                        }
+                      >
+                        <Briefcase className="h-3.5 w-3.5" aria-hidden="true" />
+                        {jobsLinkText}
+                      </a>
+                    </Button>
+                  </div>
+                </div>
+
+                {cardError && (
+                  <div
+                    role="alert"
+                    className="flex flex-col gap-2 rounded-md border border-status-danger/35 bg-status-danger/10 p-3 text-xs text-ink-primary"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span>{cardError.message}</span>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        disabled={isEnrichingCard}
+                        onClick={() =>
+                          void handleEnrichSingleCompany(
+                            employer.primaryCompanyId,
+                            false,
+                          )
+                        }
+                      >
+                        Retry
+                      </Button>
+                    </div>
+                    {cardError.requestId && (
+                      <TechnicalDetails label="Technical Details">
+                        <span className="font-mono">
+                          Diagnostic ID: {cardError.requestId}
+                        </span>
+                      </TechnicalDetails>
+                    )}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+
+          {/* Pagination */}
+          {totalPages > 1 && (
+            <nav
+              aria-label="Companies pagination"
+              className="flex items-center justify-between border-t border-border-subtle pt-3 text-sm text-ink-secondary"
+            >
+              <span>
+                Page {page} of {totalPages} ({totalCount} total)
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={page <= 1}
+                  onClick={() => setPage((current) => Math.max(1, current - 1))}
+                >
+                  <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+                  Previous
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={page >= totalPages}
+                  onClick={() =>
+                    setPage((current) => Math.min(totalPages, current + 1))
+                  }
+                >
+                  Next
+                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              </div>
+            </nav>
+          )}
+        </div>
+      )}
+
+      {/* Canonical Employer Detail & Classification Override Sheet */}
+      <EmployerDetailSheet
+        employer={selectedEmployer}
+        open={Boolean(selectedEmployerKey && selectedEmployer)}
+        onOpenChange={handleSheetOpenChange}
+        industryCatalog={industryCatalog}
+        onViewJobs={handleViewJobs}
+        buildJobsHref={buildJobsHref}
+        onEnrichDescription={handleEnrichSingleCompany}
+        isEnrichingDescription={
+          Boolean(selectedEmployer) &&
+          enrichingCompanyId === selectedEmployer?.primaryCompanyId
+        }
+        enrichError={
+          selectedEmployer
+            ? (cardEnrichErrors[selectedEmployer.primaryCompanyId] ?? null)
+            : null
+        }
+        onSaveClassification={handleSaveClassification}
+        isSavingClassification={updateClassificationMutation.isPending}
+        saveError={
+          updateClassificationMutation.isError
+            ? extractErrorInfo(updateClassificationMutation.error)
+            : null
+        }
+      />
+    </section>
+  );
+}
+
+export default CompaniesWorkspace;

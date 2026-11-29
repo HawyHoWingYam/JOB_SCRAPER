@@ -1,258 +1,359 @@
+import { useContext, useEffect, useState } from 'react';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createMemoryHistory } from '@tanstack/react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useSearch } from '@tanstack/react-router';
 import App from './App';
+import { createAppRouter, normalizeLegacyHash } from './router';
+import { ManualJobExitContext } from './components/jobs/manualJobExitGuard';
 
-vi.mock('./components/Dashboard', () => ({ default: ({ onNavigateToAddJob, onNavigateToTaskControl }) => <><h2>Dashboard view</h2><button onClick={onNavigateToAddJob}>Add a Manual Job</button><button onClick={onNavigateToTaskControl}>Open Scheduler</button></> }));
-vi.mock('./components/JobBrowser', () => ({ default: ({ routeHash }) => <h2>Jobs view {routeHash}</h2> }));
+vi.mock('./components/Dashboard', () => ({
+  default: ({
+    onNavigateToAI,
+    onNavigateToJobs,
+    onNavigateToAddJob,
+    onNavigateToTaskControl,
+  }) => (
+    <div>
+      <h2>Overview dashboard</h2>
+      <button type="button" onClick={onNavigateToAddJob}>
+        Add a Manual Job
+      </button>
+      <button type="button" onClick={onNavigateToTaskControl}>
+        Open Scheduler
+      </button>
+      <button type="button" onClick={onNavigateToAI}>
+        Open AI Console
+      </button>
+      <button
+        type="button"
+        onClick={() =>
+          onNavigateToJobs?.({ sourceSite: 'jobsdb', skillIds: ['python'] })
+        }
+      >
+        Browse Python Jobs
+      </button>
+    </div>
+  ),
+}));
+
+vi.mock('./workspaces/jobs/JobsWorkspace', () => ({
+  default: function MockJobsWorkspace() {
+    const search = useSearch({ strict: false });
+    const registerExitGuard = useContext(ManualJobExitContext);
+    const [draft, setDraft] = useState('');
+
+    useEffect(() => {
+      if (!registerExitGuard) return undefined;
+      return registerExitGuard(() => {
+        if (!draft) return true;
+        return window.confirm('Discard unsaved draft?');
+      });
+    }, [draft, registerExitGuard]);
+
+    return (
+      <div>
+        <h2>Jobs workspace</h2>
+        <div data-testid="jobs-search">{JSON.stringify(search)}</div>
+        {search.drawer === 'add' && (
+          <div role="dialog" aria-label="Add Job drawer">
+            <h3>Add Job</h3>
+            <label htmlFor="mock-job-title">Job Title</label>
+            <input
+              id="mock-job-title"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+          </div>
+        )}
+      </div>
+    );
+  },
+}));
+
+vi.mock('./workspaces/companies/CompaniesWorkspace', () => ({
+  default: () => <h2>Companies workspace</h2>,
+}));
+
+vi.mock('./features/taskControl/board/TaskControlBoardPage', () => ({
+  default: ({ hash }) => <h2>Task Control Board {hash}</h2>,
+}));
+
+vi.mock('./features/taskControl/wizard/TaskControlWizard', () => ({
+  default: ({ hash }) => <h2>Task Control Wizard {hash}</h2>,
+}));
+
+vi.mock('./components/scraper/CrawlTasksPage', () => ({
+  default: () => <h2>Crawl Runs view</h2>,
+}));
+
+vi.mock('./components/offertoday/OfferTodayKeywordPacksPage', () => ({
+  default: () => <h2>Keywords view</h2>,
+}));
+
+vi.mock('./components/ai/AIEnrichmentPage', () => ({
+  default: () => <h2>AI &amp; Leads workspace</h2>,
+}));
+
+vi.mock('./components/settings/AISettingsPage', () => ({
+  default: ({ initialSection, onOpenCrawlTasks }) => (
+    <div>
+      <h2>Settings workspace {initialSection}</h2>
+      <button type="button" onClick={onOpenCrawlTasks}>
+        Open Crawl Runs
+      </button>
+    </div>
+  ),
+}));
 
 beforeEach(() => {
   window.sessionStorage.clear();
-  window.history.replaceState(null, '', '#add-job');
+  window.history.replaceState(null, '', '#');
   document.title = 'frontend';
-  globalThis.fetch = vi.fn(() => Promise.resolve({ ok: true, json: async () => ({ employment_types: [], items: [] }) }));
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
 });
+
 afterEach(() => {
   document.title = 'frontend';
   vi.restoreAllMocks();
 });
 
-it('sets a meaningful document title for each top-level destination', async () => {
-  const user = userEvent.setup();
-  window.history.replaceState(null, '', '#dashboard');
-  render(<App />);
+describe('normalizeLegacyHash', () => {
+  it('maps legacy unslashed hashes and canonical hashes cleanly', () => {
+    expect(normalizeLegacyHash('')).toBe('/overview');
+    expect(normalizeLegacyHash('#')).toBe('/overview');
+    expect(normalizeLegacyHash('#dashboard')).toBe('/overview');
+    expect(normalizeLegacyHash('#/overview')).toBe('/overview');
+    expect(normalizeLegacyHash('#jobs')).toBe('/jobs');
+    expect(
+      normalizeLegacyHash('#jobs?skill_ids=python&source_site=jobsdb&q=react'),
+    ).toBe('/jobs?skill_ids=python&source_site=jobsdb&q=react');
+    expect(normalizeLegacyHash('#add-job')).toBe('/jobs?drawer=add');
+    expect(normalizeLegacyHash('#companies')).toBe('/companies');
+    expect(normalizeLegacyHash('#scheduler')).toBe(
+      '/collection?tab=automations',
+    );
+    expect(normalizeLegacyHash('#scheduler/automation/new?source=jobsdb')).toBe(
+      '/collection?tab=automations&legacyHash=%23scheduler%2Fautomation%2Fnew%3Fsource%3Djobsdb',
+    );
+    expect(normalizeLegacyHash('#crawl-tasks')).toBe('/collection?tab=runs');
+    expect(normalizeLegacyHash('#offertoday-keywords')).toBe(
+      '/collection?tab=keywords',
+    );
+    expect(normalizeLegacyHash('#ai')).toBe('/ai-leads');
+    expect(normalizeLegacyHash('#settings')).toBe('/settings');
+    expect(normalizeLegacyHash('#unknown-route')).toBe('/overview');
+  });
+});
 
-  await screen.findByRole('heading', { name: 'Dashboard view' });
-  expect(document.title).toBe('Dashboard | JobsDB Ops');
+describe('App 5-workspace shell', () => {
+  it('rebrands away from JobsDB Ops and navigates across all 5 workspaces plus Settings', async () => {
+    const user = userEvent.setup();
+    render(<App />);
 
-  await user.click(screen.getByRole('button', { name: 'Job Browser', exact: true }));
-  await screen.findByText('Jobs view #jobs');
+    await screen.findByRole('heading', { name: 'Overview dashboard' });
+    expect(document.title).toBe('Overview | Job Intelligence');
+    expect(screen.getByText('Job Intelligence')).toBeInTheDocument();
+    expect(screen.getByText('HK & SG Workstation')).toBeInTheDocument();
+    expect(screen.queryByText(/JobsDB Ops/i)).not.toBeInTheDocument();
 
-  const routes = [
-    ['#jobs', 'Job Browser | JobsDB Ops'],
-    ['#add-job', 'Add Job | JobsDB Ops'],
-    ['#companies', 'Companies | JobsDB Ops'],
-    ['#scheduler', 'Scheduler | JobsDB Ops'],
-    ['#crawl-tasks', 'Crawl Tasks | JobsDB Ops'],
-    ['#offertoday-keywords', 'OfferToday Keywords | JobsDB Ops'],
-    ['#ai', 'AI Enrichment | JobsDB Ops'],
-    ['#settings', 'Settings | JobsDB Ops'],
-    ['#dashboard', 'Dashboard | JobsDB Ops'],
-  ];
-  for (const [hash, expectedTitle] of routes) {
-    await act(async () => {
-      window.history.replaceState(null, '', hash);
-      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    const nav = screen.getByRole('navigation', { name: 'Main navigation' });
+    expect(within(nav).getByRole('link', { name: 'Overview' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+
+    const destinations = [
+      ['Jobs', 'Jobs workspace', 'Jobs | Job Intelligence', '#/jobs'],
+      [
+        'Companies',
+        'Companies workspace',
+        'Companies | Job Intelligence',
+        '#/companies',
+      ],
+      [
+        'Collection',
+        'Task Control Board #scheduler',
+        'Collection | Job Intelligence',
+        '#/collection',
+      ],
+      [
+        'AI & Leads',
+        'AI & Leads workspace',
+        'AI & Leads | Job Intelligence',
+        '#/ai-leads',
+      ],
+      [
+        'Settings',
+        'Settings workspace ai-runtime',
+        'Settings | Job Intelligence',
+        '#/settings',
+      ],
+      [
+        'Overview',
+        'Overview dashboard',
+        'Overview | Job Intelligence',
+        '#/overview',
+      ],
+    ];
+
+    for (const [linkLabel, headingText, expectedTitle, expectedHash] of destinations) {
+      await user.click(within(nav).getByRole('link', { name: linkLabel }));
+      await screen.findByRole('heading', { name: headingText });
+      await waitFor(() => expect(document.title).toBe(expectedTitle));
+      expect(within(nav).getByRole('link', { name: linkLabel })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+      expect(window.location.hash).toBe(expectedHash);
+    }
+  });
+
+  it('redirects legacy hashes cleanly on live hashchange and preserves Jobs & Scheduler params', async () => {
+    window.history.replaceState(null, '', '#dashboard');
+    render(<App />);
+
+    await screen.findByRole('heading', { name: 'Overview dashboard' });
+    expect(document.title).toBe('Overview | Job Intelligence');
+
+    const navigateViaLegacyHash = async (hash) => {
+      await act(async () => {
+        window.history.replaceState(null, '', hash);
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+      });
+    };
+
+    await navigateViaLegacyHash(
+      '#jobs?source_site=jobsdb&skill_ids=python&company_id=42&q=backend',
+    );
+    await screen.findByRole('heading', { name: 'Jobs workspace' });
+    await waitFor(() => {
+      const parsed = JSON.parse(screen.getByTestId('jobs-search').textContent);
+      expect(parsed).toMatchObject({
+        source_site: 'jobsdb',
+        skill_ids: 'python',
+        company_id: '42',
+        q: 'backend',
+      });
     });
-    await waitFor(() => expect(document.title).toBe(expectedTitle));
-  }
-});
+    expect(document.title).toBe('Jobs | Job Intelligence');
 
-it('keeps the top-level title for same-view hashes and refused dirty navigation', async () => {
-  const user = userEvent.setup();
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  window.history.replaceState(null, '', '#jobs');
-  render(<App />);
-  await screen.findByText('Jobs view #jobs');
-  expect(document.title).toBe('Job Browser | JobsDB Ops');
+    await navigateViaLegacyHash('#add-job');
+    await screen.findByRole('dialog', { name: 'Add Job drawer' });
+    expect(window.location.hash).toBe('#/jobs?drawer=add');
 
-  await act(async () => {
-    window.history.replaceState(null, '', '#jobs?source_site=manual');
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
-  });
-  await screen.findByText('Jobs view #jobs?source_site=manual');
-  expect(document.title).toBe('Job Browser | JobsDB Ops');
-
-  await user.click(screen.getByRole('button', { name: 'Add Job', exact: true }));
-  const title = await screen.findByLabelText('Job Title *');
-  await user.type(title, 'Keep title');
-  expect(document.title).toBe('Add Job | JobsDB Ops');
-  await user.click(screen.getByRole('button', { name: 'Dashboard', exact: true }));
-  expect(confirm).toHaveBeenCalledOnce();
-  expect(window.location.hash).toBe('#add-job');
-  expect(document.title).toBe('Add Job | JobsDB Ops');
-});
-
-it('routes Dashboard first-use actions through the existing Manual guard and Task Control destination', async () => {
-  const user = userEvent.setup();
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  window.history.replaceState(null, '', '#dashboard');
-  render(<App />);
-  await user.click(await screen.findByRole('button', { name: 'Add a Manual Job' }));
-  const title = await screen.findByLabelText('Job Title *');
-  await user.type(title, 'Retain first-use draft');
-  await user.click(screen.getByRole('button', { name: 'Dashboard', exact: true }));
-  expect(title).toHaveValue('Retain first-use draft');
-  expect(window.location.hash).toBe('#add-job');
-  confirm.mockReturnValue(true);
-  await user.click(screen.getByRole('button', { name: 'Dashboard', exact: true }));
-  await user.click(await screen.findByRole('button', { name: 'Open Scheduler' }));
-  await waitFor(() => expect(window.location.hash).toBe('#scheduler'));
-  expect(confirm).toHaveBeenCalledTimes(2);
-});
-
-it('keeps the draft and accepted URL on refused Sidebar/hash navigation and asks only once on acceptance', async () => {
-  const user = userEvent.setup();
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  render(<App />);
-  const title = await screen.findByLabelText('Job Title *');
-  await user.type(title, 'Do not lose');
-  await user.click(screen.getByRole('button', { name: 'Dashboard', exact: true }));
-  expect(title).toHaveValue('Do not lose');
-  expect(window.location.hash).toBe('#add-job');
-  expect(confirm).toHaveBeenCalledOnce();
-  await act(async () => {
-    window.history.replaceState(null, '', '#jobs?source_site=manual');
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
-  });
-  expect(title).toHaveValue('Do not lose');
-  expect(window.location.hash).toBe('#add-job');
-  expect(screen.queryByText(/^Jobs view/)).not.toBeInTheDocument();
-  confirm.mockReturnValue(true);
-  await user.click(screen.getByRole('button', { name: 'Dashboard', exact: true }));
-  await screen.findByRole('heading', { name: 'Dashboard view' });
-  await waitFor(() => expect(window.location.hash).toBe('#dashboard'));
-  expect(confirm).toHaveBeenCalledTimes(3);
-  await user.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'Add Job', exact: true }));
-  expect(await screen.findByLabelText('Job Title *')).toHaveValue('');
-  await user.type(screen.getByLabelText('Job Title *'), 'Hash draft');
-  await act(async () => {
-    window.history.replaceState(null, '', '#jobs?source_site=manual');
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
-  });
-  expect(await screen.findByText('Jobs view #jobs?source_site=manual')).toBeInTheDocument();
-  expect(confirm).toHaveBeenCalledTimes(4);
-  expect(globalThis.fetch.mock.calls.every(([, init]) => !init?.method)).toBe(true);
-});
-
-it('does not prompt for same-view selection, untouched or reverted input', async () => {
-  const user = userEvent.setup();
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  render(<App />);
-  await user.type(await screen.findByLabelText('Job Title *'), 'Draft');
-  await user.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'Add Job', exact: true }));
-  expect(confirm).not.toHaveBeenCalled();
-  await user.clear(screen.getByLabelText('Job Title *'));
-  await user.click(screen.getByRole('button', { name: 'Dashboard', exact: true }));
-  await screen.findByRole('heading', { name: 'Dashboard view' });
-  expect(confirm).not.toHaveBeenCalled();
-});
-
-it('offers main content before repeated navigation and continues into the actual form', async () => {
-  const user = userEvent.setup();
-  render(<App />);
-  const title = await screen.findByLabelText('Job Title *');
-  const skip = screen.getByRole('link', { name: 'Skip to main content' });
-  expect(skip).toHaveAttribute('href', '#main-content');
-  await user.tab();
-  expect(skip).toHaveFocus();
-  const hash = window.location.hash;
-  const historyLength = window.history.length;
-  await user.keyboard('{Enter}');
-  expect(screen.getByRole('main')).toHaveFocus();
-  expect(window.location.hash).toBe(hash);
-  expect(window.history.length).toBe(historyLength);
-  await user.tab();
-  expect(title).toHaveFocus();
-});
-
-it('retains a dirty Manual draft and its exit guard while skipping within the view', async () => {
-  const user = userEvent.setup();
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  render(<App />);
-  const title = await screen.findByLabelText('Job Title *');
-  await user.type(title, '中文 retained unsent draft');
-  const before = globalThis.fetch.mock.calls.length;
-  const main = screen.getByRole('main');
-  main.scrollTop = 400;
-  await user.click(screen.getByRole('link', { name: 'Skip to main content' }));
-  expect(main).toHaveFocus();
-  expect(main.scrollTop).toBe(0);
-  expect(title).toHaveValue('中文 retained unsent draft');
-  expect(window.location.hash).toBe('#add-job');
-  expect(confirm).not.toHaveBeenCalled();
-  expect(globalThis.fetch.mock.calls).toHaveLength(before);
-  await user.click(screen.getByRole('button', { name: 'Dashboard', exact: true }));
-  expect(confirm).toHaveBeenCalledOnce();
-  expect(title).toHaveValue('中文 retained unsent draft');
-  expect(window.location.hash).toBe('#add-job');
-});
-
-it('targets the stable current main after navigation without changing the accepted route', async () => {
-  const user = userEvent.setup();
-  window.history.replaceState(null, '', '#jobs?source_site=manual');
-  render(<App />);
-  await screen.findByText('Jobs view #jobs?source_site=manual');
-  const main = screen.getByRole('main');
-  await user.click(screen.getByRole('link', { name: 'Skip to main content' }));
-  expect(main).toHaveFocus();
-  expect(window.location.hash).toBe('#jobs?source_site=manual');
-  await user.click(screen.getByRole('button', { name: 'Dashboard', exact: true }));
-  await screen.findByRole('heading', { name: 'Dashboard view' });
-  await user.click(screen.getByRole('link', { name: 'Skip to main content' }));
-  expect(screen.getByRole('main')).toBe(main);
-  expect(main).toHaveFocus();
-  expect(window.location.hash).toBe('#dashboard');
-});
-
-it.each(['sidebar', 'hash'])('starts the committed destination at main top through %s navigation', async (source) => {
-  const user = userEvent.setup();
-  window.history.replaceState(null, '', '#jobs');
-  render(<App />);
-  await screen.findByText('Jobs view #jobs');
-  const main = screen.getByRole('main');
-  main.scrollTop = 1000;
-  if (source === 'sidebar') {
-    await user.click(screen.getByRole('button', { name: 'Dashboard', exact: true }));
-  } else {
-    await act(async () => {
-      window.history.replaceState(null, '', '#dashboard');
-      window.dispatchEvent(new HashChangeEvent('hashchange'));
+    await navigateViaLegacyHash('#scheduler');
+    await screen.findByRole('heading', {
+      name: 'Task Control Board #scheduler',
     });
-  }
-  await screen.findByRole('heading', { name: 'Dashboard view' });
-  expect(screen.getByRole('main')).toBe(main);
-  expect(main.scrollTop).toBe(0);
-  expect(window.location.hash).toBe('#dashboard');
-  if (source === 'sidebar') expect(screen.getByRole('button', { name: 'Dashboard', exact: true })).toHaveFocus();
-});
+    expect(document.title).toBe('Collection | Job Intelligence');
 
-it('preserves main scroll and focus on same-view hashes and ordinary current-page selection', async () => {
-  const user = userEvent.setup();
-  window.history.replaceState(null, '', '#jobs');
-  render(<App />);
-  await screen.findByText('Jobs view #jobs');
-  const main = screen.getByRole('main');
-  main.scrollTop = 400;
-  await user.click(screen.getByRole('button', { name: 'Job Browser', exact: true }));
-  expect(main.scrollTop).toBe(400);
-  main.focus();
-  await act(async () => {
-    window.history.replaceState(null, '', '#jobs?source_site=manual');
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
+    await navigateViaLegacyHash(
+      '#scheduler/automation/new?source=jobsdb&step=intent',
+    );
+    await screen.findByRole('heading', {
+      name: 'Task Control Wizard #scheduler/automation/new?source=jobsdb&step=intent',
+    });
+
+    await navigateViaLegacyHash('#crawl-tasks');
+    await screen.findByRole('heading', { name: 'Crawl Runs view' });
+
+    await navigateViaLegacyHash('#offertoday-keywords');
+    await screen.findByRole('heading', { name: 'Keywords view' });
+
+    await navigateViaLegacyHash('#ai');
+    await screen.findByRole('heading', { name: 'AI & Leads workspace' });
+    expect(document.title).toBe('AI & Leads | Job Intelligence');
+
+    await navigateViaLegacyHash('#settings');
+    await screen.findByRole('heading', {
+      name: 'Settings workspace ai-runtime',
+    });
+    expect(document.title).toBe('Settings | Job Intelligence');
   });
-  expect(await screen.findByText('Jobs view #jobs?source_site=manual')).toBeInTheDocument();
-  expect(main.scrollTop).toBe(400);
-  expect(main).toHaveFocus();
-});
 
-it('keeps dirty Manual scroll on refusal and resets only after accepted departure', async () => {
-  const user = userEvent.setup();
-  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
-  render(<App />);
-  const title = await screen.findByLabelText('Job Title *');
-  await user.type(title, 'Retained landing draft');
-  const main = screen.getByRole('main');
-  main.scrollTop = 600;
-  await user.click(screen.getByRole('button', { name: 'Dashboard', exact: true }));
-  expect(confirm).toHaveBeenCalledOnce();
-  expect(title).toHaveValue('Retained landing draft');
-  expect(window.location.hash).toBe('#add-job');
-  expect(main.scrollTop).toBe(600);
-  confirm.mockReturnValue(true);
-  await user.click(screen.getByRole('button', { name: 'Dashboard', exact: true }));
-  await screen.findByRole('heading', { name: 'Dashboard view' });
-  expect(main.scrollTop).toBe(0);
-  expect(screen.getByRole('main')).toBe(main);
-  expect(confirm).toHaveBeenCalledTimes(2);
+  it('supports createAppRouter with createMemoryHistory for legacy redirects and Collection tabs', async () => {
+    const user = userEvent.setup();
+    const memoryHistory = createMemoryHistory({
+      initialEntries: ['/offertoday-keywords'],
+    });
+    const router = createAppRouter(memoryHistory);
+
+    render(<App router={router} />);
+
+    await screen.findByRole('heading', { name: 'Keywords view' });
+    expect(router.state.location.pathname).toBe('/collection');
+    expect(router.state.location.search).toMatchObject({ tab: 'keywords' });
+
+    await user.click(screen.getByRole('tab', { name: 'Crawl Runs' }));
+    await screen.findByRole('heading', { name: 'Crawl Runs view' });
+    expect(router.state.location.search).toMatchObject({ tab: 'runs' });
+
+    await user.click(screen.getByRole('tab', { name: 'Automations' }));
+    await screen.findByRole('heading', {
+      name: 'Task Control Board #scheduler',
+    });
+  });
+
+  it('routes Overview actions into Jobs drawer, filtered Jobs, Collection, and AI & Leads', async () => {
+    const user = userEvent.setup();
+    const memoryHistory = createMemoryHistory({ initialEntries: ['/'] });
+    const router = createAppRouter(memoryHistory);
+
+    render(<App router={router} />);
+
+    await screen.findByRole('heading', { name: 'Overview dashboard' });
+    await user.click(screen.getByRole('button', { name: 'Add a Manual Job' }));
+    await screen.findByRole('dialog', { name: 'Add Job drawer' });
+
+    await user.click(screen.getByRole('link', { name: 'Overview' }));
+    await screen.findByRole('heading', { name: 'Overview dashboard' });
+    await user.click(
+      screen.getByRole('button', { name: 'Browse Python Jobs' }),
+    );
+    await screen.findByRole('heading', { name: 'Jobs workspace' });
+    expect(JSON.parse(screen.getByTestId('jobs-search').textContent)).toEqual({
+      source_site: 'jobsdb',
+      skill_ids: 'python',
+    });
+
+    await user.click(screen.getByRole('link', { name: 'Overview' }));
+    await screen.findByRole('heading', { name: 'Overview dashboard' });
+    await user.click(screen.getByRole('button', { name: 'Open Scheduler' }));
+    await screen.findByRole('heading', {
+      name: 'Task Control Board #scheduler',
+    });
+  });
+
+  it('preserves Skip to main content, main scroll resets on workspace change, and ManualJobExitContext dirty guard', async () => {
+    const user = userEvent.setup();
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    window.history.replaceState(null, '', '#add-job');
+
+    render(<App />);
+
+    const titleInput = await screen.findByLabelText('Job Title');
+    const main = screen.getByRole('main');
+    main.scrollTop = 420;
+
+    await user.type(titleInput, 'Unsaved manual role');
+    await user.click(screen.getByRole('link', { name: 'Skip to main content' }));
+    expect(main).toHaveFocus();
+    expect(main.scrollTop).toBe(0);
+    expect(titleInput).toHaveValue('Unsaved manual role');
+    expect(confirmSpy).not.toHaveBeenCalled();
+
+    main.scrollTop = 300;
+    await user.click(screen.getByRole('link', { name: 'Overview' }));
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(titleInput).toHaveValue('Unsaved manual role');
+    expect(main.scrollTop).toBe(300);
+
+    confirmSpy.mockReturnValue(true);
+    await user.click(screen.getByRole('link', { name: 'Overview' }));
+    await screen.findByRole('heading', { name: 'Overview dashboard' });
+    expect(confirmSpy).toHaveBeenCalledTimes(2);
+    expect(main.scrollTop).toBe(0);
+  });
 });

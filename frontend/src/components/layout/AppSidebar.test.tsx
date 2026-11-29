@@ -1,0 +1,79 @@
+import { render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { AppSidebar, type WorkspacePath } from './AppSidebar';
+
+describe('AppSidebar', () => {
+  it('renders the Job Intelligence brand and Dual-Zone 5-Workspace navigation with Settings footer', () => {
+    render(<AppSidebar activePath="/overview" />);
+
+    expect(screen.getByText('Job Intelligence')).toBeInTheDocument();
+    expect(screen.getByText('HK & SG Workstation')).toBeInTheDocument();
+    expect(screen.queryByText(/JobsDB Ops/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Console Ready/i)).not.toBeInTheDocument();
+
+    const nav = screen.getByRole('navigation', { name: 'Main navigation' });
+    expect(
+      within(nav).getByRole('heading', { name: 'Research' }),
+    ).toBeInTheDocument();
+    expect(
+      within(nav).getByRole('heading', { name: 'System Ops' }),
+    ).toBeInTheDocument();
+
+    const links = within(nav).getAllByRole('link');
+    expect(links.map((link) => link.textContent)).toEqual([
+      'Overview',
+      'Jobs',
+      'Companies',
+      'Collection',
+      'AI & Leads',
+      'Settings',
+    ]);
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([
+      '#/overview',
+      '#/jobs',
+      '#/companies',
+      '#/collection',
+      '#/ai-leads',
+      '#/settings',
+    ]);
+  });
+
+  it.each<[WorkspacePath, string]>([
+    ['/overview', 'Overview'],
+    ['/jobs', 'Jobs'],
+    ['/companies', 'Companies'],
+    ['/collection', 'Collection'],
+    ['/ai-leads', 'AI & Leads'],
+    ['/settings', 'Settings'],
+  ])(
+    'marks %s (%s) as aria-current="page" and keeps all other links inactive',
+    (activePath, expectedLabel) => {
+      render(<AppSidebar activePath={activePath} />);
+
+      const nav = screen.getByRole('navigation', { name: 'Main navigation' });
+      const activeLink = within(nav).getByRole('link', {
+        name: expectedLabel,
+      });
+      expect(activeLink).toHaveAttribute('aria-current', 'page');
+      expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    },
+  );
+
+  it('calls onNavigate on unmodified left-click without calling it on modifier clicks', async () => {
+    const user = userEvent.setup();
+    const onNavigate = vi.fn();
+    render(<AppSidebar activePath="/overview" onNavigate={onNavigate} />);
+
+    const jobsLink = screen.getByRole('link', { name: 'Jobs' });
+    await user.click(jobsLink);
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(onNavigate).toHaveBeenCalledWith('/jobs');
+
+    const settingsLink = screen.getByRole('link', { name: 'Settings' });
+    await user.keyboard('{Control>}');
+    await user.click(settingsLink);
+    await user.keyboard('{/Control}');
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+  });
+});

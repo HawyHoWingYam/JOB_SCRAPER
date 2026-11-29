@@ -1,0 +1,877 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+} from '@tanstack/react-router';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { JobsRouteSearch } from '@/router';
+import JobsWorkspace from './JobsWorkspace';
+import type { JobDetailRecord, JobListItem } from './types';
+
+class ResizeObserverShim {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+beforeAll(() => {
+  if (typeof globalThis.ResizeObserver === 'undefined') {
+    globalThis.ResizeObserver =
+      ResizeObserverShim as unknown as typeof ResizeObserver;
+  }
+  if (!Element.prototype.scrollIntoView) {
+    Element.prototype.scrollIntoView = () => {};
+  }
+});
+
+interface RecordedSearchCall {
+  url: string;
+  method: string;
+  body: Record<string, unknown>;
+  headers: Record<string, string>;
+}
+
+const JOB_1_SUMMARY: JobListItem = {
+  id: '11111111-1111-4111-8111-111111111111',
+  job_id: 'jobsdb:8001',
+  title: 'Staff Python Platform Engineer',
+  company_id: 'aaaa1111-1111-4111-8111-111111111111',
+  company_name: 'FinCore Labs',
+  location: 'Singapore',
+  country: 'SG',
+  source_site: 'jobsdb',
+  employer_kind: 'direct',
+  company_industry_l1: 'Financial Services',
+  company_industry_l2: 'FinTech',
+  effective_currency: 'SGD',
+  currency_inferred: true,
+  normalized_monthly_salary_min: 11000,
+  normalized_monthly_salary_max: 14000,
+  salary_min: 11000,
+  salary_max: 14000,
+  salary_currency: 'SGD',
+  salary_range: 'SGD 11,000 - 14,000',
+  posted_date: '2026-06-15T00:00:00Z',
+  ai_summary: 'Leads Python distributed trading data pipelines across SG and HK.',
+  skills: ['Python', 'PostgreSQL'],
+  suspected_duplicates: [
+    {
+      id: 'dup-1',
+      job_id: 'jobstreet_sg:9901',
+      source_site: 'jobstreet_sg',
+      title: 'Staff Python Platform Engineer',
+      original_job_url: 'https://sg.jobstreet.com/job/9901',
+    },
+  ],
+};
+
+const JOB_2_SOCIAL_SUMMARY: JobListItem = {
+  id: '22222222-2222-4222-8222-222222222222',
+  job_id: 'social_post:li-42',
+  title: 'Founding AI Engineer (Hiring Direct)',
+  company_id: 'bbbb2222-2222-4222-8222-222222222222',
+  company_name: 'Harbour AI',
+  location: 'Central, Hong Kong',
+  country: 'HK',
+  source_site: 'linkedin',
+  job_origin: 'social_post',
+  employer_kind: 'direct',
+  effective_currency: 'HKD',
+  currency_inferred: false,
+  normalized_monthly_salary_min: 70000,
+  normalized_monthly_salary_max: 90000,
+  posted_date: '2026-06-18T00:00:00Z',
+  ai_summary: 'Build production RAG pipelines with the CTO.',
+  skills: ['TypeScript', 'Python'],
+  hiring_contact_evidence: {
+    author_name: 'Alex Chan',
+    author_headline: 'CTO & Co-Founder at Harbour AI',
+    author_profile_url: 'https://www.linkedin.com/in/alex-chan-cto',
+    post_url: 'https://www.linkedin.com/feed/update/urn:li:activity:999',
+    application_cta: 'DM Alex on LinkedIn with your GitHub or email jobs@harbour.ai.',
+  },
+};
+
+const JOB_3_MANUAL_SUMMARY: JobListItem = {
+  id: '33333333-3333-4333-8333-333333333333',
+  job_id: 'manual:m-101',
+  title: 'Principal Data Architect',
+  company_id: 'cccc3333-3333-4333-8333-333333333333',
+  company_name: 'Apex Clearing',
+  location: 'Hong Kong',
+  country: 'HK',
+  origin: 'manual',
+  source_site: 'manual',
+  manual_editable: true,
+  salary_currency: 'HKD',
+  salary_min: 85000,
+  salary_max: 105000,
+  posted_date: '2026-06-19T00:00:00Z',
+  ai_summary: 'Manual executive brief for core ledger modernization.',
+};
+
+const JOB_DETAILS: Record<string, JobDetailRecord> = {
+  [JOB_1_SUMMARY.id]: {
+    ...JOB_1_SUMMARY,
+    company_id: 'aaaa1111-1111-4111-8111-111111111111',
+    created_at: '2026-06-15T00:00:00Z',
+    updated_at: '2026-06-16T00:00:00Z',
+    enrichment_eligibility: 'pending',
+    job_intelligence_freshness: 'current',
+    manual_editable: false,
+    origin: 'source',
+    original_job_url: 'https://hk.jobsdb.com/job/8001',
+    description:
+      '<p>Build resilient <strong>Python</strong> services.</p><script>window.__xss = true;</script>',
+    skill_state: {
+      job_id: JOB_1_SUMMARY.id,
+      skills: [
+        {
+          code: 'python',
+          name: 'Python',
+          confidence: 0.95,
+          mention_count: 3,
+          provenance: {},
+          source: 'ai',
+        },
+        {
+          code: 'postgresql',
+          name: 'PostgreSQL',
+          confidence: 0.9,
+          mention_count: 2,
+          provenance: {},
+          source: 'ai',
+        },
+      ],
+    },
+    experience_min_years: 5,
+    experience_max_years: 8,
+    experience_evidence: ['5+ years production Python'],
+  },
+  [JOB_2_SOCIAL_SUMMARY.id]: {
+    ...JOB_2_SOCIAL_SUMMARY,
+    company_id: 'bbbb2222-2222-4222-8222-222222222222',
+    created_at: '2026-06-18T00:00:00Z',
+    updated_at: '2026-06-18T00:00:00Z',
+    enrichment_eligibility: 'pending',
+    job_intelligence_freshness: 'not_enriched',
+    manual_editable: false,
+    origin: 'social_post',
+    description: '<p>Join our small engineering team building vertical AI agents.</p>',
+  },
+  [JOB_3_MANUAL_SUMMARY.id]: {
+    ...JOB_3_MANUAL_SUMMARY,
+    company_id: 'cccc3333-3333-4333-8333-333333333333',
+    created_at: '2026-06-19T00:00:00Z',
+    updated_at: '2026-06-19T00:00:00Z',
+    enrichment_eligibility: 'pending',
+    job_intelligence_freshness: 'not_enriched',
+    manual_editable: true,
+    origin: 'manual',
+    description: 'Manual executive specification.',
+  },
+};
+
+function makeJsonResponse(
+  body: unknown,
+  options?: { status?: number; requestId?: string },
+) {
+  const status = options?.status ?? 200;
+  const headers = new Headers({
+    'Content-Type': 'application/json',
+    'X-Request-ID': options?.requestId ?? 'req-test-diag-900',
+  });
+  return new Response(JSON.stringify(body), { status, headers });
+}
+
+interface MockApiController {
+  searchCalls: RecordedSearchCall[];
+  enrichCalls: RecordedSearchCall[];
+  manualCalls: RecordedSearchCall[];
+  exportCalls: RecordedSearchCall[];
+  failNextSearch: boolean;
+}
+
+function installMockApi(overrides?: { failFirstSearch?: boolean }): MockApiController {
+  const controller: MockApiController = {
+    searchCalls: [],
+    enrichCalls: [],
+    manualCalls: [],
+    exportCalls: [],
+    failNextSearch: Boolean(overrides?.failFirstSearch),
+  };
+
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const rawHeaders = new Headers(init?.headers ?? {});
+      const headersRecord: Record<string, string> = {};
+      rawHeaders.forEach((value, key) => {
+        headersRecord[key.toLowerCase()] = value;
+      });
+      const parsedBody =
+        typeof init?.body === 'string' && init.body.trim().startsWith('{')
+          ? (JSON.parse(init.body) as Record<string, unknown>)
+          : {};
+
+      if (url.includes('/api/jobs/search/export') && method === 'POST') {
+        controller.exportCalls.push({
+          url,
+          method,
+          body: parsedBody,
+          headers: headersRecord,
+        });
+        return new Response('title,company\nStaff Python Platform Engineer,FinCore Labs\n', {
+          status: 200,
+          headers: {
+            'Content-Type': 'text/csv',
+            'Content-Disposition': 'attachment; filename="jobs-filtered.csv"',
+          },
+        });
+      }
+
+      if (url.includes('/api/jobs/search') && method === 'POST') {
+        controller.searchCalls.push({
+          url,
+          method,
+          body: parsedBody,
+          headers: headersRecord,
+        });
+        if (controller.failNextSearch) {
+          controller.failNextSearch = false;
+          return makeJsonResponse(
+            {
+              detail: {
+                message: 'Search service temporarily unavailable',
+                code: 'MEILI_UNAVAILABLE',
+              },
+            },
+            { status: 503, requestId: 'req-fail-503-xyz' },
+          );
+        }
+
+        const jobs = [JOB_1_SUMMARY, JOB_2_SOCIAL_SUMMARY, JOB_3_MANUAL_SUMMARY];
+        return makeJsonResponse(
+          {
+            jobs,
+            total: jobs.length,
+            page: 1,
+            page_size: 25,
+            total_pages: 1,
+            result_kind: 'exhaustive',
+            export_max_rows: 10000,
+            facets: {
+              sources: [
+                { id: 'jobsdb', label: 'JobsDB', count: 12, is_selectable: true, order: 1 },
+                { id: 'linkedin', label: 'LinkedIn', count: 5, is_selectable: true, order: 2 },
+              ],
+              source_classifications: [
+                {
+                  id: 'jobsdb:6281',
+                  label: 'Information Technology',
+                  path: 'Information Technology',
+                  count: 14,
+                  is_selectable: true,
+                  order: 1,
+                },
+              ],
+              company_industries: [
+                { l1: 'Financial Services', l2: 'FinTech', count: 8 },
+                { l1: 'Technology', l2: 'AI & Data', count: 6 },
+              ],
+              skills: [
+                { id: 'python', label: 'Python', count: 10, is_selectable: true, order: 1 },
+                { id: 'rust', label: 'Rust', count: 3, is_selectable: true, order: 2 },
+              ],
+            },
+          },
+          { requestId: 'req-search-ok-101' },
+        );
+      }
+
+      if (url.includes('/api/jobs/filters') && method === 'GET') {
+        return makeJsonResponse({
+          locations: ['Hong Kong', 'Singapore'],
+          regions: ['HK', 'SG'],
+          location_hierarchy: [],
+          employment_types: [
+            { code: 'full_time', label: 'Full-time', order: 1 },
+            { code: 'contract', label: 'Contract', order: 2 },
+          ],
+          source_classifications: [
+            {
+              id: 'jobsdb:6281',
+              label: 'Information Technology',
+              path: 'Information Technology',
+              source: 'jobsdb',
+            },
+          ],
+          industries: ['Financial Services > FinTech', 'Technology > AI & Data'],
+        });
+      }
+
+      if (url.includes('/api/job-intelligence/skills/tree') && method === 'GET') {
+        return makeJsonResponse({
+          taxonomy: 'skill',
+          nodes: [
+            {
+              code: 'python',
+              level: 'skill',
+              is_assignable: true,
+              order: 1,
+              parent_code: 'languages',
+              labels: { en: 'Python' },
+            },
+            {
+              code: 'typescript',
+              level: 'skill',
+              is_assignable: true,
+              order: 2,
+              parent_code: 'languages',
+              labels: { en: 'TypeScript' },
+            },
+          ],
+        });
+      }
+
+      if (url.includes('/api/companies') && method === 'GET') {
+        return makeJsonResponse({
+          items: [
+            {
+              id: 'aaaa1111-1111-4111-8111-111111111111',
+              name: 'FinCore Labs',
+              location: 'Singapore',
+            },
+            {
+              id: 'bbbb2222-2222-4222-8222-222222222222',
+              name: 'Harbour AI',
+              location: 'Hong Kong',
+            },
+          ],
+          page: 1,
+          page_size: 25,
+          total: 2,
+          total_pages: 1,
+        });
+      }
+
+      if (url.includes('/api/ai/enrich') && method === 'POST') {
+        controller.enrichCalls.push({
+          url,
+          method,
+          body: parsedBody,
+          headers: headersRecord,
+        });
+        return makeJsonResponse({
+          task_id: 'run-777',
+          run_id: 'run-777',
+          status: 'started',
+          run_status: 'running',
+          total_items: 1,
+        });
+      }
+
+      if (url.includes('/api/jobs/manual') && (method === 'POST' || method === 'PATCH')) {
+        controller.manualCalls.push({
+          url,
+          method,
+          body: parsedBody,
+          headers: headersRecord,
+        });
+        const created: JobDetailRecord = {
+          ...JOB_DETAILS[JOB_3_MANUAL_SUMMARY.id],
+          id:
+            method === 'PATCH'
+              ? JOB_3_MANUAL_SUMMARY.id
+              : '44444444-4444-4444-8444-444444444444',
+          job_id: method === 'PATCH' ? JOB_3_MANUAL_SUMMARY.job_id : 'manual:m-new',
+          title: String(parsedBody.title ?? 'Manual Role'),
+          company_name:
+            typeof parsedBody.company === 'object' &&
+            parsedBody.company !== null &&
+            'name' in parsedBody.company
+              ? String((parsedBody.company as { name?: string }).name)
+              : 'Apex Clearing',
+        };
+        JOB_DETAILS[created.id] = created;
+        return makeJsonResponse(created);
+      }
+
+      const similarMatch = url.match(/\/api\/jobs\/([^/?]+)\/similar/);
+      if (similarMatch && method === 'GET') {
+        return makeJsonResponse({
+          source_job_id: similarMatch[1],
+          result_source: 'similarity',
+          recommendations: [
+            {
+              id: JOB_2_SOCIAL_SUMMARY.id,
+              job_id: JOB_2_SOCIAL_SUMMARY.job_id,
+              title: JOB_2_SOCIAL_SUMMARY.title,
+              company_name: JOB_2_SOCIAL_SUMMARY.company_name,
+              location: JOB_2_SOCIAL_SUMMARY.location,
+              origin: 'social_post',
+            },
+          ],
+        });
+      }
+
+      const detailMatch = url.match(/\/api\/jobs\/([^/?]+)$/);
+      if (detailMatch && method === 'GET') {
+        const id = decodeURIComponent(detailMatch[1]);
+        const record = JOB_DETAILS[id];
+        if (record) {
+          return makeJsonResponse(record, { requestId: `req-detail-${id.slice(0, 6)}` });
+        }
+        return makeJsonResponse({ detail: 'Not found' }, { status: 404 });
+      }
+
+      return makeJsonResponse({ detail: `Unhandled mock route: ${method} ${url}` }, { status: 404 });
+    }),
+  );
+
+  return controller;
+}
+
+function renderJobsWorkspace(initialUrl = '/jobs') {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, staleTime: 0 },
+    },
+  });
+
+  const rootRoute = createRootRoute({
+    component: () => <Outlet />,
+  });
+  const jobsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/jobs',
+    validateSearch: (raw: Record<string, unknown>): JobsRouteSearch =>
+      raw as JobsRouteSearch,
+    component: JobsWorkspace,
+  });
+  const companiesRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/companies',
+    component: () => <h1>Companies Directory Target</h1>,
+  });
+
+  const router = createRouter({
+    routeTree: rootRoute.addChildren([jobsRoute, companiesRoute]),
+    history: createMemoryHistory({ initialEntries: [initialUrl] }),
+  });
+
+  const rendered = render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+
+  return { ...rendered, router, queryClient };
+}
+
+beforeEach(() => {
+  window.localStorage.clear();
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('JobsWorkspace', () => {
+  it('renders Quiet Health Master-Detail explorer with folded duplicate badge, inferred currency, sanitized HTML, and collapsed Technical Details', async () => {
+    const user = userEvent.setup();
+    installMockApi();
+
+    renderJobsWorkspace();
+
+    const listbox = await screen.findByRole('listbox', { name: 'Job postings' });
+    expect(
+      within(listbox).getByText('Staff Python Platform Engineer'),
+    ).toBeInTheDocument();
+    expect(within(listbox).getByText('+1 alt source')).toBeInTheDocument();
+    expect(within(listbox).getByText('~SGD/mo')).toBeInTheDocument();
+
+    // Quiet Health assertions: zero healthy status banners or review lockouts
+    expect(screen.queryByText(/Operational overview/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Console Ready/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/I have reviewed current runs/i)).not.toBeInTheDocument();
+
+    // Detail pane renders first job automatically with sanitized description & Alternate Sources
+    const detailPane = screen.getByRole('region', { name: 'Job detail preview' });
+    expect(
+      await within(detailPane).findByRole('heading', {
+        name: 'Staff Python Platform Engineer',
+      }),
+    ).toBeInTheDocument();
+    expect(
+      within(detailPane).getByText(/Build resilient/i),
+    ).toBeInTheDocument();
+    expect(detailPane.querySelector('script')).toBeNull();
+    expect(within(detailPane).getByText(/Alternate Sources \(1\)/i)).toBeInTheDocument();
+
+    // Technical Details collapsed by default: job_id & Diagnostic ID hidden until expanded
+    expect(within(detailPane).queryByText('jobsdb:8001')).not.toBeInTheDocument();
+    expect(within(detailPane).queryByText('req-detail-111111')).not.toBeInTheDocument();
+
+    await user.click(
+      within(detailPane).getByRole('button', { name: 'Technical Details' }),
+    );
+    expect(within(detailPane).getByText('jobsdb:8001')).toBeInTheDocument();
+    expect(within(detailPane).getByText('req-detail-111111')).toBeInTheDocument();
+  });
+
+  it('applies instant debounced search and Facet Rail filters (Country, Direct Only, 2-level Industry, Currency + Monthly Salary, Skill, and 1-click Saved Search)', async () => {
+    const user = userEvent.setup();
+    const api = installMockApi();
+
+    renderJobsWorkspace();
+    await screen.findByRole('listbox', { name: 'Job postings' });
+
+    // 1. Instant debounced search (no separate top-of-page New search click)
+    const searchInput = screen.getByRole('textbox', { name: 'Search jobs' });
+    await user.type(searchInput, 'Python');
+
+    await waitFor(() => {
+      const latest = api.searchCalls.at(-1)?.body as {
+        scope?: { layers?: Array<{ text_expression?: string }> };
+      };
+      expect(latest?.scope?.layers?.[0]?.text_expression).toBe('Python');
+    });
+
+    // 2. Country = SG pill
+    const countryGroup = screen.getByRole('group', { name: 'Country' });
+    await user.click(within(countryGroup).getByRole('button', { name: 'SG' }));
+
+    // 3. Direct Employers Only switch
+    await user.click(
+      screen.getByRole('switch', { name: 'Direct Employers Only' }),
+    );
+
+    // 4. 2-level Company Industry Command combobox
+    await user.click(screen.getByRole('combobox', { name: 'Company Industry' }));
+    await user.click(await screen.findByText('FinTech'));
+
+    // 5. Effective Currency = SGD + Normalized Monthly Salary min
+    await user.selectOptions(
+      screen.getByLabelText('Effective Currency'),
+      'SGD',
+    );
+    await user.type(screen.getByLabelText('Minimum monthly salary'), '10000');
+
+    // 6. Skill Command combobox
+    await user.click(screen.getByRole('combobox', { name: 'Filter by skill' }));
+    await user.click(await screen.findByText('Rust'));
+    await user.keyboard('{Escape}');
+
+    await waitFor(() => {
+      const latest = api.searchCalls.at(-1)?.body as {
+        scope?: {
+          layers?: Array<{
+            text_expression?: string;
+            structured_filters?: Record<string, unknown>;
+          }>;
+        };
+      };
+      const filters = latest?.scope?.layers?.[0]?.structured_filters;
+      expect(filters).toMatchObject({
+        country: 'SG',
+        employer_kind: 'direct',
+        company_industry_l1: 'Financial Services',
+        company_industry_l2: 'FinTech',
+        effective_currency: 'SGD',
+        normalized_monthly_salary_min: 10000,
+        skill_ids: ['rust'],
+      });
+    });
+
+    // 7. Save search & verify 1-click immediate execution after resetting filters
+    await user.type(screen.getByLabelText('Saved search name'), 'SG Direct FinTech');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+
+    const resetButtons = screen.getAllByRole('button', { name: /Reset filters/i });
+    await user.click(resetButtons[0]);
+
+    await waitFor(() => {
+      const latest = api.searchCalls.at(-1)?.body as {
+        scope?: { layers?: unknown[] };
+      };
+      expect(latest?.scope?.layers).toEqual([]);
+    });
+
+    const callsBeforeSavedClick = api.searchCalls.length;
+    await user.click(screen.getByRole('button', { name: 'SG Direct FinTech' }));
+
+    await waitFor(() => {
+      expect(api.searchCalls.length).toBeGreaterThan(callsBeforeSavedClick);
+      const latest = api.searchCalls.at(-1)?.body as {
+        scope?: {
+          layers?: Array<{ structured_filters?: Record<string, unknown> }>;
+        };
+      };
+      expect(latest?.scope?.layers?.[0]?.structured_filters).toMatchObject({
+        country: 'SG',
+        employer_kind: 'direct',
+        company_industry_l2: 'FinTech',
+      });
+    });
+  });
+
+  it('supports J/K keyboard stepping, Hiring Contact Evidence card on social_post jobs, clickable Skill chips, and 1-click Enrich This Job', async () => {
+    const user = userEvent.setup();
+    const api = installMockApi();
+
+    renderJobsWorkspace();
+
+    const detailPane = await screen.findByRole('region', {
+      name: 'Job detail preview',
+    });
+    await within(detailPane).findByRole('heading', {
+      name: 'Staff Python Platform Engineer',
+    });
+
+    // Typing J inside search input must NOT step the selection
+    const searchInput = screen.getByRole('textbox', { name: 'Search jobs' });
+    await user.click(searchInput);
+    await user.keyboard('j');
+    expect(searchInput).toHaveValue('j');
+    expect(
+      within(detailPane).getByRole('heading', {
+        name: 'Staff Python Platform Engineer',
+      }),
+    ).toBeInTheDocument();
+
+    // Blur input, then press J to step to social_post job (Job 2)
+    searchInput.blur();
+    await user.keyboard('j');
+
+    expect(
+      await within(detailPane).findByRole('heading', {
+        name: 'Founding AI Engineer (Hiring Direct)',
+      }),
+    ).toBeInTheDocument();
+
+    // Hiring Contact Evidence card renders prominently for social_post jobs
+    const contactCard = within(detailPane).getByRole('region', {
+      name: 'Hiring Contact Evidence',
+    });
+    expect(within(contactCard).getByText('Alex Chan')).toBeInTheDocument();
+    expect(
+      within(contactCard).getByText('CTO & Co-Founder at Harbour AI'),
+    ).toBeInTheDocument();
+    expect(
+      within(contactCard).getByRole('link', { name: /Author Profile/i }),
+    ).toHaveAttribute('href', 'https://www.linkedin.com/in/alex-chan-cto');
+    expect(
+      within(contactCard).getByRole('link', { name: /Original Post/i }),
+    ).toHaveAttribute(
+      'href',
+      'https://www.linkedin.com/feed/update/urn:li:activity:999',
+    );
+    expect(
+      within(contactCard).getByText(/DM Alex on LinkedIn/i),
+    ).toBeInTheDocument();
+
+    // Press K to step back to Job 1
+    await user.keyboard('k');
+    expect(
+      await within(detailPane).findByRole('heading', {
+        name: 'Staff Python Platform Engineer',
+      }),
+    ).toBeInTheDocument();
+
+    // Clickable Skill chip immediately adds skill filter
+    await user.click(within(detailPane).getByRole('button', { name: 'Python' }));
+    await waitFor(() => {
+      const latest = api.searchCalls.at(-1)?.body as {
+        scope?: {
+          layers?: Array<{ structured_filters?: { skill_ids?: string[] } }>;
+        };
+      };
+      expect(latest?.scope?.layers?.[0]?.structured_filters?.skill_ids).toContain(
+        'python',
+      );
+    });
+
+    // 1-click Enrich This Job calls POST /api/ai/enrich
+    await user.click(
+      within(detailPane).getByRole('button', { name: /Enrich This Job/i }),
+    );
+    await waitFor(() => {
+      expect(api.enrichCalls).toHaveLength(1);
+      expect(api.enrichCalls[0].body).toMatchObject({
+        job_id: JOB_1_SUMMARY.id,
+        limit: 1,
+        all_pending_acknowledged: true,
+      });
+    });
+    expect(
+      await within(detailPane).findByText(/Enrichment queued/i),
+    ).toBeInTheDocument();
+  });
+
+  it('opens slide-over + Add Job Sheet drawer, submits manual job with Idempotency-Key, and exports CSV', async () => {
+    const user = userEvent.setup();
+    const api = installMockApi();
+
+    // Auto-open via ?drawer=add route search param
+    renderJobsWorkspace('/jobs?drawer=add');
+
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Add Job')).toBeInTheDocument();
+
+    await user.type(within(dialog).getByLabelText(/Job Title/i), 'Staff ML Engineer');
+    await user.type(within(dialog).getByLabelText(/Company Name/i), 'Kowloon Quantum');
+    await user.type(within(dialog).getByLabelText(/Min Salary/i), '75000');
+    await user.type(within(dialog).getByLabelText(/Max Salary/i), '95000');
+
+    const searchCountBeforeSave = api.searchCalls.length;
+    await user.click(within(dialog).getByRole('button', { name: 'Save Job' }));
+
+    await waitFor(() => {
+      expect(api.manualCalls).toHaveLength(1);
+    });
+    expect(api.manualCalls[0].method).toBe('POST');
+    expect(api.manualCalls[0].headers['idempotency-key']).toBeTruthy();
+    expect(api.manualCalls[0].body).toMatchObject({
+      title: 'Staff ML Engineer',
+      company: { mode: 'new', name: 'Kowloon Quantum' },
+      salary_min: 75000,
+      salary_max: 95000,
+      salary_currency: 'HKD',
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(api.searchCalls.length).toBeGreaterThan(searchCountBeforeSave);
+    });
+
+    // Export CSV
+    await user.click(screen.getByRole('button', { name: /Export CSV/i }));
+    await waitFor(() => {
+      expect(api.exportCalls).toHaveLength(1);
+    });
+  });
+
+  it('shows inline Retry error alert with expandable Technical Details on failed search and recovers on Retry', async () => {
+    const user = userEvent.setup();
+    installMockApi({ failFirstSearch: true });
+
+    renderJobsWorkspace();
+
+    const alert = await screen.findByRole('alert');
+    expect(
+      within(alert).getByText(/Search service temporarily unavailable/i),
+    ).toBeInTheDocument();
+
+    // Diagnostic ID tucked inside collapsed Technical Details
+    expect(within(alert).queryByText('req-fail-503-xyz')).not.toBeInTheDocument();
+    await user.click(
+      within(alert).getByRole('button', { name: 'Technical Details' }),
+    );
+    expect(within(alert).getByText('req-fail-503-xyz')).toBeInTheDocument();
+
+    // 1-click Retry recovers immediately
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+    const listbox = await screen.findByRole('listbox', { name: 'Job postings' });
+    expect(
+      within(listbox).getByText('Staff Python Platform Engineer'),
+    ).toBeInTheDocument();
+  });
+
+  it('supports Related Jobs navigation, clickable Company filter/navigation, and Edit Job PATCH with dirty-state guard', async () => {
+    const user = userEvent.setup();
+    const api = installMockApi();
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
+
+    renderJobsWorkspace();
+
+    const detailPane = await screen.findByRole('region', {
+      name: 'Job detail preview',
+    });
+    await within(detailPane).findByRole('heading', {
+      name: 'Staff Python Platform Engineer',
+    });
+
+    // Clickable Company link filters Jobs by that company
+    await user.click(
+      within(detailPane).getByRole('button', { name: 'FinCore Labs' }),
+    );
+    await waitFor(() => {
+      const latest = api.searchCalls.at(-1)?.body as {
+        scope?: {
+          layers?: Array<{ structured_filters?: { company_id?: string } }>;
+        };
+      };
+      expect(latest?.scope?.layers?.[0]?.structured_filters?.company_id).toBe(
+        'aaaa1111-1111-4111-8111-111111111111',
+      );
+    });
+
+    // Related Jobs card jumps preview directly to the recommended job
+    const relatedSection = await within(detailPane).findByRole('region', {
+      name: 'Related jobs',
+    });
+    await user.click(
+      within(relatedSection).getByRole('button', {
+        name: /Founding AI Engineer/i,
+      }),
+    );
+    expect(
+      await within(detailPane).findByRole('heading', {
+        name: 'Founding AI Engineer (Hiring Direct)',
+      }),
+    ).toBeInTheDocument();
+
+    // Select manual job (Job 3) and open Edit Job drawer
+    const listbox = screen.getByRole('listbox', { name: 'Job postings' });
+    await user.click(
+      within(listbox).getByRole('option', {
+        name: /Principal Data Architect/i,
+      }),
+    );
+    await within(detailPane).findByRole('heading', {
+      name: 'Principal Data Architect',
+    });
+
+    await user.click(
+      await within(detailPane).findByRole('button', { name: /Edit Job/i }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).getByText('Edit Job')).toBeInTheDocument();
+
+    const titleInput = within(dialog).getByLabelText(/Job Title/i);
+    await user.clear(titleInput);
+    await user.type(titleInput, 'VP of Data Architecture');
+
+    // Dirty-state guard prevents accidental discard when confirm returns false
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    // Saving submits PATCH /api/jobs/manual/{id} with Idempotency-Key
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Save Changes' }),
+    );
+    await waitFor(() => {
+      expect(api.manualCalls).toHaveLength(1);
+    });
+    expect(api.manualCalls[0].method).toBe('PATCH');
+    expect(api.manualCalls[0].url).toContain(
+      `/api/jobs/manual/${JOB_3_MANUAL_SUMMARY.id}`,
+    );
+    expect(api.manualCalls[0].headers['idempotency-key']).toBeTruthy();
+    expect(api.manualCalls[0].body).toMatchObject({
+      title: 'VP of Data Architecture',
+    });
+  });
+});

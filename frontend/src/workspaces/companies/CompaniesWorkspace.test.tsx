@@ -1,0 +1,868 @@
+import * as React from 'react';
+import {
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  Outlet,
+  RouterProvider,
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  useSearch,
+} from '@tanstack/react-router';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CompaniesWorkspace } from './CompaniesWorkspace';
+
+interface MockJsonResponseOptions {
+  status?: number;
+  headers?: Record<string, string>;
+}
+
+function jsonResponse(
+  body: unknown,
+  { status = 200, headers = {} }: MockJsonResponseOptions = {},
+): Response {
+  return new Response(body === null ? 'null' : JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json',
+      ...headers,
+    },
+  });
+}
+
+function JobsDestinationProbe() {
+  const search = useSearch({ strict: false }) as Record<string, unknown>;
+  return (
+    <div>
+      <h1>Jobs Destination</h1>
+      <div data-testid="jobs-destination-search">{JSON.stringify(search)}</div>
+    </div>
+  );
+}
+
+function renderCompaniesWorkspace(options?: {
+  initialPath?: string;
+  enrichmentPollIntervalMs?: number;
+}) {
+  const initialPath = options?.initialPath ?? '/companies';
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+        gcTime: 0,
+      },
+      mutations: {
+        retry: false,
+      },
+    },
+  });
+
+  const rootRoute = createRootRoute({
+    component: () => <Outlet />,
+  });
+
+  const companiesRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/companies',
+    component: () => (
+      <CompaniesWorkspace
+        enrichmentPollIntervalMs={options?.enrichmentPollIntervalMs}
+      />
+    ),
+  });
+
+  const jobsRoute = createRoute({
+    getParentRoute: () => rootRoute,
+    path: '/jobs',
+    component: JobsDestinationProbe,
+  });
+
+  const routeTree = rootRoute.addChildren([companiesRoute, jobsRoute]);
+  const history = createMemoryHistory({ initialEntries: [initialPath] });
+  const router = createRouter({ routeTree, history });
+
+  const utils = render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+
+  return { ...utils, queryClient, router };
+}
+
+function makeGroupedSampleCompanies() {
+  return [
+    {
+      id: '11111111-1111-4111-8111-111111111111',
+      company_id: '998877',
+      name: 'Acme Cloud HK',
+      canonical_employer_id: 'ce-acme-cloud',
+      canonical_employer_name: 'Acme Cloud',
+      employer_kind: 'direct',
+      source_site: 'jobsdb',
+      country_code: 'HK',
+      location: 'Central, Hong Kong',
+      website: 'https://acmecloud.example.com',
+      primary_industry_code: 'tech.cloud_saas',
+      job_count: 14,
+      ai_description: 'Enterprise cloud infrastructure and SaaS platform.',
+      ai_description_updated_at: '2026-11-28T10:00:00Z',
+      created_at: '2026-11-20T00:00:00Z',
+      updated_at: '2026-11-28T10:00:00Z',
+    },
+    {
+      id: '22222222-2222-4222-8222-222222222222',
+      company_id: 'jobstreet_sg:998877',
+      name: 'Acme Cloud SG',
+      canonical_employer_id: 'ce-acme-cloud',
+      canonical_employer_name: 'Acme Cloud',
+      employer_kind: 'direct',
+      source_site: 'jobstreet_sg',
+      country_code: 'SG',
+      location: 'Raffles Place, Singapore',
+      website: 'https://acmecloud.example.com',
+      primary_industry_code: 'tech.cloud_saas',
+      job_count: 8,
+      ai_description: null,
+      ai_description_updated_at: null,
+      created_at: '2026-11-21T00:00:00Z',
+      updated_at: '2026-11-28T10:00:00Z',
+    },
+    {
+      id: '33333333-3333-4333-8333-333333333333',
+      company_id: 'ctgoodjobs:mp-001',
+      name: 'Michael Page',
+      canonical_employer_id: 'ce-michael-page',
+      canonical_employer_name: 'Michael Page',
+      employer_kind: 'agency',
+      source_sites: ['ctgoodjobs', 'linkedin'],
+      country_codes: ['HK', 'SG'],
+      location: 'Admiralty, Hong Kong',
+      primary_industry_code: 'staffing.executive_search',
+      job_count: 31,
+      ai_description: null,
+      ai_description_updated_at: null,
+      created_at: '2026-11-22T00:00:00Z',
+      updated_at: '2026-11-28T10:00:00Z',
+    },
+  ];
+}
+
+describe('CompaniesWorkspace', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('keeps search and filters completely unlocked during an active AI enrichment run with zero lockout copy', async () => {
+    const user = userEvent.setup();
+    const listRequests: URL[] = [];
+    const companies = makeGroupedSampleCompanies();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+
+      if (url.pathname === '/api/companies/industries') {
+        return jsonResponse({ detail: 'Not Found' }, { status: 404 });
+      }
+
+      if (url.pathname === '/api/companies/enrichment-runs/current') {
+        return jsonResponse({
+          id: 'run-active-1',
+          status: 'running',
+          total_items: 10,
+          pending_items: 6,
+          completed_items: 4,
+          failed_items: 0,
+          mode: 'generate_missing',
+          requested_limit: 10,
+          web_search_enabled: false,
+          current_company_id: companies[0].id,
+          current_company_name: 'Acme Cloud',
+          error_message: null,
+        });
+      }
+
+      if (url.pathname === '/api/companies') {
+        listRequests.push(url);
+        const q = (url.searchParams.get('q') ?? '').toLowerCase();
+        const status = url.searchParams.get('status') ?? 'all';
+        const filtered = companies.filter((item) => {
+          if (q && !item.name.toLowerCase().includes(q)) return false;
+          if (status === 'ready' && !item.ai_description) return false;
+          if (status === 'pending' && item.ai_description) return false;
+          return true;
+        });
+        return jsonResponse({
+          items: filtered,
+          total: filtered.length,
+          page: 1,
+          page_size: 25,
+          total_pages: 1,
+        });
+      }
+
+      return jsonResponse({ detail: 'Unexpected request' }, { status: 404 });
+    });
+
+    renderCompaniesWorkspace({ enrichmentPollIntervalMs: 60_000 });
+
+    // Inline active run pill is visible without blocking the directory
+    expect(
+      await screen.findByText(/Enriching companies · 4\/10 \(Acme Cloud\)/i),
+    ).toBeInTheDocument();
+
+    // Zero defensive lockouts or legacy healthy banners
+    expect(
+      screen.queryByText(/I have reviewed current runs/i),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Operational overview/i),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+    // Search, status tabs, employer kind, country, and industry filters remain enabled
+    const searchInput = screen.getByLabelText('Search employers');
+    const kindSelect = screen.getByLabelText('Filter by employer kind');
+    const countrySelect = screen.getByLabelText('Filter by country');
+    const industryL1Select = screen.getByLabelText('Filter by industry sector');
+    const enrichedTab = screen.getByRole('tab', { name: 'Enriched' });
+
+    expect(searchInput).toBeEnabled();
+    expect(kindSelect).toBeEnabled();
+    expect(countrySelect).toBeEnabled();
+    expect(industryL1Select).toBeEnabled();
+    expect(enrichedTab).toBeEnabled();
+
+    // Interactive search & filtering while run is active
+    await user.type(searchInput, 'Acme');
+    await waitFor(() => {
+      expect(
+        listRequests.some((url) => url.searchParams.get('q') === 'Acme'),
+      ).toBe(true);
+    });
+
+    await user.click(enrichedTab);
+    await waitFor(() => {
+      expect(
+        listRequests.some((url) => url.searchParams.get('status') === 'ready'),
+      ).toBe(true);
+    });
+
+    await user.selectOptions(kindSelect, 'direct');
+    expect(screen.getByRole('button', { name: 'Acme Cloud' })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Michael Page' }),
+    ).not.toBeInTheDocument();
+  });
+
+  it('groups global Canonical Employers across HK/SG sources, shows Direct vs Agency and 2-level Industry, and navigates to /jobs on View Jobs click', async () => {
+    const user = userEvent.setup();
+    const companies = makeGroupedSampleCompanies();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+      if (url.pathname === '/api/companies/industries') {
+        return jsonResponse({ detail: 'Not Found' }, { status: 404 });
+      }
+      if (url.pathname === '/api/companies/enrichment-runs/current') {
+        return jsonResponse(null);
+      }
+      if (url.pathname === '/api/companies') {
+        return jsonResponse({
+          items: companies,
+          total: companies.length,
+          page: 1,
+          page_size: 25,
+          total_pages: 1,
+        });
+      }
+      return jsonResponse({}, { status: 404 });
+    });
+
+    renderCompaniesWorkspace();
+
+    // Wait for grouped Canonical Employers to load with zero healthy banners
+    const acmeHeading = await screen.findByRole('button', {
+      name: 'Acme Cloud',
+    });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Diagnostic ID/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/I have reviewed current runs/i),
+    ).not.toBeInTheDocument();
+
+    // Two raw HK/SG rows sharing canonical_employer_id collapse into ONE Acme Cloud card
+    const cards = screen.getAllByRole('article');
+    expect(cards).toHaveLength(2);
+
+    const acmeCard = acmeHeading.closest('article')!;
+    expect(within(acmeCard).getByText('Direct Employer')).toBeInTheDocument();
+    expect(within(acmeCard).getByText('HK')).toBeInTheDocument();
+    expect(within(acmeCard).getByText('SG')).toBeInTheDocument();
+    expect(within(acmeCard).getByText('JobsDB')).toBeInTheDocument();
+    expect(within(acmeCard).getByText('JobStreet SG')).toBeInTheDocument();
+    expect(
+      within(acmeCard).getByText('Technology & Software › Cloud & SaaS'),
+    ).toBeInTheDocument();
+    // Summed job count across HK (14) + SG (8) = 22
+    expect(within(acmeCard).getByText('22 jobs')).toBeInTheDocument();
+
+    const agencyCard = screen
+      .getByRole('button', { name: 'Michael Page' })
+      .closest('article')!;
+    expect(
+      within(agencyCard).getByText('Recruitment Agency'),
+    ).toBeInTheDocument();
+    expect(within(agencyCard).getByText('CTGoodJobs')).toBeInTheDocument();
+    expect(within(agencyCard).getByText('LinkedIn')).toBeInTheDocument();
+    expect(
+      within(agencyCard).getByText(
+        'Staffing & Recruiting › Executive Search & Headhunting',
+      ),
+    ).toBeInTheDocument();
+    expect(within(agencyCard).getByText('31 jobs')).toBeInTheDocument();
+
+    // Click View 22 Jobs -> navigates cleanly to /jobs scoped to Acme Cloud
+    const viewJobsLink = within(acmeCard).getByRole('link', {
+      name: /View 22 Jobs/i,
+    });
+    await user.click(viewJobsLink);
+
+    expect(
+      await screen.findByRole('heading', { name: 'Jobs Destination' }),
+    ).toBeInTheDocument();
+    const searchPayload = JSON.parse(
+      screen.getByTestId('jobs-destination-search').textContent || '{}',
+    ) as Record<string, string>;
+    expect(searchPayload).toEqual({
+      company_id: '11111111-1111-4111-8111-111111111111',
+      q: 'Acme Cloud',
+    });
+  });
+
+  it('allows immediate operator override of 2-level Company Industry and employer_kind via PATCH without review queue', async () => {
+    const user = userEvent.setup();
+    const companies = makeGroupedSampleCompanies();
+    const patchCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+      const method = (init?.method ?? 'GET').toUpperCase();
+
+      if (url.pathname === '/api/companies/industries') {
+        return jsonResponse({
+          items: [
+            {
+              code: 'tech',
+              label: 'Technology & Software',
+              sub_sectors: [
+                { code: 'tech.cloud_saas', label: 'Cloud & SaaS' },
+                { code: 'tech.ai_data', label: 'AI, Data & Analytics' },
+              ],
+            },
+            {
+              code: 'finance',
+              label: 'Financial Services & Banking',
+              sub_sectors: [
+                { code: 'finance.fintech', label: 'FinTech & Payments' },
+              ],
+            },
+          ],
+        });
+      }
+
+      if (url.pathname === '/api/companies/enrichment-runs/current') {
+        return jsonResponse(null);
+      }
+
+      if (url.pathname === '/api/companies' && method === 'GET') {
+        return jsonResponse({
+          items: companies,
+          total: companies.length,
+          page: 1,
+          page_size: 25,
+          total_pages: 1,
+        });
+      }
+
+      if (
+        url.pathname ===
+          '/api/companies/11111111-1111-4111-8111-111111111111/classification' &&
+        method === 'PATCH'
+      ) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<
+          string,
+          unknown
+        >;
+        patchCalls.push({ url: url.pathname, body });
+        return jsonResponse({
+          id: '11111111-1111-4111-8111-111111111111',
+          canonical_employer_id: 'ce-acme-cloud',
+          employer_kind: body.employer_kind,
+          primary_industry_code: body.primary_industry_code,
+          industry_l1_code: body.industry_l1_code,
+          industry_l2_code: body.industry_l2_code,
+          industry_override_by_operator: true,
+        });
+      }
+
+      return jsonResponse({}, { status: 404 });
+    });
+
+    renderCompaniesWorkspace();
+
+    const acmeButton = await screen.findByRole('button', {
+      name: 'Acme Cloud',
+    });
+    const acmeCard = acmeButton.closest('article')!;
+    await user.click(
+      within(acmeCard).getByRole('button', { name: /Edit Classification/i }),
+    );
+
+    const dialog = await screen.findByRole('dialog');
+    // Linked HK/SG source records are displayed
+    expect(within(dialog).getByText('Acme Cloud HK')).toBeInTheDocument();
+    expect(within(dialog).getByText('Acme Cloud SG')).toBeInTheDocument();
+
+    // Technical Details is collapsed by default, revealing raw IDs only when expanded
+    expect(within(dialog).queryByText('ce-acme-cloud')).not.toBeInTheDocument();
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Technical Details' }),
+    );
+    expect(within(dialog).getByText('ce-acme-cloud')).toBeInTheDocument();
+
+    // Immediately override employer_kind to agency & 2-level industry to Financial Services > FinTech
+    await user.selectOptions(
+      within(dialog).getByLabelText('Employer Kind'),
+      'agency',
+    );
+    await user.selectOptions(
+      within(dialog).getByLabelText('Industry Sector'),
+      'finance',
+    );
+    await user.selectOptions(
+      within(dialog).getByLabelText('Sub-Industry'),
+      'finance.fintech',
+    );
+
+    await user.click(
+      within(dialog).getByRole('button', { name: /Save Classification/i }),
+    );
+
+    // Confirm PATCH payload and immediate cache/UI update
+    await waitFor(() => {
+      expect(patchCalls).toHaveLength(1);
+    });
+    expect(patchCalls[0]).toEqual({
+      url: '/api/companies/11111111-1111-4111-8111-111111111111/classification',
+      body: {
+        employer_kind: 'agency',
+        primary_industry_code: 'finance.fintech',
+        industry_l1_code: 'finance',
+        industry_l2_code: 'finance.fintech',
+        industry_override_by_operator: true,
+        canonical_employer_id: 'ce-acme-cloud',
+      },
+    });
+
+    expect(
+      await within(dialog).findByText('Classification saved'),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText('Operator override')).toBeInTheDocument();
+
+    // Close drawer and verify directory card reflects updated classification immediately
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    const updatedCard = screen
+      .getByRole('button', { name: 'Acme Cloud' })
+      .closest('article')!;
+    expect(
+      within(updatedCard).getByText('Recruitment Agency'),
+    ).toBeInTheDocument();
+    expect(
+      within(updatedCard).getByText(
+        'Financial Services & Banking › FinTech & Payments',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      within(updatedCard).getByText('Operator override'),
+    ).toBeInTheDocument();
+  });
+
+  it('stops polling automatically once an active enrichment run reaches completed and refreshes companies', async () => {
+    let runPollCount = 0;
+    let companyListFetchCount = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+      if (url.pathname === '/api/companies/industries') {
+        return jsonResponse({ detail: 'Not Found' }, { status: 404 });
+      }
+      if (url.pathname === '/api/companies/enrichment-runs/current') {
+        runPollCount += 1;
+        if (runPollCount === 1) {
+          return jsonResponse({
+            id: 'run-poll-1',
+            status: 'running',
+            total_items: 5,
+            pending_items: 3,
+            completed_items: 2,
+            failed_items: 0,
+            mode: 'generate_missing',
+            requested_limit: 5,
+            web_search_enabled: false,
+            current_company_id: '33333333-3333-4333-8333-333333333333',
+            current_company_name: 'Michael Page',
+            error_message: null,
+          });
+        }
+        return jsonResponse({
+          id: 'run-poll-1',
+          status: 'completed',
+          total_items: 5,
+          pending_items: 0,
+          completed_items: 5,
+          failed_items: 0,
+          mode: 'generate_missing',
+          requested_limit: 5,
+          web_search_enabled: false,
+          current_company_id: null,
+          current_company_name: null,
+          error_message: null,
+        });
+      }
+      if (url.pathname === '/api/companies') {
+        companyListFetchCount += 1;
+        return jsonResponse({
+          items: [
+            {
+              id: '33333333-3333-4333-8333-333333333333',
+              company_id: 'ctgoodjobs:mp-001',
+              name: 'Michael Page',
+              employer_kind: 'agency',
+              source_site: 'ctgoodjobs',
+              country_code: 'HK',
+              job_count: 31,
+              ai_description:
+                companyListFetchCount >= 2
+                  ? 'Specialist recruitment consultancy across Asia-Pacific.'
+                  : null,
+              created_at: '2026-11-22T00:00:00Z',
+              updated_at: '2026-11-28T10:00:00Z',
+            },
+          ],
+          total: 1,
+          page: 1,
+          page_size: 25,
+          total_pages: 1,
+        });
+      }
+      return jsonResponse({}, { status: 404 });
+    });
+
+    renderCompaniesWorkspace({ enrichmentPollIntervalMs: 30 });
+
+    // Initially running
+    expect(
+      await screen.findByText(/Enriching companies · 2\/5 \(Michael Page\)/i),
+    ).toBeInTheDocument();
+
+    // Transitions to completed -> active pill vanishes (Quiet Health) and list refreshes
+    await waitFor(() => {
+      expect(
+        screen.queryByText(/Enriching companies/i),
+      ).not.toBeInTheDocument();
+    });
+    expect(
+      await screen.findByText(
+        'Specialist recruitment consultancy across Asia-Pacific.',
+      ),
+    ).toBeInTheDocument();
+
+    const pollsAfterCompletion = runPollCount;
+    expect(pollsAfterCompletion).toBe(2);
+
+    // Wait >4x poll interval to prove polling stopped completely
+    await new Promise((resolve) => window.setTimeout(resolve, 150));
+    expect(runPollCount).toBe(pollsAfterCompletion);
+  });
+
+  it('recovers cleanly with inline Retry and collapsible Technical Details on API failure', async () => {
+    const user = userEvent.setup();
+    let listAttempts = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+      if (url.pathname === '/api/companies/industries') {
+        return jsonResponse({ detail: 'Not Found' }, { status: 404 });
+      }
+      if (url.pathname === '/api/companies/enrichment-runs/current') {
+        return jsonResponse(null);
+      }
+      if (url.pathname === '/api/companies') {
+        listAttempts += 1;
+        if (listAttempts === 1) {
+          return jsonResponse(
+            { detail: 'Database temporarily unavailable' },
+            {
+              status: 503,
+              headers: { 'X-Request-ID': 'req-comp-503' },
+            },
+          );
+        }
+        return jsonResponse({
+          items: [makeGroupedSampleCompanies()[0]],
+          total: 1,
+          page: 1,
+          page_size: 25,
+          total_pages: 1,
+        });
+      }
+      return jsonResponse({}, { status: 404 });
+    });
+
+    renderCompaniesWorkspace();
+
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByText('Unable to load companies')).toBeInTheDocument();
+    expect(
+      within(alert).getByText('Database temporarily unavailable'),
+    ).toBeInTheDocument();
+
+    // Diagnostic ID is hidden inside collapsed Technical Details by default
+    expect(within(alert).queryByText('req-comp-503')).not.toBeInTheDocument();
+    await user.click(
+      within(alert).getByRole('button', { name: 'Technical Details' }),
+    );
+    expect(within(alert).getByText('req-comp-503')).toBeInTheDocument();
+
+    // 1-click Retry recovers to healthy Quiet Health view
+    await user.click(within(alert).getByRole('button', { name: 'Retry' }));
+
+    expect(
+      await screen.findByRole('button', { name: 'Acme Cloud' }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('supports 1-click Enrich Description on a company card and Retry Failed on a failed AI run', async () => {
+    const user = userEvent.setup();
+    const postCalls: string[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+      const method = (init?.method ?? 'GET').toUpperCase();
+
+      if (url.pathname === '/api/companies/industries') {
+        return jsonResponse({ detail: 'Not Found' }, { status: 404 });
+      }
+
+      if (url.pathname === '/api/companies/enrichment-runs/current') {
+        return jsonResponse({
+          id: 'run-failed-9',
+          status: 'completed_with_failures',
+          total_items: 5,
+          pending_items: 0,
+          completed_items: 3,
+          failed_items: 2,
+          mode: 'generate_missing',
+          requested_limit: 5,
+          web_search_enabled: false,
+          current_company_id: null,
+          current_company_name: null,
+          error_message: null,
+        });
+      }
+
+      if (
+        url.pathname === '/api/companies/enrichment-runs/run-failed-9/retry-failed' &&
+        method === 'POST'
+      ) {
+        postCalls.push(url.pathname);
+        return jsonResponse({
+          id: 'run-retry-10',
+          status: 'running',
+          total_items: 2,
+          pending_items: 2,
+          completed_items: 0,
+          failed_items: 0,
+          mode: 'generate_missing',
+          requested_limit: 2,
+          web_search_enabled: false,
+          current_company_id: null,
+          current_company_name: null,
+          error_message: null,
+        });
+      }
+
+      if (url.pathname === '/api/companies' && method === 'GET') {
+        return jsonResponse({
+          items: [makeGroupedSampleCompanies()[2]],
+          total: 1,
+          page: 1,
+          page_size: 25,
+          total_pages: 1,
+        });
+      }
+
+      if (
+        url.pathname ===
+          '/api/companies/33333333-3333-4333-8333-333333333333/enrich-description' &&
+        method === 'POST'
+      ) {
+        postCalls.push(url.pathname);
+        return jsonResponse({
+          company_id: '33333333-3333-4333-8333-333333333333',
+          ai_description: 'Global recruitment agency serving HK and SG.',
+        });
+      }
+
+      return jsonResponse({}, { status: 404 });
+    });
+
+    renderCompaniesWorkspace({ enrichmentPollIntervalMs: 60_000 });
+
+    // Failed run alert shows Retry Failed button
+    expect(
+      await screen.findByText(/Enrichment finished with 2 failed companies/i),
+    ).toBeInTheDocument();
+
+    // 1-click Enrich Description updates card in place
+    await user.click(
+      screen.getByRole('button', { name: /Enrich Description/i }),
+    );
+    expect(
+      await screen.findByText('Global recruitment agency serving HK and SG.'),
+    ).toBeInTheDocument();
+
+    // 1-click Retry Failed starts retry run
+    await user.click(screen.getByRole('button', { name: /Retry Failed/i }));
+    expect(
+      await screen.findByText(/Enriching companies · 0\/2/i),
+    ).toBeInTheDocument();
+
+    expect(postCalls).toEqual([
+      '/api/companies/33333333-3333-4333-8333-333333333333/enrich-description',
+      '/api/companies/enrichment-runs/run-failed-9/retry-failed',
+    ]);
+  });
+
+  it('triggers Enrich Missing Companies with expected payload and supports 2-level Company Industry and Country filtering', async () => {
+    const user = userEvent.setup();
+    const startRunBodies: Array<Record<string, unknown>> = [];
+    const companies = makeGroupedSampleCompanies();
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+      const method = (init?.method ?? 'GET').toUpperCase();
+
+      if (url.pathname === '/api/companies/industries') {
+        return jsonResponse({ detail: 'Not Found' }, { status: 404 });
+      }
+      if (url.pathname === '/api/companies/enrichment-runs/current') {
+        return jsonResponse(null);
+      }
+      if (url.pathname === '/api/companies/enrichment-runs' && method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<
+          string,
+          unknown
+        >;
+        startRunBodies.push(body);
+        return jsonResponse({
+          id: 'run-new-42',
+          status: 'running',
+          total_items: 2,
+          pending_items: 2,
+          completed_items: 0,
+          failed_items: 0,
+          mode: 'generate_missing',
+          requested_limit: 50,
+          web_search_enabled: false,
+          current_company_id: null,
+          current_company_name: null,
+          error_message: null,
+        });
+      }
+      if (url.pathname === '/api/companies' && method === 'GET') {
+        return jsonResponse({
+          items: companies,
+          total: companies.length,
+          page: 1,
+          page_size: 25,
+          total_pages: 1,
+        });
+      }
+      return jsonResponse({}, { status: 404 });
+    });
+
+    renderCompaniesWorkspace({ enrichmentPollIntervalMs: 60_000 });
+
+    await screen.findByRole('button', { name: 'Acme Cloud' });
+
+    // Start enrichment run via 1-click button
+    await user.click(
+      screen.getByRole('button', { name: /Enrich Missing Companies/i }),
+    );
+    expect(
+      await screen.findByText(/Enriching companies · 0\/2/i),
+    ).toBeInTheDocument();
+    expect(startRunBodies).toEqual([
+      {
+        mode: 'generate_missing',
+        requested_limit: 50,
+        web_search_enabled: false,
+        regenerate_confirmed: false,
+      },
+    ]);
+
+    // 2-level Company Industry filter works while run is active
+    const l1Select = screen.getByLabelText('Filter by industry sector');
+    const l2Select = screen.getByLabelText('Filter by sub-industry');
+    expect(l2Select).toBeDisabled();
+
+    await user.selectOptions(l1Select, 'tech');
+    expect(l2Select).toBeEnabled();
+    await user.selectOptions(l2Select, 'tech.cloud_saas');
+
+    expect(screen.getByRole('button', { name: 'Acme Cloud' })).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'Michael Page' }),
+    ).not.toBeInTheDocument();
+
+    // Country filter works cleanly
+    await user.selectOptions(screen.getByLabelText('Filter by country'), 'SG');
+    expect(screen.getByRole('button', { name: 'Acme Cloud' })).toBeInTheDocument();
+  });
+});

@@ -2,17 +2,17 @@
 
 ## 1. Slice 0 — Typed Foundation, OpenAPI Codegen & `shadcn/ui` Setup (Execute Immediately After Stage 1 per ADR-0014)
 
-- [ ] 1.1 Configure `frontend/tsconfig.json` (`allowJs: true`, strict mode for `.ts`/`.tsx`) on the existing `Vite + React 19` SPA (no `Next.js` / `NestJS`) and update `frontend/vite.config.js` with `@tailwindcss/vite` (Tailwind CSS v4) and `@/` path alias
-- [ ] 1.2 Install `@tanstack/react-query`, `@tanstack/react-router`, `@tanstack/react-table`, `@tanstack/react-virtual`, `openapi-typescript`, `openapi-fetch`, `openapi-react-query`, and `shadcn/ui` primitives (`Button`, `Input`, `Badge`, `Tabs`, `Sheet`, `Dialog`, `Command`, `Switch`, `Collapsible`)
-- [ ] 1.3 Add `npm run generate:api` script generating `frontend/src/api/generated/schema.d.ts` from FastAPI `/openapi.json` and wrap `<App />` with `QueryClientProvider` and hash-history `TanStack Router` (preserving legacy hash redirects)
-- [ ] 1.4 Document the **Quiet Health & Progressive Disclosure** UI guideline superseding legacy defensive-disclaimer frontend specs
+- [x] 1.1 Configure `frontend/tsconfig.json` (`allowJs: true`, strict mode for `.ts`/`.tsx`) on the existing `Vite + React 19` SPA (no `Next.js` / `NestJS`) and update `frontend/vite.config.js` with `@tailwindcss/vite` (Tailwind CSS v4) and `@/` path alias
+- [x] 1.2 Install `@tanstack/react-query`, `@tanstack/react-router`, `@tanstack/react-table`, `@tanstack/react-virtual`, `openapi-typescript`, `openapi-fetch`, `openapi-react-query`, and `shadcn/ui` primitives (`Button`, `Input`, `Badge`, `Tabs`, `Sheet`, `Dialog`, `Command`, `Switch`, `Collapsible`)
+- [x] 1.3 Add `npm run generate:api` script generating `frontend/src/api/generated/schema.d.ts` from FastAPI `/openapi.json` and wrap `<App />` with `QueryClientProvider` and hash-history `TanStack Router` (preserving legacy hash redirects)
+- [x] 1.4 Document the **Quiet Health & Progressive Disclosure** UI guideline superseding legacy defensive-disclaimer frontend specs
 
 ## 2. Slice 1 — 5-Workspace Shell, `Jobs` Master-Detail Explorer & `Companies` (Execute Immediately After Stage 1 per ADR-0014)
 
-- [ ] 2.1 Rebuild `Sidebar` into Dual-Zone 5-Workspace navigation (**Research**: `Overview`, `Jobs`, `Companies` | **System Ops**: `Collection`, `AI & Leads` | Footer: `Settings`), rebranding away from `JobsDB Ops`
-- [ ] 2.2 Build `Jobs` workspace (`frontend/src/workspaces/jobs/`): sticky Meilisearch bar (Title + Company + Description) and collapsible left Facet Rail (`Country HK/SG`, `Source`, 2-level `Company Industry`, 1-click `Direct Employers Only` toggle, `Skill` combobox, `Company` combobox, `Category`, `Effective Currency` + `Normalized Monthly Salary` bounds, `Experience`, `Date`, 1-click `Saved/Recent Searches`) with instant debounced apply
-- [ ] 2.3 Build virtualized `Jobs` list (`TanStack Table` + `TanStack Virtual`) with folded cross-source duplicate badges and inferred-currency indicators, plus right-hand Master-Detail split preview with `J`/`K` keyboard stepping, clickable Company & Skill chips, `Hiring Contact Evidence` card for `social_post` jobs, 1-click **Enrich This Job**, collapsible *Technical Details*, and `+ Add Job` / `Edit Job` slide-over `Sheet` drawer
-- [ ] 2.4 Rebuild `Companies` workspace (`frontend/src/workspaces/companies/`) displaying global `Canonical Employers` (grouped across Sources & HK/SG), keeping search/filters unlocked during active AI runs, showing job counts with 1-click links to `Jobs`, and providing inline operator overrides for 2-level `Company Industry` and `employer_kind` (`direct` | `agency`)
+- [x] 2.1 Rebuild `Sidebar` into Dual-Zone 5-Workspace navigation (**Research**: `Overview`, `Jobs`, `Companies` | **System Ops**: `Collection`, `AI & Leads` | Footer: `Settings`), rebranding away from `JobsDB Ops`
+- [x] 2.2 Build `Jobs` workspace (`frontend/src/workspaces/jobs/`): sticky Meilisearch bar (Title + Company + Description) and collapsible left Facet Rail (`Country HK/SG`, `Source`, 2-level `Company Industry`, 1-click `Direct Employers Only` toggle, `Skill` combobox, `Company` combobox, `Category`, `Effective Currency` + `Normalized Monthly Salary` bounds, `Experience`, `Date`, 1-click `Saved/Recent Searches`) with instant debounced apply
+- [x] 2.3 Build virtualized `Jobs` list (`TanStack Table` + `TanStack Virtual`) with folded cross-source duplicate badges and inferred-currency indicators, plus right-hand Master-Detail split preview with `J`/`K` keyboard stepping, clickable Company & Skill chips, `Hiring Contact Evidence` card for `social_post` jobs, 1-click **Enrich This Job**, collapsible *Technical Details*, and `+ Add Job` / `Edit Job` slide-over `Sheet` drawer
+- [x] 2.4 Rebuild `Companies` workspace (`frontend/src/workspaces/companies/`) displaying global `Canonical Employers` (grouped across Sources & HK/SG), keeping search/filters unlocked during active AI runs, showing job counts with 1-click links to `Jobs`, and providing inline operator overrides for 2-level `Company Industry` and `employer_kind` (`direct` | `agency`)
 
 ## 3. Slice 2 — Unified `Collection` Control Plane (Execute After Stage 5)
 
