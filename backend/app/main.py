@@ -13,8 +13,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api import router
 from app.api.ai import router as ai_router
 from app.api.category_routes import router as category_router
-from app.api.crawl_admin import router as crawl_admin_router
+from app.api.internal_recommendations import (
+    router as internal_recommendations_router,
+)
 from app.api.progress import router as progress_router
+from app.api.retrieval import router as retrieval_router
 from app.api.stats import router as stats_router
 from app.api.source_classifications import router as source_classification_router
 from app.config import settings
@@ -167,7 +170,8 @@ app.include_router(category_router, prefix="/api")
 app.include_router(progress_router, prefix="/api")
 app.include_router(ai_router)
 app.include_router(stats_router)
-app.include_router(crawl_admin_router, prefix="/api")
+app.include_router(retrieval_router, prefix="/api")
+app.include_router(internal_recommendations_router, prefix="/api")
 app.include_router(source_classification_router, prefix="/api")
 
 

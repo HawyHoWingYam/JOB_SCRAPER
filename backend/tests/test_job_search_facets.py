@@ -10,8 +10,6 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api import jobs as jobs_api
-from app.api.job_search_parser import parse_search_expression
-from app.api.job_search_query import build_search_clause, exact_anchor_fragments
 from app.database import Base
 from app.database import get_db
 from app.job_intelligence.source_attributes import EMPLOYMENT_TYPE_SEEDS
@@ -448,14 +446,7 @@ def test_post_job_search_facets_matches_search_expression_validation():
         engine.dispose()
 
 
-def test_exact_anchor_fragments_are_necessary_under_search_normalization():
-    assert exact_anchor_fragments("ERP") == ("erp",)
-    assert exact_anchor_fragments("data_science") == ("data", "science")
-    assert exact_anchor_fragments("C++") == ("c",)
-    assert exact_anchor_fragments("++") == ()
-
-
-def test_text_search_matches_job_description_only_for_every_clause_type():
+def test_text_search_matches_title_company_and_description():
     db, engine = _facet_session()
     try:
         description_company = Company(
@@ -471,6 +462,12 @@ def test_text_search_matches_job_description_only_for_every_clause_type():
             name="Needle Phrase Company",
             ai_description="Needle phrase appears in Company AI text",
         )
+        unrelated_company = Company(
+            company_id="unrelated-search-company",
+            source_site="jobsdb",
+            source_company_id="unrelated-search-company",
+            name="Unrelated Corp",
+        )
         db.add_all(
             [
                 Job(
@@ -482,15 +479,20 @@ def test_text_search_matches_job_description_only_for_every_clause_type():
                     description="Work with the needle phrase every day.",
                 ),
                 Job(
-                    job_id="metadata-search-non-match",
+                    job_id="title-company-match",
                     source_site="jobsdb",
-                    source_job_id="metadata-search-non-match",
+                    source_job_id="title-company-match",
                     company=metadata_company,
                     title="Needle Phrase Specialist",
                     description="Unrelated duties only.",
-                    ai_summary="Needle phrase appears in the AI summary",
-                    source_classification_name="Needle Phrase Classification",
-                    source_subclassification_name="Needle Phrase Subclassification",
+                ),
+                Job(
+                    job_id="unrelated-non-match",
+                    source_site="jobsdb",
+                    source_job_id="unrelated-non-match",
+                    company=unrelated_company,
+                    title="Unrelated role",
+                    description="Other duties only.",
                 ),
             ]
         )
@@ -505,17 +507,10 @@ def test_text_search_matches_job_description_only_for_every_clause_type():
             ]
         )
         rows = jobs_api._build_query_from_scope(db, scope).all()
-        assert [job.job_id for job, _company in rows] == ["description-search-match"]
-
-        for expression in ("=needle", '"needle phrase"'):
-            clause = parse_search_expression(expression)[0]
-            predicate_sql = str(build_search_clause(clause)).lower()
-            assert "jobs.description" in predicate_sql
-            assert "jobs.title" not in predicate_sql
-            assert "companies" not in predicate_sql
-            assert "ai_summary" not in predicate_sql
-            assert "classification" not in predicate_sql
-            assert "skill" not in predicate_sql
+        assert {job.job_id for job, _company in rows} == {
+            "description-search-match",
+            "title-company-match",
+        }
     finally:
         db.close()
         engine.dispose()
@@ -1009,20 +1004,25 @@ def test_reversed_experience_windows_are_rejected_across_search_endpoints():
 def test_semantic_post_uses_candidate_scope_for_facets(monkeypatch):
     captured = {}
 
-    class FakeEmbeddingModel:
-        def encode(self, _text, *, normalize_embeddings):
-            assert normalize_embeddings is True
-            return [0.5]
+    class _EmptyQuery:
+        def order_by(self, *_args, **_kwargs):
+            return self
+
+        def limit(self, *_args, **_kwargs):
+            return self
+
+        def all(self):
+            return []
 
     monkeypatch.setattr(
         retrieval_service_module,
         "build_lexical_query",
-        lambda _db, scope: scope,
+        lambda _db, _scope: _EmptyQuery(),
     )
     monkeypatch.setattr(
-        retrieval_service_module,
-        "fetch_embedding_rows",
-        lambda _query, **_kwargs: [],
+        retrieval_service_module.RetrievalService,
+        "_resolve_meilisearch_service",
+        lambda _self: None,
     )
 
     def fake_build_facets(_service, scope):
@@ -1032,10 +1032,7 @@ def test_semantic_post_uses_candidate_scope_for_facets(monkeypatch):
     monkeypatch.setattr(JobSearchFacets, "build", fake_build_facets)
 
     async def fake_retrieval_api(request, *, layer_summaries):
-        return retrieval_service_module.RetrievalService(
-            object(),
-            query_embedding_model=FakeEmbeddingModel(),
-        ).search(
+        return retrieval_service_module.RetrievalService(object()).search(
             request,
             layer_summaries=layer_summaries,
         )

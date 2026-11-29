@@ -1,16 +1,10 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-import json
-from pathlib import Path
-import sys
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
-import scrapy
-from scrapy.http import HtmlResponse, TextResponse
 
 from app.crawl_modes import resolve_crawl_mode
 from app.crawl_control.contracts import (
@@ -53,15 +47,6 @@ from app.source_classifications.domain import SourceQueryTarget
 from scripts import ctgoodjobs_standalone_crawl as ctgoodjobs_crawl
 from scripts import jobsdb_standalone_crawl as jobsdb_crawl
 from scripts import offertoday_standalone_crawl as offertoday_crawl
-
-
-SCRAPY_PROJECT = Path(__file__).resolve().parents[1] / "scrapy_project"
-if str(SCRAPY_PROJECT) not in sys.path:
-    sys.path.insert(0, str(SCRAPY_PROJECT))
-
-from job_scraper_spiders.spiders import ctgoodjobs as ctgoodjobs_spider_module  # noqa: E402
-from job_scraper_spiders.spiders import jobsdb as jobsdb_spider_module  # noqa: E402
-from job_scraper_spiders.spiders import offertoday as offertoday_spider_module  # noqa: E402
 
 
 @pytest.mark.parametrize(
@@ -468,150 +453,6 @@ async def test_jobsdb_first_page_probe_is_reused_within_page_budget() -> None:
     assert scraper.requested_pages == [1, 2]
     assert budget.requested_pages == 2
     assert staged_pages == [2, 1]
-
-
-def test_planned_scrapy_requests_use_frozen_order_and_do_not_chain_detail(
-    monkeypatch,
-) -> None:
-    jobsdb_plan = _runtime_plan(
-        "jobsdb",
-        ("jobsdb:1200", "jobsdb:6281"),
-    )
-    monkeypatch.setattr(
-        jobsdb_spider_module,
-        "load_listing_runtime_plan_for_worker",
-        lambda *_args, **_kwargs: jobsdb_plan,
-    )
-    jobsdb = jobsdb_spider_module.JobsdbSpider(crawl_job_id=str(uuid4()))
-    jobsdb_requests = list(jobsdb.start_requests())
-    jobsdb_params = [parse_qs(urlsplit(request.url).query) for request in jobsdb_requests]
-    assert [item["classification"][0] for item in jobsdb_params] == [
-        "1200",
-        "1200",
-        "6281",
-        "6281",
-    ]
-    assert [item["page"][0] for item in jobsdb_params] == ["1", "2", "1", "2"]
-    assert all(request.meta["dont_retry"] is True for request in jobsdb_requests)
-    monkeypatch.setattr(
-        jobsdb_spider_module,
-        "parse_listing_search",
-        lambda _data: {
-            "jobs": [{"external_id": "job-1", "title": "Engineer"}]
-        },
-    )
-    jobsdb_items = list(
-        jobsdb._parse_listing(
-            TextResponse(
-                url=jobsdb_requests[-1].url,
-                body=b"{}",
-                encoding="utf-8",
-            ),
-            category_id="jobsdb:6281",
-            page=2,
-        )
-    )
-    assert not any(isinstance(item, scrapy.Request) for item in jobsdb_items)
-
-    ctgoodjobs_plan = _runtime_plan(
-        "ctgoodjobs",
-        ("ctgoodjobs:021", "ctgoodjobs:001"),
-    )
-    monkeypatch.setattr(
-        ctgoodjobs_spider_module,
-        "load_listing_runtime_plan_for_worker",
-        lambda *_args, **_kwargs: ctgoodjobs_plan,
-    )
-    ctgoodjobs = ctgoodjobs_spider_module.CtgoodjobsSpider(
-        crawl_job_id=str(uuid4())
-    )
-    ctgoodjobs_requests = list(ctgoodjobs.start_requests())
-    assert [request.url for request in ctgoodjobs_requests] == [
-        "https://jobs.ctgoodjobs.hk/jobs/jobs-in-information-technology",
-        "https://jobs.ctgoodjobs.hk/jobs/jobs-in-information-technology?page=2",
-        "https://jobs.ctgoodjobs.hk/jobs/jobs-in-accounting-auditing",
-        "https://jobs.ctgoodjobs.hk/jobs/jobs-in-accounting-auditing?page=2",
-    ]
-    assert all(
-        request.meta["dont_retry"] is True
-        for request in ctgoodjobs_requests
-    )
-    monkeypatch.setattr(
-        ctgoodjobs_spider_module,
-        "parse_category",
-        lambda *_args, **_kwargs: {
-            "job_ids": ["job-1"],
-            "job_urls": ["https://jobs.ctgoodjobs.hk/job/job-1"],
-            "errors": [],
-        },
-    )
-    ctgoodjobs_items = list(
-        ctgoodjobs._parse_listing_page(
-            HtmlResponse(
-                url=ctgoodjobs_requests[-1].url,
-                body=b"<html></html>",
-                encoding="utf-8",
-            ),
-            **ctgoodjobs_requests[-1].cb_kwargs,
-        )
-    )
-    assert not any(isinstance(item, scrapy.Request) for item in ctgoodjobs_items)
-
-    offertoday_adapter = OfferTodaySourceClassificationAdapter()
-    offertoday_catalog = offertoday_adapter.discover()
-    root_node = next(
-        node
-        for node in offertoday_catalog.nodes
-        if node.classification_id == "offertoday:118000"
-    )
-    child_id = next(
-        node.classification_id
-        for node in offertoday_catalog.nodes
-        if node.parent_node_key == root_node.node_key
-        and node.classification_id is not None
-    )
-    offertoday_plan = _offertoday_adaptive_runtime_plan(
-        (
-            ("offertoday:118000", "native_top_level", ""),
-            (child_id, "native_child", ""),
-            ("offertoday:118000", "keyword", "Java"),
-            ("offertoday:118000", "keyword", "Python"),
-        ),
-    )
-    monkeypatch.setattr(
-        offertoday_spider_module,
-        "load_listing_runtime_plan_for_worker",
-        lambda *_args, **_kwargs: offertoday_plan,
-    )
-    offertoday = offertoday_spider_module.OfferTodaySpider(
-        crawl_job_id=str(uuid4()),
-        keywords="tampered",
-        max_pages="999",
-    )
-    offertoday_requests = [
-        offertoday._build_next_listing_request() for _ in range(8)
-    ]
-    payloads = [json.loads(request.body) for request in offertoday_requests]
-    assert all(request.url.endswith("/recommend/search/list") for request in offertoday_requests)
-    assert [payload["page"] for payload in payloads] == [1, 2] * 4
-    assert [payload["keyword"] for payload in payloads] == [
-        "",
-        "",
-        "",
-        "",
-        "Java",
-        "Java",
-        "Python",
-        "Python",
-    ]
-    assert all("rcdType" not in payload for payload in payloads)
-    assert all(
-        request.meta["dont_retry"] is True
-        for request in offertoday_requests
-    )
-    assert len(offertoday._listing_tasks) == 0
-    offertoday._listing_tasks.clear()
-    assert list(offertoday._next_listing_or_detail()) == []
 
 
 @pytest.mark.asyncio

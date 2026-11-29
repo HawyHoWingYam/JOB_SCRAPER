@@ -37,7 +37,6 @@ from app.models.event_outbox import EventOutbox
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence
 from app.models.related_jobs_snapshot import JobRelatedJobsSnapshot
-from app.models.job_embedding import EMBEDDING_DIMENSIONS, JobEmbedding
 from app.models.source_job_attributes import (
     SOURCE_JOB_ATTRIBUTE_TABLES,
     EmploymentType,
@@ -85,7 +84,6 @@ def product_contract_db():
         Job.__table__,
         ManualJobEvidence.__table__,
         JobRelatedJobsSnapshot.__table__,
-        JobEmbedding.__table__,
         EventOutbox.__table__,
         *SOURCE_JOB_ATTRIBUTE_TABLES,
         *CURRENT_TAXONOMY_TABLES,
@@ -320,20 +318,9 @@ def _seed_related_job_recommendation_state(db) -> dict[str, object]:
     state = _seed_rich_job_detail_state(db)
     now = state["now"]
     source_job = db.get(Job, state["job_id"])
-    vector_tail = [0.0] * (EMBEDDING_DIMENSIONS - 2)
-    db.add(
-        JobEmbedding(
-            job_id=source_job.id,
-            embedding_dimensions=EMBEDDING_DIMENSIONS,
-            document_text="Platform Engineer Python",
-            document_hash="8" * 64,
-            embedding=[1.0, 0.0, *vector_tail],
-            updated_at=now,
-        )
-    )
 
     candidates: list[Job] = []
-    for index, (title, employment_label, embedding_prefix) in enumerate(
+    for index, (title, employment_label, _embedding_prefix) in enumerate(
         (
             ("Related Platform Engineer", "Contract", (1.0, 0.0)),
             ("Related Backend Engineer", "Temporary", (0.9, 0.1)),
@@ -374,27 +361,17 @@ def _seed_related_job_recommendation_state(db) -> dict[str, object]:
                 ),
             ),
         )
-        db.add_all(
-            [
-                CurrentJobSkillAssignment(
-                    job_id=candidate.id,
-                    skill_code=state["current_skill_code"],
-                    taxonomy="skill",
-                    source="ai-extraction",
-                    confidence=0.9,
-                    provenance={"method": "ai-extraction"},
-                    mention_count=1,
-                    updated_at=now,
-                ),
-                JobEmbedding(
-                    job_id=candidate.id,
-                    embedding_dimensions=EMBEDDING_DIMENSIONS,
-                    document_text=title,
-                    document_hash=("9" if index == 1 else "a") * 64,
-                    embedding=[*embedding_prefix, *vector_tail],
-                    updated_at=now,
-                ),
-            ]
+        db.add(
+            CurrentJobSkillAssignment(
+                job_id=candidate.id,
+                skill_code=state["current_skill_code"],
+                taxonomy="skill",
+                source="ai-extraction",
+                confidence=0.9,
+                provenance={"method": "ai-extraction"},
+                mention_count=1,
+                updated_at=now,
+            )
         )
         candidates.append(candidate)
 

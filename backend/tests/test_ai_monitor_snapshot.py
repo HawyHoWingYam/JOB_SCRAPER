@@ -14,7 +14,7 @@ from app.api import ai as ai_api
 from app.database import Base, get_db
 from app.models import EnrichmentRun
 from app.services.enrichment_run_service import EnrichmentRunService
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 from test_salary_search_ranges import snapshot
 
 

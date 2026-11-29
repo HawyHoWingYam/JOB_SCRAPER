@@ -527,7 +527,7 @@ def test_target_verification_requires_canonical_employment_type_registry() -> No
     assert verify_target_state(db_engine=engine, metadata=metadata).clean
 
 
-def test_post_cutover_verification_allows_runtime_but_requires_every_embedding() -> (
+def test_post_cutover_verification_allows_runtime_and_rejects_retired_job_embeddings() -> (
     None
 ):
     metadata = MetaData()
@@ -535,17 +535,6 @@ def test_post_cutover_verification_allows_runtime_but_requires_every_embedding()
         "jobs",
         metadata,
         Column("id", Integer, primary_key=True),
-    )
-    embeddings = Table(
-        "job_embeddings",
-        metadata,
-        Column(
-            "job_id",
-            Integer,
-            ForeignKey("jobs.id"),
-            primary_key=True,
-        ),
-        Column("embedding_dimensions", Integer, nullable=False),
     )
     runtime = Table(
         "crawl_jobs",
@@ -558,22 +547,25 @@ def test_post_cutover_verification_allows_runtime_but_requires_every_embedding()
         connection.execute(jobs.insert(), ({"id": 1}, {"id": 2}))
         connection.execute(runtime.insert(), {"id": 1})
 
-    missing = verify_post_cutover_state(db_engine=engine, metadata=metadata)
-    assert not missing.clean
-    assert "jobs=2, embeddings=0" in missing.issues[0]
-    assert "jobs missing post-cutover embeddings: 2" in missing.issues
-    assert not any("crawl_jobs" in issue for issue in missing.issues)
+    clean_report = verify_post_cutover_state(db_engine=engine, metadata=metadata)
+    assert clean_report.clean
+    assert not any("crawl_jobs" in issue for issue in clean_report.issues)
 
-    with engine.begin() as connection:
-        connection.execute(
-            embeddings.insert(),
-            (
-                {"job_id": 1, "embedding_dimensions": 384},
-                {"job_id": 2, "embedding_dimensions": 384},
-            ),
-        )
-
-    assert verify_post_cutover_state(db_engine=engine, metadata=metadata).clean
+    # Retired job_embeddings table must be rejected if still present in the schema.
+    legacy_metadata = MetaData()
+    Table("jobs", legacy_metadata, Column("id", Integer, primary_key=True))
+    Table("crawl_jobs", legacy_metadata, Column("id", Integer, primary_key=True))
+    Table(
+        "job_embeddings",
+        legacy_metadata,
+        Column("job_id", Integer, ForeignKey("jobs.id"), primary_key=True),
+        Column("embedding_dimensions", Integer, nullable=False),
+    )
+    legacy_engine = create_engine("sqlite:///:memory:")
+    legacy_metadata.create_all(legacy_engine)
+    stale = verify_post_cutover_state(db_engine=legacy_engine, metadata=metadata)
+    assert not stale.clean
+    assert any("job_embeddings" in issue for issue in stale.issues)
 
 
 def test_operator_cli_contains_no_backup_restore_rollback_or_version_command() -> None:

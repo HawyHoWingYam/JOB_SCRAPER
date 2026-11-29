@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-import json
 from pathlib import Path
-import sys
 from types import SimpleNamespace
 
 import httpx
@@ -22,29 +20,17 @@ from app.source_classifications.domain import (
     validate_catalog,
     validate_compiled_catalog,
 )
-from app.sources.jobsdb import request as jobsdb_request_module
-from app.sources.offertoday.constants import build_offertoday_listing_payload
-
-
-SCRAPY_PROJECT = Path(__file__).resolve().parents[1] / "scrapy_project"
-if str(SCRAPY_PROJECT) not in sys.path:
-    sys.path.insert(0, str(SCRAPY_PROJECT))
-
-from app.source_classifications.runtime import (  # noqa: E402
+from app.source_classifications.runtime import (
     OrdinarySourceQueryPlan,
     ResolvedSourceQueryTarget,
 )
-from job_scraper_spiders.spiders import jobsdb as jobsdb_spider_module  # noqa: E402
-from job_scraper_spiders.spiders import ctgoodjobs as ctgoodjobs_spider_module  # noqa: E402
-from job_scraper_spiders.spiders import offertoday as offertoday_spider_module  # noqa: E402
-from job_scraper_spiders.spiders.ctgoodjobs import CtgoodjobsSpider  # noqa: E402
-from job_scraper_spiders.spiders.jobsdb import JobsdbSpider  # noqa: E402
-from job_scraper_spiders.spiders.offertoday import OfferTodaySpider  # noqa: E402
-from scripts import offertoday_standalone_crawl as offertoday_crawl  # noqa: E402
-from scripts import ctgoodjobs_standalone_crawl as ctgoodjobs_crawl  # noqa: E402
+from app.sources.jobsdb import request as jobsdb_request_module
+from app.sources.offertoday.constants import build_offertoday_listing_payload
+from scripts import ctgoodjobs_standalone_crawl as ctgoodjobs_crawl
+from scripts import offertoday_standalone_crawl as offertoday_crawl
 
 
-def test_jobsdb_selected_classification_reaches_every_final_listing_request(monkeypatch):
+def test_jobsdb_selected_classification_reaches_every_final_listing_request():
     adapter = JobsDBSourceClassificationAdapter()
     catalog = adapter.discover()
     nodes = {
@@ -77,33 +63,10 @@ def test_jobsdb_selected_classification_reaches_every_final_listing_request(monk
         request.url.params["classification"] for request in captured
     ]
 
-    monkeypatch.setattr(
-        jobsdb_spider_module,
-        "load_source_query_plan",
-        lambda _source, _ids: OrdinarySourceQueryPlan(
-            source_site="jobsdb",
-            entries=(
-                ResolvedSourceQueryTarget(nodes["jobsdb:1200"], first_target),
-                ResolvedSourceQueryTarget(nodes["jobsdb:6281"], second_target),
-            ),
-        ),
-    )
-    spider = JobsdbSpider(category_ids="1200,6281", max_pages="1")
-    scrapy_requests = list(spider.start_requests())
-    scrapy_classifications = [
-        request.url.split("classification=", 1)[1].split("&", 1)[0]
-        for request in scrapy_requests
-    ]
-
     assert standalone_classifications == ["1200", "6281"]
-    assert scrapy_classifications == ["1200", "6281"]
     assert (
         category_scraper_module.build_jobsdb_search_params
         is jobsdb_request_module.build_jobsdb_search_params
-    )
-    assert (
-        jobsdb_spider_module.build_jobsdb_search_url
-        is jobsdb_request_module.build_jobsdb_search_url
     )
     assert first_target.fingerprint != second_target.fingerprint
 
@@ -140,55 +103,6 @@ def test_ctgoodjobs_catalog_compiles_known_native_paths_without_slug_guessing():
                 },
             )
         )
-
-
-def test_ctgoodjobs_spider_uses_registry_paths_and_rejects_unknown_before_request(
-    monkeypatch,
-):
-    adapter = CTgoodjobsSourceClassificationAdapter(
-        category_provider=get_static_ctgoodjobs_categories
-    )
-    catalog = adapter.discover()
-    nodes = {node.classification_id: node for node in catalog.nodes}
-    information_technology = adapter.compile(nodes["ctgoodjobs:021"])[0]
-    accounting = adapter.compile(nodes["ctgoodjobs:001"])[0]
-    monkeypatch.setattr(
-        ctgoodjobs_spider_module,
-        "load_source_query_plan",
-        lambda _source, _ids: OrdinarySourceQueryPlan(
-            source_site="ctgoodjobs",
-            entries=(
-                ResolvedSourceQueryTarget(
-                    nodes["ctgoodjobs:021"], information_technology
-                ),
-                ResolvedSourceQueryTarget(nodes["ctgoodjobs:001"], accounting),
-            ),
-        ),
-    )
-
-    requests = list(
-        CtgoodjobsSpider(
-            category_ids="ctgoodjobs:021,ctgoodjobs:001",
-            max_pages="1",
-        ).start_requests()
-    )
-    assert [request.url for request in requests] == [
-        "https://jobs.ctgoodjobs.hk/jobs/jobs-in-information-technology",
-        "https://jobs.ctgoodjobs.hk/jobs/jobs-in-accounting-auditing",
-    ]
-    assert all(request.meta["playwright"] is True for request in requests)
-    assert CtgoodjobsSpider.custom_settings["PLAYWRIGHT_LAUNCH_OPTIONS"] == {
-        "headless": True
-    }
-
-    def reject_unknown(_source, _ids):
-        raise ValueError("Unknown Source Classification")
-
-    monkeypatch.setattr(
-        ctgoodjobs_spider_module, "load_source_query_plan", reject_unknown
-    )
-    with pytest.raises(ValueError, match="Unknown Source Classification"):
-        list(CtgoodjobsSpider(category_ids="ctgoodjobs:999").start_requests())
 
 
 @pytest.mark.asyncio
@@ -491,7 +405,7 @@ def test_offertoday_validation_smokes_reuse_one_isolated_browser_session(monkeyp
     assert not Path(captured_profiles[0]).exists()
 
 
-def test_offertoday_scrapy_requests_consume_registry_native_targets(
+def test_offertoday_standalone_requests_consume_registry_native_targets(
     monkeypatch,
 ):
     adapter = OfferTodaySourceClassificationAdapter()
@@ -506,7 +420,7 @@ def test_offertoday_scrapy_requests_consume_registry_native_targets(
     )
     leaf_target = adapter.compile(nodes[leaf_id])[0]
     monkeypatch.setattr(
-        offertoday_spider_module,
+        offertoday_crawl,
         "load_source_query_plan",
         lambda _source, _ids: OrdinarySourceQueryPlan(
             source_site="offertoday",
@@ -517,31 +431,14 @@ def test_offertoday_scrapy_requests_consume_registry_native_targets(
         ),
     )
 
-    spider = OfferTodaySpider(category_ids="118000,118101", max_pages="1")
-    requests = [spider._build_next_listing_request(), spider._build_next_listing_request()]
-    payloads = [json.loads(request.body) for request in requests]
-
-    assert [request.url for request in requests] == [
-        "https://www.offertoday.com/wapi/geek/recommend/list",
-        "https://www.offertoday.com/wapi/geek/recommend/list",
-    ]
-    assert [payload["jobFunctionCodes"] for payload in payloads] == [
-        [118000],
-        [int(leaf_target.payload["category_code"])],
-    ]
-    assert all(payload["keyword"] == "" for payload in payloads)
-    assert all(payload["rcdType"] == 7 for payload in payloads)
-
-    monkeypatch.setattr(
-        offertoday_crawl,
-        "load_source_query_plan",
-        offertoday_spider_module.load_source_query_plan,
-    )
     standalone_conditions = offertoday_crawl._build_request_listing_conditions(
         "offertoday:118000",
         keywords=[],
     )
-    assert [(item.category_id, item.keyword, item.endpoint, item.rcd_type) for item in standalone_conditions] == [
+    assert [
+        (item.category_id, item.keyword, item.endpoint, item.rcd_type)
+        for item in standalone_conditions
+    ] == [
         (118000, "", "browse", 7),
         (int(leaf_target.payload["category_code"]), "", "browse", 7),
     ]
@@ -553,8 +450,6 @@ def test_offertoday_scrapy_requests_consume_registry_native_targets(
         (item.category_id, item.keyword, item.search_family)
         for item in explicit_keyword_conditions
     ] == [(None, "python", "explicit_keyword")]
-    with pytest.raises(ValueError, match="Invalid OfferToday"):
-        OfferTodaySpider(category_ids="not-a-classification")
 
     def reject_unknown(_source, _ids):
         raise ValueError("Unknown Source Classification")
@@ -562,16 +457,11 @@ def test_offertoday_scrapy_requests_consume_registry_native_targets(
     monkeypatch.setattr(
         offertoday_crawl, "load_source_query_plan", reject_unknown
     )
-    monkeypatch.setattr(
-        offertoday_spider_module, "load_source_query_plan", reject_unknown
-    )
     with pytest.raises(ValueError, match="Unknown Source Classification"):
         offertoday_crawl._build_request_listing_conditions(
             "offertoday:999",
             keywords=[],
         )
-    with pytest.raises(ValueError, match="Unknown Source Classification"):
-        OfferTodaySpider(category_ids="offertoday:999")
 
 
 def test_every_queryable_node_compiles_with_matching_deterministic_semantics():

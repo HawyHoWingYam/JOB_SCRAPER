@@ -17,7 +17,7 @@ def create_app():
     from app.api.crawl_jobs import router
     from app.api.crawl_control import router as control_router
     from app.database import engine
-    from scripts.bootstrap_db import bootstrap_database
+    from tests.db_test_helpers import bootstrap_database
     from sqlalchemy.orm import sessionmaker
     from test_crawl_read_responsiveness import (
         crawl_read_state, seed_crawl_reads, seed_crawl_issue_examples,

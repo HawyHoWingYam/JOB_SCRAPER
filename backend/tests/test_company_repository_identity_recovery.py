@@ -25,7 +25,7 @@ from app.models.event_outbox import EventOutbox
 from app.models.job import Job
 from app.repositories.company_repository import CompanyRepository
 from app.repositories.job_repository import JobRepository
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 
 
 @pytest.fixture()

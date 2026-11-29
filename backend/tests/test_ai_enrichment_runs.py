@@ -39,7 +39,7 @@ from app.services.ai_enrichment_service import AIEnrichmentService
 from app.job_intelligence.enrichment_evidence import (
     JobEnrichmentEvidence, source_enrichment_input_fingerprint,
 )
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 
 
 @pytest.fixture

@@ -15,7 +15,7 @@ from sqlalchemy.orm import sessionmaker
 from app.api.stats import get_skill_stats, router
 from app.database import Base, get_db
 from app.models import Company, CurrentJobSkillAssignment, CurrentTaxonomyNodeRecord, Job
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 
 
 @pytest.fixture

@@ -15,8 +15,7 @@ from app.api.companies import router
 from app.database import Base, get_db
 from app.models import Company
 from app.utils.company_descriptions import COMPANY_DESCRIPTION_WHITESPACE
-from scripts.bootstrap_db import bootstrap_database
-from scripts.upgrade_company_list_indexes import upgrade_company_list_indexes
+from tests.db_test_helpers import bootstrap_database, ensure_schema_indexes
 from test_salary_search_ranges import snapshot
 
 
@@ -159,8 +158,8 @@ def test_status_indexes_preserve_api_results_and_database_snapshot(
     assert PENDING_INDEX not in _index_names(_status_plan(engine, "pending", 1))
     assert READY_INDEX not in _index_names(_status_plan(engine, "ready", 1))
 
-    upgrade_company_list_indexes(engine)
-    upgrade_company_list_indexes(engine)
+    ensure_schema_indexes(engine)
+    ensure_schema_indexes(engine)
     with engine.begin() as connection:
         connection.execute(text("ANALYZE companies"))
 

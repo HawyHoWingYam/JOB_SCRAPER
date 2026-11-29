@@ -21,15 +21,14 @@ from sqlalchemy.orm import sessionmaker
 from app.api import jobs as jobs_api, retrieval
 from app.database import Base, get_db
 from app.models import Company, Job
-from app.models.job_embedding import JobEmbedding
 from app.models.source_job_attributes import (
     JobEmploymentType, JobSourceClassificationPath, JobSourceClassificationPathNode,
 )
 from app.schemas.job_search import JobSearchScopeSchema
-from app.search.embedding_contract import EMBEDDING_DIMENSIONS, EMBEDDING_DOCUMENT_CONTRACT
+from app.search.embedding_contract import EMBEDDING_DIMENSIONS
 from app.services import retrieval_service
 from app.services.retrieval_client import RetrievalClient
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 
 WIDE = '原始資料 AI "quoted",\n' * 1024
 MODES = [("lexical", "Python"), ("semantic", ""), ("hybrid", ""),
@@ -78,11 +77,6 @@ def seed(db):
             db.add(JobSourceClassificationPathNode(path_id=path.id, source_site="jobsdb",
                 source_position=0, native_depth=0, source_classification_id="jobsdb:projection",
                 native_id="projection", label="Platform / 系統"))
-        if description is not None:
-            db.add(JobEmbedding(job_id=job.id, document_text=description,
-                document_hash=sha256(description.encode()).hexdigest(),
-                document_contract=EMBEDDING_DOCUMENT_CONTRACT,
-                embedding=ControlledModel().encode("Python", normalize_embeddings=True)))
     db.add(Job(job_id="projection-deleted", company_id=companies[0].id,
                title="Deleted", description="Python", is_deleted=True))
     db.flush()

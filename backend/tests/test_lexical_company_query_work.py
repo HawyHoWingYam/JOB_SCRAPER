@@ -13,7 +13,7 @@ from sqlalchemy.orm import joinedload, sessionmaker
 
 from app.api import jobs as jobs_api
 from app.api.job_search_parser import parse_search_expression
-from app.api.job_search_query import apply_parsed_clauses
+from app.api.jobs_routes.search import _apply_sql_text_clauses
 from app.database import Base, get_db
 from app.models import Company, Job
 from app.models.current_taxonomy import (
@@ -23,7 +23,7 @@ from app.models.current_taxonomy import (
 from app.models.source_job_attributes import JobEmploymentType
 from app.schemas.job_search import JobSearchScopeSchema, JobSearchFacetsSchema
 from app.services.job_search_facets import JobSearchFacets, _scope_without_fields
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 from tests.test_classification_facet_catalog import seed_catalog
 
 
@@ -119,7 +119,7 @@ def original_query(db, search_scope):
         .options(joinedload(Job.company), *jobs_api._source_attribute_load_options())
     )
     for layer in search_scope.layers:
-        query = apply_parsed_clauses(
+        query = _apply_sql_text_clauses(
             query, parse_search_expression(layer.text_expression)
         )
         query = jobs_api._apply_structured_filters(query, layer.structured_filters)

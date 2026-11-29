@@ -20,12 +20,11 @@ from app.models.current_taxonomy import (
     CurrentTaxonomyAliasRecord,
     CurrentTaxonomyNodeRecord,
 )
-from app.models.job_embedding import JobEmbedding
 from app.models.source_job_attributes import JobSourceAttributeProjection
 from app.schemas.job_search import JobSearchRequestSchema
-from app.search.embedding_contract import EMBEDDING_DIMENSIONS, EMBEDDING_DOCUMENT_CONTRACT
+from app.search.embedding_contract import EMBEDDING_DIMENSIONS
 from app.services.retrieval_service import RetrievalService
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 
 
 MISSING_NAME = "Retired Skill 中文"
@@ -73,9 +72,6 @@ def seed(db):
         db.add(job)
         db.flush()
         db.add(JobSourceAttributeProjection(job_id=job.id, source_site=source, evidence_hash="a" * 64))
-        db.add(JobEmbedding(job_id=job.id, document_text=job.description,
-                           document_hash=hashlib.sha256(job.description.encode()).hexdigest(),
-                           document_contract=EMBEDDING_DOCUMENT_CONTRACT, embedding=VECTOR))
         if skill:
             db.add(CurrentJobSkillAssignment(job_id=job.id, taxonomy="skill", skill_code=skill,
                                             source="operator", provenance={}, mention_count=1))

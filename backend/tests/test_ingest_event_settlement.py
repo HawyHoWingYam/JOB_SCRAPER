@@ -18,7 +18,7 @@ from app.models.crawl_job import CrawlJob, CrawlJobEvent
 from app.models.crawl_job_listing import CrawlJobListing
 from app.models.event_outbox import EventOutbox
 from app.utils.time import utc_now
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 from tests import test_ingest_worker_io as owned
 
 broker = owned.broker

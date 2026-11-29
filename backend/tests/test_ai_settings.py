@@ -179,3 +179,31 @@ async def test_ai_configuration_test_preserves_profile_readiness_diagnostic(
     assert raised.value.detail["error_message"] == expected_message
     assert fake_service.recorded_error == expected_message
     assert fake_db.commits == 1
+
+
+def test_update_settings_encrypts_persisted_api_key_when_app_secret_key_is_set(
+    monkeypatch,
+):
+    from cryptography.fernet import Fernet
+
+    from app.config import settings
+    from app.security import ENC_PREFIX
+
+    monkeypatch.setattr(
+        settings, "app_secret_key", Fernet.generate_key().decode("ascii")
+    )
+    engine, db = _session()
+    try:
+        service = AIRuntimeSettingsService(db)
+        row = service.update_settings(_configured_company_payload())
+        assert row.company_custom_api_key is not None
+        assert row.company_custom_api_key.startswith(ENC_PREFIX)
+        assert "secret" not in row.company_custom_api_key
+        assert service.get_effective_settings("companies").custom_api_key == "secret"
+        persisted = service.serialize_persisted_config(row)
+        assert persisted["company_custom"]["has_api_key"] is True
+        assert persisted["company_custom"]["api_key_preview"] == "******"
+        assert persisted["company_custom"]["api_key_unreadable"] is False
+    finally:
+        db.close()
+        engine.dispose()

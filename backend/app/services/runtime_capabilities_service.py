@@ -129,13 +129,12 @@ def _runtime_status(scope: str) -> dict[str, Any]:
     return status
 
 
-def _sidecar_capability(url: str | None, *, configured_reason: str) -> dict[str, Any]:
-    configured = bool((url or "").strip())
+def _in_process_capability() -> dict[str, Any]:
     return {
-        "available": configured,
-        "configured": configured,
-        "url_configured": configured,
-        "reason": None if configured else configured_reason,
+        "available": True,
+        "configured": True,
+        "in_process": True,
+        "reason": None,
     }
 
 
@@ -193,20 +192,14 @@ def get_scheduler_runtime_status() -> dict:
 
 
 def build_runtime_capabilities() -> dict[str, Any]:
-    retrieval = _sidecar_capability(
-        settings.retrieval_api_url,
-        configured_reason="retrieval_api_url_not_configured",
-    )
-    recommendations = _sidecar_capability(
-        settings.recommendation_api_url,
-        configured_reason="recommendation_api_url_not_configured",
-    )
+    retrieval = _in_process_capability()
+    recommendations = _in_process_capability()
     scheduler = get_scheduler_runtime_status()
 
     return {
         "search": {
             "lexical": {"available": True, "reason": None},
-            "semantic": retrieval,
+            "semantic": dict(retrieval),
             "hybrid": dict(retrieval),
             "export": {
                 "lexical": {"available": True, "reason": None},

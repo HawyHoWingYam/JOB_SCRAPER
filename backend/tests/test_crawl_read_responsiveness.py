@@ -24,8 +24,7 @@ from app.models.crawl_job_listing import CrawlJobListing
 from app.models.crawl_run import CrawlRun
 from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.repositories.crawl_job_execution_repository import CrawlJobExecutionRepository
-from app.repositories.crawl_run_repository import CrawlRunRepository
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 from test_dispatch_plan_service import _classification_fixture, _listing_content, _ready
 
 
@@ -379,18 +378,13 @@ def test_crawl_runtime_history_reads_are_stable_under_timestamp_ties(database):
         db.flush()
 
         execution_repository = CrawlJobExecutionRepository()
-        run_repository = CrawlRunRepository()
         latest = execution_repository.get_latest_active_for_job(db, crawl_job.id)
         active = execution_repository.list_active(db)
         stopped = execution_repository.list_stop_requested(db)
-        source_runs = run_repository.list_by_source(db, "jobsdb", limit=3)
-        job_runs = run_repository.get_by_crawl_job_id(db, crawl_job.id)
 
     assert latest.id.int == 4204
     assert [execution.id.int for execution in active] == [4101, 4102, 4103, 4104, 4201, 4202, 4203, 4204]
     assert [execution.id.int for execution in stopped] == [4201, 4202, 4203, 4204]
-    assert [run.id.int for run in source_runs] == [4304, 4303, 4302]
-    assert [run.id.int for run in job_runs] == [4304, 4303, 4302, 4301]
 
 
 def test_crawl_issue_reads_keep_retained_faults_and_informational_audit(client, database):

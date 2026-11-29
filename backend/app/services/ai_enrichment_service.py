@@ -23,6 +23,7 @@ from app.job_intelligence.enrichment_evidence import (
 )
 from app.models.job import Job
 from app.database import SessionLocal
+from app.search.meilisearch_service import sync_job_id_best_effort
 from app.services.job_recommendation_service import JobRecommendationService
 from app.services.job_role_mode import resolve_job_role_mode
 from app.services.related_jobs_service import RelatedJobsService
@@ -248,6 +249,7 @@ class AIEnrichmentService:
                 enrichment_input.evidence.evidence_hash
             )
         db.commit()
+        sync_job_id_best_effort(db, job.id)
 
     @staticmethod
     def _refresh_job_for_update(job: Job, db: Session, *, job_id: UUID) -> bool:

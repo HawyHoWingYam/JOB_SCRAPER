@@ -24,7 +24,7 @@ from app.models.event_outbox import EventOutbox
 from app.services.ai_runtime_settings_service import AIRuntimeSettingsService
 from app.services.enrichment_run_service import EnrichmentRunService
 from app.workers import run_enrichment_worker as module
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 from tests.e2e.manual_job_test_support import PrefixedRedis
 from tests.e2e.settings_readiness_smoke_api import seed_ready_profiles
 

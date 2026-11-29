@@ -269,22 +269,11 @@ def test_bulk_freshness_empty_and_unavailable_ids_are_bounded(evidence_client):
 
 @pytest.mark.parametrize("mode", ("lexical", "semantic", "hybrid"))
 def test_retrieval_modes_share_saved_analysis_evidence(evidence_client, mode):
-    from app.models.job_embedding import JobEmbedding
     from app.schemas.job_search import JobSearchRequestSchema
     from app.services.retrieval_service import RetrievalService
 
     client, factory, _ids = evidence_client
     with factory() as db:
-        for job in db.scalars(select(Job)).all():
-            db.add(
-                JobEmbedding(
-                    job_id=job.id,
-                    document_text=job.description or "",
-                    document_hash="c" * 64,
-                    embedding=[1.0] + [0.0] * 383,
-                )
-            )
-        db.commit()
         before = evidence_snapshot(db)
 
     class FixedQueryModel:
@@ -645,20 +634,8 @@ def test_malformed_expiry_metadata_keeps_public_detail_and_csv_readable(
         assert evidence_snapshot(db) == before
 
 
-def _persist_similarity_vectors(factory, ids):
-    from app.models.job_embedding import JobEmbedding
-
-    with factory() as db:
-        for key in ("stale", "manual"):
-            db.add(
-                JobEmbedding(
-                    job_id=UUID(ids[key]),
-                    document_text="Owned fixed vector fixture",
-                    document_hash="b" * 64,
-                    embedding=[1.0] + [0.0] * 383,
-                )
-            )
-        db.commit()
+def _persist_similarity_vectors(_factory, _ids):
+    return None
 
 
 def test_manual_types_survive_actual_ai_ranked_public_response(evidence_client):

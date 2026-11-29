@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from collections.abc import Sequence
 from copy import deepcopy
+from typing import TYPE_CHECKING
 
-from app.models import Job, JobEmbedding
-from app.api.job_search_parser import parse_search_expression
-from app.schemas.job_search import JobSearchScopeSchema
-from app.search.embedding_contract import EMBEDDING_DOCUMENT_CONTRACT
+from app.api.job_search_parser import ParsedSearchClause, parse_search_expression
+
+if TYPE_CHECKING:
+    from app.schemas.job_search import JobSearchScopeSchema
 
 
 def build_semantic_candidate_scope(scope: JobSearchScopeSchema) -> JobSearchScopeSchema:
@@ -29,21 +31,46 @@ def extract_semantic_query_text(scope: JobSearchScopeSchema) -> str:
     return " ".join(parts).strip()
 
 
-def fetch_embedding_rows(candidate_query, *, query_vector, limit: int):
-    return (
-        candidate_query.join(
-            JobEmbedding,
-            (JobEmbedding.job_id == Job.id)
-            & (JobEmbedding.document_contract == EMBEDDING_DOCUMENT_CONTRACT),
+def format_clauses_for_meilisearch(clauses: Sequence[ParsedSearchClause]) -> str:
+    """Format parsed search clauses into a Meilisearch query string.
+
+    Preserves native quoted phrases (`"..."`), turns `=token` exact clauses into
+    quoted exact matches, and keeps technical symbols (`+`, `#`, `.`) intact.
+    """
+    tokens: list[str] = []
+    for clause in clauses:
+        value = clause.value.strip()
+        if not value:
+            continue
+        if clause.clause_type in {"phrase", "exact"}:
+            escaped = value.replace('"', "")
+            if escaped:
+                tokens.append(f'"{escaped}"')
+        else:
+            tokens.append(value)
+    return " ".join(tokens).strip()
+
+
+def extract_meilisearch_query_text(
+    scope: JobSearchScopeSchema,
+    *,
+    exclude_last_layer: bool = False,
+) -> str:
+    """Combine text expressions across scope layers into one Meilisearch query."""
+    layers = scope.layers[:-1] if exclude_last_layer and scope.layers else scope.layers
+    parts: list[str] = []
+    for layer in layers:
+        formatted = format_clauses_for_meilisearch(
+            parse_search_expression(layer.text_expression)
         )
-        .add_entity(JobEmbedding)
-        .order_by(
-            JobEmbedding.embedding.cosine_distance(query_vector),
-            Job.posted_date.desc().nullslast(),
-            # Hybrid reranking reverses the complete final tie tuple; keep
-            # equal-distance admission on the same side of the ID tie.
-            Job.id.desc(),
-        )
-        .limit(limit)
-        .all()
-    )
+        if formatted:
+            parts.append(formatted)
+    return " ".join(parts).strip()
+
+
+__all__ = [
+    "build_semantic_candidate_scope",
+    "extract_meilisearch_query_text",
+    "extract_semantic_query_text",
+    "format_clauses_for_meilisearch",
+]

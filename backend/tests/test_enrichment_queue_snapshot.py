@@ -15,7 +15,7 @@ from app.models import (
 )
 from app.services.enrichment_run_service import EnrichmentRunService
 from app.models.related_jobs_snapshot import JobRelatedJobsSnapshot
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 
 
 @pytest.fixture

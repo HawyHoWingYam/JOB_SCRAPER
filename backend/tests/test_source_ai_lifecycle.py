@@ -35,7 +35,6 @@ from app.models.current_taxonomy import (
     CurrentJobSkillMention,
     CurrentTaxonomyNodeRecord,
 )
-from app.models.job_embedding import JobEmbedding
 from app.models.related_jobs_snapshot import (
     JobRelatedJobsSnapshot,
     JobRelatedJobsSnapshotItem,
@@ -47,7 +46,6 @@ from app.services.job_detail_read_service import compose_current_job_detail
 from app.services.offertoday_job_repair_service import OfferTodayJobRepairService
 from app.services.related_jobs_service import RelatedJobsService
 from app.services.embedding_document_builder import EmbeddingDocumentBuilder
-from app.search.embedding_contract import EMBEDDING_DIMENSIONS
 
 
 @pytest.fixture()
@@ -514,18 +512,6 @@ def _seed_related(database, identity):
             description="Build Python platforms and Kubernetes clusters",
         )
         db.add(target)
-        db.flush()
-        for job in (source, target):
-            document = EmbeddingDocumentBuilder().build_for_job(job)
-            db.add(
-                JobEmbedding(
-                    job_id=job.id,
-                    document_text=document.document_text,
-                    document_hash=document.document_hash,
-                    embedding_dimensions=EMBEDDING_DIMENSIONS,
-                    embedding=[1.0] + [0.0] * (EMBEDDING_DIMENSIONS - 1),
-                )
-            )
         db.commit()
         return target.id
 
@@ -797,18 +783,6 @@ def test_source_capture_and_snapshot_read_refresh_preloaded_facts_and_projection
         )
         assert db.get(JobRelatedJobsSnapshot, identity).source_evidence_hash == captured
         assert projection.evidence_hash != prior_hash
-        # Source repair invalidates its embedding, so rebuild a deterministic test
-        # vector for a real candidate and save a nonempty current AI snapshot.
-        document = EmbeddingDocumentBuilder().build_for_job(preloaded)
-        db.add(
-            JobEmbedding(
-                job_id=identity,
-                document_text=document.document_text,
-                document_hash=document.document_hash,
-                embedding_dimensions=EMBEDDING_DIMENSIONS,
-                embedding=[1.0] + [0.0] * (EMBEDDING_DIMENSIONS - 1),
-            )
-        )
         db.commit()
         assert asyncio.run(service.enrich_job(preloaded, db))["status"] == "success"
         assert (

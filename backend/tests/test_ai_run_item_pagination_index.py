@@ -14,8 +14,7 @@ from sqlalchemy.orm import sessionmaker
 from app.api.ai import router
 from app.database import Base, get_db
 from app.models import Company, EnrichmentRun, EnrichmentRunItem, Job
-from scripts.bootstrap_db import bootstrap_database
-from scripts.upgrade_ai_enrichment_indexes import upgrade_ai_enrichment_indexes
+from tests.db_test_helpers import bootstrap_database, ensure_schema_indexes
 from test_salary_search_ranges import snapshot
 
 
@@ -187,8 +186,8 @@ def test_upgrade_is_idempotent_and_paged_reads_use_the_composite_index(
     baseline = _page_plan(engine)
     assert not any(node.get("Index Name") == INDEX_NAME for node in _nodes(baseline))
 
-    upgrade_ai_enrichment_indexes(engine)
-    upgrade_ai_enrichment_indexes(engine)
+    ensure_schema_indexes(engine)
+    ensure_schema_indexes(engine)
     with engine.begin() as connection:
         connection.execute(text("ANALYZE enrichment_run_items"))
     indexed = _page_plan(engine)

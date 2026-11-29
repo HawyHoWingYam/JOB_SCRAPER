@@ -28,7 +28,7 @@ from app.services.crawl_job_runtime import CrawlJobRuntime
 from app.source_classifications.domain import SourceQueryTarget, payload_fingerprint
 from app.sources.offertoday.listing_contract import OfferTodayListingTransportResult
 from scripts import offertoday_standalone_crawl as crawl
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 from test_crawl_read_responsiveness import crawl_read_state
 from test_dispatch_plan_service import _ready
 

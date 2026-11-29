@@ -15,7 +15,7 @@ from app.models.event_outbox import EventOutbox
 from app.repositories.job_repository import JobRepository
 from app.services.jobsdb_detail_repair_service import JobsDBDetailRepairService
 from app.utils.data_mapper import parse_salary_range
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 from tests import test_source_salary_currency as currency
 from tests import test_ingest_worker_io as worker
 

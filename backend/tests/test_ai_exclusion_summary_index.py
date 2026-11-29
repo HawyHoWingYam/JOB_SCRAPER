@@ -13,8 +13,7 @@ from sqlalchemy.orm import sessionmaker
 from app.database import Base
 from app.models import Company, EnrichmentRun, EnrichmentRunItem, Job
 from app.services.ai_exclusion_summary import derive_excluded_summary
-from scripts.bootstrap_db import bootstrap_database
-from scripts.upgrade_ai_enrichment_indexes import upgrade_ai_enrichment_indexes
+from tests.db_test_helpers import bootstrap_database, ensure_schema_indexes
 
 
 RUN_COUNT = 25
@@ -170,8 +169,8 @@ def test_upgrade_is_idempotent_and_summary_uses_partial_index(
         for node in _nodes(plan)
     )
 
-    upgrade_ai_enrichment_indexes(engine)
-    upgrade_ai_enrichment_indexes(engine)
+    ensure_schema_indexes(engine)
+    ensure_schema_indexes(engine)
     with engine.begin() as connection:
         connection.execute(text("ANALYZE enrichment_run_items"))
 

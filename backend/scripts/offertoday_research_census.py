@@ -20,27 +20,29 @@ from uuid import UUID, uuid4
 
 from sqlalchemy.exc import SQLAlchemyError
 
+REPO_ROOT = str(Path(__file__).resolve().parents[2])
 BACKEND = str(Path(__file__).resolve().parents[1])
-if BACKEND not in sys.path:
-    sys.path.insert(0, BACKEND)
+for _path in (REPO_ROOT, BACKEND):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
 from app.database import SessionLocal  # noqa: E402
-from app.repositories.offertoday_research_repository import (  # noqa: E402
-    OfferTodayResearchRepository,
-)
 from app.scraper.offertoday_browser_runtime import (  # noqa: E402
     OfferTodayBrowserRuntime,
 )
 from app.services.crawl_job_runtime import CrawlJobRuntime  # noqa: E402
-from app.services.offertoday_research_live_service import (  # noqa: E402
-    OfferTodayResearchLiveService,
-)
-from app.services.offertoday_research_observation_service import (  # noqa: E402
-    OfferTodayResearchObservationService,
-)
 from app.services.offertoday_research_staging_service import (  # noqa: E402
     OfferTodayReconciledListingStagingSink,
     ResearchNoopListingStagingSink,
+)
+from research.offertoday.offertoday_research_live_service import (  # noqa: E402
+    OfferTodayResearchLiveService,
+)
+from research.offertoday.offertoday_research_observation_service import (  # noqa: E402
+    OfferTodayResearchObservationService,
+)
+from research.offertoday.offertoday_research_repository import (  # noqa: E402
+    OfferTodayResearchRepository,
 )
 from app.sources.offertoday.listing_runner import (  # noqa: E402
     listing_observation_to_payload,
@@ -48,16 +50,16 @@ from app.sources.offertoday.listing_runner import (  # noqa: E402
 from app.sources.offertoday.listing_contract import (  # noqa: E402
     offertoday_endpoint_contract,
 )
-from app.sources.offertoday.research.artifacts import (  # noqa: E402
+from research.offertoday.artifacts import (  # noqa: E402
     capture_research_provenance,
     export_research_artifact,
     verify_research_artifact,
 )
-from app.sources.offertoday.research.baseline import (  # noqa: E402
+from research.offertoday.baseline import (  # noqa: E402
     build_baseline_snapshot,
     build_run_start_inventory,
 )
-from app.sources.offertoday.research.calibration import (  # noqa: E402
+from research.offertoday.calibration import (  # noqa: E402
     CalibrationVariantSummary,
     build_calibration_conditions,
     build_census_candidate,
@@ -65,16 +67,16 @@ from app.sources.offertoday.research.calibration import (  # noqa: E402
     select_calibration_variants,
     summarize_calibration_variants,
 )
-from app.sources.offertoday.research.conservation import (  # noqa: E402
+from research.offertoday.conservation import (  # noqa: E402
     build_listing_conservation_report,
 )
-from app.sources.offertoday.research.contracts import ResearchMetadata  # noqa: E402
-from app.sources.offertoday.research.live_contracts import (  # noqa: E402
+from research.offertoday.contracts import ResearchMetadata  # noqa: E402
+from research.offertoday.live_contracts import (  # noqa: E402
     CensusCandidate,
     DiscoveryCandidateV2,
     DiscoveryPolicyCandidateV2,
 )
-from app.sources.offertoday.research.dual_cohort import (  # noqa: E402
+from research.offertoday.dual_cohort import (  # noqa: E402
     DUAL_COHORT_CENSUS_EXPERIMENT,
     DUAL_COHORT_DISCOVERY_CANDIDATE_EXPERIMENT,
     DUAL_COHORT_FIXED_REPEAT_EXPERIMENT,
@@ -110,7 +112,7 @@ from app.sources.offertoday.research.dual_cohort import (  # noqa: E402
     validate_result_partition_policy_artifact_payload_v1,
     validate_supplemental_cohort_comparison_payload_v1,
 )
-from app.sources.offertoday.research.phase_d import (  # noqa: E402
+from research.offertoday.phase_d import (  # noqa: E402
     DISCOVERY_POLICY_CANDIDATE_EXPERIMENT,
     PHASE_D_CENSUS_EXPERIMENT,
     PHASE_D_FIXED_REPEAT_EXPERIMENT,
@@ -123,13 +125,13 @@ from app.sources.offertoday.research.phase_d import (  # noqa: E402
     phase_d_condition_from_listing_result_contract,
     validate_discovery_policy_candidate_artifact_payload,
 )
-from app.sources.offertoday.research.phase_d_stage_gate import (  # noqa: E402
+from research.offertoday.phase_d_stage_gate import (  # noqa: E402
     build_phase_d_comparison_artifact_payload,
     phase_d_artifact_events,
     phase_d_artifact_reference,
     phase_d_metadata,
 )
-from app.sources.offertoday.research.dual_cohort_stage_gate import (  # noqa: E402
+from research.offertoday.dual_cohort_stage_gate import (  # noqa: E402
     build_dual_cohort_phase_d_comparison_artifact_payload_v3,
     build_dual_cohort_probe_artifact_payload,
     dual_cohort_artifact_events,
@@ -137,7 +139,7 @@ from app.sources.offertoday.research.dual_cohort_stage_gate import (  # noqa: E4
     dual_cohort_phase_d_artifact_reference_v3,
     validate_dual_cohort_probe_artifact_payload,
 )
-from app.sources.offertoday.research.pagination_bakeoff import (  # noqa: E402
+from research.offertoday.pagination_bakeoff import (  # noqa: E402
     BAKEOFF_CATEGORY_IDS,
     BAKEOFF_ENDPOINT,
     BAKEOFF_MAX_ATTEMPTS_PER_PAGE,
@@ -156,11 +158,11 @@ from app.sources.offertoday.research.pagination_bakeoff import (  # noqa: E402
     pagination_bakeoff_to_payload,
     validate_bakeoff_payload,
 )
-from app.sources.offertoday.research.pagination_stage_gate import (  # noqa: E402
+from research.offertoday.pagination_stage_gate import (  # noqa: E402
     PAGINATION_BAKEOFF_REQUEST_BUDGET,
     validate_pagination_comparison_parents,
 )
-from app.sources.offertoday.research.partition_research import (  # noqa: E402
+from research.offertoday.partition_research import (  # noqa: E402
     ENDPOINT_PROBE_EXPERIMENT,
     OFFERTODAY_PARTITION_CATALOG,
     PARTITION_PROBE_EXPERIMENT,
@@ -169,7 +171,7 @@ from app.sources.offertoday.research.partition_research import (  # noqa: E402
     build_partition_probe_plan,
     canonical_phase_c_hash,
 )
-from app.sources.offertoday.research.partition_stage_gate import (  # noqa: E402
+from research.offertoday.partition_stage_gate import (  # noqa: E402
     PhaseCArtifactReference,
     PhaseCBaselineReference,
     PhaseCNoWriteEvidence,
@@ -185,14 +187,14 @@ from app.sources.offertoday.research.partition_stage_gate import (  # noqa: E402
     validate_partition_comparison_artifact_payload,
     validate_phase_c_probe_artifact_payload,
 )
-from app.sources.offertoday.research.smoke import (  # noqa: E402
+from research.offertoday.smoke import (  # noqa: E402
     runtime_smoke_request_budget,
 )
-from app.sources.offertoday.research.stability import (  # noqa: E402
+from research.offertoday.stability import (  # noqa: E402
     StabilityRun,
     compare_stability,
 )
-from app.sources.offertoday.research.stage_gate import (  # noqa: E402
+from research.offertoday.stage_gate import (  # noqa: E402
     MatchingBaselineGate,
     require_matching_baselines,
     verify_live_research_run,

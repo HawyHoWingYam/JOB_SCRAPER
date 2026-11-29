@@ -22,7 +22,7 @@ from app.models.source_job_attributes import (
     JobSourceClassificationPath,
     JobSourceClassificationPathNode,
 )
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 from app.services.enrichment_run_service import EnrichmentRunService
 
 RUN_ID = "owned-exclusion-run"

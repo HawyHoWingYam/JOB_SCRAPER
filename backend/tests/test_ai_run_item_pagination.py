@@ -15,7 +15,7 @@ from app.api.ai import router
 from app.database import Base, get_db
 from app.models import Company, EnrichmentRun, EnrichmentRunItem, Job
 from app.services.enrichment_run_service import EnrichmentRunService
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 
 
 def seed_history(db, size=5000):

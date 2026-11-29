@@ -11,8 +11,7 @@ from sqlalchemy.engine import make_url
 
 from app.database import Base
 from app.models import EnrichmentRun
-from scripts.bootstrap_db import bootstrap_database
-from scripts.upgrade_ai_enrichment_indexes import upgrade_ai_enrichment_indexes
+from tests.db_test_helpers import bootstrap_database, ensure_schema_indexes
 
 
 INDEX_NAME = "ix_enrichment_runs_terminal_completed"
@@ -177,8 +176,8 @@ def test_latest_run_index_preserves_overview_selection_and_read_only_state(
         for node in _plan_nodes(baseline_plan["Plan"])
     )
 
-    upgrade_ai_enrichment_indexes(engine)
-    upgrade_ai_enrichment_indexes(engine)
+    ensure_schema_indexes(engine)
+    ensure_schema_indexes(engine)
 
     with engine.begin() as connection:
         connection.execute(text("ANALYZE enrichment_runs"))

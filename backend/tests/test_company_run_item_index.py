@@ -11,8 +11,7 @@ from sqlalchemy.engine import make_url
 
 from app.database import Base
 from app.models import Company, CompanyEnrichmentRun, CompanyEnrichmentRunItem
-from scripts.bootstrap_db import bootstrap_database
-from scripts.upgrade_company_enrichment_indexes import upgrade_company_enrichment_indexes
+from tests.db_test_helpers import bootstrap_database, ensure_schema_indexes
 
 
 TARGET_RUN_ID = "company-index-test-target"
@@ -189,8 +188,8 @@ def test_company_run_item_indexes_preserve_order_and_identity(
         for node in _nodes(plan["Plan"])
     )
 
-    upgrade_company_enrichment_indexes(engine)
-    upgrade_company_enrichment_indexes(engine)
+    ensure_schema_indexes(engine)
+    ensure_schema_indexes(engine)
 
     with engine.begin() as connection:
         connection.execute(text("ANALYZE company_enrichment_run_items"))

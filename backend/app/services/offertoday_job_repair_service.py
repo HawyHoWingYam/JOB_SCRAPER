@@ -22,6 +22,7 @@ from app.repositories.crawl_job_listing_repository import CrawlJobListingReposit
 from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.repositories.event_outbox_repository import EventOutboxRepository
 from app.repositories.job_repository import JobRepository
+from app.search.meilisearch_service import schedule_post_commit_job_sync
 from app.sources.contracts import (
     CanonicalScrapedJob,
     build_offertoday_canonical_job,
@@ -328,6 +329,8 @@ class OfferTodayJobRepairService:
         if listing is not None and listing.published_job_id != repaired_job.id:
             listing.published_job_id = repaired_job.id
             listing_attached = True
+
+        schedule_post_commit_job_sync(self.db, repaired_job.id)
 
         return OfferTodayRepairResult(
             action=action,

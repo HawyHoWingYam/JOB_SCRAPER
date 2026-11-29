@@ -14,9 +14,8 @@ from sqlalchemy.orm import sessionmaker
 
 from app.api import jobs as jobs_api, retrieval as retrieval_api
 from app.database import Base, get_db
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 from app.models import Company, Job
-from app.models.job_embedding import JobEmbedding
 from app.models.source_job_attributes import JobSourceAttributeProjection
 from app.schemas.job_search import JobSearchRequestSchema
 from app.search.embedding_contract import EMBEDDING_DIMENSIONS
@@ -86,8 +85,6 @@ def posted_date_context(posted_date_engine):
     db.flush()
     for job in jobs.values():
         db.add(JobSourceAttributeProjection(job_id=job.id, source_site="jobsdb", evidence_hash="a" * 64))
-        db.add(JobEmbedding(job_id=job.id, document_text=job.description, document_hash="b" * 64,
-                            embedding=[1.0] + [0.0] * (EMBEDDING_DIMENSIONS - 1)))
     db.commit()
     app = FastAPI()
     app.include_router(jobs_api.router, prefix="/api")
@@ -103,7 +100,6 @@ def posted_date_context(posted_date_engine):
     app.dependency_overrides[get_db] = dependency
 
     def clear_seeded_rows():
-        db.query(JobEmbedding).delete(synchronize_session=False)
         db.query(JobSourceAttributeProjection).delete(synchronize_session=False)
         db.query(Job).delete(synchronize_session=False)
         db.query(Company).delete(synchronize_session=False)

@@ -24,7 +24,7 @@ from app.utils.data_mapper import (
     map_ctgoodjobs_scraped_job_to_db, map_scraped_job_to_db, parse_salary_range,
 )
 from app.workers.run_ingest_worker import IngestWorkerService
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 from tests import test_ingest_worker_io as owned
 
 broker = owned.broker

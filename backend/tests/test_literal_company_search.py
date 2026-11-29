@@ -17,7 +17,7 @@ from app.api import companies as companies_api
 from app.database import Base, get_db
 from app.models import Company
 from app.utils.company_descriptions import has_company_description
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 
 
 NAMES = [

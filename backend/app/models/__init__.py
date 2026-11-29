@@ -11,7 +11,6 @@ from app.models.crawl_run import CrawlRun
 from app.models.event_outbox import EventOutbox
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence, ManualJobMutationReceipt
-from app.models.job_embedding import JobEmbedding
 from app.models.related_jobs_snapshot import (
     JobRelatedJobsSnapshot,
     JobRelatedJobsSnapshotItem,
@@ -70,7 +69,6 @@ __all__ = [
     "Job",
     "ManualJobEvidence",
     "ManualJobMutationReceipt",
-    "JobEmbedding",
     "JobRelatedJobsSnapshot",
     "JobRelatedJobsSnapshotItem",
     "AutomationDeleteReview",

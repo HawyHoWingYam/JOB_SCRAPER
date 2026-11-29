@@ -16,8 +16,7 @@ from sqlalchemy.orm import sessionmaker
 
 from app.api import jobs as jobs_api, retrieval as retrieval_api
 from app.database import Base, get_db
-from app.models import Company, Job, JobEmbedding
-from app.search.embedding_contract import EMBEDDING_DIMENSIONS, EMBEDDING_DOCUMENT_CONTRACT
+from app.models import Company, Job
 from app.services.retrieval_service import RetrievalService
 
 
@@ -137,19 +136,12 @@ async def test_held_actual_sql_leaves_search_api_loop_available(database, path, 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("path", PATHS[2:])
 @pytest.mark.parametrize("mode", ["semantic", "hybrid"])
-@pytest.mark.parametrize("phase", ["model", "sql"])
-async def test_ranked_internal_model_and_sql_leave_loop_available(database, monkeypatch, path, mode, phase):
-    engine, factory, app, _sessions, _closes = database
-    vector = [1.0] + [0.0] * (EMBEDDING_DIMENSIONS - 1)
-    with factory() as db:
-        for job in db.query(Job).all():
-            db.add(JobEmbedding(job_id=job.id, document_text=job.description,
-                                document_hash=hashlib.sha256(job.description.encode()).hexdigest(),
-                                document_contract=EMBEDDING_DOCUMENT_CONTRACT, embedding=vector))
-        db.commit()
+@pytest.mark.parametrize("phase", ["sql"])
+async def test_ranked_internal_model_and_sql_leave_loop_available(database, path, mode, phase):
+    engine, _factory, app, _sessions, _closes = database
     before = snapshot(engine)
     entered, release, expired = Event(), Event(), Event()
-    threads, model_threads = [], []
+    threads = []
     loop_thread = get_ident()
 
     def hold_phase():
@@ -158,18 +150,8 @@ async def test_ranked_internal_model_and_sql_leave_loop_available(database, monk
         if not release.wait(0.6):
             expired.set()
 
-    class Model:
-        def encode(self, value, *, normalize_embeddings):
-            assert value == "Python" and normalize_embeddings is True
-            model_threads.append(get_ident())
-            if phase == "model":
-                hold_phase()
-            return vector
-
-    monkeypatch.setattr(RetrievalService, "_get_query_embedding_model", lambda _self: Model())
-
     def hold_sql(_connection, _cursor, statement, _params, _context, _many):
-        if phase == "sql" and not entered.is_set() and "join job_embeddings" in statement.lower():
+        if phase == "sql" and not entered.is_set() and "from jobs" in statement.lower():
             hold_phase()
 
     event.listen(engine, "before_cursor_execute", hold_sql)
@@ -181,7 +163,7 @@ async def test_ranked_internal_model_and_sql_leave_loop_available(database, monk
             assert await asyncio.to_thread(entered.wait, 2)
             assert (await client.get("/api/test/ping")).json() == {"thread": loop_thread}
             assert not expired.is_set() and not pending.done()
-            assert threads[0] != loop_thread and model_threads[0] != loop_thread
+            assert threads[0] != loop_thread
         finally:
             release.set()
             response = await pending

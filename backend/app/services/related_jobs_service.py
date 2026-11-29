@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import Any, Sequence
+from collections.abc import Sequence
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import delete, or_, select
@@ -11,15 +12,15 @@ from app.job_intelligence.enrichment_evidence import (
     source_enrichment_input_fingerprint,
 )
 from app.job_intelligence.product_read_model import JobIntelligenceProductReadModel
-
 from app.models.company import Company
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence
-from app.models.source_job_attributes import JobSourceAttributeProjection
 from app.models.related_jobs_snapshot import (
     JobRelatedJobsSnapshot,
     JobRelatedJobsSnapshotItem,
 )
+from app.models.source_job_attributes import JobSourceAttributeProjection
+from app.search.meilisearch_service import MeilisearchSyncService
 from app.services.job_recommendation_service import JobRecommendationService
 from app.utils.time import utc_now
 
@@ -29,8 +30,14 @@ class RelatedJobsService:
 
     MAX_RESULTS = 5
 
-    def __init__(self, db: Session) -> None:
+    def __init__(
+        self,
+        db: Session,
+        *,
+        meilisearch_service: MeilisearchSyncService | None = None,
+    ) -> None:
         self.db = db
+        self.meilisearch_service = meilisearch_service
 
     def replace_snapshot(
         self,
@@ -174,9 +181,10 @@ class RelatedJobsService:
             }
         return {
             "result_source": "similarity",
-            "recommendations": JobRecommendationService(self.db).recommend_for_job(
-                job_id, limit=limit
-            ),
+            "recommendations": JobRecommendationService(
+                self.db,
+                meilisearch_service=self.meilisearch_service,
+            ).recommend_for_job(job_id, limit=limit),
         }
 
 

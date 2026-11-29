@@ -14,7 +14,7 @@ from app.database import Base, get_db
 from app.job_intelligence.source_attributes import EMPLOYMENT_TYPE_SEEDS
 from app.models import Company, Job
 from app.models.source_job_attributes import JobEmploymentType
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 
 
 @pytest.fixture()

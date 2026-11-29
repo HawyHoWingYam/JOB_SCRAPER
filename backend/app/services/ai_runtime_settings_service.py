@@ -17,6 +17,8 @@ from app.config import (
 )
 from app.database import SessionLocal
 from app.models.app_runtime_settings import AppRuntimeSettings
+from app.security.runtime_key_migration import RUNTIME_SECRET_COLUMNS
+from app.security.secret_cipher import SecretCipher
 from app.services.ai_provider_catalog import CUSTOM_API_FORMAT_OPTIONS
 from app.utils.time import utc_now
 
@@ -25,16 +27,7 @@ PROFILE_TEST_STATUSES = ("untested", "passed", "failed")
 CUSTOM_API_FORMAT_VALUES = {
     str(option["value"]) for option in CUSTOM_API_FORMAT_OPTIONS
 }
-SECRET_FIELD_NAMES = {
-    "anthropic_api_key",
-    "gemini_api_key",
-    "custom_api_key",
-    "zhipu_api_key",
-    "company_anthropic_api_key",
-    "company_gemini_api_key",
-    "company_custom_api_key",
-    "company_zhipu_api_key",
-}
+SECRET_FIELD_NAMES = set(RUNTIME_SECRET_COLUMNS)
 URL_FIELD_NAMES = {
     "anthropic_base_url",
     "custom_base_url",
@@ -229,8 +222,19 @@ class ProfileRuntimeNotReadyError(RuntimeError):
 class AIRuntimeSettingsService:
     """Persist and resolve AI runtime settings with fully isolated profiles."""
 
-    def __init__(self, db: Session):
+    def __init__(
+        self,
+        db: Session,
+        *,
+        cipher: SecretCipher | None = None,
+    ):
         self.db = db
+        self._cipher = cipher
+
+    def _get_cipher(self) -> SecretCipher:
+        if self._cipher is not None:
+            return self._cipher
+        return SecretCipher()
 
     def get_or_create(self) -> AppRuntimeSettings:
         row = (
@@ -259,11 +263,39 @@ class AIRuntimeSettingsService:
 
     def update_settings(self, payload: dict[str, Any]) -> AppRuntimeSettings:
         row = self.get_or_create()
-        candidate = self._build_candidate_values(row, payload)
+        raw_secret_values = {
+            field_name: getattr(row, field_name) for field_name in SECRET_FIELD_NAMES
+        }
+        decrypted_values, unreadable_fields = self._row_values_with_status(row)
+        candidate = self._build_candidate_values(
+            row, payload, base_values=decrypted_values
+        )
         self._validate_candidate(candidate)
 
+        cipher = self._get_cipher()
         for field_name, value in candidate.items():
-            setattr(row, field_name, value)
+            if field_name in SECRET_FIELD_NAMES:
+                updated_secret = (
+                    self._normalize_secret_update(payload.get(field_name))
+                    if field_name in payload
+                    else None
+                )
+                if updated_secret is not None:
+                    setattr(row, field_name, cipher.encrypt(updated_secret))
+                elif field_name in unreadable_fields:
+                    setattr(row, field_name, raw_secret_values[field_name])
+                elif value is not None:
+                    raw_value = raw_secret_values[field_name]
+                    if cipher.is_configured and not cipher.is_encrypted(raw_value):
+                        setattr(row, field_name, cipher.encrypt(value))
+                    elif cipher.is_configured and cipher.is_encrypted(raw_value):
+                        setattr(row, field_name, raw_value)
+                    else:
+                        setattr(row, field_name, cipher.encrypt(value))
+                else:
+                    setattr(row, field_name, None)
+            else:
+                setattr(row, field_name, value)
 
         for scope in RUNTIME_SCOPES:
             current_fingerprint = self.build_config_fingerprint(scope, candidate)
@@ -289,19 +321,32 @@ class AIRuntimeSettingsService:
     ) -> ProfileRuntimeMetadata:
         self._ensure_valid_scope(scope)
         row = row or self.get_or_create()
-        values = self._row_values(row)
+        values, unreadable_fields = self._row_values_with_status(row)
         effective = self._build_effective_settings(values, scope)
         test_fields = PROFILE_TEST_FIELD_MAP[scope]
         configured_provider = effective.llm_provider or None
         config_fingerprint = self.build_config_fingerprint(scope, values)
         last_status = values.get(test_fields["status"]) or "untested"
         last_successful = values.get(test_fields["success_fingerprint"])
-        requires_test = (
-            bool(configured_provider) and config_fingerprint != last_successful
+        unreadable_required_secrets = self._unreadable_required_secret_fields(
+            scope, configured_provider, unreadable_fields
+        )
+        requires_test = bool(configured_provider) and (
+            config_fingerprint != last_successful
+            or bool(unreadable_required_secrets)
         )
         is_ready = (
-            bool(configured_provider) and not requires_test and last_status == "passed"
+            bool(configured_provider)
+            and not requires_test
+            and last_status == "passed"
+            and not unreadable_required_secrets
         )
+        last_test_error = values.get(test_fields["error"])
+        if unreadable_required_secrets:
+            last_test_error = (
+                "Stored API key could not be decrypted with the current APP_SECRET_KEY. "
+                "Please restore APP_SECRET_KEY or re-enter the API key."
+            )
         tested_at = values.get(test_fields["tested_at"])
         web_search_status = "not_applicable"
         web_search_tested_at = None
@@ -356,7 +401,7 @@ class AIRuntimeSettingsService:
             if last_status in PROFILE_TEST_STATUSES
             else "untested",
             last_tested_at=tested_at.isoformat() if tested_at else None,
-            last_test_error=values.get(test_fields["error"]),
+            last_test_error=last_test_error,
             last_test_provider=values.get(test_fields["provider"]),
             last_test_model=values.get(test_fields["model"]),
             last_test_latency_ms=values.get(test_fields["latency_ms"]),
@@ -376,7 +421,8 @@ class AIRuntimeSettingsService:
     def ensure_profile_runtime_ready(self, scope: str) -> EffectiveAIRuntimeSettings:
         self._ensure_valid_scope(scope)
         row = self.get_or_create()
-        effective = self._build_effective_settings(self._row_values(row), scope)
+        values, unreadable_fields = self._row_values_with_status(row)
+        effective = self._build_effective_settings(values, scope)
         metadata = self.get_profile_runtime_metadata(scope, row)
         if not metadata.configured_provider:
             raise ProfileRuntimeNotReadyError(
@@ -384,10 +430,18 @@ class AIRuntimeSettingsService:
                 f"{scope} profile is not configured",
                 code="profile_not_configured",
             )
+        unreadable_required = self._unreadable_required_secret_fields(
+            scope, metadata.configured_provider, unreadable_fields
+        )
         if metadata.requires_test:
+            message = (
+                metadata.last_test_error
+                if unreadable_required and metadata.last_test_error
+                else f"{scope} profile must be tested before running"
+            )
             raise ProfileRuntimeNotReadyError(
                 scope,
-                f"{scope} profile must be tested before running",
+                message,
                 code="profile_requires_test",
             )
         if not metadata.is_ready:
@@ -484,7 +538,7 @@ class AIRuntimeSettingsService:
         row: Optional[AppRuntimeSettings] = None,
     ) -> dict[str, Any]:
         row = row or self.get_or_create()
-        values = self._row_values(row)
+        values, unreadable_fields = self._row_values_with_status(row)
         return {
             "llm_provider": values["llm_provider"],
             "company_llm_provider": values["company_llm_provider"],
@@ -497,11 +551,13 @@ class AIRuntimeSettingsService:
                 "base_url": values["anthropic_base_url"],
                 "has_api_key": bool(values["anthropic_api_key"]),
                 "api_key_preview": self._mask_secret(values["anthropic_api_key"]),
+                "api_key_unreadable": "anthropic_api_key" in unreadable_fields,
             },
             "gemini": {
                 "model": values["gemini_model"],
                 "has_api_key": bool(values["gemini_api_key"]),
                 "api_key_preview": self._mask_secret(values["gemini_api_key"]),
+                "api_key_unreadable": "gemini_api_key" in unreadable_fields,
             },
             "custom": {
                 "model": values["custom_model"],
@@ -509,27 +565,32 @@ class AIRuntimeSettingsService:
                 "api_format": values["custom_api_format"],
                 "has_api_key": bool(values["custom_api_key"]),
                 "api_key_preview": self._mask_secret(values["custom_api_key"]),
+                "api_key_unreadable": "custom_api_key" in unreadable_fields,
             },
             "zhipu": {
                 "has_api_key": bool(values["zhipu_api_key"]),
                 "api_key_preview": self._mask_secret(values["zhipu_api_key"]),
+                "api_key_unreadable": "zhipu_api_key" in unreadable_fields,
             },
             "company_anthropic": {
                 "has_api_key": bool(values["company_anthropic_api_key"]),
                 "api_key_preview": self._mask_secret(
                     values["company_anthropic_api_key"]
                 ),
+                "api_key_unreadable": "company_anthropic_api_key" in unreadable_fields,
                 "model": values["company_anthropic_model"],
                 "base_url": values["company_anthropic_base_url"],
             },
             "company_gemini": {
                 "has_api_key": bool(values["company_gemini_api_key"]),
                 "api_key_preview": self._mask_secret(values["company_gemini_api_key"]),
+                "api_key_unreadable": "company_gemini_api_key" in unreadable_fields,
                 "model": values["company_gemini_model"],
             },
             "company_custom": {
                 "has_api_key": bool(values["company_custom_api_key"]),
                 "api_key_preview": self._mask_secret(values["company_custom_api_key"]),
+                "api_key_unreadable": "company_custom_api_key" in unreadable_fields,
                 "model": values["company_custom_model"],
                 "base_url": values["company_custom_base_url"],
                 "api_format": values["company_custom_api_format"],
@@ -537,6 +598,7 @@ class AIRuntimeSettingsService:
             "company_zhipu": {
                 "has_api_key": bool(values["company_zhipu_api_key"]),
                 "api_key_preview": self._mask_secret(values["company_zhipu_api_key"]),
+                "api_key_unreadable": "company_zhipu_api_key" in unreadable_fields,
             },
         }
 
@@ -691,8 +753,10 @@ class AIRuntimeSettingsService:
         self,
         row: AppRuntimeSettings,
         payload: dict[str, Any],
+        *,
+        base_values: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        candidate = self._row_values(row)
+        candidate = dict(base_values) if base_values is not None else self._row_values(row)
 
         for field_name in PERSISTED_FIELD_NAMES:
             if field_name not in payload:
@@ -931,11 +995,45 @@ class AIRuntimeSettingsService:
             return f"company_{field_name}"
         return field_name
 
+    def _row_values_with_status(
+        self, row: AppRuntimeSettings
+    ) -> tuple[dict[str, Any], set[str]]:
+        cipher = self._get_cipher()
+        values: dict[str, Any] = {}
+        unreadable_fields: set[str] = set()
+        for field_name in PERSISTED_FIELD_NAMES:
+            raw_value = getattr(row, field_name)
+            if field_name in SECRET_FIELD_NAMES:
+                decrypted, unreadable = cipher.decrypt(
+                    raw_value, field_name=field_name
+                )
+                values[field_name] = decrypted
+                if unreadable:
+                    unreadable_fields.add(field_name)
+            else:
+                values[field_name] = raw_value
+        return values, unreadable_fields
+
+    def _row_values(self, row: AppRuntimeSettings) -> dict[str, Any]:
+        values, _ = self._row_values_with_status(row)
+        return values
+
     @staticmethod
-    def _row_values(row: AppRuntimeSettings) -> dict[str, Any]:
-        return {
-            field_name: getattr(row, field_name) for field_name in PERSISTED_FIELD_NAMES
-        }
+    def _unreadable_required_secret_fields(
+        scope: str,
+        configured_provider: str | None,
+        unreadable_fields: set[str],
+    ) -> list[str]:
+        if not configured_provider or not unreadable_fields:
+            return []
+        field_map = PROFILE_FIELD_NAME_MAP[scope]
+        return [
+            field_map[field_name]
+            for field_name in PROVIDER_REQUIRED_FIELDS.get(configured_provider, tuple())
+            if field_name in field_map
+            and field_map[field_name] in SECRET_FIELD_NAMES
+            and field_map[field_name] in unreadable_fields
+        ]
 
     @staticmethod
     def _normalize_secret_update(value: Any) -> Optional[str]:

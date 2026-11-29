@@ -6,14 +6,14 @@ import pytest
 from sqlalchemy import Column, Integer, MetaData, Table, create_engine, inspect, text
 from sqlalchemy.engine import make_url
 
-from scripts import bootstrap_db as bootstrap_module
+from tests import db_test_helpers as bootstrap_module
 from app.job_intelligence.source_attributes import (
     EMPLOYMENT_TYPE_SEEDS,
     EmploymentTypeRegistryError,
     reconcile_employment_type_registry,
 )
 from app.models.source_job_attributes import EmploymentType
-from scripts.bootstrap_db import DatabaseBootstrapError, bootstrap_database
+from tests.db_test_helpers import DatabaseBootstrapError, bootstrap_database
 from scripts.repair_employment_type_registry import (
     EmploymentTypeRegistryRepairError,
     repair_employment_type_registry,

@@ -20,7 +20,7 @@ from app.models.current_taxonomy import (
     CurrentTaxonomyAliasRecord,
     CurrentTaxonomyNodeRecord,
 )
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 from test_ai_run_item_pagination import seed_history
 
 

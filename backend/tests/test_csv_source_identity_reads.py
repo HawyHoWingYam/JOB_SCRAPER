@@ -2,7 +2,6 @@
 import csv
 from contextlib import contextmanager
 from datetime import datetime
-from hashlib import sha256
 from io import StringIO
 import json
 import os
@@ -18,15 +17,13 @@ from sqlalchemy.orm import sessionmaker
 from app.api import jobs as jobs_api, retrieval
 from app.database import Base, get_db
 from app.models import Company, Job
-from app.models.job_embedding import JobEmbedding
 from app.schemas.job_search import JobSearchRequestSchema
 from app.search.deterministic_order import apply_deterministic_lexical_order
-from app.search.embedding_contract import EMBEDDING_DIMENSIONS, EMBEDDING_DOCUMENT_CONTRACT
-from app.search.hybrid_ranker import rank_hybrid_rows
-from app.search.semantic_query import build_semantic_candidate_scope, fetch_embedding_rows
+from app.search.embedding_contract import EMBEDDING_DIMENSIONS
+from app.search.semantic_query import build_semantic_candidate_scope
 from app.services.retrieval_client import RetrievalClient
 from app.services.retrieval_service import RetrievalService
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 
 
 URL_CASES = [
@@ -88,10 +85,6 @@ def seed_csv_jobs(db, *, repeats=0):
             posted_date=datetime(2026, 10, 8), salary_currency="HKD", salary_min=20000, salary_max=30000)
         db.add(row)
         db.flush()
-        db.add(JobEmbedding(job_id=row.id, document_text=row.description,
-            document_hash=sha256(row.description.encode()).hexdigest(),
-            document_contract=EMBEDDING_DOCUMENT_CONTRACT,
-            embedding=ControlledModel().encode("Python", normalize_embeddings=True)))
     db.add(Job(job_id="deleted-csv", source_site="jobsdb", source_job_id="deleted-csv",
                company_id=company.id, title="Deleted CSV", description="Python", is_deleted=True))
     db.flush()
@@ -136,12 +129,7 @@ def unprepared_csv(db, payload):
         rows = apply_deterministic_lexical_order(query).all()
     else:
         query = jobs_api._build_query_from_scope(db, build_semantic_candidate_scope(request.scope))
-        vector = ControlledModel().encode(expression, normalize_embeddings=True)
-        triples = fetch_embedding_rows(query, query_vector=vector,
-            limit=1000 if request.retrieval_mode == "semantic" else 2000)
-        rows = [(job, company) for job, company, _embedding in triples]
-        if request.retrieval_mode == "hybrid":
-            rows = rank_hybrid_rows(triples, query_text=expression, query_vector=vector)[:1000]
+        rows = apply_deterministic_lexical_order(query).limit(1000).all()
     return jobs_api._serialize_export_rows(jobs_api._build_export_rows_from_results(rows, db=db)).encode()
 
 

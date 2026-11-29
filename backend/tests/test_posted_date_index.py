@@ -10,8 +10,7 @@ from sqlalchemy.engine import make_url
 
 from app.database import Base
 from app.models import Company, Job
-from scripts.bootstrap_db import bootstrap_database
-from scripts.upgrade_job_search_indexes import upgrade_job_search_indexes
+from tests.db_test_helpers import bootstrap_database, ensure_schema_indexes
 
 
 ROW_COUNT = 25_000
@@ -129,8 +128,8 @@ def test_upgrade_is_idempotent_and_selective_date_reads_use_partial_index(
         for node in _nodes(unindexed_selective_plan)
     )
 
-    upgrade_job_search_indexes(engine)
-    upgrade_job_search_indexes(engine)
+    ensure_schema_indexes(engine)
+    ensure_schema_indexes(engine)
     with engine.begin() as connection:
         connection.execute(text("ANALYZE jobs"))
 

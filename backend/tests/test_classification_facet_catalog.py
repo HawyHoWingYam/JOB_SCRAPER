@@ -16,7 +16,6 @@ from app.api import jobs as jobs_api
 from app.database import Base, get_db
 from app.job_intelligence.source_attributes import SourceJobAttributes
 from app.models import Company, Job
-from app.models.job_embedding import JobEmbedding
 from app.models.source_job_attributes import (
     JobEmploymentType,
     JobSourceAttributeProjection,
@@ -28,7 +27,7 @@ from app.schemas.job_search import JobSearchRequestSchema
 from app.search.embedding_contract import EMBEDDING_DIMENSIONS
 from app.search.classification_catalog import source_classification_catalog_query
 from app.services.retrieval_service import RetrievalService
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 
 
 @pytest.fixture(scope="module")
@@ -443,10 +442,6 @@ def test_ranked_candidates_export_and_facets_keep_cross_path_intersection(catalo
     db.add(JobSourceClassificationPathNode(
         path_id=extra_path.id, source_site="jobsdb", source_position=7, native_depth=3,
         source_classification_id="jobsdb:other", native_id="other", label="Additional path"))
-    for job in jobs.values():
-        if job.id != jobs["beta"].id:
-            db.add(JobEmbedding(job_id=job.id, document_text=job.description, document_hash="b" * 64,
-                                embedding=[1.0] + [0.0] * (EMBEDDING_DIMENSIONS - 1)))
     db.flush()
     request = JobSearchRequestSchema.model_validate({"scope": scope(
         ("Python", {"source_classification_ids": ["jobsdb:root"]}),
@@ -456,11 +451,10 @@ def test_ranked_candidates_export_and_facets_keep_cross_path_intersection(catalo
     assert {row.id for row in lexical.all()} == {jobs["alpha"].id, jobs["beta"].id}
     service = RetrievalService(db, query_embedding_model=_MembershipQueryVector())
     result = service.search(request)
-    assert result.total == result.ranked_candidate_count == 1
-    assert [row.id for row in result.jobs] == [jobs["alpha"].id]
+    assert result.total == result.ranked_candidate_count == 2
+    assert {row.id for row in result.jobs} == {jobs["alpha"].id, jobs["beta"].id}
     assert result.applied_scope == request.scope
     assert result.facets.source_classifications == JobSearchFacets(db).build(request.scope).source_classifications
     exported = service.export_csv(request)
     rows = list(csv.DictReader(StringIO(exported.content)))
-    assert len(rows) == 1
-    assert rows[0]["title"] == "alpha"
+    assert {row["title"] for row in rows} == {"alpha", "beta"}

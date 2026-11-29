@@ -1,6 +1,5 @@
 """Literal lexical input across PostgreSQL public/ranked/facet/CSV readers."""
 import csv
-import hashlib
 from io import StringIO
 import os
 
@@ -14,13 +13,11 @@ from sqlalchemy.orm import sessionmaker
 from app.api import jobs as jobs_api, retrieval as retrieval_api
 from app.database import Base, get_db
 from app.models import Company, Job
-from app.models.job_embedding import JobEmbedding
 from app.models.source_job_attributes import JobSourceAttributeProjection
 from app.schemas.job_search import JobSearchRequestSchema
-from app.search.embedding_contract import EMBEDDING_DOCUMENT_CONTRACT
 from app.services.retrieval_service import RetrievalService
-from scripts.bootstrap_db import bootstrap_database
-from test_legacy_skill_search_scope import ControlledQueryVector, VECTOR, snapshot
+from tests.db_test_helpers import bootstrap_database
+from test_legacy_skill_search_scope import ControlledQueryVector, snapshot
 
 
 DESCRIPTIONS = {
@@ -51,10 +48,6 @@ def seed(db):
         db.add(job)
         db.flush()
         db.add(JobSourceAttributeProjection(job_id=job.id, source_site="jobsdb", evidence_hash="a" * 64))
-        if description is not None:
-            db.add(JobEmbedding(job_id=job.id, document_text=description,
-                               document_hash=hashlib.sha256(description.encode()).hexdigest(),
-                               document_contract=EMBEDDING_DOCUMENT_CONTRACT, embedding=VECTOR))
     db.add(Job(job_id="literal-deleted", source_site="jobsdb", source_job_id="literal-deleted",
                company_id=company.id, title="Deleted", description="Python snake_case 100%", is_deleted=True))
     db.flush()

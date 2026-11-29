@@ -14,30 +14,32 @@ from uuid import UUID, uuid4
 
 from sqlalchemy.exc import SQLAlchemyError
 
+REPO_ROOT = str(Path(__file__).resolve().parents[2])
 BACKEND = str(Path(__file__).resolve().parents[1])
-if BACKEND not in sys.path:
-    sys.path.insert(0, BACKEND)
+for _path in (REPO_ROOT, BACKEND):
+    if _path not in sys.path:
+        sys.path.insert(0, _path)
 
 from app.database import SessionLocal  # noqa: E402
-from app.repositories.offertoday_research_repository import (  # noqa: E402
-    OfferTodayResearchRepository,
-)
 from app.sources.offertoday.listing_runner import (  # noqa: E402
     listing_observation_to_payload,
 )
-from app.sources.offertoday.research.artifacts import (  # noqa: E402
+from app.utils.time import utc_now  # noqa: E402
+from research.offertoday.artifacts import (  # noqa: E402
     capture_research_provenance,
     export_research_artifact,
     verify_research_artifact,
 )
-from app.sources.offertoday.research.baseline import (  # noqa: E402
+from research.offertoday.baseline import (  # noqa: E402
     build_baseline_snapshot,
     build_run_start_inventory,
 )
-from app.sources.offertoday.research.conservation import (  # noqa: E402
+from research.offertoday.conservation import (  # noqa: E402
     replay_research_conservation,
 )
-from app.utils.time import utc_now  # noqa: E402
+from research.offertoday.offertoday_research_repository import (  # noqa: E402
+    OfferTodayResearchRepository,
+)
 
 
 EXIT_OK = 0

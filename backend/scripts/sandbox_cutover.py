@@ -23,7 +23,7 @@ from app.job_intelligence.sandbox_cutover import (  # noqa: E402
     verify_target_state,
 )
 from app.utils.redis_client import RedisClient  # noqa: E402
-from scripts.bootstrap_db import bootstrap_database  # noqa: E402
+from scripts.migrate_db import migrate_database  # noqa: E402
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -87,7 +87,7 @@ def main(argv: list[str] | None = None) -> int:
         clear_database(db_engine=engine, confirmed=args.confirm_destroy_sandbox)
         result = {"cleared": True}
     elif args.command == "bootstrap":
-        bootstrap_database(db_engine=engine, metadata=Base.metadata)
+        migrate_database(db_engine=engine)
         result = {"bootstrapped": True}
     elif args.command == "import":
         result = cutover.import_retained(args.artifact, target_engine=engine)

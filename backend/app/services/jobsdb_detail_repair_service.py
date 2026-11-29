@@ -9,6 +9,7 @@ from app.job_intelligence.source_attributes import (
     SourceJobAttributes,
 )
 from app.models import Job
+from app.search.meilisearch_service import schedule_post_commit_job_sync
 from app.services.embedding_document_builder import EmbeddingDocumentBuilder
 from app.services.job_description_projection import JobDescriptionProjection
 from app.utils.data_mapper import parse_listing_date, parse_salary_range
@@ -74,6 +75,7 @@ class JobsDBDetailRepairService:
         JobDescriptionProjection(self.db).sync(
             job, previous_hash=previous_document.document_hash,
         )
+        schedule_post_commit_job_sync(self.db, job.id)
 
     def iter_repair_candidates(self, *, limit: int = 100) -> list[Job]:
         return [job for job in self.list_candidate_jobs(limit=limit) if self.is_degraded_job(job)]

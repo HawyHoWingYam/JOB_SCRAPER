@@ -1,10 +1,15 @@
-FROM mcr.microsoft.com/playwright/python:v1.58.0-noble
+FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
 
 WORKDIR /app
 
-COPY requirements.txt .
+ENV UV_LINK_MODE=copy \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH"
 
-RUN pip install --no-cache-dir -r requirements.txt
+# Install runtime dependencies only (no dev tools, no Playwright, no PyTorch)
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-install-project --no-cache --no-dev
 
 COPY . .
 

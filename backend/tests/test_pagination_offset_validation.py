@@ -19,7 +19,7 @@ from app.database import Base, get_db
 from app.models import EnrichmentRun, EnrichmentRunItem, Job
 from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.schemas.job_search import JobSearchRequestSchema
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 from tests.test_salary_search_ranges import seed_salary_jobs, snapshot
 from tests.test_dispatch_plan_service import _classification_fixture, _listing_content, _ready
 

@@ -1,0 +1,21 @@
+FROM mcr.microsoft.com/playwright/python:v1.58.0-noble
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+WORKDIR /app
+
+ENV UV_LINK_MODE=copy \
+    UV_PYTHON_PREFERENCE=system \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH"
+
+# Browser-based crawl workers strictly isolate Playwright dependencies here
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-install-project --no-cache --group crawler --no-dev
+
+COPY . .
+
+ENV WORKER_NAME=crawler-worker
+
+CMD ["python", "-c", "import os, time; print(f'Starting {os.environ.get(\"WORKER_NAME\", \"crawler-worker\")}'); time.sleep(3600)"]

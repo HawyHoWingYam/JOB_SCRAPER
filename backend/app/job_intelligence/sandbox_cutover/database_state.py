@@ -22,7 +22,6 @@ RUNTIME_TABLE_NAMES = (
     "enrichment_run_items",
     "enrichment_runs",
     "event_outbox",
-    "job_embeddings",
     "offertoday_keyword_csv_reviews",
     "schedule_executions",
     "scheduler_runtime_heartbeats",
@@ -78,12 +77,13 @@ def verify_post_cutover_state(
 
     actual, issues = _target_schema_issues(db_engine=db_engine, metadata=metadata)
     jobs = metadata.tables.get("jobs")
-    embeddings = metadata.tables.get("job_embeddings")
-    if jobs is None or embeddings is None:
-        issues.append("post-cutover embedding tables are not registered")
+    if jobs is None:
+        issues.append("post-cutover jobs table is not registered")
         return TargetStateReport(clean=False, issues=tuple(issues))
-    if "jobs" not in actual or "job_embeddings" not in actual:
+    if "jobs" not in actual:
         return TargetStateReport(clean=False, issues=tuple(issues))
+    if "job_embeddings" in actual:
+        issues.append("retired table still present after cutover: job_embeddings")
 
     with db_engine.connect() as connection:
         issues.extend(
@@ -92,43 +92,6 @@ def verify_post_cutover_state(
                 metadata=metadata,
                 actual_table_names=actual,
             )
-        )
-        job_count = connection.scalar(select(func.count()).select_from(jobs)) or 0
-        embedding_count = (
-            connection.scalar(select(func.count()).select_from(embeddings)) or 0
-        )
-        missing_count = (
-            connection.scalar(
-                select(func.count())
-                .select_from(
-                    jobs.outerjoin(
-                        embeddings,
-                        embeddings.c.job_id == jobs.c.id,
-                    )
-                )
-                .where(embeddings.c.job_id.is_(None))
-            )
-            or 0
-        )
-        invalid_dimension_count = (
-            connection.scalar(
-                select(func.count())
-                .select_from(embeddings)
-                .where(embeddings.c.embedding_dimensions != 384)
-            )
-            or 0
-        )
-    if embedding_count != job_count:
-        issues.append(
-            "post-cutover embedding count differs from jobs: "
-            f"jobs={job_count}, embeddings={embedding_count}"
-        )
-    if missing_count:
-        issues.append(f"jobs missing post-cutover embeddings: {missing_count}")
-    if invalid_dimension_count:
-        issues.append(
-            "post-cutover embeddings have invalid dimensions: "
-            f"{invalid_dimension_count}"
         )
     return TargetStateReport(clean=not issues, issues=tuple(issues))
 

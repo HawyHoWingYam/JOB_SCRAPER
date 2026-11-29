@@ -19,7 +19,7 @@ from app.models.source_job_attributes import JobSourceAttributeProjection
 from app.schemas.job_search import (
     JobSearchFacetsRequestSchema, JobSearchFiltersSchema, JobSearchRequestSchema,
 )
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 
 
 MESSAGE = "salary_min must be less than or equal to salary_max"

@@ -22,7 +22,7 @@ from app.job_intelligence.source_attributes import (
 from app.models import Company, EnrichmentRun, EnrichmentRunItem, Job
 from app.models.source_job_attributes import JobSourceAttributeProjection
 from app.models.related_jobs_snapshot import JobRelatedJobsSnapshot
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 
 
 @pytest.fixture

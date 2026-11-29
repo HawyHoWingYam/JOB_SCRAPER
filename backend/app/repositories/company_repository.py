@@ -50,6 +50,7 @@ class CompanyRepository:
             if existing is None:
                 return self.create_company(db, normalized_data, auto_commit=auto_commit), "created"
 
+            previous_name = existing.name
             changed = False
             for key, value in normalized_data.items():
                 if not hasattr(existing, key) or key in {"id", "created_at"}:
@@ -57,14 +58,27 @@ class CompanyRepository:
                 if getattr(existing, key) != value:
                     setattr(existing, key, value)
                     changed = True
+            name_changed = existing.name != previous_name
 
             if auto_commit:
                 # A skip still acquired the row lock; release owned locks before
                 # returning instead of leaving later work waiting on this Session.
                 db.commit()
                 db.refresh(existing)
+                if name_changed:
+                    from app.search.meilisearch_service import (
+                        sync_company_jobs_best_effort,
+                    )
+
+                    sync_company_jobs_best_effort(db, existing.id)
             elif changed:
                 db.flush()
+                if name_changed:
+                    from app.search.meilisearch_service import (
+                        schedule_post_commit_company_sync,
+                    )
+
+                    schedule_post_commit_company_sync(db, existing.id)
             return existing, "updated" if changed else "skipped"
         except Exception:
             if auto_commit and db.in_transaction():

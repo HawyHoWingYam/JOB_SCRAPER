@@ -14,7 +14,7 @@ from app.database import Base
 from app.models import Company
 from app.models.app_runtime_settings import AppRuntimeSettings
 from app.services.ai_runtime_settings_service import AIRuntimeSettingsService
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 
 
 @pytest.fixture()

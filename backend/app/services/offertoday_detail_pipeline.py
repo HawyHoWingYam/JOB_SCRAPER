@@ -17,6 +17,7 @@ from app.job_intelligence.source_attributes import (
 )
 from app.repositories.event_outbox_repository import EventOutboxRepository
 from app.scraper.log_events import build_scrape_log_event
+from app.search.meilisearch_service import sync_job_id_best_effort
 from app.sources.contracts import (
     build_offertoday_canonical_job,
     build_offertoday_company_data,
@@ -556,6 +557,7 @@ class OfferTodayDetailPipeline:
                 response_identity_hash=self._response_identity_hash(target.identity),
             )
             db.commit()
+            sync_job_id_best_effort(db, published_job.id)
         except Exception as exc:
             db.rollback()
             error_message = self._persistence_failure_message(exc)

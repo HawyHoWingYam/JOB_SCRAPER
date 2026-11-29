@@ -37,7 +37,6 @@ from app.models.crawl_job_listing import CrawlJobListing
 from app.models.event_outbox import EventOutbox
 from app.models.governance import GOVERNANCE_FOUNDATION_TABLES
 from app.models.job import Job
-from app.models.job_embedding import JobEmbedding
 from app.models.source_job_attributes import (
     SOURCE_JOB_ATTRIBUTE_TABLES,
     EmploymentType,
@@ -63,7 +62,6 @@ def source_attribute_db():
     tables = (
         Company.__table__,
         Job.__table__,
-        JobEmbedding.__table__,
         CrawlJobListing.__table__,
         EventOutbox.__table__,
         *GOVERNANCE_FOUNDATION_TABLES,

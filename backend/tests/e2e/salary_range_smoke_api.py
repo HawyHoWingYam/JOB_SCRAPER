@@ -14,7 +14,7 @@ def create_app():
     from app.api.jobs import router
     from app.api.internal_recommendations import get_similar_jobs_internal
     from app.database import SessionLocal, engine
-    from scripts.bootstrap_db import bootstrap_database
+    from tests.db_test_helpers import bootstrap_database
     from tests.test_salary_search_ranges import seed_salary_jobs, snapshot
 
     @asynccontextmanager

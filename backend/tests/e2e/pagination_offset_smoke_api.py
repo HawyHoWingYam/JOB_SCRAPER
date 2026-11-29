@@ -12,7 +12,7 @@ def create_app():
         raise RuntimeError("Offset smoke API requires a dedicated *_test database")
     from app.api.internal_recommendations import get_similar_jobs_internal
     from app.database import SessionLocal, engine
-    from scripts.bootstrap_db import bootstrap_database
+    from tests.db_test_helpers import bootstrap_database
     from tests.test_pagination_offset_validation import app_for_pages, seed_offsets, snapshot
 
     @asynccontextmanager

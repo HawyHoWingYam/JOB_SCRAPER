@@ -34,7 +34,6 @@ from app.models.current_taxonomy import (
 )
 from app.models.governance import GovernanceAuditEvent, GovernanceIdempotencyRecord
 from app.models.job import Job
-from app.models.job_embedding import JobEmbedding
 from app.models.source_classification import SourceClassification
 from app.models.source_job_attributes import (
     JobEmploymentType,
@@ -43,7 +42,7 @@ from app.models.source_job_attributes import (
     JobSourceClassificationPathNode,
     JobSourceEmploymentLabel,
 )
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 
 
 def _test_resources():
@@ -129,11 +128,6 @@ def _seed_retained_and_runtime_cycle(engine) -> dict[str, str]:
                     idempotency_key="candidate:auto-create", before_summary={},
                     after_summary={"skill_code": "python", "revision_id": "remove"},
                     evidence_refs=[], correlation_id="cutover-test", created_at=now,
-                ),
-                JobEmbedding(
-                    job_id=job.id, document_text="Retained Engineer",
-                    document_hash="d" * 64, embedding=[0.0] * 384,
-                    embedding_dimensions=384, updated_at=now,
                 ),
                 JobSourceAttributeProjection(
                     job_id=job.id, source_site="offertoday",

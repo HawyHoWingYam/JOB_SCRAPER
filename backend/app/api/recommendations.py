@@ -2,46 +2,53 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy.orm import Session
 
-from app.config import settings
-from app.schemas.recommendations import JobRecommendationsResponse
-from app.services.recommendation_client import (
-    RecommendationClient,
-    RecommendationClientResponseError,
-    RecommendationClientUnavailableError,
+from app.database import get_db
+from app.schemas.recommendations import (
+    JobRecommendationSchema,
+    JobRecommendationsResponse,
 )
+from app.services.related_jobs_service import RelatedJobsService
+from app.utils.async_work import run_sync_step
 
 router = APIRouter(tags=["recommendations"])
 
 
-async def _proxy_recommendations_response(
+def _build_recommendations_response(
     *,
     source_job_id: UUID,
     limit: int,
+    db: Session,
 ) -> JobRecommendationsResponse:
-    client = RecommendationClient(base_url=settings.recommendation_api_url)
+    service = RelatedJobsService(db)
     try:
-        response_payload = await client.get_job_recommendations(source_job_id, limit=limit)
-    except RecommendationClientResponseError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-    except RecommendationClientUnavailableError:
-        return JobRecommendationsResponse(
-            source_job_id=source_job_id,
-            recommendations=[],
-        )
+        read_state = service.recommend_for_job(source_job_id, limit=limit)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    return JobRecommendationsResponse.model_validate(response_payload)
+    return JobRecommendationsResponse(
+        source_job_id=source_job_id,
+        result_source=str(read_state["result_source"]),
+        recommendations=[
+            JobRecommendationSchema.model_validate(item)
+            for item in read_state["recommendations"]
+        ],
+    )
 
 
 @router.get("/jobs/{job_id}/similar", response_model=JobRecommendationsResponse)
 async def get_similar_jobs(
     job_id: UUID,
     limit: int = Query(default=5, ge=1, le=20),
+    db: Session = Depends(get_db),
 ):
-    return await _proxy_recommendations_response(
+    return await run_sync_step(
+        _build_recommendations_response,
         source_job_id=job_id,
         limit=limit,
+        db=db,
     )
 
 
@@ -49,8 +56,11 @@ async def get_similar_jobs(
 async def get_job_recommendations(
     job_id: UUID,
     limit: int = Query(default=5, ge=1, le=20),
+    db: Session = Depends(get_db),
 ):
-    return await _proxy_recommendations_response(
+    return await run_sync_step(
+        _build_recommendations_response,
         source_job_id=job_id,
         limit=limit,
+        db=db,
     )

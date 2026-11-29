@@ -18,7 +18,7 @@ def create_app(*, size=120):
     from app.api.ai import router
     from app.database import SessionLocal, engine
     from e2e.job_detail_evidence_smoke_api import evidence_snapshot
-    from scripts.bootstrap_db import bootstrap_database
+    from tests.db_test_helpers import bootstrap_database
     from test_ai_run_item_pagination import seed_history
 
     @asynccontextmanager

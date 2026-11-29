@@ -4,13 +4,13 @@ from sqlalchemy.orm import Session
 
 from app.messaging.topics import STREAM_JOB_LIFECYCLE
 from app.models.job import Job
-from app.models.job_embedding import JobEmbedding
 from app.repositories.event_outbox_repository import EventOutboxRepository
+from app.search.meilisearch_service import schedule_post_commit_job_sync
 from app.services.embedding_document_builder import EmbeddingDocumentBuilder
 
 
 class JobDescriptionProjection:
-    """Invalidate and durably rebuild Description search within a Job write."""
+    """Schedule Meilisearch search synchronization and lifecycle events on Job write."""
 
     def __init__(self, db: Session):
         self.db = db
@@ -27,9 +27,7 @@ class JobDescriptionProjection:
         document = EmbeddingDocumentBuilder().build_for_job(job)
         if document.document_hash == previous_hash:
             return
-        self.db.query(JobEmbedding).filter(JobEmbedding.job_id == job.id).delete(
-            synchronize_session=False,
-        )
+        schedule_post_commit_job_sync(self.db, job.id)
         if not document.document_text:
             return
         EventOutboxRepository().enqueue(

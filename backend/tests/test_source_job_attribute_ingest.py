@@ -19,7 +19,6 @@ from app.messaging.topics import STREAM_JOB_INGEST
 from app.models.company import Company
 from app.models.event_outbox import EventOutbox
 from app.models.job import Job
-from app.models.job_embedding import JobEmbedding
 from app.models.source_classification import SourceClassification
 from app.models.source_job_attributes import (
     SOURCE_JOB_ATTRIBUTE_TABLES,
@@ -164,7 +163,6 @@ def source_attribute_engine():
     tables = (
         Company.__table__,
         Job.__table__,
-        JobEmbedding.__table__,
         EventOutbox.__table__,
         SourceClassification.__table__,
         *SOURCE_JOB_ATTRIBUTE_TABLES,

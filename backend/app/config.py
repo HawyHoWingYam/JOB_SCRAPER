@@ -22,6 +22,16 @@ class Settings(BaseSettings):
     # Database
     database_url: str = "postgresql://admin:dev_password@postgres-db:5432/jobsdb"
 
+    # Security (Fernet encryption key for persisted LLM API keys)
+    app_secret_key: Optional[str] = None
+
+    # Meilisearch bilingual search & hybrid vectors (ADR-0006)
+    meilisearch_url: str = "http://meilisearch:7700"
+    meilisearch_master_key: str = "dev_meili_master_key_change_me"
+    meilisearch_index_name: str = "jobs"
+    embedding_backend: str = "gemini"  # Options: gemini, onnx, none
+    onnx_embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+
     # Redis
     redis_url: str = "redis://redis-mq:6379/0"
 
@@ -93,6 +103,7 @@ class Settings(BaseSettings):
     recommendation_api_url: Optional[str] = None
 
     @field_validator(
+        "app_secret_key",
         "anthropic_base_url",
         "anthropic_api_key",
         "custom_api_key",

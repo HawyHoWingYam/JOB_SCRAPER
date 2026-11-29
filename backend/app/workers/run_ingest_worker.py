@@ -28,6 +28,7 @@ from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.repositories.event_outbox_repository import EventOutboxRepository
 from app.repositories.job_repository import JobRepository
 from app.scraper.log_events import build_scrape_log_event
+from app.search.meilisearch_service import sync_job_id_best_effort
 from app.services.source_classification_registry import (
     ObservedSourceClassification,
     SourceClassificationRegistry,
@@ -155,6 +156,8 @@ class IngestWorkerService:
                 reason=invalid.reason if invalid is not None else None,
             )
             db.commit()
+            if result is not None:
+                sync_job_id_best_effort(db, result.job_id)
             self.outbox_publisher.publish_pending_batch(db, limit=100)
             if result is not None:
                 logger.info(_build_ingest_result_log_message(result))

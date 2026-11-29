@@ -1,18 +1,26 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+import logging
 import re
+from datetime import UTC, datetime
 from uuid import UUID
 
+from meilisearch.errors import MeilisearchError
 from sqlalchemy import select
 from sqlalchemy.orm import undefer
 
 from app.job_intelligence.product_read_model import JobIntelligenceProductReadModel
 from app.models.company import Company
 from app.models.job import Job
-from app.models.job_embedding import JobEmbedding
-from app.search.embedding_contract import EMBEDDING_DOCUMENT_CONTRACT
+from app.search.meilisearch_service import (
+    MeilisearchSimilarHit,
+    MeilisearchSyncService,
+    _is_sqlite_session,
+    get_meilisearch_service,
+)
 from app.utils.time import posted_date_sort_key
+
+logger = logging.getLogger(__name__)
 
 
 def _tokenize(value: str | None) -> set[str]:
@@ -86,27 +94,45 @@ def _recommendation_sort_key(
     )
 
 
-def _candidate_title_slot_count(rows: list[tuple[Job, Company | None, JobEmbedding]]) -> int:
+def _candidate_title_slot_count(
+    rows: list[tuple[Job, Company | None, float]],
+) -> int:
     """Count the slots that title de-duplication can publish from candidate rows."""
     seen_titles: set[str] = set()
     blank_title_count = 0
-    for job, _company, _embedding in rows:
+    for job, _company, _semantic_score in rows:
         title_normalized = (getattr(job, "title", "") or "").strip().lower()
         if title_normalized:
             seen_titles.add(title_normalized)
         else:
-            # The publication loop intentionally keeps blank titles because
-            # there is no reliable identity to use for de-duplication.
             blank_title_count += 1
     return len(seen_titles) + blank_title_count
 
 
 class JobRecommendationService:
+    """Compute vector-similarity Related Jobs via Meilisearch `similar` + PG hydration (ADR-0006)."""
+
     INITIAL_CANDIDATE_WINDOW = 50
     MAX_CANDIDATE_SCAN = 500
 
-    def __init__(self, db):
+    def __init__(
+        self,
+        db,
+        *,
+        meilisearch_service: MeilisearchSyncService | None = None,
+    ):
         self.db = db
+        self._explicit_meilisearch_service = meilisearch_service
+
+    def _resolve_meilisearch_service(self) -> MeilisearchSyncService | None:
+        if self._explicit_meilisearch_service is not None:
+            return self._explicit_meilisearch_service
+        if _is_sqlite_session(self.db):
+            return None
+        service = get_meilisearch_service()
+        if service.is_available():
+            return service
+        return None
 
     def recommend_for_job(self, job_id: UUID, *, limit: int = 5) -> list[dict]:
         if limit <= 0:
@@ -116,41 +142,60 @@ class JobRecommendationService:
         if source_job is None:
             raise ValueError(f"Job not found: {job_id}")
 
-        source_embedding = self._load_embedding(job_id)
-        if source_embedding is None:
+        meili = self._resolve_meilisearch_service()
+        if meili is None:
             return []
 
-        source_vector = list(source_embedding.embedding)
         candidate_window = max(limit * 10, self.INITIAL_CANDIDATE_WINDOW)
         max_candidate_scan = max(
             candidate_window,
             min(candidate_window * 4, self.MAX_CANDIDATE_SCAN),
         )
-        candidate_rows: list[tuple[Job, Company | None, JobEmbedding]] = []
+        candidate_rows: list[tuple[Job, Company | None, float]] = []
+        seen_candidate_ids: set[UUID] = set()
         candidate_offset = 0
+
         while candidate_offset < max_candidate_scan:
             batch_limit = min(candidate_window, max_candidate_scan - candidate_offset)
-            batch = list(
-                self._load_top_candidates(
-                    job_id,
-                    source_vector,
-                    batch_limit,
+            try:
+                raw_hits = self._fetch_similar_hits(
+                    meili,
+                    source_job,
+                    limit=batch_limit,
                     offset=candidate_offset,
                 )
-            )
-            if not batch:
+            except MeilisearchError as exc:
+                if self._explicit_meilisearch_service is not None:
+                    raise
+                logger.warning(
+                    "Meilisearch similar query failed for job_id=%s: %s",
+                    source_job.job_id,
+                    exc,
+                )
+                return []
+
+            if not raw_hits:
                 break
-            candidate_rows.extend(batch)
-            candidate_offset += len(batch)
+
+            hydrated = self._hydrate_similar_hits(
+                source_job.id,
+                raw_hits,
+                seen_ids=seen_candidate_ids,
+            )
+            candidate_rows.extend(hydrated)
+            candidate_offset += len(raw_hits)
             if (
-                len(batch) < batch_limit
+                len(raw_hits) < batch_limit
                 or _candidate_title_slot_count(candidate_rows) >= limit
             ):
                 break
 
+        if not candidate_rows:
+            return []
+
         projection_job_ids = [
             source_job.id,
-            *(job.id for job, _company, _embedding in candidate_rows),
+            *(job.id for job, _company, _score in candidate_rows),
         ]
         product_reads = JobIntelligenceProductReadModel(self.db)
         employment_states = product_reads.get_employment_type_states(projection_job_ids)
@@ -158,11 +203,8 @@ class JobRecommendationService:
         source_skills = _normalized_governed_skill_names(skill_states[source_job.id])
 
         ranked: list[tuple[float, float, float, Job, Company | None]] = []
-        for job, company, embedding_row in candidate_rows:
+        for job, company, semantic_score in candidate_rows:
             candidate_skills = _normalized_governed_skill_names(skill_states[job.id])
-            semantic_score = _cosine_similarity(
-                source_vector, list(embedding_row.embedding)
-            )
             skill_overlap_score = _skill_overlap_score(source_skills, candidate_skills)
             freshness_score = _freshness_score(getattr(job, "posted_date", None))
             combined_score = _combined_score(
@@ -236,47 +278,83 @@ class JobRecommendationService:
     def _load_job(self, job_id: UUID) -> Job | None:
         return (
             self.db.query(Job)
+            .options(undefer(Job.source_site), undefer(Job.source_job_id))
             .filter(Job.id == job_id, Job.is_deleted.is_(False))
             .one_or_none()
         )
 
-    def _load_embedding(self, job_id: UUID) -> JobEmbedding | None:
-        return (
-            self.db.query(JobEmbedding)
-            .filter(
-                JobEmbedding.job_id == job_id,
-                JobEmbedding.document_contract == EMBEDDING_DOCUMENT_CONTRACT,
-            )
-            .one_or_none()
+    def _fetch_similar_hits(
+        self,
+        meilisearch_service: MeilisearchSyncService,
+        source_job: Job,
+        *,
+        limit: int,
+        offset: int = 0,
+    ) -> list[MeilisearchSimilarHit]:
+        return meilisearch_service.get_similar_jobs(
+            source_job.job_id,
+            limit=limit,
+            offset=offset,
         )
 
-    def _load_top_candidates(
+    def _hydrate_similar_hits(
         self,
         excluded_job_id: UUID,
-        source_vector: list[float],
-        top_n: int,
+        hits: list[MeilisearchSimilarHit],
         *,
-        offset: int = 0,
-    ):
-        """Return a bounded candidate page ordered by cosine similarity."""
-        stmt = (
-            select(Job, Company, JobEmbedding)
+        seen_ids: set[UUID],
+    ) -> list[tuple[Job, Company | None, float]]:
+        db_ids: list[UUID] = []
+        raw_job_ids: list[str] = []
+        for hit in hits:
+            if hit.db_id:
+                try:
+                    db_ids.append(UUID(hit.db_id))
+                    continue
+                except ValueError:
+                    pass
+            if hit.job_id:
+                raw_job_ids.append(hit.job_id)
+
+        rows: list[tuple[Job, Company]] = []
+        base_stmt = (
+            select(Job, Company)
             .join(Company, Company.id == Job.company_id)
-            .join(
-                JobEmbedding,
-                (JobEmbedding.job_id == Job.id)
-                & (JobEmbedding.document_contract == EMBEDDING_DOCUMENT_CONTRACT),
-            )
             .options(undefer(Job.source_site))
-            .filter(Job.id != excluded_job_id, Job.is_deleted.is_(False))
-            .order_by(
-                JobEmbedding.embedding.cosine_distance(source_vector),
-                # The Python ranking reverses the complete tie-break tuple;
-                # keep the bounded SQL candidate window on the same side of
-                # an equal-distance Job-ID tie.
-                Job.id.desc(),
-            )
-            .limit(top_n)
-            .offset(offset)
+            .where(Job.id != excluded_job_id, Job.is_deleted.is_(False))
         )
-        return self.db.execute(stmt).unique().all()
+        if db_ids:
+            rows.extend(
+                self.db.execute(
+                    base_stmt.where(Job.id.in_(list(dict.fromkeys(db_ids))))
+                )
+                .unique()
+                .all()
+            )
+        if raw_job_ids:
+            rows.extend(
+                self.db.execute(
+                    base_stmt.where(Job.job_id.in_(list(dict.fromkeys(raw_job_ids))))
+                )
+                .unique()
+                .all()
+            )
+
+        by_db_id = {str(job.id): (job, company) for job, company in rows}
+        by_job_id = {job.job_id: (job, company) for job, company in rows}
+
+        hydrated: list[tuple[Job, Company | None, float]] = []
+        for hit in hits:
+            pair = None
+            if hit.db_id and hit.db_id in by_db_id:
+                pair = by_db_id[hit.db_id]
+            elif hit.job_id and hit.job_id in by_job_id:
+                pair = by_job_id[hit.job_id]
+            if pair is None:
+                continue
+            job, company = pair
+            if job.id in seen_ids:
+                continue
+            seen_ids.add(job.id)
+            hydrated.append((job, company, hit.cosine_score))
+        return hydrated

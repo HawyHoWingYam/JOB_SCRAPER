@@ -23,16 +23,14 @@ from app.job_intelligence.source_attributes import (
 from app.messaging.event_envelope import build_event_envelope
 from app.messaging.outbox_publisher import OutboxPublisher
 from app.messaging.redis_stream_bus import RedisStreamBus
-from app.messaging.topics import STREAM_JOB_INGEST, STREAM_JOB_INGEST_DEAD_LETTER, STREAM_JOB_EMBEDDING
-from app.models import Company, Job, JobEmbedding
+from app.messaging.topics import STREAM_JOB_INGEST, STREAM_JOB_INGEST_DEAD_LETTER
+from app.models import Company, Job
 from app.models.crawl_job import CrawlJob, CrawlJobEvent
 from app.models.crawl_job_listing import CrawlJobListing
 from app.models.event_outbox import EventOutbox
-from app.search.embedding_contract import EMBEDDING_DIMENSIONS
 from app.utils.time import utc_now
 from app.workers import run_ingest_worker as module
-from app.workers.run_embedding_worker import EmbeddingWorkerService
-from scripts.bootstrap_db import bootstrap_database
+from tests.db_test_helpers import bootstrap_database
 from tests.e2e.manual_job_test_support import PrefixedRedis
 
 
@@ -472,25 +470,14 @@ async def test_real_source_ingestion_update_skip_and_embedding_pipeline(database
         db.get(CrawlJobListing, listing).source_site = source
         db.commit()
     worker = worker_for(database, broker)
-    inputs = []
-
-    class Model:
-        def encode(self, document, *, normalize_embeddings):
-            assert normalize_embeddings is True
-            inputs.append(document)
-            return [1.0] + [0.0] * (EMBEDDING_DIMENSIONS - 1)
-
-    embedding = EmbeddingWorkerService(bus=broker[1], outbox_publisher=worker.outbox_publisher,
-                                       session_factory=factory, embedding_model=Model())
     await worker._handle_message(claim(database, broker, source=source))
-    assert await embedding.run_once() >= 1
     with factory() as db:
         job = db.query(Job).one()
         identity = job.id
         assert job.source_site == source and job.source_job_id == "owned"
         assert job.ai_enriched_at is None
         assert db.get(CrawlJobListing, listing).published_job_id == identity
-        assert db.get(JobEmbedding, identity).document_text == "Build Python platforms"
+        assert job.description == "Build Python platforms"
         view = SourceJobAttributes(db).get(identity)
         assert bool(view.evidence_hash)
         if source == "jobsdb":
@@ -506,17 +493,10 @@ async def test_real_source_ingestion_update_skip_and_embedding_pipeline(database
         db.commit()
     await worker._handle_message(claim(database, broker, source=source, description="Operate Kubernetes clusters"))
     with factory() as db:
-        assert db.get(JobEmbedding, identity) is None
         assert db.get(Job, identity).description == "Operate Kubernetes clusters"
         assert db.get(CrawlJob, crawl).metrics == {"ingest_items_seen": 3, "ingest_items_settled": 3,
                                                   "ingest_jobs_created": 1, "ingest_jobs_skipped": 1, "ingest_jobs_updated": 1}
         assert db.query(CrawlJobEvent).filter_by(crawl_job_id=crawl).count() == 3
-    assert await embedding.run_once() >= 1
-    with factory() as db:
-        assert db.get(JobEmbedding, identity).document_text == "Operate Kubernetes clusters"
         assert db.query(Job).count() == db.query(Company).count() == 1
         assert db.query(EventOutbox).filter_by(event_type="job.ingested").count() == 2
-        assert db.query(EventOutbox).filter_by(event_type="job.embedded").count() == 2
-    assert inputs == ["Build Python platforms", "Operate Kubernetes clusters"]
     assert pending_count(broker) == 0
-    assert broker[0].xlen(broker[2] + STREAM_JOB_EMBEDDING) == 2
