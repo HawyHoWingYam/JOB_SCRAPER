@@ -516,8 +516,8 @@ def _list_browser_processes(
 
     try:
         import psutil
-    except ImportError as exc:  # pragma: no cover - requirements install path
-        raise RuntimeError("Cross-platform browser process inspection requires psutil") from exc
+    except ImportError:  # pragma: no cover - optional dependency after Stage 4
+        return []
 
     processes: list[dict[str, Any]] = []
     browser_names = {

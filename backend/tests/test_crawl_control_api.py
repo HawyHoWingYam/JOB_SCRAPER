@@ -24,7 +24,6 @@ from app.models.crawl_job import CrawlJob, CrawlJobEvent
 from app.models.crawl_job_execution import CrawlJobExecution
 from app.models.crawl_job_listing import CrawlJobListing
 from app.models.crawl_run import CrawlRun
-from app.models.event_outbox import EventOutbox
 from app.models.schedule import (
     AutomationDeleteReview,
     ScheduleExecution,
@@ -34,9 +33,9 @@ from app.models.scraper_pacing_settings import ScraperPacingSettings
 from app.models.source_classification import SourceClassification
 from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.services.crawl_job_dispatch_service import CrawlJobDispatchService
-from app.services.crawl_job_execution_launcher import CrawlJobLaunchResult
 from app.services.source_classification_registry import SourceClassificationRegistry
 from app.source_classifications.adapters.jobsdb import JobsDBSourceClassificationAdapter
+from app.workflows.prefect_runtime import PrefectOrchestrator
 
 
 @compiles(PostgreSQLUUID, "sqlite")
@@ -44,21 +43,8 @@ def compile_uuid_for_sqlite(_type, _compiler, **_kwargs):
     return "CHAR(32)"
 
 
-class _NoopLauncher:
-    def should_launch_locally(self, _crawl_job):
-        return True
-
-    def launch(self, _crawl_job):
-        return CrawlJobLaunchResult(launched=False, command=None)
-
-
-class _NoopOutboxPublisher:
-    def publish_row(self, _db, *, row):
-        return row
-
-    def publish_pending_batch(self, _db, *, limit):
-        assert limit == 100
-        return []
+def _disabled_prefect() -> PrefectOrchestrator:
+    return PrefectOrchestrator(enabled=False)
 
 
 def test_crawl_control_contracts_are_registered_in_production_openapi():
@@ -118,7 +104,6 @@ def crawl_control_client(monkeypatch):
             *CRAWL_DISPATCH_PLAN_TABLES,
             ScheduleExecution.__table__,
             AutomationDeleteReview.__table__,
-            EventOutbox.__table__,
             ScraperPacingSettings.__table__,
         ),
     )
@@ -151,19 +136,13 @@ def crawl_control_client(monkeypatch):
     monkeypatch.setattr(
         crawl_control_api,
         "crawl_job_dispatch_service",
-        CrawlJobDispatchService(
-            execution_launcher=_NoopLauncher(),
-            outbox_publisher=_NoopOutboxPublisher(),
-        ),
+        CrawlJobDispatchService(prefect_orchestrator=_disabled_prefect()),
         raising=False,
     )
     monkeypatch.setattr(
         crawl_jobs_api,
         "dispatch_service",
-        CrawlJobDispatchService(
-            execution_launcher=_NoopLauncher(),
-            outbox_publisher=_NoopOutboxPublisher(),
-        ),
+        CrawlJobDispatchService(prefect_orchestrator=_disabled_prefect()),
     )
 
     def override_get_db():
@@ -206,8 +185,7 @@ def _dispatch_current_listing(client, *, requested_by: str) -> UUID:
     db = client.app.state.session_factory()
     try:
         result = CrawlJobDispatchService(
-            execution_launcher=_NoopLauncher(),
-            outbox_publisher=_NoopOutboxPublisher(),
+            prefect_orchestrator=_disabled_prefect(),
         ).dispatch_manual_crawl_job(
             db,
             source_site="jobsdb",

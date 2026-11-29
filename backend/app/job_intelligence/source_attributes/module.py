@@ -26,7 +26,6 @@ from app.models.source_job_attributes import (
     JobSourceClassificationPathNode,
     JobSourceEmploymentLabel,
 )
-from app.repositories.event_outbox_repository import EventOutboxRepository
 
 
 EMPLOYMENT_TYPE_SEEDS = (
@@ -167,14 +166,8 @@ def reconcile_employment_type_registry(
 
 
 class SourceJobAttributes:
-    def __init__(
-        self,
-        db: Session,
-        *,
-        outbox_repository: EventOutboxRepository | None = None,
-    ) -> None:
+    def __init__(self, db: Session) -> None:
         self.db = db
-        self.outbox_repository = outbox_repository or EventOutboxRepository()
 
     def project(
         self,
@@ -274,20 +267,6 @@ class SourceJobAttributes:
                 )
             )
 
-        self.outbox_repository.enqueue(
-            self.db,
-            topic="job-intelligence-projections",
-            aggregate_type="job",
-            aggregate_id=str(job_id),
-            event_type="job.source_attributes_changed",
-            source_service="source-job-attributes",
-            payload={
-                "job_id": str(job_id),
-                "source_site": evidence.source_site,
-                "evidence_hash": evidence_hash,
-            },
-            auto_commit=False,
-        )
         self.db.flush()
         view = self.get(job_id)
         return ProjectionResult(

@@ -16,12 +16,9 @@ from app.database import Base
 from app.models import Company, Job
 from app.models.app_runtime_settings import AppRuntimeSettings
 from app.models.enrichment_run import EnrichmentRun, EnrichmentRunItem
-from app.models.event_outbox import EventOutbox
 from app.models.manual_job import ManualJobEvidence
 from app.services.enrichment_run_service import EnrichmentRunService
-from app.services.startup_recovery_service import StartupRecoveryService
 from app.utils.async_work import run_sync_step
-from app.workers.run_enrichment_worker import EnrichmentWorkerService
 
 
 PHASES = ["claim", "preflight", "start", "finish", "final"]
@@ -125,7 +122,6 @@ async def test_actual_run_sql_leaves_loop_available(database, phase):
     with factory() as db:
         run = db.get(EnrichmentRun, run_id)
         assert (run.status, run.completed_items, run.pending_items, run.failed_items) == ("completed", 3, 0, 0)
-        assert db.query(EventOutbox).filter_by(event_type="job.enriched").count() == 3
 
 
 @pytest.mark.asyncio
@@ -176,7 +172,6 @@ async def test_cancelled_run_sql_drains_before_owner_close(database, phase):
         run = persisted.get(EnrichmentRun, run_id)
         if phase in {"claim", "preflight", "start"}:
             assert run.completed_items == 0
-            assert persisted.query(EventOutbox).filter_by(event_type="job.enriched").count() == 0
 
 
 @pytest.mark.asyncio
@@ -253,9 +248,7 @@ async def test_all_siblings_finish_before_failure_or_owner_close(database, monke
     else:
         assert pending.cancelled() and "mark-failed" not in order
         with factory() as db:
-            assert StartupRecoveryService(db).recover_ai_runs_only() == 1
-            assert db.get(EnrichmentRun, run_id).status == "failed"
-            assert db.query(EventOutbox).filter_by(event_type="job.enriched").count() == 0
+            assert db.get(EnrichmentRun, run_id).status == "running"
 
 
 @pytest.mark.asyncio
@@ -301,61 +294,6 @@ async def test_parallel_providers_and_serial_run_sql(database):
 
 
 @pytest.mark.asyncio
-async def test_production_worker_cancel_drains_close_and_does_not_ack(database):
-    _engine, factory, _identities, run_id = database
-    entered, released, cleanup_started = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    order = []
-
-    class Bus:
-        def ensure_group(self, *_args):
-            pass
-
-        def ack(self, *_args):
-            order.append("ack")
-
-    class Publisher:
-        def publish_pending_batch(self, *_args, **_kwargs):
-            order.append("publish")
-
-    class Provider:
-        async def enrich_job_id(self, _identity):
-            entered.set()
-            try:
-                await asyncio.Event().wait()
-            finally:
-                cleanup_started.set()
-                await released.wait()
-                order.append("provider-cleaned")
-
-    class OwnedSession(factory.class_):
-        def close(self):
-            order.append("close")
-            return super().close()
-
-    worker = EnrichmentWorkerService(bus=Bus(), outbox_publisher=Publisher(),
-                                    session_factory=sessionmaker(bind=factory.kw["bind"], class_=OwnedSession),
-                                    enrichment_service=Provider())
-    message = SimpleNamespace(event=SimpleNamespace(event_type="enrichment.run.requested", payload={"run_id": run_id}, aggregate_id=run_id), message_id="owned")
-    pending = asyncio.create_task(worker._handle_lifecycle_message(message))
-    try:
-        await asyncio.wait_for(entered.wait(), 2)
-        pending.cancel()
-        await asyncio.wait_for(cleanup_started.wait(), 2)
-        pending.cancel()
-        await asyncio.sleep(0.02)
-        assert not pending.done() and "close" not in order
-    finally:
-        released.set()
-        try:
-            await pending
-        except asyncio.CancelledError:
-            pass
-    assert pending.cancelled() and order[-1] == "close"
-    assert "publish" not in order and "ack" not in order
-    assert order.index("provider-cleaned") < order.index("close")
-
-
-@pytest.mark.asyncio
 async def test_cooperative_stop_finishes_inflight_and_cancels_pending(database):
     _engine, factory, _identities, run_id = database
     both, release = asyncio.Event(), asyncio.Event()
@@ -386,7 +324,6 @@ async def test_cooperative_stop_finishes_inflight_and_cancels_pending(database):
         run = db.get(EnrichmentRun, run_id)
         assert (run.status, run.completed_items, run.cancelled_items, run.pending_items) == ("cancelled", 2, 1, 0)
         assert len(calls) == 2
-        assert db.query(EventOutbox).filter_by(event_type="job.enriched").count() == 2
 
 
 @pytest.mark.asyncio
@@ -413,5 +350,4 @@ async def test_failure_exclusion_and_failed_only_retry_keep_counts(database):
         await EnrichmentRunService(db).execute_run(retry_id, Successful())
     with factory() as db:
         assert db.get(EnrichmentRun, retry_id).status == "completed"
-        assert db.query(EventOutbox).filter_by(event_type="job.enriched").count() == 2
         assert db.query(EnrichmentRunItem).filter_by(run_id=run_id, status="failed").one().error_code == "owned_failure"

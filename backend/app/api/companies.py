@@ -1,5 +1,5 @@
 from collections import defaultdict
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import case, exists, func, inspect as sa_inspect, or_
 from sqlalchemy.orm import Session
@@ -7,14 +7,14 @@ from starlette.concurrency import run_in_threadpool
 from uuid import UUID
 from typing import Literal
 import uuid
-from app.ai.llm_client import safe_llm_error_message
 from app.api.query_limits import query_page_offset
 from app.data.company_industries import (
     get_industry_code_with_descendants,
     get_industry_seed,
     get_industry_tree,
 )
-from app.database import SessionLocal, get_db
+from app.database import get_db
+from app.workflows.prefect_runtime import build_prefect_flow_run_url
 from app.job_intelligence.product_read_model import JobIntelligenceProductReadModel
 from app.models import CanonicalEmployer, Company, CompanyIndustry, Job
 from app.models.company_enrichment_run import CompanyEnrichmentRunItem
@@ -255,6 +255,10 @@ class CompanyEnrichmentRunSchema(BaseModel):
     mode: str
     requested_limit: int
     web_search_enabled: bool = False
+    execution_mode: str = "interactive"
+    provider_batch_id: str | None = None
+    prefect_flow_run_id: str | None = None
+    prefect_ui_url: str | None = None
     started_at: str | None = None
     completed_at: str | None = None
     current_company_id: str | None = None
@@ -287,6 +291,7 @@ class CompanyEnrichmentRunRequest(BaseModel):
     mode: str = Field(default="generate_missing", pattern="^(generate_missing|regenerate_existing)$")
     requested_limit: int = Field(gt=0)
     regenerate_confirmed: bool = False
+    execution_mode: Literal["interactive", "batch"] = "interactive"
 
     @model_validator(mode="after")
     def require_regenerate_confirmation(self):
@@ -336,6 +341,7 @@ def _serialize_run(
     elif (db is not None or identity_supplied) and current_company_id is None:
         current_company_name = None
 
+    prefect_flow_run_id = getattr(run, "prefect_flow_run_id", None)
     return {
         "id": run.id,
         "status": run.status,
@@ -346,6 +352,10 @@ def _serialize_run(
         "mode": getattr(run, "mode", "generate_missing"),
         "requested_limit": int(getattr(run, "requested_limit", run.total_items) or 0),
         "web_search_enabled": bool(getattr(run, "web_search_enabled", False)),
+        "execution_mode": getattr(run, "execution_mode", "interactive") or "interactive",
+        "provider_batch_id": getattr(run, "provider_batch_id", None),
+        "prefect_flow_run_id": prefect_flow_run_id,
+        "prefect_ui_url": build_prefect_flow_run_url(prefect_flow_run_id),
         "started_at": run.started_at.isoformat() if run.started_at else None,
         "completed_at": run.completed_at.isoformat() if run.completed_at else None,
         "current_company_id": current_company_id,
@@ -353,28 +363,6 @@ def _serialize_run(
         "error_message": run.error_message,
         "created_at": run.created_at.isoformat() if run.created_at else None,
     }
-
-
-async def _run_persisted_company_enrichment(run_id: str) -> None:
-    db = SessionLocal()
-    try:
-        await CompanyEnrichmentRunService(db).execute_run(run_id)
-        await run_sync_step(db.commit)
-    except Exception as exc:
-        safe_error = safe_llm_error_message(exc)
-        await run_sync_step(db.rollback)
-        try:
-            await run_sync_step(_mark_background_run_failed, db, run_id, safe_error)
-        except Exception:
-            await run_sync_step(db.rollback)
-        raise RuntimeError(safe_error) from None
-    finally:
-        await run_sync_step(db.close)
-
-
-def _mark_background_run_failed(db, run_id, safe_error):
-    CompanyEnrichmentRunService(db).mark_run_failed(run_id, safe_error)
-    db.commit()
 
 
 def _ensure_company_web_search_available(db: Session, enabled: bool) -> None:
@@ -391,11 +379,10 @@ def _ensure_company_web_search_available(db: Session, enabled: bool) -> None:
 
 @router.post("/enrichment-runs")
 def create_company_enrichment_run(
-    background_tasks: BackgroundTasks,
     request: CompanyEnrichmentRunRequest | None = Body(default=None),
     db: Session = Depends(get_db),
 ):
-    """Create or resume a persisted company enrichment run."""
+    """Create or resume a persisted company enrichment run via Prefect one-way."""
     try:
         ensure_profile_runtime_ready("companies")
     except ProfileRuntimeNotReadyError as exc:
@@ -415,13 +402,14 @@ def create_company_enrichment_run(
         mode=request.mode,
         requested_limit=request.requested_limit,
         web_search_enabled=web_search_enabled,
+        execution_mode=request.execution_mode,
     )
     if run is None:
         return {"status": "empty", "run": None}
 
     run_id = run.id
     db.commit()
-    background_tasks.add_task(_run_persisted_company_enrichment, run_id)
+    service.dispatch_run_to_prefect(run_id)
     db.refresh(run)
     return _serialize_run(run, db)
 
@@ -429,7 +417,6 @@ def create_company_enrichment_run(
 @router.post("/enrichment-runs/{run_id}/retry-failed")
 def retry_failed_company_enrichment_run(
     run_id: str,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ):
     service = CompanyEnrichmentRunService(db)
@@ -451,7 +438,7 @@ def retry_failed_company_enrichment_run(
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
     db.commit()
-    background_tasks.add_task(_run_persisted_company_enrichment, run.id)
+    service.dispatch_run_to_prefect(run.id)
     db.refresh(run)
     return _serialize_run(run, db)
 

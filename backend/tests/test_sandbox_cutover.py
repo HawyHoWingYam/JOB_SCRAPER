@@ -26,7 +26,6 @@ import app.models  # noqa: F401
 from app.job_intelligence.sandbox_cutover import (
     FORBIDDEN_TABLE_NAMES,
     POST_START_MUTABLE_RETAINED_TABLE_NAMES,
-    RedisRuntimeStateCleaner,
     SandboxCutover,
     VerificationReport,
     verify_post_cutover_state,
@@ -35,7 +34,6 @@ from app.job_intelligence.sandbox_cutover import (
 from app.job_intelligence.source_attributes import EMPLOYMENT_TYPE_SEEDS
 from app.models.source_job_attributes import EmploymentType
 from app.job_intelligence.sandbox_cutover.artifacts import RetentionArtifactStore
-from app.messaging.topics import ALL_STREAM_TOPICS
 
 
 def _retained_metadata() -> MetaData:
@@ -427,32 +425,6 @@ def test_export_reports_removed_column_counts_and_omits_their_values(
     assert all("extra_data" not in row for row in company_rows)
     assert all("search_vector" not in row for row in job_rows)
     assert company_rows[0]["website"] is None
-
-
-def test_redis_cleanup_deletes_every_stream_with_groups_pending_and_dead_letters() -> (
-    None
-):
-    class FakeRedis:
-        def __init__(self) -> None:
-            self.keys = set(ALL_STREAM_TOPICS) | {"unrelated-cache"}
-            self.deleted: tuple[str, ...] = ()
-
-        def delete(self, *names: str) -> int:
-            self.deleted = names
-            removed = sum(name in self.keys for name in names)
-            self.keys.difference_update(names)
-            return removed
-
-        def exists(self, name: str) -> int:
-            return int(name in self.keys)
-
-    redis_client = FakeRedis()
-
-    report = RedisRuntimeStateCleaner(redis_client).clear()
-
-    assert redis_client.deleted == tuple(sorted(ALL_STREAM_TOPICS))
-    assert report.cleared_topics == tuple(sorted(ALL_STREAM_TOPICS))
-    assert redis_client.keys == {"unrelated-cache"}
 
 
 def test_current_metadata_has_no_release_revision_review_or_legacy_taxonomy_tables() -> (

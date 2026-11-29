@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.job_intelligence.foundation import AuditPage
+
+EnrichmentExecutionMode = Literal["interactive", "batch"]
 
 
 class PendingSelectionScopeSchema(BaseModel):
@@ -147,3 +149,85 @@ class GovernanceAuditPageSchema(BaseModel):
     @classmethod
     def from_contract(cls, page: AuditPage) -> GovernanceAuditPageSchema:
         return cls.model_validate(page)
+
+
+class EnrichmentRunCreateSchema(BaseModel):
+    """Request payload for creating an interactive or batch job enrichment run."""
+
+    filters: PendingSelectionScopeSchema = Field(
+        default_factory=PendingSelectionScopeSchema
+    )
+    limit: int = Field(default=100, ge=1, le=5000)
+    all_pending_acknowledged: bool = False
+    execution_mode: EnrichmentExecutionMode = "interactive"
+
+
+class EnrichmentRunResponseSchema(BaseModel):
+    """Response projection for a persisted job enrichment run."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    source_type: str
+    trigger_crawl_job_id: UUID | None = None
+    status: str
+    execution_mode: EnrichmentExecutionMode = "interactive"
+    provider_batch_id: str | None = None
+    prefect_flow_run_id: str | None = None
+    total_items: int
+    pending_items: int
+    completed_items: int = 0
+    failed_items: int = 0
+    cancelled_items: int = 0
+    excluded_items: int = 0
+    current_job_title: str | None = None
+    error_message: str | None = None
+    started_at: datetime | None = None
+    stop_requested_at: datetime | None = None
+    completed_at: datetime | None = None
+    created_at: datetime
+
+
+class CompanyEnrichmentRunCreateSchema(BaseModel):
+    """Request payload for creating a Canonical Employer / company enrichment run."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["generate_missing", "regenerate_existing"] = "generate_missing"
+    requested_limit: int = Field(default=20, gt=0)
+    regenerate_confirmed: bool = False
+    web_search_enabled: bool = False
+    execution_mode: EnrichmentExecutionMode = "interactive"
+
+    @model_validator(mode="after")
+    def require_regenerate_confirmation(self):
+        if self.mode == "regenerate_existing" and not self.regenerate_confirmed:
+            raise ValueError(
+                "regenerate_confirmed must be true when mode is regenerate_existing"
+            )
+        return self
+
+
+class CompanyEnrichmentRunResponseSchema(BaseModel):
+    """Response projection for a persisted company enrichment run."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    status: str
+    mode: str = "generate_missing"
+    requested_limit: int
+    web_search_enabled: bool = False
+    execution_mode: EnrichmentExecutionMode = "interactive"
+    provider_batch_id: str | None = None
+    prefect_flow_run_id: str | None = None
+    total_items: int
+    pending_items: int
+    completed_items: int = 0
+    failed_items: int = 0
+    current_company_id: str | None = None
+    current_company_name: str | None = None
+    error_message: str | None = None
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    created_at: datetime

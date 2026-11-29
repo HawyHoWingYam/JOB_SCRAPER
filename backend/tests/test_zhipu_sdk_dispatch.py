@@ -1,196 +1,97 @@
-"""Exact pinned Zhipu SDK with controlled synchronous HTTP; no live model calls."""
+"""Zhipu GLM routing through LiteLLM OpenAI-compatible gateway (zero zhipuai SDK)."""
+
+from __future__ import annotations
 
 import asyncio
-import json
-from importlib.metadata import version
-from threading import Event, get_ident
+import inspect
+import sys
+from types import SimpleNamespace
 
-import httpx
 import pytest
 
-from app.ai import llm_client
+from app.ai import gateway, llm_client
 
 
-@pytest.fixture()
-def sdk(monkeypatch):
-    zhipuai = pytest.importorskip("zhipuai")
-    assert version("zhipuai") == "2.1.5.20250825", "Use repository-pinned SDK for integration evidence"
-    real_client = zhipuai.ZhipuAI
-    clients, creation_threads = [], []
-
-    def install(handler, before_create=None):
-        def create(**kwargs):
-            creation_threads.append(get_ident())
-            if before_create:
-                before_create()
-            client = real_client(**kwargs, http_client=httpx.Client(transport=httpx.MockTransport(handler)),
-                                 max_retries=0)
-            clients.append(client)
-            return client
-
-        monkeypatch.setattr(zhipuai, "ZhipuAI", create)
-        return clients, creation_threads
-
-    try:
-        yield install
-    finally:
-        for client in clients:
-            client.close()
+def _completion_response(text: str = "OK") -> dict:
+    return {
+        "id": "zhipu-litellm",
+        "model": "glm-4-flash",
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": "stop",
+                "message": {"role": "assistant", "content": text},
+            }
+        ],
+    }
 
 
-def response(text="OK", status=200):
-    body = ({"id": "owned", "model": "glm-4-flash", "created": 1, "object": "chat.completion",
-             "choices": [{"index": 0, "finish_reason": "stop",
-                          "message": {"content": text, "role": "assistant"}}]}
-            if status == 200 else {"error": {"code": str(status), "message": "Owned SDK failure"}})
-    return httpx.Response(status, json=body)
+def _status_error(status: int, message: str = "Upstream failure") -> RuntimeError:
+    err = RuntimeError(message)
+    err.status_code = status  # type: ignore[attr-defined]
+    return err
+
+
+def test_zhipu_gateway_has_zero_zhipuai_sdk_import():
+    gateway_src = inspect.getsource(gateway)
+    facade_src = inspect.getsource(llm_client)
+    assert "zhipuai" not in gateway_src
+    assert "zhipuai" not in facade_src
+    assert "zhipuai" not in sys.modules
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("entry", ["generate", "generate_json"])
-async def test_actual_sdk_http_wait_does_not_block_loop(sdk, entry):
-    entered, release, expired = Event(), Event(), Event()
-    loop_thread = get_ident()
-    requests, threads = [], []
+async def test_zhipu_routes_via_litellm_openai_compatible_endpoint(monkeypatch, entry):
+    calls: list[dict] = []
 
-    def send(request):
-        requests.append(json.loads(request.content))
-        threads.append(get_ident())
-        entered.set()
-        if not release.wait(0.6):
-            expired.set()
-        return response('{"status":"ok"}' if entry == "generate_json" else "OK")
+    async def fake_acompletion(**kwargs):
+        calls.append(kwargs)
+        await asyncio.sleep(0)
+        return _completion_response('{"status":"ok"}' if entry == "generate_json" else "OK")
 
-    _clients, creation_threads = sdk(send)
+    monkeypatch.setattr(
+        gateway, "_import_litellm", lambda: SimpleNamespace(acompletion=fake_acompletion)
+    )
+    # Explicitly poison zhipuai in sys.modules to prove zero SDK import attempt.
+    monkeypatch.setitem(sys.modules, "zhipuai", None)
+
     client = llm_client.ZhipuClient("owned-key")
-    pending = asyncio.create_task(getattr(client, entry)("Owned prompt"))
-    try:
-        assert await asyncio.to_thread(entered.wait, 1)
-        assert not expired.is_set(), "Synchronous Zhipu HTTP blocked loop until expiry"
-        assert threads == [threads[0]] and threads[0] != loop_thread
-        assert creation_threads == [creation_threads[0]] and creation_threads[0] != loop_thread
-        assert not pending.done()
-    finally:
-        release.set()
-        result = await pending
+    result = await getattr(client, entry)("Owned prompt")
+
     assert result == ({"status": "ok"} if entry == "generate_json" else "OK")
-    assert len(requests) == 1
-    expected = "Owned prompt" + ("\n\nRespond with valid JSON only, no markdown." if entry == "generate_json" else "")
-    assert requests[0]["messages"] == [{"role": "user", "content": expected}]
-    assert requests[0]["model"] == "glm-4-flash"
-
-
-@pytest.mark.asyncio
-async def test_lazy_sdk_initialization_wait_is_dispatched(sdk):
-    entered, release, expired = Event(), Event(), Event()
-    calls = []
-
-    def initialize():
-        entered.set()
-        if not release.wait(0.6):
-            expired.set()
-
-    sdk(lambda request: calls.append(request) or response(), initialize)
-    pending = asyncio.create_task(llm_client.ZhipuClient("owned-key").generate("Owned prompt"))
-    try:
-        assert await asyncio.to_thread(entered.wait, 1)
-        assert not expired.is_set() and not pending.done() and calls == []
-    finally:
-        release.set()
-        assert await pending == "OK"
     assert len(calls) == 1
+    assert calls[0]["model"] == "openai/glm-4-flash"
+    assert calls[0]["api_base"] == gateway.ZHIPU_OPENAI_BASE_URL
+    assert calls[0]["api_key"] == "owned-key"
+    expected_prompt = "Owned prompt" + (
+        "\n\nRespond with valid JSON only, no markdown." if entry == "generate_json" else ""
+    )
+    assert calls[0]["messages"] == [{"role": "user", "content": expected_prompt}]
 
 
 @pytest.mark.asyncio
-async def test_shared_client_serializes_sync_requests_and_initializes_once(sdk, monkeypatch):
-    entered, second_entered, release = Event(), Event(), Event()
-    calls = []
+async def test_zhipu_distinct_clients_progress_independently(monkeypatch):
+    entered = asyncio.Event()
+    release = asyncio.Event()
 
-    def send(request):
-        calls.append(request)
-        if len(calls) == 1:
+    async def fake_acompletion(**kwargs):
+        if kwargs["messages"][0]["content"] == "First":
             entered.set()
-            assert release.wait(2)
-        return response()
+            await release.wait()
+        return _completion_response("OK")
 
-    clients, _threads = sdk(send)
-    client = llm_client.ZhipuClient("owned-key")
-    original_get = client._get_client
-    entries = []
+    monkeypatch.setattr(
+        gateway, "_import_litellm", lambda: SimpleNamespace(acompletion=fake_acompletion)
+    )
 
-    def observed_get():
-        entries.append(get_ident())
-        if len(entries) == 2:
-            second_entered.set()
-        return original_get()
-
-    monkeypatch.setattr(client, "_get_client", observed_get)
-    first = asyncio.create_task(client.generate("First"))
-    second = None
-    try:
-        assert await asyncio.to_thread(entered.wait, 1)
-        second = asyncio.create_task(client.generate("Second"))
-        assert await asyncio.to_thread(second_entered.wait, 1)
-        assert len(clients) == len(calls) == 1 and not first.done() and not second.done()
-    finally:
-        release.set()
-        assert await first == "OK"
-        if second is not None:
-            assert await second == "OK"
-    assert len(clients) == 1 and len(calls) == 2
-
-
-@pytest.mark.asyncio
-async def test_overlapping_lazy_initialization_creates_one_sdk_client(sdk, monkeypatch):
-    entered, second_entered, release = Event(), Event(), Event()
-    requests, entries = [], []
-
-    def initialize():
-        entered.set()
-        assert release.wait(2)
-
-    clients, creation_threads = sdk(lambda request: requests.append(request) or response(), initialize)
-    client = llm_client.ZhipuClient("owned-key")
-    original_get = client._get_client
-
-    def observed_get():
-        entries.append(get_ident())
-        if len(entries) == 2:
-            second_entered.set()
-        return original_get()
-
-    monkeypatch.setattr(client, "_get_client", observed_get)
-    first = asyncio.create_task(client.generate("First"))
-    second = None
-    try:
-        assert await asyncio.to_thread(entered.wait, 1)
-        second = asyncio.create_task(client.generate("Second"))
-        assert await asyncio.to_thread(second_entered.wait, 1)
-        assert len(creation_threads) == 1 and clients == [] and requests == []
-        assert not first.done() and not second.done()
-    finally:
-        release.set()
-        assert await first == "OK"
-        if second is not None:
-            assert await second == "OK"
-    assert len(clients) == 1 and len(requests) == 2
-
-
-@pytest.mark.asyncio
-async def test_distinct_clients_progress_independently(sdk):
-    entered, release = Event(), Event()
-
-    def send(request):
-        if json.loads(request.content)["messages"][0]["content"] == "First":
-            entered.set()
-            assert release.wait(2)
-        return response()
-
-    sdk(send)
     pending = asyncio.create_task(llm_client.ZhipuClient("owned-key").generate("First"))
     try:
-        assert await asyncio.to_thread(entered.wait, 1)
-        assert await asyncio.wait_for(llm_client.ZhipuClient("owned-key").generate("Other"), 1) == "OK"
+        await asyncio.wait_for(entered.wait(), 1)
+        other = await asyncio.wait_for(
+            llm_client.ZhipuClient("owned-key").generate("Other"), 1
+        )
+        assert other == "OK"
         assert not pending.done()
     finally:
         release.set()
@@ -199,20 +100,25 @@ async def test_distinct_clients_progress_independently(sdk):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status,attempts", [(503, 4), (400, 1)])
-async def test_sdk_errors_keep_existing_retry_policy(sdk, monkeypatch, status, attempts):
-    calls, delays = [], []
+async def test_zhipu_errors_keep_existing_retry_policy(monkeypatch, status, attempts):
+    calls: list[dict] = []
+    delays: list[float] = []
 
-    def send(request):
-        calls.append(request)
-        return response(status=status)
+    async def fake_acompletion(**kwargs):
+        calls.append(kwargs)
+        raise _status_error(status)
 
-    async def backoff(delay):
+    async def backoff(delay: float):
         delays.append(delay)
 
-    sdk(send)
+    monkeypatch.setattr(
+        gateway, "_import_litellm", lambda: SimpleNamespace(acompletion=fake_acompletion)
+    )
     monkeypatch.setattr(llm_client.asyncio, "sleep", backoff)
+
     with pytest.raises(llm_client.LLMUpstreamError) as raised:
         await llm_client.ZhipuClient("owned-key").generate("Owned prompt")
+
     assert len(calls) == attempts
     assert delays == (list(llm_client.RETRY_DELAYS_SECONDS) if status == 503 else [])
     assert raised.value.status_code == status
@@ -220,71 +126,53 @@ async def test_sdk_errors_keep_existing_retry_policy(sdk, monkeypatch, status, a
 
 
 @pytest.mark.asyncio
-async def test_cancelled_sdk_wait_does_not_retry_or_return_late_result(sdk, monkeypatch):
-    entered, release, finished = Event(), Event(), Event()
-    calls = []
+async def test_zhipu_cancelled_wait_does_not_retry(monkeypatch):
+    entered = asyncio.Event()
+    calls: list[dict] = []
 
-    def send(request):
-        calls.append(request)
+    async def fake_acompletion(**kwargs):
+        calls.append(kwargs)
         entered.set()
-        try:
-            assert release.wait(2)
-            return response(status=503)
-        finally:
-            finished.set()
+        await asyncio.Future()
 
-    sdk(send)
-    client = llm_client.ZhipuClient("owned-key")
-    attempt_finished = Event()
-    original_attempt = client._create_completion
+    monkeypatch.setattr(
+        gateway, "_import_litellm", lambda: SimpleNamespace(acompletion=fake_acompletion)
+    )
 
-    def observed_attempt(*args):
-        try:
-            return original_attempt(*args)
-        finally:
-            attempt_finished.set()
-
-    monkeypatch.setattr(client, "_create_completion", observed_attempt)
-    pending = asyncio.create_task(client.generate("Owned prompt"))
-    try:
-        assert await asyncio.to_thread(entered.wait, 1)
-        pending.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await pending
-    finally:
-        release.set()
-        assert await asyncio.to_thread(finished.wait, 1)
-        assert await asyncio.to_thread(attempt_finished.wait, 1)
+    pending = asyncio.create_task(llm_client.ZhipuClient("owned-key").generate("Owned prompt"))
+    await asyncio.wait_for(entered.wait(), 1)
+    pending.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pending
     assert len(calls) == 1
 
 
 @pytest.mark.asyncio
-async def test_sdk_json_validation_keeps_ordinary_error(sdk):
-    sdk(lambda _request: response("not-json"))
+async def test_zhipu_json_validation_keeps_ordinary_error(monkeypatch):
+    async def fake_acompletion(**_kwargs):
+        return _completion_response("not-json")
+
+    monkeypatch.setattr(
+        gateway, "_import_litellm", lambda: SimpleNamespace(acompletion=fake_acompletion)
+    )
+
     with pytest.raises(llm_client.LLMResponseFormatError):
         await llm_client.ZhipuClient("owned-key").generate_json("Owned prompt")
 
 
 @pytest.mark.asyncio
-async def test_sdk_initialization_failure_is_not_retried(sdk):
-    attempts, calls = [], []
+@pytest.mark.parametrize("kwargs", [{"web_search": True}, {"image_base64": "ZmFrZQ=="}])
+async def test_unsupported_capability_does_not_call_litellm(monkeypatch, kwargs):
+    calls: list[dict] = []
 
-    def initialize():
-        attempts.append(get_ident())
-        raise ValueError("Owned initialization failure")
+    async def fake_acompletion(**kw):
+        calls.append(kw)
+        return _completion_response("OK")
 
-    sdk(lambda request: calls.append(request) or response(), initialize)
-    with pytest.raises(ValueError, match="Owned initialization failure"):
-        await llm_client.ZhipuClient("owned-key").generate("Owned prompt")
-    assert len(attempts) == 1 and attempts[0] != get_ident()
-    assert calls == []
+    monkeypatch.setattr(
+        gateway, "_import_litellm", lambda: SimpleNamespace(acompletion=fake_acompletion)
+    )
 
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("kwargs", [{"web_search": True}, {"image_base64": "owned-image"}])
-async def test_unsupported_capability_does_not_initialize_or_call_sdk(sdk, kwargs):
-    calls = []
-    clients, creation_threads = sdk(lambda request: calls.append(request) or response())
     with pytest.raises(llm_client.LLMCapabilityError):
         await llm_client.ZhipuClient("owned-key").generate("Owned prompt", **kwargs)
-    assert calls == clients == creation_threads == []
+    assert calls == []

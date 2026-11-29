@@ -69,7 +69,9 @@ from app.services.canonical_employer_service import (
     normalize_employer_name,
     update_employer_classification,
 )
-from app.services.headed_crawl_runtime import DIRECT_LAUNCH_HEADED_SOURCES
+from app.workflows.prefect_runtime import (
+    DIRECT_SUPPORTED_HEADED_SOURCES as DIRECT_LAUNCH_HEADED_SOURCES,
+)
 from app.services.scraper_pacing_settings_service import ScraperPacingSettingsService
 from app.services.source_sites import (
     ACTIVE_CRAWL_SOURCE_SITES,

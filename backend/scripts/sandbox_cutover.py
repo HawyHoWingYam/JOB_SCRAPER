@@ -11,18 +11,15 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.config import settings  # noqa: E402
 from app.database import Base, engine  # noqa: E402
 import app.models  # noqa: E402,F401
 from app.job_intelligence.sandbox_cutover import (  # noqa: E402
     POST_START_MUTABLE_RETAINED_TABLE_NAMES,
-    RedisRuntimeStateCleaner,
     SandboxCutover,
     clear_database,
     verify_post_cutover_state,
     verify_target_state,
 )
-from app.utils.redis_client import RedisClient  # noqa: E402
 from scripts.migrate_db import migrate_database  # noqa: E402
 
 
@@ -32,9 +29,6 @@ def build_parser() -> argparse.ArgumentParser:
 
     export = commands.add_parser("export")
     export.add_argument("--output", type=Path, required=True)
-
-    clear_redis = commands.add_parser("clear-redis")
-    clear_redis.add_argument("--confirm-services-stopped", action="store_true")
 
     clear_db = commands.add_parser("clear-database")
     clear_db.add_argument("--artifact", type=Path, required=True)
@@ -76,11 +70,6 @@ def main(argv: list[str] | None = None) -> int:
     cutover = _cutover()
     if args.command == "export":
         result = cutover.export_retained(args.output)
-    elif args.command == "clear-redis":
-        _require_services_stopped(args.confirm_services_stopped)
-        result = RedisRuntimeStateCleaner(
-            RedisClient(redis_url=settings.redis_url).redis
-        ).clear()
     elif args.command == "clear-database":
         _require_services_stopped(args.confirm_services_stopped)
         cutover.validate_artifact(args.artifact)

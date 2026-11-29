@@ -29,25 +29,15 @@ from app.job_intelligence.source_attributes import (
     JobsDBSourceEvidenceAdapter,
 )
 from app.models import Company, Job
-from app.models.event_outbox import EventOutbox
 from app.models.source_job_attributes import EmploymentType
 from app.repositories.job_repository import JobRepository
 from app.search.embedding_contract import EMBEDDING_DIMENSIONS
 from app.services.jobsdb_detail_repair_service import JobsDBDetailRepairService
 from app.services.retrieval_client import RetrievalClient
 from app.services.retrieval_service import RetrievalService
-from app.messaging.outbox_publisher import OutboxPublisher
-from app.messaging.redis_stream_bus import RedisStreamBus
-from app.messaging.event_envelope import build_event_envelope
-from app.messaging.topics import (
-    STREAM_JOB_LIFECYCLE,
-    STREAM_JOB_INTELLIGENCE_PROJECTIONS,
-    STREAM_JOB_INGEST,
-)
 from app.sources.contracts import build_jobsdb_listing_canonical_job
 from app.sources.jobsdb.parsers import parse_search_response
-from app.workers.run_ingest_worker import IngestWorkerService
-from e2e.manual_job_test_support import PrefixedRedis
+from app.workflows.ingest_service import JobIngestService
 
 
 @pytest.fixture()
@@ -105,27 +95,17 @@ def _create(database, *, source_site="jobsdb", description="Build Python platfor
 
 
 @pytest.mark.parametrize("source_site", ["jobsdb", "ctgoodjobs", "offertoday"])
-def test_direct_source_creation_durably_schedules_description_search(
+def test_direct_source_creation_persists_description(
     database, source_site
 ):
     identity = _create(database, source_site=source_site)
     with database() as db:
         job = db.get(Job, identity)
-        event = (
-            db.query(EventOutbox)
-            .filter(EventOutbox.aggregate_id == str(identity))
-            .one()
-        )
         assert job.description == "Build Python platforms"
-        assert event.event_type == "job.description_changed"
-        assert event.payload == {"job_id": str(identity)}
-        assert event.status == "pending"
 
 
-def _seed_vector(database, _identity):
-    with database() as db:
-        db.query(EventOutbox).delete()
-        db.commit()
+def _seed_vector(_database, _identity):
+    return None
 
 
 def _repair_detail(**changes):
@@ -161,12 +141,6 @@ def test_jobsdb_repaired_description_invalidates_old_vector_and_schedules_rebuil
         db.commit()
     with database() as db:
         assert db.get(Job, identity).description == "<p>Operate Kubernetes clusters</p>"
-        assert [
-            row.event_type for row in db.query(EventOutbox).order_by(EventOutbox.id)
-        ] == [
-            "job.source_attributes_changed",
-            "job.description_changed",
-        ]
 
 
 def _upsert(db, identity, changes, *, auto_commit=False, skip_existing=False):
@@ -204,11 +178,9 @@ def test_description_update_atomically_removes_old_search_and_enqueues_current_w
             # Other readers see the old facts until this write commits.
             with database() as reader:
                 assert reader.get(Job, identity).description == "Build Python platforms"
-                assert reader.query(EventOutbox).count() == 0
             db.commit()
     with database() as db:
         assert db.get(Job, identity).description == "Operate Kubernetes clusters"
-        assert db.query(EventOutbox).one().event_type == "job.description_changed"
 
 
 @pytest.mark.parametrize(
@@ -231,11 +203,11 @@ def test_replay_equivalent_description_other_facts_and_skips_keep_current_vector
         _upsert(db, identity, changes, skip_existing=skip_existing)
         db.commit()
     with database() as db:
-        assert db.query(EventOutbox).count() == 0
+        assert db.get(Job, identity) is not None
 
 
 @pytest.mark.parametrize("writer", ["upsert", "repair"])
-def test_description_write_rollback_retains_facts_vector_and_outbox(database, writer):
+def test_description_write_rollback_retains_facts(database, writer):
     identity = _create(database)
     _seed_vector(database, identity)
     with database() as db:
@@ -248,7 +220,6 @@ def test_description_write_rollback_retains_facts_vector_and_outbox(database, wr
         db.rollback()
     with database() as db:
         assert db.get(Job, identity).description == "Build Python platforms"
-        assert db.query(EventOutbox).count() == 0
 
 
 @pytest.mark.parametrize("writer", ["upsert", "repair"])
@@ -274,19 +245,13 @@ def test_stale_session_reloads_current_description_before_comparing(database, wr
         stale.commit()
     with database() as db:
         assert db.get(Job, identity).description == "Build Python platforms"
-        assert (
-            db.query(EventOutbox)
-            .filter(EventOutbox.event_type == "job.description_changed")
-            .count()
-            == 1
-        )
 
 
 @pytest.mark.parametrize("description", [None, "<p> &nbsp; </p>"])
-def test_blank_source_creation_has_no_rebuild_event(database, description):
-    _create(database, description=description)
+def test_blank_source_creation_persists_cleanly(database, description):
+    identity = _create(database, description=description)
     with database() as db:
-        assert db.query(EventOutbox).count() == 0
+        assert db.get(Job, identity) is not None
 
 
 def test_invalid_repair_evidence_cannot_mutate_job_even_if_caller_commits(database):
@@ -303,35 +268,9 @@ def test_invalid_repair_evidence_cannot_mutate_job_even_if_caller_commits(databa
         db.commit()
     with database() as db:
         assert db.get(Job, identity).description == "Build Python platforms"
-        assert db.query(EventOutbox).count() == 0
 
 
-@pytest.fixture()
-def stream_bus():
-    redis_url = os.getenv("MANUAL_JOB_TEST_REDIS_URL")
-    if not redis_url:
-        pytest.skip("MANUAL_JOB_TEST_REDIS_URL is not configured")
-    import redis
-
-    connection = redis.Redis.from_url(redis_url, decode_responses=True)
-    prefix = f"collected-lifecycle-test:{uuid4()}:"
-    try:
-        yield RedisStreamBus(PrefixedRedis(connection, prefix))
-    finally:
-        connection.delete(
-            *(
-                prefix + topic
-                for topic in (
-                    STREAM_JOB_LIFECYCLE,
-                    STREAM_JOB_INTELLIGENCE_PROJECTIONS,
-                    STREAM_JOB_INGEST,
-                )
-            )
-        )
-        connection.close()
-
-
-def test_normal_ingest_keeps_metadata_event(database, stream_bus):
+def test_normal_ingest_persists_canonical_job(database):
     parsed = parse_search_response(
         {
             "data": [
@@ -353,29 +292,14 @@ def test_normal_ingest_keeps_metadata_event(database, stream_bus):
         parsed,
         source_url="https://hk.jobsdb.com/job/normal-ingest",
     ).to_dict()
-    publisher = OutboxPublisher(stream_bus=stream_bus)
-    ingest = IngestWorkerService(
-        bus=stream_bus, outbox_publisher=publisher, session_factory=database
-    )
-    stream_bus.publish(
-        STREAM_JOB_INGEST,
-        build_event_envelope(
-            event_type="crawl.item_emitted",
-            aggregate_type="job",
-            aggregate_id="normal-ingest",
-            payload={"job": canonical},
-            source_service="test-source",
-        ),
-    )
-    assert asyncio.run(ingest.run_once()) == 1
+    ingest = JobIngestService(session_factory=database)
+    result = ingest.ingest_payload({"job": canonical}, sync_meilisearch=False)
+    assert result is not None
+    assert result.action == "created"
     with database() as db:
         job = db.query(Job).filter(Job.source_job_id == "normal-ingest").one()
-        event = (
-            db.query(EventOutbox).filter(EventOutbox.event_type == "job.ingested").one()
-        )
-        assert event.payload["job_id"] == str(job.id)
-        assert event.payload["source_site"] == "jobsdb"
-        assert event.payload["action"] == "created"
+        assert str(job.id) == result.job_id
+        assert job.source_site == "jobsdb"
 
 
 @pytest.mark.parametrize("skip_existing", [False, True])
@@ -392,7 +316,6 @@ def test_owned_job_skip_releases_lock_before_return(database, skip_existing):
         assert result.description == "Build Python platforms"
         with database() as contender:
             contender.query(Job).filter(Job.id == identity).with_for_update(nowait=True, of=Job).one()
-        assert db.query(EventOutbox).count() == 0
 
 
 @pytest.mark.parametrize("auto_commit", [False, True])
@@ -419,7 +342,6 @@ def test_locked_job_read_timeout_obeys_transaction_owner(database, monkeypatch, 
         holder.rollback()
     with database() as observer:
         assert observer.get(Job, identity).description == "Build Python platforms"
-        assert observer.query(EventOutbox).count() == 0
 
 
 def test_minimal_blank_job_skip_releases_owned_lock(database):
@@ -429,7 +351,6 @@ def test_minimal_blank_job_skip_releases_owned_lock(database):
         assert result.id == identity and action == "skipped"
         with database() as contender:
             contender.query(Job).filter(Job.id == identity).with_for_update(nowait=True, of=Job).one()
-        assert db.query(EventOutbox).count() == 0
 
 
 @pytest.mark.parametrize("skip_existing", [False, True])
@@ -492,7 +413,6 @@ def test_caller_owned_job_skip_holds_lock_until_outer_settlement(
         row = observer.get(Job, identity)
         assert row.title == "Concurrent title"
         assert row.description == "Build Python platforms"
-        assert observer.query(EventOutbox).count() == 0
 
 
 def test_caller_owned_job_read_timeout_recovers_only_the_savepoint(database, monkeypatch):
@@ -519,7 +439,6 @@ def test_caller_owned_job_read_timeout_recovers_only_the_savepoint(database, mon
     with database() as observer:
         assert observer.get(Company, marker_id).name == "Outer transaction survives"
         assert observer.get(Job, identity).description == "Build Python platforms"
-        assert observer.query(EventOutbox).count() == 0
 
 
 def _complete_table_snapshot(database):

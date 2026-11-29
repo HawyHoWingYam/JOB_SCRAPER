@@ -32,8 +32,10 @@ class Settings(BaseSettings):
     embedding_backend: str = "gemini"  # Options: gemini, onnx, none
     onnx_embedding_model: str = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
 
-    # Redis
-    redis_url: str = "redis://redis-mq:6379/0"
+    # Prefect orchestration (ADR-0010)
+    prefect_api_url: str = "http://127.0.0.1:4200/api"
+    prefect_ui_base_url: str = "http://127.0.0.1:4200"
+    prefect_enabled: bool = True
 
     # JobsDB API
     jobsdb_base_url: str = "https://hk.jobsdb.com"

@@ -9,7 +9,6 @@ from app.models.crawl_dispatch_plan import (
     CrawlDispatchPlanTargetRow,
 )
 from app.models.crawl_run import CrawlRun
-from app.models.event_outbox import EventOutbox
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence, ManualJobMutationReceipt
 from app.models.related_jobs_snapshot import (
@@ -68,7 +67,6 @@ __all__ = [
     "CrawlDispatchPlanTarget",
     "CrawlDispatchPlanTargetRow",
     "CrawlRun",
-    "EventOutbox",
     "Job",
     "ManualJobEvidence",
     "ManualJobMutationReceipt",

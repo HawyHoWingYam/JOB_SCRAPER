@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from app.ai import llm_client
+from app.ai import gateway, llm_client
 
 
 class _FakeAsyncClient:
@@ -47,11 +47,27 @@ def _fake_httpx(monkeypatch, response_payload: dict):
     return recorder
 
 
+def _fake_litellm(monkeypatch, response_payload: dict):
+    recorder: dict = {"call_count": 0}
+
+    async def acompletion(**kwargs):
+        recorder["call_count"] += 1
+        recorder["kwargs"] = kwargs
+        return response_payload
+
+    monkeypatch.setattr(
+        gateway,
+        "_import_litellm",
+        lambda: SimpleNamespace(acompletion=acompletion),
+    )
+    return recorder
+
+
 @pytest.mark.asyncio
 async def test_chat_completions_generate_json_uses_verified_ordinary_contract(
     monkeypatch,
 ):
-    recorder = _fake_httpx(
+    recorder = _fake_litellm(
         monkeypatch,
         {
             "choices": [
@@ -66,12 +82,12 @@ async def test_chat_completions_generate_json_uses_verified_ordinary_contract(
     result = await client.generate_json("Return JSON")
 
     assert result == {"status": "ok", "count": 3}
-    assert recorder["url"] == "https://relay.example/v1/chat/completions"
-    assert recorder["timeout"] == 120.0
-    assert recorder["json"]["model"] == "grok-4.5"
-    assert recorder["json"]["max_tokens"] == 4096
-    assert recorder["json"]["messages"][0]["role"] == "user"
-    assert "tools" not in recorder["json"]
+    assert recorder["kwargs"]["api_base"] == "https://relay.example/v1"
+    assert recorder["kwargs"]["timeout"] == 120.0
+    assert recorder["kwargs"]["model"] == "openai/grok-4.5"
+    assert recorder["kwargs"]["max_tokens"] == 4096
+    assert recorder["kwargs"]["messages"][0]["role"] == "user"
+    assert "tools" not in recorder["kwargs"]
 
 
 @pytest.mark.asyncio
@@ -133,7 +149,7 @@ async def test_web_search_probe_requires_search_call_and_final_message(monkeypat
 async def test_chat_missing_final_content_returns_bounded_sanitized_shape_error(
     monkeypatch,
 ):
-    _fake_httpx(monkeypatch, {})
+    _fake_litellm(monkeypatch, {})
     client = llm_client.OpenAIChatCompletionsClient(
         "secret-key", "grok-4.5", "https://relay.example/v1"
     )
@@ -204,23 +220,13 @@ async def test_transient_exception_details_are_not_logged_or_returned(
 ):
     leaked_detail = "secret-key private job prompt echoed provider body"
 
-    class FailingClient:
-        def __init__(self, *, timeout):
-            self.timeout = timeout
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, _exc_type, _exc, _traceback):
-            return None
-
-        async def post(self, _url: str, *, headers: dict, json: dict):
-            raise httpx.ReadError(leaked_detail)
+    async def failing_acompletion(**_kwargs):
+        raise httpx.ReadError(leaked_detail)
 
     monkeypatch.setattr(
-        llm_client,
-        "_import_httpx",
-        lambda: SimpleNamespace(AsyncClient=FailingClient),
+        gateway,
+        "_import_litellm",
+        lambda: SimpleNamespace(acompletion=failing_acompletion),
     )
     monkeypatch.setattr(llm_client.asyncio, "sleep", lambda _delay: _AsyncNoop())
     client = llm_client.OpenAIChatCompletionsClient(
@@ -259,7 +265,7 @@ def test_responses_rejects_non_object_and_incomplete_sse_envelopes():
 
 @pytest.mark.asyncio
 async def test_truncated_json_output_fails_without_retry(monkeypatch):
-    recorder = _fake_httpx(
+    recorder = _fake_litellm(
         monkeypatch,
         {"choices": [{"message": {"content": '{"status":'}}]},
     )
@@ -270,37 +276,23 @@ async def test_truncated_json_output_fails_without_retry(monkeypatch):
     with pytest.raises(llm_client.LLMResponseFormatError):
         await client.generate_json("Return JSON")
 
-    assert recorder["post_count"] == 1
+    assert recorder["call_count"] == 1
 
 
 @pytest.mark.asyncio
 async def test_incomplete_read_retries_once_then_succeeds(monkeypatch):
-    recorder = {"post_count": 0}
+    recorder = {"call_count": 0}
 
-    class SequencedClient:
-        def __init__(self, *, timeout):
-            recorder["timeout"] = timeout
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, _exc_type, _exc, _traceback):
-            return None
-
-        async def post(self, url: str, *, headers: dict, json: dict):
-            recorder["post_count"] += 1
-            if recorder["post_count"] == 1:
-                raise httpx.ReadError("peer closed connection without complete body")
-            return httpx.Response(
-                200,
-                json={"choices": [{"message": {"content": "Recovered"}}]},
-                request=httpx.Request("POST", url),
-            )
+    async def sequenced_acompletion(**_kwargs):
+        recorder["call_count"] += 1
+        if recorder["call_count"] == 1:
+            raise httpx.ReadError("peer closed connection without complete body")
+        return {"choices": [{"message": {"content": "Recovered"}}]}
 
     monkeypatch.setattr(
-        llm_client,
-        "_import_httpx",
-        lambda: SimpleNamespace(AsyncClient=SequencedClient),
+        gateway,
+        "_import_litellm",
+        lambda: SimpleNamespace(acompletion=sequenced_acompletion),
     )
     monkeypatch.setattr(llm_client.asyncio, "sleep", lambda _delay: _AsyncNoop())
     client = llm_client.OpenAIChatCompletionsClient(
@@ -308,11 +300,10 @@ async def test_incomplete_read_retries_once_then_succeeds(monkeypatch):
     )
 
     assert await client.generate("Hello") == "Recovered"
-    assert recorder["post_count"] == 2
+    assert recorder["call_count"] == 2
 
 
 class _AsyncNoop:
     def __await__(self):
         if False:
             yield None
-        return None

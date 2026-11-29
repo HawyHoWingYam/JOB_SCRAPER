@@ -56,9 +56,9 @@ from app.services.crawl_cancellation_token import (  # noqa: E402
 from app.services.detail_pacing import build_detail_pacing_controller  # noqa: E402
 from app.sources.contracts import build_ctgoodjobs_canonical_job  # noqa: E402
 from app.source_classifications.runtime import load_source_scope_query_plan  # noqa: E402
-from app.workers.run_ingest_worker import (  # noqa: E402
-    IngestWorkerService,
+from app.workflows.ingest_service import (  # noqa: E402
     InvalidIngestPayloadError,
+    JobIngestService,
 )
 
 CTGOODJOBS_SOURCE_SITE = "ctgoodjobs"
@@ -347,7 +347,7 @@ def _detail_target_listing_ids(target: dict[str, Any]) -> tuple[Any, ...]:
 
 
 def _build_ctgoodjobs_company_data(
-    ingest_service: IngestWorkerService,
+    ingest_service: JobIngestService,
     canonical_job: dict[str, Any],
 ) -> dict[str, Any]:
     """Keep CTgoodjobs Job-location evidence out of Company persistence."""
@@ -391,7 +391,7 @@ def _validate_ctgoodjobs_storage_contract(
 async def _persist_ctgoodjobs_job(*, canonical_job: dict[str, Any]):
     db = SessionLocal()
     try:
-        ingest_service = IngestWorkerService()
+        ingest_service = JobIngestService()
         company_repository = CompanyRepository()
         job_repository = JobRepository()
         try:

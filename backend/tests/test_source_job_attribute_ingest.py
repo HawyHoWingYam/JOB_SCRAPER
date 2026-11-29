@@ -15,9 +15,7 @@ from app.job_intelligence.source_attributes import (
     SourceJobAttributes,
     reconcile_employment_type_registry,
 )
-from app.messaging.topics import STREAM_JOB_INGEST
 from app.models.company import Company
-from app.models.event_outbox import EventOutbox
 from app.models.job import Job
 from app.models.source_classification import SourceClassification
 from app.models.source_job_attributes import (
@@ -36,30 +34,10 @@ from app.sources.contracts import (
 )
 from app.sources.jobsdb.parsers import parse_search_response
 from app.sources.offertoday.parsers import parse_offertoday_detail_response
-from app.workers.run_ingest_worker import (
-    IngestWorkerService,
+from app.workflows.ingest_service import (
     InvalidIngestPayloadError,
+    JobIngestService,
 )
-
-
-class _FakeBus:
-    def __init__(self) -> None:
-        self.acks: list[tuple[str, str, str]] = []
-
-    def ensure_group(self, _stream, _group) -> None:
-        return None
-
-    def ack(self, stream, group, message_id) -> None:
-        self.acks.append((stream, group, message_id))
-
-
-class _FakeOutboxPublisher:
-    def __init__(self) -> None:
-        self.publish_calls = 0
-
-    def publish_pending_batch(self, _db, *, limit) -> int:
-        self.publish_calls += 1
-        return 0
 
 
 def test_source_aware_repository_rejects_legacy_attribute_keys_before_db_access():
@@ -133,10 +111,7 @@ def test_generic_repository_create_and_upsert_are_retired_before_db_access():
 
 
 def test_authoritative_ingest_rejects_missing_source_attribute_evidence():
-    worker = IngestWorkerService(
-        bus=_FakeBus(),
-        outbox_publisher=_FakeOutboxPublisher(),
-    )
+    worker = JobIngestService()
 
     with pytest.raises(InvalidIngestPayloadError) as exc_info:
         worker.project_source_attributes(
@@ -163,7 +138,6 @@ def source_attribute_engine():
     tables = (
         Company.__table__,
         Job.__table__,
-        EventOutbox.__table__,
         SourceClassification.__table__,
         *SOURCE_JOB_ATTRIBUTE_TABLES,
     )
@@ -219,34 +193,17 @@ def test_ingest_event_persists_source_attributes_without_legacy_dual_write(
         parsed,
         source_url="https://hk.jobsdb.com/job/ingest-job-1",
     ).to_dict()
-    event = SimpleNamespace(
-        event_type="crawl.item_emitted",
-        event_id="event-1",
-        payload={"job": canonical},
-    )
-    message = SimpleNamespace(
-        event=event,
-        message_id="message-1",
-    )
-    bus = _FakeBus()
-    publisher = _FakeOutboxPublisher()
     SessionFactory = sessionmaker(bind=source_attribute_engine)
-    worker = IngestWorkerService(
-        bus=bus,
-        outbox_publisher=publisher,
-        session_factory=SessionFactory,
-    )
+    worker = JobIngestService(session_factory=SessionFactory)
 
-    asyncio.run(worker._handle_message(message))
+    result = worker.ingest_payload({"job": canonical}, sync_meilisearch=False)
+    assert result is not None
+    assert result.action == "created"
 
     db = SessionFactory()
     try:
         job = db.query(Job).filter(Job.source_job_id == "ingest-job-1").one()
         view = SourceJobAttributes(db).get(job.id)
-        event_types = [
-            row.event_type
-            for row in db.query(EventOutbox).order_by(EventOutbox.id).all()
-        ]
         assert {
             "legacy": (
                 job.source_classification_id,
@@ -260,9 +217,6 @@ def test_ingest_event_persists_source_attributes_without_legacy_dual_write(
                 for path in view.source_classification_paths
             ],
             "employment_types": [item.code for item in view.employment_types],
-            "outbox": event_types,
-            "acks": bus.acks,
-            "publish_calls": publisher.publish_calls,
         } == {
             "legacy": (None, None, None, None, None),
             "paths": [
@@ -270,14 +224,6 @@ def test_ingest_event_persists_source_attributes_without_legacy_dual_write(
                 ["jobsdb:6092"],
             ],
             "employment_types": ["full_time", "permanent"],
-            "outbox": [
-                "job.description_changed",
-                "job.source_attributes_changed",
-                "job.ingested",
-                "ingest.message_settled",
-            ],
-            "acks": [(STREAM_JOB_INGEST, "ingest-workers", "message-1")],
-            "publish_calls": 1,
         }
     finally:
         db.close()

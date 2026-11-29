@@ -57,7 +57,6 @@ from app.models.crawl_job_execution import CrawlJobExecution
 from app.models.crawl_job_listing import CrawlJobListing
 from app.models.crawl_run import CrawlRun
 from app.models.company import Company
-from app.models.event_outbox import EventOutbox
 from app.models.job import Job
 from app.models.schedule import (
     ScheduleExecution,
@@ -71,13 +70,13 @@ from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.scraper.manual_action import build_session_recovery_manual_action
 from app.services.crawl_job_dispatch_service import CrawlJobDispatchService
 from app.services.crawl_job_cancellation_service import CrawlJobCancellationService
-from app.services.crawl_job_execution_launcher import (
-    CrawlJobExecutionLauncher,
-    CrawlJobLaunchResult,
-)
-from app.services.headed_crawl_runtime import HeadedCrawlWorkerUnavailableError
 from app.services.crawl_job_runtime import CrawlJobRuntime
 from app.source_classifications.domain import SourceQueryTarget, payload_fingerprint
+from app.workflows.prefect_runtime import (
+    HeadedCrawlWorkerUnavailableError,
+    PrefectOrchestrator,
+    PrefectTriggerResult,
+)
 
 
 @compiles(PostgreSQLUUID, "sqlite")
@@ -97,7 +96,6 @@ def _dispatch_test_tables():
         CrawlJobListing.__table__,
         *CRAWL_DISPATCH_PLAN_TABLES,
         ScheduleExecution.__table__,
-        EventOutbox.__table__,
         ScraperPacingSettings.__table__,
     )
 
@@ -306,53 +304,43 @@ class _MutableRuntimeReadiness:
             )
 
 
-class _NoopLauncher:
-    def __init__(self, *, launch_locally: bool = True) -> None:
-        self.launch_locally = launch_locally
-        self.launched_job_ids: list[UUID] = []
+class _RecordingPrefectOrchestrator(PrefectOrchestrator):
+    def __init__(self, *, factory=None) -> None:
+        super().__init__(enabled=False)
+        self.factory = factory
+        self.triggered_job_ids: list[UUID] = []
+        self.resumed_flow_run_ids: list[str] = []
 
-    def should_launch_locally(self, _crawl_job) -> bool:
-        return self.launch_locally
-
-    def launch(self, crawl_job) -> CrawlJobLaunchResult:
-        self.launched_job_ids.append(crawl_job.id)
-        return CrawlJobLaunchResult(
-            launched=self.launch_locally,
-            command=["fixture-launch"] if self.launch_locally else None,
+    def trigger_crawl_flow(
+        self,
+        crawl_job_id,
+        dispatch_plan_id=None,
+        *,
+        source_site=None,
+        crawl_phase=None,
+        crawl_mode=None,
+    ) -> PrefectTriggerResult:
+        _ = (dispatch_plan_id, source_site, crawl_phase, crawl_mode)
+        if self.factory is not None:
+            verification_db = self.factory()
+            try:
+                plan = verification_db.query(CrawlDispatchPlan).one()
+                assert plan.state == "consumed"
+                assert verification_db.query(CrawlJobEvent).count() == 1
+            finally:
+                verification_db.close()
+        self.triggered_job_ids.append(crawl_job_id)
+        return PrefectTriggerResult(
+            triggered=True,
+            flow_run_id=f"flow-{crawl_job_id}",
         )
 
-
-class _AssertingOutboxPublisher:
-    def __init__(self, factory) -> None:
-        self.factory = factory
-        self.published_row_ids: list[int] = []
-        self.pending_batches = 0
-
-    def publish_row(self, _db, *, row):
-        verification_db = self.factory()
-        try:
-            plan = verification_db.query(CrawlDispatchPlan).one()
-            assert plan.state == "consumed"
-            assert verification_db.query(CrawlJobEvent).count() == 1
-            assert verification_db.query(EventOutbox).count() == 1
-        finally:
-            verification_db.close()
-        self.published_row_ids.append(row.id)
-        return row
-
-    def publish_pending_batch(self, _db, *, limit):
-        assert limit == 100
-        self.pending_batches += 1
-        return []
-
-
-class _NoopOutboxPublisher:
-    def publish_row(self, _db, *, row):
-        return row
-
-    def publish_pending_batch(self, _db, *, limit):
-        assert limit == 100
-        return []
+    def resume_crawl_flow_run(self, flow_run_id, *, run_input=None) -> bool:
+        _ = run_input
+        if flow_run_id:
+            self.resumed_flow_run_ids.append(str(flow_run_id))
+            return True
+        return False
 
 
 class _FailingEventCrawlJobRepository(CrawlJobRepository):
@@ -1276,17 +1264,8 @@ def test_content_anomaly_resume_retries_failed_and_manual_membership(
     )
     original_payload = dict(crawl_job.request_payload)
 
-    class Launcher:
-        @staticmethod
-        def should_launch_locally(_crawl_job):
-            return True
-
-        @staticmethod
-        def launch(_crawl_job):
-            return SimpleNamespace(launched=True, command=("python", "worker"))
-
     resumed = CrawlJobDispatchService(
-        execution_launcher=Launcher(),
+        prefect_orchestrator=_RecordingPrefectOrchestrator(),
     ).resume_crawl_job(
         db,
         crawl_job_id=crawl_job.id,
@@ -1456,33 +1435,10 @@ def test_resume_overlay_contract_cannot_carry_scope_or_limits():
     }
 
 
-def test_launcher_rejects_unconsumed_plan_before_process_creation(
+def test_consumed_listing_plan_worker_ignores_compatibility_payload(
     dispatch_db,
 ):
-    _engine, factory, db, revision = dispatch_db
-    now = [datetime(2026, 7, 20, 10, 0, tzinfo=UTC)]
-    preparation = _service(db, now).prepare(
-        _listing_content(revision),
-        readiness=_ready(now[0]),
-        prepared_by="operator@example.com",
-    )
-    crawl_job = _create_linked_job(db, preparation)
-    popen_calls = []
-    launcher = CrawlJobExecutionLauncher(
-        session_factory=factory,
-        popen=lambda *_args, **_kwargs: popen_calls.append(True),
-    )
-
-    with pytest.raises(DispatchPlanStaleError) as stale:
-        launcher.launch(crawl_job)
-    assert stale.value.code == "DISPATCH_PLAN_STALE"
-    assert popen_calls == []
-
-
-def test_consumed_listing_plan_launches_and_worker_ignores_compatibility_payload(
-    dispatch_db,
-):
-    _engine, factory, db, revision = dispatch_db
+    _engine, _factory, db, revision = dispatch_db
     now = [datetime(2026, 7, 20, 10, 0, tzinfo=UTC)]
     service = _service(db, now)
     preparation = service.prepare(
@@ -1501,22 +1457,6 @@ def test_consumed_listing_plan_launches_and_worker_ignores_compatibility_payload
         confirmation_token=preparation.confirmation_token,
     )
     original_payload = dict(crawl_job.request_payload)
-    popen_calls = []
-    process = type("Process", (), {"pid": 4321})()
-    launcher = CrawlJobExecutionLauncher(
-        session_factory=factory,
-        popen=lambda *args, **kwargs: popen_calls.append((args, kwargs))
-        or process,
-        process_factory=lambda _pid: type(
-            "ProcessSnapshot",
-            (),
-            {"create_time": lambda self: 123.0},
-        )(),
-    )
-    launcher._start_monitor = lambda _generation: None
-
-    launch_result = launcher.launch(crawl_job)
-    assert launch_result.launched is True
     startup = load_worker_startup_input(
         db,
         crawl_job_id=crawl_job.id,
@@ -1543,7 +1483,6 @@ def test_consumed_listing_plan_launches_and_worker_ignores_compatibility_payload
     db.rollback()
     db.refresh(crawl_job)
     assert crawl_job.request_payload == original_payload
-    assert len(popen_calls) == 1
 
 
 def test_worker_startup_missing_job_fails_closed(dispatch_db):
@@ -1585,192 +1524,6 @@ def test_worker_wraps_malformed_resume_context_as_stale(dispatch_db):
         )
 
     assert invalid_resume.value.context["reason"] == "resume_context_invalid"
-
-
-def test_launcher_popen_failure_settles_execution_and_job(dispatch_db):
-    _engine, factory, db, revision = dispatch_db
-    now = [datetime(2026, 7, 20, 10, 0, tzinfo=UTC)]
-    service = _service(db, now)
-    preparation = service.prepare(
-        _listing_content(revision),
-        readiness=_ready(now[0]),
-        prepared_by="operator@example.com",
-    )
-    crawl_job = _create_linked_job(db, preparation)
-    service.consume(
-        preparation.plan.plan_id,
-        crawl_job_id=crawl_job.id,
-        confirmation_token=preparation.confirmation_token,
-    )
-
-    def fail_popen(*_args, **_kwargs):
-        raise OSError("process unavailable")
-
-    launcher = CrawlJobExecutionLauncher(
-        session_factory=factory,
-        popen=fail_popen,
-    )
-    with pytest.raises(OSError, match="process unavailable"):
-        launcher.launch(crawl_job)
-
-    db.expire_all()
-    execution = db.query(CrawlJobExecution).one()
-    db.refresh(crawl_job)
-    assert execution.status == "launch_failed"
-    assert crawl_job.status == "failed"
-    assert crawl_job.error_message == "Crawler process launch failed: OSError"
-
-
-def test_launcher_registration_failure_terminates_process(dispatch_db):
-    _engine, factory, db, revision = dispatch_db
-    now = [datetime(2026, 7, 20, 10, 0, tzinfo=UTC)]
-    service = _service(db, now)
-    preparation = service.prepare(
-        _listing_content(revision),
-        readiness=_ready(now[0]),
-        prepared_by="operator@example.com",
-    )
-    crawl_job = _create_linked_job(db, preparation)
-    service.consume(
-        preparation.plan.plan_id,
-        crawl_job_id=crawl_job.id,
-        confirmation_token=preparation.confirmation_token,
-    )
-    process = type("Process", (), {"pid": 4321})()
-    launcher = CrawlJobExecutionLauncher(
-        session_factory=factory,
-        popen=lambda *_args, **_kwargs: process,
-        process_factory=lambda _pid: type(
-            "ProcessSnapshot",
-            (),
-            {"create_time": lambda self: 123.0},
-        )(),
-    )
-    terminated = []
-    launcher._terminate_unregistered_process = terminated.append
-
-    def fail_mark_running(*_args, **_kwargs):
-        raise RuntimeError("registration failed")
-
-    launcher._execution_repository.mark_running = fail_mark_running
-    with pytest.raises(RuntimeError, match="registration failed"):
-        launcher.launch(crawl_job)
-
-    db.expire_all()
-    execution = db.query(CrawlJobExecution).one()
-    db.refresh(crawl_job)
-    assert terminated == [process]
-    assert execution.status == "launch_failed"
-    assert crawl_job.status == "failed"
-
-
-def test_stale_execution_settlement_fails_job_and_preserves_listing_output(
-    dispatch_db,
-):
-    _engine, factory, db, _revision = dispatch_db
-    crawl_job = CrawlJob(
-        source_site="offertoday",
-        trigger_type="manual",
-        status="running",
-        request_payload={"crawl_phase": "listing"},
-        metrics={"listings_staged": 3101},
-    )
-    db.add(crawl_job)
-    db.flush()
-    listing = CrawlJobListing(
-        crawl_job_id=crawl_job.id,
-        source_site="offertoday",
-        source_job_id="preserved-job",
-        source_url="https://www.offertoday.com/job/preserved-job",
-        detail_status="pending",
-        listing_payload={},
-    )
-    execution = CrawlJobExecution(
-        crawl_job_id=crawl_job.id,
-        generation=uuid4(),
-        launcher_instance_id="launcher",
-        status="running",
-        pid=4321,
-        process_create_time=123.0,
-        command=["python", "worker.py"],
-        heartbeat_at=datetime(2026, 7, 20, 10, 0, tzinfo=UTC),
-    )
-    db.add_all([listing, execution])
-    db.commit()
-
-    launcher = CrawlJobExecutionLauncher(session_factory=factory)
-    launcher._local_exit_code = lambda _generation: None
-    assert launcher._settle_stale_execution(
-        {
-            "crawl_job_id": crawl_job.id,
-            "generation": str(execution.generation),
-            "heartbeat_age_seconds": 121.0,
-        },
-        execution_status="stale",
-    )
-
-    db.expire_all()
-    db.refresh(crawl_job)
-    db.refresh(execution)
-    assert crawl_job.status == "failed"
-    assert crawl_job.metrics == {"listings_staged": 3101}
-    assert execution.status == "stale"
-    assert db.query(CrawlJobListing).filter_by(id=listing.id).one().detail_status == "pending"
-    failure = (
-        db.query(CrawlJobEvent)
-        .filter_by(crawl_job_id=crawl_job.id, event_type="crawl.failed")
-        .one()
-    )
-    assert failure.payload["reason"] == "execution_heartbeat_timeout"
-    assert failure.payload["heartbeat_stale_seconds"] == 120
-
-
-def test_startup_stale_execution_recovery_is_idempotent(dispatch_db):
-    _engine, factory, db, _revision = dispatch_db
-    crawl_job = CrawlJob(
-        source_site="offertoday",
-        trigger_type="manual",
-        status="running",
-        request_payload={"crawl_phase": "listing"},
-    )
-    db.add(crawl_job)
-    db.flush()
-    execution = CrawlJobExecution(
-        crawl_job_id=crawl_job.id,
-        generation=uuid4(),
-        launcher_instance_id="old-launcher",
-        status="running",
-        pid=4321,
-        process_create_time=123.0,
-        command=[
-            "python",
-            "worker.py",
-            "--crawl-job-id",
-            str(crawl_job.id),
-            "--execution-generation",
-            "placeholder",
-        ],
-        heartbeat_at=datetime(2026, 7, 20, 10, 0, tzinfo=UTC),
-    )
-    db.add(execution)
-    db.flush()
-    execution.command[-1] = str(execution.generation)
-    db.commit()
-
-    launcher = CrawlJobExecutionLauncher(
-        session_factory=factory,
-        process_factory=lambda _pid: (_ for _ in ()).throw(
-            __import__("psutil").NoSuchProcess(pid=4321)
-        ),
-    )
-
-    assert launcher.recover_stale_executions() == 1
-    assert launcher.recover_stale_executions() == 0
-    db.expire_all()
-    assert db.query(CrawlJobEvent).filter_by(
-        crawl_job_id=crawl_job.id,
-        event_type="crawl.failed",
-    ).count() == 1
 
 
 def test_resume_cannot_rewrite_request_payload(dispatch_db):
@@ -1879,11 +1632,9 @@ def test_one_off_detail_dispatch_commits_plan_job_event_outbox_and_claims_before
     )
     db.commit()
 
-    launcher = _NoopLauncher(launch_locally=False)
-    publisher = _AssertingOutboxPublisher(factory)
+    orchestrator = _RecordingPrefectOrchestrator(factory=factory)
     dispatch_service = CrawlJobDispatchService(
-        execution_launcher=launcher,
-        outbox_publisher=publisher,
+        prefect_orchestrator=orchestrator,
         dispatch_plan_service_factory=lambda current_db: _request_plan_service(
             current_db,
             now,
@@ -1903,9 +1654,8 @@ def test_one_off_detail_dispatch_commits_plan_job_event_outbox_and_claims_before
     assert result.schedule_execution is None
     assert result.crawl_job.dispatch_plan_id == preparation.plan.plan_id
     assert result.crawl_job.request_payload["detail_pacing"] == pacing_snapshot
-    assert launcher.launched_job_ids == [result.crawl_job.id]
-    assert len(publisher.published_row_ids) == 1
-    assert publisher.pending_batches == 1
+    assert result.crawl_job.prefect_flow_run_id == f"flow-{result.crawl_job.id}"
+    assert orchestrator.triggered_job_ids == [result.crawl_job.id]
     db.refresh(row)
     assert row.detail_status == "running"
     assert row.last_detail_crawl_job_id == result.crawl_job.id
@@ -1926,7 +1676,7 @@ def test_expired_prepared_dispatch_rolls_back_unrelated_pending_mutations(
     pacing.interval_min_seconds = 2
     now[0] += timedelta(minutes=2)
     dispatch_service = CrawlJobDispatchService(
-        execution_launcher=_NoopLauncher(),
+        prefect_orchestrator=_RecordingPrefectOrchestrator(),
         dispatch_plan_service_factory=lambda current_db: _request_plan_service(
             current_db,
             now,
@@ -1976,7 +1726,7 @@ def test_prepared_dispatch_failure_rolls_back_job_event_plan_and_detail_claims(
 
     dispatch_service = CrawlJobDispatchService(
         crawl_job_repository=_FailingEventCrawlJobRepository(),
-        execution_launcher=_NoopLauncher(),
+        prefect_orchestrator=_RecordingPrefectOrchestrator(),
         dispatch_plan_service_factory=lambda current_db: _request_plan_service(
             current_db,
             now,
@@ -1998,77 +1748,6 @@ def test_prepared_dispatch_failure_rolls_back_job_event_plan_and_detail_claims(
     db.refresh(row)
     assert row.detail_status == "pending"
     assert row.last_detail_crawl_job_id is None
-
-
-def test_post_commit_launch_failure_releases_only_claimed_detail_membership(
-    dispatch_db,
-):
-    _engine, factory, db, revision = dispatch_db
-    now = [datetime(2026, 7, 20, 10, 0, tzinfo=UTC)]
-    source_listing_job = CrawlJobRepository().create_crawl_job(
-        db,
-        source_site="jobsdb",
-        trigger_type="manual",
-        request_payload={"crawl_phase": "listing"},
-        status="completed",
-    )
-    row = _staging_row(
-        source_job_id="job-launch-failure",
-        crawl_job_id=source_listing_job.id,
-        created_at=now[0] - timedelta(minutes=1),
-    )
-    unrelated = _staging_row(
-        source_job_id="job-unrelated-running",
-        crawl_job_id=source_listing_job.id,
-        created_at=now[0] + timedelta(seconds=1),
-        detail_status="running",
-    )
-    db.add_all([row, unrelated])
-    db.commit()
-    plan_service = _request_plan_service(db, now, revision)
-    preparation = plan_service.prepare_run(
-        _one_off_detail_run(revision),
-        prepared_by="operator@example.com",
-    )
-
-    def fail_popen(*_args, **_kwargs):
-        raise OSError("process unavailable")
-
-    launcher = CrawlJobExecutionLauncher(
-        session_factory=factory,
-        popen=fail_popen,
-    )
-    dispatch_service = CrawlJobDispatchService(
-        execution_launcher=launcher,
-        dispatch_plan_service_factory=lambda current_db: _request_plan_service(
-            current_db,
-            now,
-            revision,
-        ),
-    )
-    with pytest.raises(OSError, match="process unavailable"):
-        dispatch_service.dispatch_prepared_plan(
-            db,
-            plan_id=preparation.plan.plan_id,
-            confirmation_token=preparation.confirmation_token,
-            requested_by="operator@example.com",
-        )
-
-    db.expire_all()
-    plan = db.get(CrawlDispatchPlan, preparation.plan.plan_id)
-    assert plan.state == "consumed"
-    crawl_job = db.get(CrawlJob, plan.crawl_job_id)
-    assert crawl_job.status == "failed"
-    db.refresh(row)
-    db.refresh(unrelated)
-    assert row.detail_status == "pending"
-    assert row.last_detail_crawl_job_id == crawl_job.id
-    assert unrelated.detail_status == "running"
-    recovery = db.query(CrawlJobEvent).filter_by(
-        crawl_job_id=crawl_job.id,
-        event_type="crawl.detail_launch_failed_recovered",
-    ).one()
-    assert recovery.payload["records"][0]["listing_id"] == str(row.id)
 
 
 def test_prepared_detail_dispatch_rechecks_eligibility_and_active_conflict(
@@ -2098,7 +1777,7 @@ def test_prepared_detail_dispatch_rechecks_eligibility_and_active_conflict(
     row.detail_status = "failed"
     db.commit()
     dispatch_service = CrawlJobDispatchService(
-        execution_launcher=_NoopLauncher(),
+        prefect_orchestrator=_RecordingPrefectOrchestrator(),
         dispatch_plan_service_factory=lambda current_db: _request_plan_service(
             current_db,
             now,
@@ -2157,7 +1836,7 @@ def test_prepared_dispatch_rechecks_runtime_readiness(dispatch_db):
     )
     readiness.available = False
     dispatch_service = CrawlJobDispatchService(
-        execution_launcher=_NoopLauncher(),
+        prefect_orchestrator=_RecordingPrefectOrchestrator(),
         dispatch_plan_service_factory=lambda current_db: _request_plan_service(
             current_db,
             now,
@@ -2205,7 +1884,7 @@ def test_saved_automation_plan_freezes_configuration_without_revision(
         actor="operator@example.com",
     )
     dispatch_service = CrawlJobDispatchService(
-        execution_launcher=_NoopLauncher(),
+        prefect_orchestrator=_RecordingPrefectOrchestrator(),
         dispatch_plan_service_factory=lambda current_db: _request_plan_service(
             current_db,
             now,
@@ -2275,7 +1954,7 @@ def test_saved_detail_automation_plan_freezes_pacing_before_confirmation(
     )
     db.commit()
     result = CrawlJobDispatchService(
-        execution_launcher=_NoopLauncher(),
+        prefect_orchestrator=_RecordingPrefectOrchestrator(),
         dispatch_plan_service_factory=lambda current_db: _request_plan_service(
             current_db,
             now,
@@ -2309,7 +1988,7 @@ def test_scheduled_automation_prepares_and_consumes_in_one_transaction(
     )
     schedule = db.get(ScrapeSchedule, created.snapshot.automation_id)
     dispatch_service = CrawlJobDispatchService(
-        execution_launcher=_NoopLauncher(),
+        prefect_orchestrator=_RecordingPrefectOrchestrator(),
         dispatch_plan_service_factory=lambda current_db: _request_plan_service(
             current_db,
             now,
@@ -2348,7 +2027,7 @@ def test_scheduled_dispatch_reloads_automation_for_update(dispatch_db):
     schedule = db.get(ScrapeSchedule, created.snapshot.automation_id)
     tracking_repository = _TrackingAutomationRepository()
     dispatch_service = CrawlJobDispatchService(
-        execution_launcher=_NoopLauncher(),
+        prefect_orchestrator=_RecordingPrefectOrchestrator(),
         dispatch_plan_service_factory=lambda current_db: _request_plan_service(
             current_db,
             now,
@@ -2390,7 +2069,7 @@ def test_scheduled_detail_automation_freezes_pacing_in_atomic_dispatch(dispatch_
     )
     schedule = db.get(ScrapeSchedule, created.snapshot.automation_id)
     result = CrawlJobDispatchService(
-        execution_launcher=_NoopLauncher(),
+        prefect_orchestrator=_RecordingPrefectOrchestrator(),
         dispatch_plan_service_factory=lambda current_db: _request_plan_service(
             current_db,
             now,
@@ -2427,7 +2106,7 @@ def test_scheduled_dispatch_failure_rolls_back_plan_and_run_artifacts(
     schedule = db.get(ScrapeSchedule, created.snapshot.automation_id)
     dispatch_service = CrawlJobDispatchService(
         crawl_job_repository=_FailingEventCrawlJobRepository(),
-        execution_launcher=_NoopLauncher(),
+        prefect_orchestrator=_RecordingPrefectOrchestrator(),
         dispatch_plan_service_factory=lambda current_db: _request_plan_service(
             current_db,
             now,
@@ -2480,8 +2159,7 @@ def test_postgres_scheduled_detail_failure_rolls_back_every_dispatch_artifact(
     schedule = db.get(ScrapeSchedule, created.snapshot.automation_id)
     dispatch_service = CrawlJobDispatchService(
         crawl_job_repository=_FailingEventCrawlJobRepository(),
-        execution_launcher=_NoopLauncher(),
-        outbox_publisher=_NoopOutboxPublisher(),
+        prefect_orchestrator=_RecordingPrefectOrchestrator(),
         dispatch_plan_service_factory=lambda current_db: _request_plan_service(
             current_db,
             now,
@@ -2497,7 +2175,6 @@ def test_postgres_scheduled_detail_failure_rolls_back_every_dispatch_artifact(
     assert db.query(ScheduleExecution).count() == 0
     assert db.query(CrawlJob).count() == baseline_job_count
     assert db.query(CrawlJobEvent).count() == 0
-    assert db.query(EventOutbox).count() == 0
     assert db.get(CrawlJobListing, row.id).detail_status == "pending"
     assert db.get(CrawlJobListing, row.id).last_detail_crawl_job_id is None
     assert db.get(ScrapeSchedule, created.snapshot.automation_id).last_run_at is None
@@ -2523,8 +2200,7 @@ def test_postgres_concurrent_dispatch_consumes_one_plan_once(
     def dispatch() -> None:
         with factory() as thread_db:
             service = CrawlJobDispatchService(
-                execution_launcher=_NoopLauncher(launch_locally=False),
-                outbox_publisher=_NoopOutboxPublisher(),
+                prefect_orchestrator=_RecordingPrefectOrchestrator(),
                 dispatch_plan_service_factory=(
                     lambda current_db: _request_plan_service(
                         current_db,
@@ -2561,7 +2237,6 @@ def test_postgres_concurrent_dispatch_consumes_one_plan_once(
     assert plan.state == "consumed"
     assert db.query(CrawlJob).count() == 1
     assert db.query(CrawlJobEvent).count() == 1
-    assert db.query(EventOutbox).count() == 1
 
 
 def test_postgres_recovery_lock_cannot_overwrite_concurrent_terminal_outcome(
@@ -2588,8 +2263,7 @@ def test_postgres_recovery_lock_cannot_overwrite_concurrent_terminal_outcome(
         prepared_by="operator@example.com",
     )
     result = CrawlJobDispatchService(
-        execution_launcher=_NoopLauncher(),
-        outbox_publisher=_NoopOutboxPublisher(),
+        prefect_orchestrator=_RecordingPrefectOrchestrator(),
         dispatch_plan_service_factory=lambda current_db: _request_plan_service(
             current_db,
             now,

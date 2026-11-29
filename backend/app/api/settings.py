@@ -1,45 +1,47 @@
 from __future__ import annotations
 
 import time
-from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from starlette.concurrency import run_in_threadpool
-from app.utils.async_work import run_sync_step as _run_probe_db_step
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
+from app.ai.gateway import GatewayLLMClient, run_structured_output
 from app.ai.llm_client import (
     LLMProfileNotReadyError,
     refresh_llm_status,
     reset_client,
     safe_llm_error_message,
 )
+from app.ai.schemas import CompaniesProbeOutput, JobsProbeOutput
 from app.crawl_cancellation import ACTIVE_MANUAL_DETAIL_STATUSES
 from app.database import get_db
 from app.repositories.crawl_job_repository import CrawlJobRepository
+from app.schemas.scraper_pacing import (
+    ScraperPacingSettingsListResponse,
+    ScraperPacingSettingsResponse,
+    ScraperPacingSettingsUpdate,
+)
 from app.services.ai_provider_catalog import build_ai_provider_catalog
 from app.services.ai_runtime_settings_service import (
     AIRuntimeSettingsService,
     ProfileRuntimeNotReadyError,
     RuntimeSettingsValidationError,
 )
-from app.schemas.scraper_pacing import (
-    ScraperPacingSettingsListResponse,
-    ScraperPacingSettingsResponse,
-    ScraperPacingSettingsUpdate,
-)
 from app.services.scraper_pacing_settings_service import (
     ScraperPacingSettingsService,
     serialize_scraper_pacing_row,
 )
+from app.utils.async_work import run_sync_step as _run_probe_db_step
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
 MAX_AI_TEST_ERROR_MESSAGE_LENGTH = 512
+DB_SESSION = Depends(get_db)
 
 
 @router.get("/scraper-pacing", response_model=ScraperPacingSettingsListResponse)
-def get_scraper_pacing_settings(db: Session = Depends(get_db)):
+def get_scraper_pacing_settings(db: Session = DB_SESSION):
     service = ScraperPacingSettingsService(db)
     rows = service.list_settings()
     active_detail_task_count = CrawlJobRepository().count_active_manual_detail_jobs(
@@ -60,7 +62,7 @@ def get_scraper_pacing_settings(db: Session = Depends(get_db)):
 def update_scraper_pacing_settings(
     source_site: str,
     request: ScraperPacingSettingsUpdate,
-    db: Session = Depends(get_db),
+    db: Session = DB_SESSION,
 ):
     service = ScraperPacingSettingsService(db)
     try:
@@ -79,7 +81,7 @@ def update_scraper_pacing_settings(
 )
 def reset_scraper_pacing_settings(
     source_site: str,
-    db: Session = Depends(get_db),
+    db: Session = DB_SESSION,
 ):
     service = ScraperPacingSettingsService(db)
     try:
@@ -95,46 +97,46 @@ def reset_scraper_pacing_settings(
 class AISettingsUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    llm_provider: Optional[str] = None
-    company_llm_provider: Optional[str] = None
-    ai_enrichment_run_concurrency: Optional[int] = None
-    company_ai_enrichment_run_concurrency: Optional[int] = None
-    anthropic_api_key: Optional[str] = None
-    anthropic_model: Optional[str] = None
-    anthropic_base_url: Optional[str] = None
-    company_anthropic_api_key: Optional[str] = None
-    company_anthropic_model: Optional[str] = None
-    company_anthropic_base_url: Optional[str] = None
-    gemini_api_key: Optional[str] = None
-    gemini_model: Optional[str] = None
-    company_gemini_api_key: Optional[str] = None
-    company_gemini_model: Optional[str] = None
-    custom_api_key: Optional[str] = None
-    custom_model: Optional[str] = None
-    custom_base_url: Optional[str] = None
-    custom_api_format: Optional[str] = None
-    company_custom_api_key: Optional[str] = None
-    company_custom_model: Optional[str] = None
-    company_custom_base_url: Optional[str] = None
-    company_custom_api_format: Optional[str] = None
-    zhipu_api_key: Optional[str] = None
-    company_zhipu_api_key: Optional[str] = None
+    llm_provider: str | None = None
+    company_llm_provider: str | None = None
+    ai_enrichment_run_concurrency: int | None = None
+    company_ai_enrichment_run_concurrency: int | None = None
+    anthropic_api_key: str | None = None
+    anthropic_model: str | None = None
+    anthropic_base_url: str | None = None
+    company_anthropic_api_key: str | None = None
+    company_anthropic_model: str | None = None
+    company_anthropic_base_url: str | None = None
+    gemini_api_key: str | None = None
+    gemini_model: str | None = None
+    company_gemini_api_key: str | None = None
+    company_gemini_model: str | None = None
+    custom_api_key: str | None = None
+    custom_model: str | None = None
+    custom_base_url: str | None = None
+    custom_api_format: str | None = None
+    company_custom_api_key: str | None = None
+    company_custom_model: str | None = None
+    company_custom_base_url: str | None = None
+    company_custom_api_format: str | None = None
+    zhipu_api_key: str | None = None
+    company_zhipu_api_key: str | None = None
 
 
 class DraftProfilePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    llm_provider: Optional[str] = None
-    anthropic_api_key: Optional[str] = None
-    anthropic_model: Optional[str] = None
-    anthropic_base_url: Optional[str] = None
-    gemini_api_key: Optional[str] = None
-    gemini_model: Optional[str] = None
-    custom_api_key: Optional[str] = None
-    custom_model: Optional[str] = None
-    custom_base_url: Optional[str] = None
-    custom_api_format: Optional[str] = None
-    zhipu_api_key: Optional[str] = None
+    llm_provider: str | None = None
+    anthropic_api_key: str | None = None
+    anthropic_model: str | None = None
+    anthropic_base_url: str | None = None
+    gemini_api_key: str | None = None
+    gemini_model: str | None = None
+    custom_api_key: str | None = None
+    custom_model: str | None = None
+    custom_base_url: str | None = None
+    custom_api_format: str | None = None
+    zhipu_api_key: str | None = None
 
 
 class AISettingsTestRequest(BaseModel):
@@ -180,20 +182,39 @@ def _safe_ai_test_error_message(exc: Exception) -> str:
 async def _run_model_probe(client, scope: str) -> dict:
     started_at = time.perf_counter()
     if scope == "jobs":
-        parsed = await client.generate_json(
+        prompt = (
             "Return a JSON object with exactly these values: "
             'status="ok", items=["alpha", "beta", "gamma"], count=3.'
         )
+        probe = await run_structured_output(
+            JobsProbeOutput,
+            prompt,
+            client=client,
+            max_retries=1,
+        )
         if (
-            parsed.get("status") != "ok"
-            or parsed.get("items") != ["alpha", "beta", "gamma"]
-            or parsed.get("count") != 3
+            probe.status != "ok"
+            or probe.items != ["alpha", "beta", "gamma"]
+            or probe.count != 3
         ):
             raise ValueError("Representative JSON probe returned unexpected values")
         response_preview = '{"status":"ok","items":[...],"count":3}'
     else:
-        text = await client.generate("Reply with OK only.")
-        response_preview = "OK" if (text or "").strip() else "<empty>"
+        if isinstance(client, GatewayLLMClient):
+            company_probe = await run_structured_output(
+                CompaniesProbeOutput,
+                'Return a JSON object with status="OK".',
+                client=client,
+                max_retries=1,
+            )
+            response_preview = "OK" if company_probe.status.strip() else "<empty>"
+        else:
+            text = await client.generate("Reply with OK only.")
+            if (text or "").strip():
+                company_probe = CompaniesProbeOutput(status=text.strip())
+                response_preview = "OK" if company_probe.status else "<empty>"
+            else:
+                response_preview = "<empty>"
     latency_ms = int((time.perf_counter() - started_at) * 1000)
     return {
         "ok": True,
@@ -217,7 +238,7 @@ async def _run_web_search_probe(client) -> dict:
         probe_result = await client.probe_web_search(
             "Search the web for the official OpenAI home page and reply with OK only."
         )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         return {
             "attempted": True,
             "supported": True,
@@ -280,7 +301,7 @@ async def probe_profile_configuration(
 
 
 @router.get("/ai")
-def get_ai_settings(db: Session = Depends(get_db)):
+def get_ai_settings(db: Session = DB_SESSION):
     service = AIRuntimeSettingsService(db)
     service.get_or_create()
     db.commit()
@@ -290,7 +311,7 @@ def get_ai_settings(db: Session = Depends(get_db)):
 @router.put("/ai")
 def update_ai_settings(
     request: AISettingsUpdateRequest,
-    db: Session = Depends(get_db),
+    db: Session = DB_SESSION,
 ):
     service = AIRuntimeSettingsService(db)
     try:
@@ -311,7 +332,7 @@ def update_ai_settings(
 @router.post("/ai/test")
 async def test_ai_settings_profile(
     request: AISettingsTestRequest,
-    db: Session = Depends(get_db),
+    db: Session = DB_SESSION,
 ):
     service = AIRuntimeSettingsService(db)
 
@@ -380,7 +401,7 @@ def _record_failed_profile_probe(service, db, request, safe_error):
             request.profile.model_dump(exclude_unset=True),
         )
         fingerprint = service.build_config_fingerprint(request.scope, draft_values)
-    except Exception:
+    except Exception:  # noqa: BLE001
         fingerprint = None
 
     service.record_profile_test_result(

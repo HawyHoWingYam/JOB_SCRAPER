@@ -1,0 +1,210 @@
+"""Cron validation (`croniter`) and one-way ScrapeSchedule -> Prefect schedule sync."""
+
+from __future__ import annotations
+
+import logging
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import httpx
+from croniter import CroniterBadCronError, CroniterBadDateError, croniter
+
+from app.models.schedule import ScrapeSchedule
+from app.workflows.prefect_runtime import CRAWL_DEPLOYMENT_NAME, PrefectOrchestrator
+
+logger = logging.getLogger(__name__)
+
+
+def validate_cron_expression(cron_expression: str, timezone: str = "UTC") -> ZoneInfo:
+    """Validate a 5-field standard cron expression and IANA timezone name."""
+    expr = str(cron_expression or "").strip()
+    fields = expr.split()
+    if len(fields) != 5:
+        raise ValueError(
+            f"Wrong number of fields in cron expression '{cron_expression}'; expected 5"
+        )
+    try:
+        tz = ZoneInfo(str(timezone or "UTC"))
+    except (ZoneInfoNotFoundError, KeyError, ValueError) as exc:
+        raise ValueError(f"Invalid timezone '{timezone}'") from exc
+
+    if not croniter.is_valid(expr):
+        raise ValueError(f"Invalid cron expression '{cron_expression}'")
+    try:
+        iterator = croniter(expr, datetime.now(tz))
+        next_dt = iterator.get_next(datetime)
+    except (CroniterBadCronError, CroniterBadDateError, ValueError, KeyError) as exc:
+        raise ValueError(f"Invalid cron expression '{cron_expression}': {exc}") from exc
+    if next_dt is None:
+        raise ValueError(f"Cron expression '{cron_expression}' has no next fire time")
+    return tz
+
+
+def compute_next_run_at(
+    cron_expression: str,
+    timezone: str,
+    now: datetime | None = None,
+) -> datetime:
+    """Compute the next timezone-aware execution timestamp using croniter."""
+    tz = validate_cron_expression(cron_expression, timezone)
+    reference = now if now is not None else datetime.now(UTC)
+    if reference.tzinfo is None or reference.utcoffset() is None:
+        reference = reference.replace(tzinfo=UTC)
+    localized_now = reference.astimezone(tz)
+    try:
+        next_run = croniter(cron_expression.strip(), localized_now).get_next(datetime)
+    except (CroniterBadCronError, CroniterBadDateError, ValueError) as exc:
+        raise ValueError(f"Automation cron expression has no next run: {exc}") from exc
+    if next_run is None:
+        raise ValueError("Automation cron expression has no next run")
+    if next_run.tzinfo is None or next_run.utcoffset() is None:
+        next_run = next_run.replace(tzinfo=tz)
+    return next_run
+
+
+def build_schedule_deployment_name(automation_id: UUID | str) -> str:
+    """Build deterministic Prefect deployment name for one authoritative ScrapeSchedule."""
+    return f"crawl-schedule-{automation_id}"
+
+
+def sync_schedule_deployment(
+    automation: ScrapeSchedule,
+    *,
+    orchestrator: PrefectOrchestrator | None = None,
+) -> dict[str, Any]:
+    """Push PostgreSQL ScrapeSchedule state one-way to Prefect (ADR-0010)."""
+    runtime = orchestrator or PrefectOrchestrator()
+    deployment_slug = build_schedule_deployment_name(automation.id)
+    active = (
+        getattr(automation, "lifecycle_state", None) == "active"
+        and bool(getattr(automation, "is_active", False))
+    )
+    schedule_payload = {
+        "cron": automation.cron_expression,
+        "timezone": automation.timezone or "UTC",
+        "day_or": True,
+    }
+    summary: dict[str, Any] = {
+        "synced": False,
+        "automation_id": str(automation.id),
+        "deployment_name": deployment_slug,
+        "active": active,
+        "schedule": schedule_payload,
+        "reason": None,
+    }
+    if not runtime.enabled or not runtime.api_url:
+        summary["reason"] = "prefect_disabled"
+        return summary
+
+    client = runtime._client()
+    try:
+        target_name = f"scheduled-automation-dispatch-flow/{deployment_slug}"
+        lookup = client.get(f"{runtime.api_url}/deployments/name/{target_name}")
+        if lookup.status_code == 404:
+            lookup = client.get(
+                f"{runtime.api_url}/deployments/name/{CRAWL_DEPLOYMENT_NAME}"
+            )
+            if lookup.status_code == 404:
+                summary["reason"] = "deployment_not_found"
+                return summary
+        lookup.raise_for_status()
+        deployment = lookup.json()
+        deployment_id = deployment.get("id")
+        if not deployment_id:
+            summary["reason"] = "deployment_id_missing"
+            return summary
+
+        if deployment.get("name") == deployment_slug:
+            patch_resp = client.patch(
+                f"{runtime.api_url}/deployments/{deployment_id}",
+                json={
+                    "paused": not active,
+                    "parameters": {"automation_id": str(automation.id)},
+                    "schedules": [
+                        {
+                            "schedule": schedule_payload,
+                            "active": active,
+                        }
+                    ],
+                },
+            )
+            patch_resp.raise_for_status()
+            summary["synced"] = True
+            return summary
+
+        # Create/update a dedicated deployment sharing the flow_id one-way.
+        flow_id = deployment.get("flow_id")
+        if not flow_id:
+            summary["reason"] = "flow_id_missing"
+            return summary
+        create_resp = client.post(
+            f"{runtime.api_url}/deployments/",
+            json={
+                "name": deployment_slug,
+                "flow_id": flow_id,
+                "work_pool_name": deployment.get("work_pool_name") or "crawler",
+                "paused": not active,
+                "parameters": {"automation_id": str(automation.id)},
+                "tags": [
+                    "automation",
+                    f"source:{automation.source_site}",
+                    f"automation:{automation.id}",
+                ],
+                "schedules": [
+                    {
+                        "schedule": schedule_payload,
+                        "active": active,
+                    }
+                ],
+            },
+        )
+        create_resp.raise_for_status()
+        summary["synced"] = True
+        return summary
+    except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
+        logger.warning(
+            "One-way Prefect schedule sync failed for automation=%s: %s",
+            automation.id,
+            exc,
+        )
+        summary["reason"] = f"prefect_sync_failed:{type(exc).__name__}"
+        return summary
+    finally:
+        runtime._close_if_owned(client)
+
+
+def remove_schedule_deployment(
+    automation_id: UUID | str,
+    *,
+    orchestrator: PrefectOrchestrator | None = None,
+) -> bool:
+    """Remove a Prefect deployment schedule one-way after permanent deletion."""
+    runtime = orchestrator or PrefectOrchestrator()
+    if not runtime.enabled or not runtime.api_url:
+        return False
+
+    deployment_slug = build_schedule_deployment_name(automation_id)
+    target_name = f"scheduled-automation-dispatch-flow/{deployment_slug}"
+    client = runtime._client()
+    try:
+        lookup = client.get(f"{runtime.api_url}/deployments/name/{target_name}")
+        if lookup.status_code == 404:
+            return True
+        lookup.raise_for_status()
+        deployment_id = lookup.json().get("id")
+        if not deployment_id:
+            return False
+        delete_resp = client.delete(f"{runtime.api_url}/deployments/{deployment_id}")
+        delete_resp.raise_for_status()
+        return True
+    except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
+        logger.warning(
+            "One-way Prefect schedule removal failed for automation=%s: %s",
+            automation_id,
+            exc,
+        )
+        return False
+    finally:
+        runtime._close_if_owned(client)

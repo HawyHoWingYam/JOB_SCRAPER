@@ -25,10 +25,6 @@ from app.database import SessionLocal
 from app.logging_config import configure_logging, redact_url
 from app.request_monitoring import CORS_EXPOSED_HEADERS, install_request_monitoring
 from app.server_runtime import run_api_app
-from app.services.company_enrichment_run_service import CompanyEnrichmentRunService
-from app.services.crawl_job_execution_launcher import CrawlJobExecutionLauncher
-from app.api.companies import _run_persisted_company_enrichment
-from app.services.startup_recovery_service import StartupRecoveryService
 from app.services.source_classification_registry import (
     build_source_classification_adapters,
     synchronize_source_classification_adapters,
@@ -39,32 +35,6 @@ from app.services.skill_taxonomy_bootstrap import synchronize_initial_skill_taxo
 
 configure_logging(settings.log_level, settings.scraper_log_level)
 logger = logging.getLogger(__name__)
-
-
-def run_api_startup_recovery() -> dict[str, int]:
-    execution_launcher = CrawlJobExecutionLauncher()
-    stale_executions_recovered = execution_launcher.recover_stale_executions()
-    startup_db = SessionLocal()
-    try:
-        recovery_service = StartupRecoveryService(startup_db)
-        summary = recovery_service.recover_interrupted_operations(
-            recover_ai_runs=False,
-            recover_company_runs=True,
-            recover_crawl_jobs=True,
-            recover_schedule_executions=True,
-        )
-        resumable_run_ids = CompanyEnrichmentRunService(startup_db).list_resumable_run_ids()
-        startup_db.commit()
-        for run_id in resumable_run_ids:
-            asyncio.create_task(_run_persisted_company_enrichment(run_id))
-        summary["company_runs_rescheduled"] = len(resumable_run_ids)
-        summary[
-            "crawl_cancellations_supervised"
-        ] = execution_launcher.recover_pending_cancellations()
-        summary["stale_crawl_executions_recovered"] = stale_executions_recovered
-        return summary
-    finally:
-        startup_db.close()
 
 
 def synchronize_source_classifications_on_startup() -> dict[str, object]:
@@ -113,12 +83,6 @@ async def lifespan(app: FastAPI):
     logger.info("Starting JobsDB Scraper API")
     logger.info("Debug mode: %s", settings.debug)
     logger.info("Database: %s", redact_url(settings.database_url))
-
-    try:
-        recovery_summary = run_api_startup_recovery()
-        logger.info("Startup recovery summary: %s", recovery_summary)
-    except Exception:
-        logger.exception("Startup recovery sweep failed")
 
     try:
         classification_summary = await asyncio.to_thread(

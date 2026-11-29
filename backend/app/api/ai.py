@@ -4,7 +4,7 @@ AI Enrichment API Endpoints
 
 import asyncio
 import logging
-from typing import Optional
+from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -13,8 +13,8 @@ from sqlalchemy.orm import Session, joinedload
 from pydantic import BaseModel, Field, model_validator
 from app.api.query_limits import POSTGRESQL_MAX_LIMIT, query_page_offset
 from app.database import SessionLocal, get_db
-from app.messaging.outbox_publisher import OutboxPublisher
 from app.models.enrichment_run import EnrichmentRun, EnrichmentRunItem
+from app.workflows.prefect_runtime import build_prefect_flow_run_url
 from app.models.job import Job
 from app.models.source_job_attributes import (
     JobSourceClassificationPath,
@@ -42,6 +42,7 @@ MAX_PENDING_RUN_LIMIT = 5000
 class EnrichRequest(BaseModel):
     limit: int = Field(default=100, ge=1, le=MAX_PENDING_RUN_LIMIT)
     all_pending_acknowledged: bool = False
+    execution_mode: Literal["interactive", "batch"] = "interactive"
 
     @model_validator(mode="after")
     def require_acknowledgement(self):
@@ -72,6 +73,7 @@ class CreateRunRequest(BaseModel):
     filters: PendingFiltersRequest = Field(default_factory=PendingFiltersRequest)
     limit: int = Field(default=100, ge=1, le=MAX_PENDING_RUN_LIMIT)
     all_pending_acknowledged: bool = False
+    execution_mode: Literal["interactive", "batch"] = "interactive"
 
     @model_validator(mode="after")
     def validate_scope(self):
@@ -294,6 +296,12 @@ def _serialize_run(
             else None
         ),
         "pending_gate_crawl_job_status": (pending_gate or {}).get("crawl_job_status"),
+        "execution_mode": getattr(run, "execution_mode", "interactive") or "interactive",
+        "provider_batch_id": getattr(run, "provider_batch_id", None),
+        "prefect_flow_run_id": getattr(run, "prefect_flow_run_id", None),
+        "prefect_ui_url": build_prefect_flow_run_url(
+            getattr(run, "prefect_flow_run_id", None)
+        ),
         "error_message": run.error_message,
     }
     if include_job_ids:
@@ -389,8 +397,6 @@ def _publish_run_request(
 ) -> bool:
     requested = service.request_run_execution(run_id, source_service=source_service)
     db.commit()
-    if requested:
-        OutboxPublisher().publish_pending_batch(db, limit=100)
     return requested
 
 
@@ -465,6 +471,7 @@ def start_enrichment(
         run = service.create_manual_pending_run(
             limit=request.limit,
             filters=PendingJobFilters(),
+            execution_mode=request.execution_mode,
         )
     except ActiveEnrichmentRunError as exc:
         raise _active_run_conflict(exc) from exc
@@ -478,6 +485,11 @@ def start_enrichment(
         "run_id": run.id,
         "status": _run_execution_result(run, requested),
         "run_status": run.status,
+        "execution_mode": getattr(run, "execution_mode", "interactive") or "interactive",
+        "prefect_flow_run_id": getattr(run, "prefect_flow_run_id", None),
+        "prefect_ui_url": build_prefect_flow_run_url(
+            getattr(run, "prefect_flow_run_id", None)
+        ),
         "total_items": int(run.total_items or 0),
         "excluded_items": int(getattr(run, "excluded_items", 0) or 0),
     }
@@ -671,6 +683,7 @@ def create_enrichment_run(
         run = service.create_manual_pending_run(
             limit=request.limit,
             filters=request.filters.to_service_filters(),
+            execution_mode=request.execution_mode,
         )
     except ActiveEnrichmentRunError as exc:
         raise _active_run_conflict(exc) from exc
@@ -791,7 +804,6 @@ def stop_enrichment_run(run_id: str, db: Session = Depends(get_db)):
     if run is None:
         raise HTTPException(status_code=404, detail="Run not found")
     db.commit()
-    OutboxPublisher().publish_pending_batch(db, limit=100)
     db.refresh(run)
     return _serialize_single_run(run, db)
 

@@ -6,7 +6,6 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
-import redis
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
@@ -14,16 +13,11 @@ from sqlalchemy.orm import Session
 from app.database import Base
 import app.models  # noqa: F401
 from app.job_intelligence.sandbox_cutover import (
-    RedisRuntimeStateCleaner,
     SandboxCutover,
     clear_database,
     verify_target_state,
 )
 from app.job_intelligence.source_attributes import EMPLOYMENT_TYPE_SEEDS
-from app.messaging.topics import (
-    STREAM_JOB_INGEST,
-    STREAM_JOB_INGEST_DEAD_LETTER,
-)
 from app.models.company import Company
 from app.models.current_taxonomy import (
     CurrentJobSkillAssignment,
@@ -47,15 +41,11 @@ from tests.db_test_helpers import bootstrap_database
 
 def _test_resources():
     database_url = os.getenv("SANDBOX_CUTOVER_TEST_DATABASE_URL", "").strip()
-    redis_url = os.getenv("SANDBOX_CUTOVER_TEST_REDIS_URL", "").strip()
-    if not database_url or not redis_url:
-        pytest.skip("sandbox cutover disposable PostgreSQL/Redis URLs are not configured")
+    if not database_url:
+        pytest.skip("sandbox cutover disposable PostgreSQL URL is not configured")
     if not (make_url(database_url).database or "").endswith("_test"):
         raise RuntimeError("SANDBOX_CUTOVER_TEST_DATABASE_URL must end in _test")
-    redis_database = make_url(redis_url).database
-    if redis_database in (None, "", "0"):
-        raise RuntimeError("SANDBOX_CUTOVER_TEST_REDIS_URL must use a non-zero database")
-    return create_engine(database_url), redis.Redis.from_url(redis_url, decode_responses=True)
+    return create_engine(database_url)
 
 
 def _seed_retained_and_runtime_cycle(engine) -> dict[str, str]:
@@ -212,8 +202,8 @@ def _seed_retained_and_runtime_cycle(engine) -> dict[str, str]:
     return {"company_id": company_id, "job_id": job_id}
 
 
-def test_disposable_postgres_and_redis_cutover_passes_twice(tmp_path: Path) -> None:
-    engine, redis_client = _test_resources()
+def test_disposable_postgres_cutover_passes_twice(tmp_path: Path) -> None:
+    engine = _test_resources()
     try:
         for attempt in (1, 2):
             with engine.begin() as connection:
@@ -221,13 +211,6 @@ def test_disposable_postgres_and_redis_cutover_passes_twice(tmp_path: Path) -> N
                 connection.execute(text("CREATE SCHEMA public"))
             bootstrap_database(db_engine=engine, metadata=Base.metadata)
             identities = _seed_retained_and_runtime_cycle(engine)
-            redis_client.flushdb()
-            redis_client.xadd(STREAM_JOB_INGEST, {"data": "pending"})
-            redis_client.xgroup_create(STREAM_JOB_INGEST, "cutover-test", id="0")
-            redis_client.xreadgroup(
-                "cutover-test", "consumer", {STREAM_JOB_INGEST: ">"}, count=1
-            )
-            redis_client.xadd(STREAM_JOB_INGEST_DEAD_LETTER, {"data": "dead"})
 
             artifact = tmp_path / f"retained-{attempt}.json"
             cutover = SandboxCutover(source_engine=engine, metadata=Base.metadata)
@@ -235,7 +218,6 @@ def test_disposable_postgres_and_redis_cutover_passes_twice(tmp_path: Path) -> N
             assert before.table_counts["companies"] == 1
             assert before.table_counts["jobs"] == 1
             assert "job_embeddings" not in before.table_counts
-            RedisRuntimeStateCleaner(redis_client).clear()
             clear_database(db_engine=engine, confirmed=True)
             bootstrap_database(db_engine=engine, metadata=Base.metadata)
             cutover.import_retained(artifact, target_engine=engine)
@@ -244,8 +226,6 @@ def test_disposable_postgres_and_redis_cutover_passes_twice(tmp_path: Path) -> N
 
             assert verification.matched, verification.mismatches
             assert target.clean, target.issues
-            assert not redis_client.exists(STREAM_JOB_INGEST)
-            assert not redis_client.exists(STREAM_JOB_INGEST_DEAD_LETTER)
             with engine.connect() as connection:
                 assert str(connection.scalar(text("SELECT id FROM companies"))) == identities["company_id"]
                 assert str(connection.scalar(text("SELECT id FROM jobs"))) == identities["job_id"]
@@ -259,8 +239,6 @@ def test_disposable_postgres_and_redis_cutover_passes_twice(tmp_path: Path) -> N
             cutover.delete_artifact_after_verification(artifact, verification)
             assert not artifact.exists()
     finally:
-        redis_client.flushdb()
-        redis_client.close()
         with engine.begin() as connection:
             connection.execute(text("DROP SCHEMA public CASCADE"))
             connection.execute(text("CREATE SCHEMA public"))

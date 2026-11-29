@@ -1,7 +1,7 @@
 """Source currency evidence, real persistence and public HKD windows."""
 
-import asyncio
 import csv
+from datetime import datetime, timezone
 from io import StringIO
 import os
 
@@ -14,8 +14,6 @@ from sqlalchemy.orm import sessionmaker
 
 from app.api import jobs as jobs_api
 from app.database import Base, get_db
-from app.messaging.event_envelope import build_event_envelope
-from app.messaging.topics import STREAM_JOB_INGEST
 from app.models import Job
 from app.repositories.job_repository import JobRepository
 from app.services.jobsdb_detail_repair_service import JobsDBDetailRepairService
@@ -23,11 +21,62 @@ from app.sources.contracts import CanonicalScrapedJob, build_offertoday_job_data
 from app.utils.data_mapper import (
     map_ctgoodjobs_scraped_job_to_db, map_scraped_job_to_db, parse_salary_range,
 )
-from app.workers.run_ingest_worker import IngestWorkerService
+from app.workflows.ingest_service import JobIngestService
 from tests.db_test_helpers import bootstrap_database
-from tests import test_ingest_worker_io as owned
 
-broker = owned.broker
+
+def canonical(source: str = "jobsdb") -> dict:
+    captured_at = datetime(2026, 7, 27, 12, 0, tzinfo=timezone.utc).isoformat()
+    return {
+        "source_site": source,
+        "source_job_id": f"{source}-salary-1",
+        "title": "Platform Engineer",
+        "description": "Build Python platforms",
+        "company_name": "Owned Company",
+        "location": "Hong Kong",
+        "raw_data": {"company_id": f"{source}-co-1", "advertiser": {"id": f"{source}-co-1"}},
+        "source_attribute_evidence": {
+            "source_site": source,
+            "classification_paths": [
+                {
+                    "source_order": 0,
+                    "source_declared_primary": True,
+                    "primary_basis": "source_declared",
+                    "provenance": {
+                        "source_site": source,
+                        "capture_stage": "detail",
+                        "captured_at": captured_at,
+                    },
+                    "nodes": [
+                        {
+                            "source_position": 0,
+                            "native_depth": 0,
+                            "source_classification_id": f"{source}:it",
+                            "native_id": "it",
+                            "label": "Information Technology",
+                        }
+                    ],
+                }
+            ],
+            "employment_labels": [
+                {
+                    "source_order": 0,
+                    "raw_label": "Full-time",
+                    "employment_type_code": "full_time",
+                    "provenance": {
+                        "source_site": source,
+                        "capture_stage": "detail",
+                        "captured_at": captured_at,
+                    },
+                }
+            ],
+        },
+    }
+
+
+@pytest.fixture
+def broker():
+    return None, None
 LABELS = [
     (None, (None, None, None)), ("", (None, None, None)),
     ("Negotiable", (None, None, None)), ("Competitive", (None, None, None)),
@@ -69,14 +118,11 @@ def database():
         engine.dispose()
 
 
-def ingest(database, broker, *, label, source="jobsdb"):
-    bus = broker[1]
-    worker = IngestWorkerService(bus=bus, session_factory=database[1], group_name="owners")
-    payload = {"job": {**owned.canonical(source), "salary_range": label}}
-    bus.publish(STREAM_JOB_INGEST, build_event_envelope(
-        event_type="crawl.item_emitted", aggregate_type="job", aggregate_id="salary", payload=payload,
-    ))
-    assert asyncio.run(worker.run_once()) == 1
+def ingest(database, _broker=None, *, label, source="jobsdb"):
+    worker = JobIngestService(session_factory=database[1])
+    payload = {"job": {**canonical(source), "salary_range": label}}
+    result = worker.ingest_payload(payload, sync_meilisearch=False)
+    assert result is not None
     with database[1]() as db:
         return db.query(Job).one().id
 
@@ -137,7 +183,7 @@ def test_jobsdb_repair_currency_and_rollback_retain_current_facts(database, brok
     job_id = ingest(database, broker, label=LABELS[4][0])
     with database[1]() as db:
         job = db.get(Job, job_id)
-        data = {"salary": label, "source_attribute_evidence": owned.canonical()["source_attribute_evidence"]}
+        data = {"salary": label, "source_attribute_evidence": canonical()["source_attribute_evidence"]}
         JobsDBDetailRepairService(db).apply_parsed_detail(job, data)
         db.flush()
         assert (job.salary_min, job.salary_max, job.salary_currency) == expected

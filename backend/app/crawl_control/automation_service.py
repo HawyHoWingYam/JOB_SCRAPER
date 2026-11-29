@@ -6,7 +6,6 @@ import secrets
 from typing import Literal
 from uuid import UUID
 
-from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy.orm import Session
 
 from app.crawl_control.automation_contracts import (
@@ -29,6 +28,11 @@ from app.crawl_control.scope_service import CrawlScopeService
 from app.crawl_modes import get_supported_crawl_modes
 from app.models.schedule import AutomationDeleteReview, ScrapeSchedule
 from app.utils.time import utc_now
+from app.workflows.schedule_sync import (
+    remove_schedule_deployment,
+    sync_schedule_deployment,
+    validate_cron_expression,
+)
 
 
 class AutomationService:
@@ -364,9 +368,9 @@ class AutomationService:
         self,
         configuration: AutomationConfigurationV1,
     ) -> None:
-        CronTrigger.from_crontab(
+        validate_cron_expression(
             configuration.cron_expression,
-            timezone=configuration.timezone,
+            configuration.timezone,
         )
         if configuration.listing_settings is not None:
             self.scope_service.preview(
@@ -569,21 +573,13 @@ class AutomationService:
     @staticmethod
     def _best_effort_reconcile(automation: ScrapeSchedule) -> None:
         try:
-            from app.services.scheduler_service import SchedulerService
-
-            scheduler = SchedulerService._instance
-            if scheduler is not None and scheduler._initialized:
-                scheduler.update_schedule(automation)
+            sync_schedule_deployment(automation)
         except Exception:
             return
 
     @staticmethod
     def _best_effort_remove(automation_id: UUID) -> None:
         try:
-            from app.services.scheduler_service import SchedulerService
-
-            scheduler = SchedulerService._instance
-            if scheduler is not None and scheduler._initialized:
-                scheduler.remove_schedule(automation_id)
+            remove_schedule_deployment(automation_id)
         except Exception:
             return

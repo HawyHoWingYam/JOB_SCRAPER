@@ -21,10 +21,8 @@ RUNTIME_TABLE_NAMES = (
     "crawl_runs",
     "enrichment_run_items",
     "enrichment_runs",
-    "event_outbox",
     "offertoday_keyword_csv_reviews",
     "schedule_executions",
-    "scheduler_runtime_heartbeats",
     "scrape_schedules",
 )
 

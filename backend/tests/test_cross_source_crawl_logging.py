@@ -22,7 +22,7 @@ from app.scraper.manual_action import (
 )
 from app.scraper.ctgoodjobs.page_state import CTGoodJobsTerminalUnavailableError
 from app.scraper.ctgoodjobs_browser_page_scraper import CTGoodJobsBrowserPageScraper
-from app.workers.run_ingest_worker import InvalidIngestPayloadError
+from app.workflows.ingest_service import InvalidIngestPayloadError
 from app.sources.offertoday.listing_runner import (
     ListingConditionOutcome,
     ListingPageObservation,
@@ -775,7 +775,7 @@ async def test_jobsdb_every_detail_target_has_start_result_and_done(
 
     monkeypatch.setattr(jobsdb_crawl, "SessionLocal", _FakeDb)
     monkeypatch.setattr(jobsdb_crawl, "_detail_scraper_context", fake_detail_context)
-    monkeypatch.setattr(jobsdb_crawl, "IngestWorkerService", FakeIngestService)
+    monkeypatch.setattr(jobsdb_crawl, "JobIngestService", FakeIngestService)
     monkeypatch.setattr(jobsdb_crawl, "CompanyRepository", FakeCompanyRepository)
     monkeypatch.setattr(jobsdb_crawl, "JobRepository", FakeJobRepository)
     monkeypatch.setattr(
@@ -846,7 +846,7 @@ async def test_jobsdb_persistence_error_aborts_before_later_target(monkeypatch) 
 
     monkeypatch.setattr(jobsdb_crawl, "SessionLocal", _FakeDb)
     monkeypatch.setattr(jobsdb_crawl, "_detail_scraper_context", fake_detail_context)
-    monkeypatch.setattr(jobsdb_crawl, "IngestWorkerService", BrokenIngestService)
+    monkeypatch.setattr(jobsdb_crawl, "JobIngestService", BrokenIngestService)
     monkeypatch.setattr(
         jobsdb_crawl,
         "build_jobsdb_canonical_job",
@@ -984,7 +984,7 @@ async def test_ctgoodjobs_persist_uses_current_projection_contract(monkeypatch) 
             return SimpleNamespace(id="published-1"), "created"
 
     monkeypatch.setattr(ctgoodjobs_crawl, "SessionLocal", _FakeDb)
-    monkeypatch.setattr(ctgoodjobs_crawl, "IngestWorkerService", FakeIngestService)
+    monkeypatch.setattr(ctgoodjobs_crawl, "JobIngestService", FakeIngestService)
     monkeypatch.setattr(
         ctgoodjobs_crawl,
         "CompanyRepository",

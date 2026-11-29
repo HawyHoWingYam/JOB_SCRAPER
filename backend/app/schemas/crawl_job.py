@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from app.config import settings
 from app.crawl_phases import resolve_crawl_phase
 from app.crawl_modes import resolve_crawl_mode
 from app.schemas.scraper_pacing import DetailPacingConfig
@@ -35,6 +36,8 @@ class CrawlJobSchema(BaseModel):
     completed_at: datetime | None
     error_message: str | None
     metrics: dict | None
+    prefect_flow_run_id: str | None = None
+    prefect_ui_url: str | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -45,6 +48,9 @@ class CrawlJobSchema(BaseModel):
         self.crawl_mode = resolve_crawl_mode(
             self.source_site, payload.get("crawl_mode")
         )
+        if self.prefect_flow_run_id and not self.prefect_ui_url:
+            base = settings.prefect_ui_base_url.rstrip("/")
+            self.prefect_ui_url = f"{base}/runs/flow-run/{self.prefect_flow_run_id}"
         return self
 
 

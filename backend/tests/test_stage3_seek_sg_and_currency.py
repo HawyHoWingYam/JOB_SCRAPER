@@ -104,7 +104,7 @@ from app.utils.salary_currency import (
     resolve_effective_salary_and_monthly,
     salary_currency_evidence,
 )
-from app.workers.run_ingest_worker import IngestWorkerService
+from app.workflows.ingest_service import JobIngestService
 
 
 @compiles(PG_UUID, "sqlite")
@@ -616,7 +616,7 @@ def test_data_mapper_and_ingest_worker_project_sg_salary_and_country() -> None:
     assert job_row["normalized_monthly_salary_min"] == 6000
     assert job_row["normalized_monthly_salary_max"] == 7000
 
-    worker = object.__new__(IngestWorkerService)
+    worker = object.__new__(JobIngestService)
     built = worker._build_job_data(
         {
             "source_site": "jobstreet_sg",

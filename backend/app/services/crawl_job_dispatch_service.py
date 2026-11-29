@@ -34,16 +34,12 @@ from app.crawl_control.errors import (
     DispatchPlanExpiredError,
     DispatchPlanReviewRequiredError,
 )
-from app.messaging.outbox_publisher import OutboxPublisher
-from app.messaging.topics import STREAM_CRAWL_COMMANDS, STREAM_CRAWL_COMMANDS_HEADED
 from app.models.crawl_job import CrawlJob
 from app.models.schedule import ScrapeSchedule, ScheduleExecution
 from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.repositories.crawl_job_execution_repository import CrawlJobExecutionRepository
-from app.repositories.event_outbox_repository import EventOutboxRepository
 from app.repositories.schedule_repository import ScheduleRepository
-from app.services.crawl_job_execution_launcher import CrawlJobExecutionLauncher
-from app.services.headed_crawl_runtime import ensure_headed_crawl_worker_available
+from app.services.crawl_job_cancellation_service import CrawlJobCancellationService
 from app.services.source_sites import resolve_default_max_pages
 from app.services.scraper_pacing_settings_service import ScraperPacingSettingsService
 from app.scraper.manual_action import (
@@ -54,6 +50,10 @@ from app.scraper.manual_action import (
     normalize_manual_action_payload,
 )
 from app.utils.time import utc_now
+from app.workflows.prefect_runtime import (
+    PrefectOrchestrator,
+    ensure_headed_crawl_worker_available,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -75,25 +75,25 @@ class CrawlJobDispatchResult:
 
 
 class CrawlJobDispatchService:
-    """Create durable crawl jobs, events, and outbox records in one transaction."""
+    """Persist authoritative CrawlJobs and trigger Prefect execution one-way (ADR-0010)."""
 
     def __init__(
         self,
         *,
         crawl_job_repository: CrawlJobRepository | None = None,
-        event_outbox_repository: EventOutboxRepository | None = None,
-        outbox_publisher: OutboxPublisher | None = None,
         schedule_repository: ScheduleRepository | None = None,
-        execution_launcher: CrawlJobExecutionLauncher | None = None,
+        prefect_orchestrator: PrefectOrchestrator | None = None,
+        cancellation_service: CrawlJobCancellationService | None = None,
         dispatch_plan_service_factory: (
             Callable[[Session], DispatchPlanService] | None
         ) = None,
     ):
         self.crawl_job_repository = crawl_job_repository or CrawlJobRepository()
-        self.event_outbox_repository = event_outbox_repository or EventOutboxRepository()
-        self.outbox_publisher = outbox_publisher or OutboxPublisher()
         self.schedule_repository = schedule_repository or ScheduleRepository()
-        self.execution_launcher = execution_launcher or CrawlJobExecutionLauncher()
+        self.prefect_orchestrator = prefect_orchestrator or PrefectOrchestrator()
+        self.cancellation_service = (
+            cancellation_service or CrawlJobCancellationService()
+        )
         self.execution_repository = CrawlJobExecutionRepository()
         self._dispatch_plan_service_factory = (
             dispatch_plan_service_factory or DispatchPlanService
@@ -265,7 +265,6 @@ class CrawlJobDispatchService:
         """Consume a reviewed plan and create every durable run artifact once."""
 
         plan_service = self._dispatch_plan_service_factory(db)
-        command_row = None
         try:
             plan, prepared_snapshot = plan_service.lock_prepared_for_dispatch(
                 plan_id,
@@ -352,22 +351,6 @@ class CrawlJobDispatchService:
                 emitted_by=requested_by or trigger_type,
                 auto_commit=False,
             )
-            if self._should_enqueue_command(
-                source_site=crawl_job.source_site,
-                payload=request_payload,
-            ):
-                command_row = self.event_outbox_repository.enqueue(
-                    db,
-                    topic=self._resolve_command_topic(
-                        source_site=crawl_job.source_site,
-                        crawl_mode=request_payload.get("crawl_mode"),
-                    ),
-                    aggregate_type="crawl_job",
-                    aggregate_id=str(crawl_job.id),
-                    event_type="crawl.requested",
-                    payload=event_payload,
-                    auto_commit=False,
-                )
 
             db.commit()
             db.refresh(crawl_job)
@@ -380,21 +363,28 @@ class CrawlJobDispatchService:
             db.rollback()
             raise
 
-        launch_result = self.execution_launcher.launch(crawl_job)
-        if command_row is not None:
-            self.outbox_publisher.publish_row(db, row=command_row)
-            self.outbox_publisher.publish_pending_batch(db, limit=100)
+        trigger_result = self.prefect_orchestrator.trigger_crawl_flow(
+            crawl_job.id,
+            consumed_snapshot.plan_id,
+            source_site=crawl_job.source_site,
+            crawl_phase=prepared_snapshot.content.crawl_phase,
+            crawl_mode=request_payload.get("crawl_mode"),
+        )
+        if trigger_result.flow_run_id:
+            crawl_job.prefect_flow_run_id = trigger_result.flow_run_id
+            db.commit()
+            db.refresh(crawl_job)
         logger.info(
             "SCRAPE_DISPATCHED source=%s crawl_job_id=%s phase=%s mode=%s "
-            "trigger=%s dispatch_plan_id=%s launched=%s command=%s",
+            "trigger=%s dispatch_plan_id=%s prefect_triggered=%s prefect_flow_run_id=%s",
             crawl_job.source_site,
             crawl_job.id,
             prepared_snapshot.content.crawl_phase,
             request_payload.get("crawl_mode"),
             trigger_type,
             consumed_snapshot.plan_id,
-            launch_result.launched,
-            " ".join(launch_result.command or []),
+            trigger_result.triggered,
+            trigger_result.flow_run_id,
         )
         return CrawlJobDispatchResult(
             crawl_job=crawl_job,
@@ -419,24 +409,22 @@ class CrawlJobDispatchService:
         if crawl_job.status == "cancelled":
             return crawl_job
         if crawl_job.status == "cancelling":
-            db.commit()
-            has_execution = self.execution_launcher.request_cancel(
-                crawl_job_id=crawl_job.id
+            execution = self.execution_repository.get_latest_active_for_job(
+                db,
+                crawl_job.id,
             )
-            if not has_execution:
-                self.execution_launcher.acknowledge_without_execution(
-                    crawl_job_id=crawl_job.id,
+            flow_cancelled = self.prefect_orchestrator.cancel_flow_run(
+                getattr(crawl_job, "prefect_flow_run_id", None),
+                message=crawl_job.error_message or reason,
+            )
+            if execution is None and not flow_cancelled:
+                self._acknowledge_cancelled_in_session(
+                    db,
+                    crawl_job=crawl_job,
                     reason=crawl_job.error_message or reason,
                 )
-                db.expire_all()
-                crawl_job = self.crawl_job_repository.get_crawl_job_by_id(
-                    db, crawl_job.id
-                )
-                if crawl_job is None:
-                    raise RuntimeError(
-                        "Crawl job disappeared during cancellation acknowledgement"
-                    )
             else:
+                db.commit()
                 db.refresh(crawl_job)
             return crawl_job
         if not can_request_cancellation(
@@ -472,6 +460,7 @@ class CrawlJobDispatchService:
             "execution_generation": (
                 str(execution.generation) if execution is not None else None
             ),
+            "prefect_flow_run_id": getattr(crawl_job, "prefect_flow_run_id", None),
         }
         self.crawl_job_repository.append_event(
             db,
@@ -483,21 +472,70 @@ class CrawlJobDispatchService:
         )
         db.commit()
         db.refresh(crawl_job)
-        if execution is not None:
-            self.execution_launcher.request_cancel(crawl_job_id=crawl_job.id)
-        else:
-            self.execution_launcher.acknowledge_without_execution(
-                crawl_job_id=crawl_job.id,
+        flow_cancelled = self.prefect_orchestrator.cancel_flow_run(
+            getattr(crawl_job, "prefect_flow_run_id", None),
+            message=reason,
+        )
+        if execution is None and not flow_cancelled:
+            self._acknowledge_cancelled_in_session(
+                db,
+                crawl_job=crawl_job,
                 reason=reason,
             )
-            db.expire_all()
-            crawl_job = self.crawl_job_repository.get_crawl_job_by_id(
-                db, crawl_job.id
+        return crawl_job
+
+    def _acknowledge_cancelled_in_session(
+        self,
+        db: Session,
+        *,
+        crawl_job: CrawlJob,
+        reason: str,
+    ) -> CrawlJob:
+        timestamp = utc_now()
+        recovered_records = self.cancellation_service.release_running_detail_rows(
+            db,
+            crawl_job_id=crawl_job.id,
+            dispatch_plan_id=getattr(crawl_job, "dispatch_plan_id", None),
+            timestamp=timestamp,
+        )
+        metrics = dict(crawl_job.metrics or {})
+        crawl_phase = resolve_crawl_phase(
+            (crawl_job.request_payload or {}).get("crawl_phase")
+        )
+        if crawl_phase == "listing":
+            metrics["listing_completed"] = False
+            metrics["listing_partial"] = True
+        crawl_job.metrics = metrics
+        crawl_job.status = "cancelled"
+        crawl_job.completed_at = timestamp
+        crawl_job.error_message = reason
+        self.crawl_job_repository.append_event(
+            db,
+            crawl_job_id=crawl_job.id,
+            event_type="crawl.cancelled",
+            payload={
+                "crawl_job_id": str(crawl_job.id),
+                "source_site": crawl_job.source_site,
+                "crawl_phase": crawl_phase,
+                "status": "cancelled",
+                "reason": reason,
+                "execution_generation": None,
+                "released_detail_rows": len(recovered_records),
+            },
+            emitted_by="prefect-control-plane",
+            auto_commit=False,
+        )
+        if recovered_records:
+            self.crawl_job_repository.append_event(
+                db,
+                crawl_job_id=crawl_job.id,
+                event_type="crawl.detail_cancelled_recovered",
+                payload={"records": recovered_records},
+                emitted_by="prefect-control-plane",
+                auto_commit=False,
             )
-            if crawl_job is None:
-                raise RuntimeError(
-                    "Crawl job disappeared during cancellation acknowledgement"
-                )
+        db.commit()
+        db.refresh(crawl_job)
         return crawl_job
 
     def resume_crawl_job(
@@ -551,7 +589,6 @@ class CrawlJobDispatchService:
             raise RuntimeError(
                 "Crawl job manual action does not support reuse-open-browser resume"
             )
-        request_payload = dict(crawl_job.request_payload or {})
         plan = execution_authority.dispatch_plan
         settings_contract = (
             plan.content.listing_settings or plan.content.detail_settings
@@ -617,41 +654,35 @@ class CrawlJobDispatchService:
             emitted_by=requested_by or "api",
             auto_commit=False,
         )
-        command_row = None
-        command_payload = {
-            **request_payload,
-            "crawl_mode": effective_crawl_mode,
-        }
-        if self._should_enqueue_command(
-            source_site=crawl_job.source_site,
-            payload=command_payload,
-        ):
-            command_row = self.event_outbox_repository.enqueue(
-                db,
-                topic=self._resolve_command_topic(
-                    source_site=crawl_job.source_site,
-                    crawl_mode=effective_crawl_mode,
-                ),
-                aggregate_type="crawl_job",
-                aggregate_id=str(crawl_job.id),
-                event_type="crawl.requested",
-                payload=requested_payload,
-                auto_commit=False,
-            )
-
         db.commit()
         db.refresh(crawl_job)
-        launch_result = self.execution_launcher.launch(crawl_job)
-        if command_row is not None:
-            self.outbox_publisher.publish_row(db, row=command_row)
-            self.outbox_publisher.publish_pending_batch(db, limit=100)
+        resumed_existing = self.prefect_orchestrator.resume_crawl_flow_run(
+            getattr(crawl_job, "prefect_flow_run_id", None),
+            run_input={
+                "strategy": selected_strategy,
+                "resume_context": crawl_job.resume_context,
+            },
+        )
+        trigger_result = None
+        if not resumed_existing:
+            trigger_result = self.prefect_orchestrator.trigger_crawl_flow(
+                crawl_job.id,
+                getattr(crawl_job, "dispatch_plan_id", None),
+                source_site=crawl_job.source_site,
+                crawl_phase=plan.content.crawl_phase,
+                crawl_mode=effective_crawl_mode,
+            )
+            if trigger_result.flow_run_id:
+                crawl_job.prefect_flow_run_id = trigger_result.flow_run_id
+                db.commit()
+                db.refresh(crawl_job)
         logger.info(
-            "SCRAPE_RESUMED source=%s crawl_job_id=%s mode=%s launched=%s command=%s",
+            "SCRAPE_RESUMED source=%s crawl_job_id=%s mode=%s resumed_existing=%s prefect_flow_run_id=%s",
             crawl_job.source_site,
             crawl_job.id,
             effective_crawl_mode,
-            launch_result.launched,
-            " ".join(launch_result.command or []),
+            resumed_existing,
+            getattr(crawl_job, "prefect_flow_run_id", None),
         )
         return crawl_job
 
@@ -750,25 +781,3 @@ class CrawlJobDispatchService:
         if pacing is not None:
             payload["detail_pacing"] = pacing
         return payload
-
-    def _resolve_command_topic(self, *, source_site: str, crawl_mode: str | None) -> str:
-        effective_mode = resolve_crawl_mode(source_site, crawl_mode)
-        if effective_mode == "headed":
-            # OfferToday runs headed mode inside the same Docker container —
-            # no separate host-side worker needed.
-            if normalize_source_site(source_site) == "offertoday":
-                return STREAM_CRAWL_COMMANDS
-            return STREAM_CRAWL_COMMANDS_HEADED
-        return STREAM_CRAWL_COMMANDS
-
-    def _should_enqueue_command(self, *, source_site: str, payload: dict[str, Any]) -> bool:
-        crawl_job = type(
-            "_LaunchCandidate",
-            (),
-            {
-                "id": payload.get("crawl_job_id") or "",
-                "source_site": source_site,
-                "request_payload": payload,
-            },
-        )()
-        return not self.execution_launcher.should_launch_locally(crawl_job)

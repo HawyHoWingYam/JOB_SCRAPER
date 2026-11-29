@@ -12,9 +12,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
-from app.messaging.topics import STREAM_JOB_LIFECYCLE
 from app.models.company import Company
-from app.models.event_outbox import EventOutbox
 from app.models.job import Job
 from app.search import meilisearch_service as meili_module
 from app.services.embedding_document_builder import EmbeddingDocumentBuilder
@@ -76,12 +74,10 @@ def test_job_description_projection_schedules_post_commit_meilisearch_sync(
         doc = EmbeddingDocumentBuilder().build_for_job(job)
 
         JobDescriptionProjection(db).sync(job, previous_hash=doc.document_hash)
-        assert db.query(EventOutbox).count() == 0
+        db.commit()
+        assert synced_batches == []
 
         JobDescriptionProjection(db).sync(job, previous_hash="0" * 64)
         db.commit()
 
-        outbox = db.query(EventOutbox).one()
-        assert outbox.topic == STREAM_JOB_LIFECYCLE
-        assert outbox.event_type == "job.description_changed"
         assert synced_batches == [[job.id]]

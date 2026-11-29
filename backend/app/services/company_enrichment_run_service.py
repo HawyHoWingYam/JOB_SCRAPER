@@ -20,6 +20,7 @@ from app.services.ai_runtime_settings_service import AIRuntimeSettingsService
 from app.utils.async_work import await_owned, run_sync_step
 from app.utils.time import utc_now
 from app.utils.company_descriptions import company_description_present_clause
+from app.workflows.prefect_runtime import PrefectOrchestrator
 
 ACTIVE_RUN_STATUSES = ("pending", "running")
 TERMINAL_RUN_STATUSES = ("completed", "completed_with_failures", "failed")
@@ -28,8 +29,14 @@ TERMINAL_RUN_STATUSES = ("completed", "completed_with_failures", "failed")
 class CompanyEnrichmentRunService:
     """Persist and execute company enrichment runs."""
 
-    def __init__(self, db: Session):
+    def __init__(
+        self,
+        db: Session,
+        *,
+        prefect_orchestrator: PrefectOrchestrator | None = None,
+    ):
         self.db = db
+        self.prefect_orchestrator = prefect_orchestrator or PrefectOrchestrator()
 
     def _eligible_company_query(self, mode: str):
         query = self.db.query(Company.id).filter(Company.is_deleted.is_(False))
@@ -356,9 +363,15 @@ class CompanyEnrichmentRunService:
         requested_limit: int,
         company_ids: Optional[List[str]] = None,
         web_search_enabled: bool = False,
+        execution_mode: str = "interactive",
     ) -> Optional[CompanyEnrichmentRun]:
         if requested_limit < 1:
             raise ValueError("requested_limit must be positive")
+        normalized_execution_mode = (
+            str(execution_mode or "interactive").strip().lower() or "interactive"
+        )
+        if normalized_execution_mode not in {"interactive", "batch"}:
+            raise ValueError(f"Unsupported execution_mode: {execution_mode}")
         if company_ids is None:
             selected_company_ids = [
                 company_id
@@ -398,6 +411,8 @@ class CompanyEnrichmentRunService:
             mode=mode,
             requested_limit=requested_limit,
         )
+        if hasattr(CompanyEnrichmentRun, "execution_mode"):
+            run.execution_mode = normalized_execution_mode
         self.db.add(run)
         self.db.flush()
 
@@ -413,6 +428,22 @@ class CompanyEnrichmentRunService:
 
         self.db.flush()
         return run
+
+    def dispatch_run_to_prefect(self, run_id: str) -> str | None:
+        """Trigger Canonical Employer enrichment one-way via Prefect and store flow run ID."""
+        run = self.get_run(run_id)
+        if run is None or run.status != "pending":
+            return None
+        execution_mode = getattr(run, "execution_mode", "interactive") or "interactive"
+        trigger_result = self.prefect_orchestrator.trigger_company_enrichment_flow(
+            run.id,
+            execution_mode=execution_mode,
+        )
+        if trigger_result.flow_run_id and hasattr(run, "prefect_flow_run_id"):
+            run.prefect_flow_run_id = trigger_result.flow_run_id
+            self.db.commit()
+            self.db.refresh(run)
+        return trigger_result.flow_run_id
 
     def mark_run_failed(self, run_id: str, error_message: str) -> Optional[CompanyEnrichmentRun]:
         run = self.get_run(run_id)
@@ -650,4 +681,6 @@ class CompanyEnrichmentRunService:
             requested_limit=original.requested_limit,
             company_ids=failed_ids,
             web_search_enabled=bool(original.web_search_enabled),
+            execution_mode=getattr(original, "execution_mode", "interactive")
+            or "interactive",
         )

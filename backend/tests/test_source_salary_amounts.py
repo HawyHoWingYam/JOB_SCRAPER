@@ -11,13 +11,11 @@ from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
 from app.models import Job
-from app.models.event_outbox import EventOutbox
 from app.repositories.job_repository import JobRepository
 from app.services.jobsdb_detail_repair_service import JobsDBDetailRepairService
 from app.utils.data_mapper import parse_salary_range
 from tests.db_test_helpers import bootstrap_database
 from tests import test_source_salary_currency as currency
-from tests import test_ingest_worker_io as worker
 
 
 broker = currency.broker
@@ -79,8 +77,6 @@ def test_real_ingest_preserves_posting_and_public_amount_membership(database, br
         job = db.get(Job, job_id)
         assert (job.salary_min, job.salary_max, job.salary_currency) == expected
         assert job.salary_range == label
-        assert db.query(EventOutbox).filter_by(event_type="job.ingested").one().payload["action"] == "created"
-        assert db.query(EventOutbox).filter_by(event_type="ingest.message_settled").one().payload["action"] == "created"
     with currency.client_for(database[1]) as client:
         detail = client.get(f"/api/jobs/{job_id}")
         assert detail.status_code == 200, detail.text
@@ -117,7 +113,7 @@ def test_jobsdb_repair_and_rollback_preserve_exact_amount_facts(database, broker
     job_id = currency.ingest(database, broker, label="HK$30,000 - HK$40,000")
     with database[1]() as db:
         job = db.get(Job, job_id)
-        data = {"salary": label, "source_attribute_evidence": worker.canonical()["source_attribute_evidence"]}
+        data = {"salary": label, "source_attribute_evidence": currency.canonical()["source_attribute_evidence"]}
         JobsDBDetailRepairService(db).apply_parsed_detail(job, data)
         db.flush()
         assert (job.salary_min, job.salary_max, job.salary_currency) == expected

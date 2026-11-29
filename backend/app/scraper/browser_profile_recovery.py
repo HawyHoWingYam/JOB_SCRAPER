@@ -260,8 +260,8 @@ def _command_profile_path(command_line: list[str] | tuple[str, ...] | None) -> s
 def _default_process_lister() -> list[dict[str, Any]]:
     try:
         import psutil
-    except ImportError as exc:  # pragma: no cover - runtime dependency
-        raise RuntimeError("Browser process inspection is unavailable") from exc
+    except ImportError:  # pragma: no cover - optional dependency after Stage 4
+        return []
 
     processes: list[dict[str, Any]] = []
     for process in psutil.process_iter(["pid", "name", "cmdline", "status"]):

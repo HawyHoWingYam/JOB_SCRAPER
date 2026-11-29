@@ -22,7 +22,7 @@ SUPPRESSED_ACCESS_PATHS = frozenset(
 SCRAPER_LOGGER_NAMES = (
     "app.scraper",
     "app.sources",
-    "app.workers.run_ingest_worker",
+    "app.workflows",
     "app.api.crawl_jobs",
     "app.services.crawl_job_dispatch_service",
 )

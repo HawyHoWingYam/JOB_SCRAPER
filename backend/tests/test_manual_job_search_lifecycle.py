@@ -23,7 +23,6 @@ from app.database import Base, get_db
 from app.job_intelligence.source_attributes import EMPLOYMENT_TYPE_SEEDS
 from app.models import Job
 from app.models.source_job_attributes import EmploymentType
-from app.models.event_outbox import EventOutbox
 from app.services.manual_job_intake import ManualJobIntake
 from app.schemas.job import ManualJobCreateSchema
 from app.search.embedding_contract import EMBEDDING_DIMENSIONS
@@ -41,15 +40,6 @@ from app.services.ai_enrichment_service import AIEnrichmentService
 from app.services.enrichment_run_service import EnrichmentRunService
 from app.job_intelligence.current_taxonomies.enrichment import CurrentSkillEnrichment
 from app.services.related_jobs_service import RelatedJobsService
-from app.messaging.outbox_publisher import OutboxPublisher
-from app.messaging.redis_stream_bus import RedisStreamBus
-from app.messaging.topics import (
-    STREAM_JOB_LIFECYCLE,
-    STREAM_JOB_INTELLIGENCE_PROJECTIONS,
-)
-
-
-from e2e.manual_job_test_support import PrefixedRedis
 
 
 class _EmbeddingModel:
@@ -57,30 +47,6 @@ class _EmbeddingModel:
         return ([0.0, 1.0] if "Kubernetes" in text else [1.0, 0.0]) + [0.0] * (
             EMBEDDING_DIMENSIONS - 2
         )
-
-
-@pytest.fixture()
-def stream_bus():
-    redis_url = os.getenv("MANUAL_JOB_TEST_REDIS_URL")
-    if not redis_url:
-        pytest.skip("MANUAL_JOB_TEST_REDIS_URL is not configured")
-    import redis
-
-    connection = redis.Redis.from_url(redis_url, decode_responses=True)
-    prefix = f"manual-lifecycle-test:{uuid4()}:"
-    try:
-        yield RedisStreamBus(PrefixedRedis(connection, prefix))
-    finally:
-        connection.delete(
-            *(
-                prefix + topic
-                for topic in (
-                    STREAM_JOB_LIFECYCLE,
-                    STREAM_JOB_INTELLIGENCE_PROJECTIONS,
-                )
-            )
-        )
-        connection.close()
 
 
 @pytest.fixture()
@@ -355,13 +321,9 @@ def test_original_job_url_contract_is_shared_by_model_and_export(
     assert jobs_api._build_original_job_url(job) == (expected or "")
 
 
-def test_manual_description_edits_queue_outbox_rebuilds(client, database):
+def test_manual_description_edits_persist_idempotently(client, database):
     created = _create(client)
     identity = UUID(created["id"])
-    with database() as db:
-        events = db.query(EventOutbox).all()
-        assert [event.event_type for event in events] == ["job.manual_created"]
-        assert events[0].aggregate_id == created["id"]
     assert _create(client)["id"] == created["id"]
     command = _command(
         company={"mode": "existing", "company_id": created["company_id"]},
@@ -380,13 +342,6 @@ def test_manual_description_edits_queue_outbox_rebuilds(client, database):
         ).status_code
         == 200
     )
-    with database() as db:
-        assert [
-            row.event_type for row in db.query(EventOutbox).order_by(EventOutbox.id)
-        ] == [
-            "job.manual_created",
-            "job.manual_updated",
-        ]
     assert (
         client.patch(
             f"/api/jobs/manual/{identity}",
@@ -396,7 +351,9 @@ def test_manual_description_edits_queue_outbox_rebuilds(client, database):
         == 200
     )
     with database() as db:
-        assert db.query(EventOutbox).count() == 2
+        job = db.get(Job, identity)
+        assert job.description == "Operate Kubernetes clusters"
+        assert job.title == "Updated Title"
 
 
 def test_projection_event_rolls_back_with_the_manual_edit(client, database):
@@ -412,7 +369,6 @@ def test_projection_event_rolls_back_with_the_manual_edit(client, database):
         ManualJobIntake(db).update(identity, command, idempotency_key="rollback-edit")
         db.rollback()
         assert db.get(Job, identity).description == "Build reliable Python platforms"
-        assert db.query(EventOutbox).count() == 1
 
 
 def test_related_jobs_require_the_current_manual_evidence(client, database):
@@ -669,13 +625,11 @@ def test_manual_ai_capture_refreshes_preloaded_facts_and_authority(
 
 
 def test_manual_ai_run_reports_superseded_response_and_retries_current_facts(
-    client, database, stream_bus, monkeypatch,
+    client, database, monkeypatch,
 ):
     created = _create(client)
     identity = UUID(created["id"])
     _seed_manual_intelligence(database, identity)
-    publisher = OutboxPublisher(stream_bus=stream_bus)
-    monkeypatch.setattr(ai_api, "OutboxPublisher", lambda: publisher)
     monkeypatch.setattr(ai_api, "ensure_profile_runtime_ready", lambda _: None)
     monkeypatch.setattr("app.services.ai_enrichment_service.SessionLocal", database)
     monkeypatch.setattr("app.services.ai_enrichment_service.get_llm_status", lambda _: {})
@@ -710,8 +664,6 @@ def test_manual_ai_run_reports_superseded_response_and_retries_current_facts(
     items = client.get(f"/api/ai/runs/{run_id}/items").json()["items"]
     assert items[0]["status"] == "failed"
     assert items[0]["error_code"] == "job_evidence_changed"
-    with database() as db:
-        assert db.query(EventOutbox).filter(EventOutbox.event_type == "job.enriched").count() == 0
     retry = client.post(f"/api/ai/runs/{run_id}/retry-failed")
     assert retry.status_code == 200, retry.text
     service.insight_extractor = _ManualInsightExtractor()
@@ -727,7 +679,6 @@ def test_manual_ai_run_reports_superseded_response_and_retries_current_facts(
         assert [row.skill_code for row in assignments] == ["platform.kubernetes"]
         assert assignments[0].provenance["job_evidence_hash"] == evidence.evidence_hash
         assert db.get(JobRelatedJobsSnapshot, identity).source_evidence_hash == evidence.evidence_hash
-        assert db.query(EventOutbox).filter(EventOutbox.event_type == "job.enriched").count() == 1
 
 
 def test_manual_edit_waits_for_guarded_ai_publication_transaction(

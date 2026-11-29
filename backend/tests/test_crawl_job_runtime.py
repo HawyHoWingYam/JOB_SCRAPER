@@ -43,35 +43,34 @@ class _CrawlRepository:
 class _ExecutionRepository:
     @staticmethod
     def get_latest_active_for_job(_db, _crawl_job_id, *, for_update=False):
-        assert for_update is True
         return None
 
 
-class _Launcher:
-    def __init__(self, job) -> None:
-        self.job = job
-        self.cancel_requests = 0
-        self.acknowledgements = 0
+class _CancellationService:
+    @staticmethod
+    def release_running_detail_rows(_db, **_kwargs):
+        return []
 
-    def request_cancel(self, *, crawl_job_id) -> bool:
+
+class _PrefectOrchestrator:
+    def __init__(self) -> None:
+        self.cancel_requests = 0
+
+    def cancel_flow_run(self, _flow_run_id, *, message: str = "") -> bool:
         self.cancel_requests += 1
         return False
-
-    def acknowledge_without_execution(self, *, crawl_job_id, reason) -> bool:
-        self.acknowledgements += 1
-        self.job.status = "cancelled"
-        return True
 
 
 def _service(job):
     repository = _CrawlRepository(job)
-    launcher = _Launcher(job)
+    orchestrator = _PrefectOrchestrator()
     service = CrawlJobDispatchService(
         crawl_job_repository=repository,
-        execution_launcher=launcher,
+        prefect_orchestrator=orchestrator,
+        cancellation_service=_CancellationService(),
     )
     service.execution_repository = _ExecutionRepository()
-    return service, repository, launcher
+    return service, repository, orchestrator
 
 
 def test_queued_cancel_without_execution_is_acknowledged_immediately() -> None:
@@ -83,16 +82,18 @@ def test_queued_cancel_without_execution_is_acknowledged_immediately() -> None:
         completed_at=None,
         error_message=None,
         source_site="jobsdb",
+        metrics=None,
         request_payload={"crawl_phase": "detail", "crawl_mode": "headed"},
     )
-    service, repository, launcher = _service(job)
+    service, repository, orchestrator = _service(job)
 
     result = service.cancel_crawl_job(_Db(), crawl_job_id=job.id)
 
     assert result.status == "cancelled"
-    assert launcher.acknowledgements == 1
+    assert orchestrator.cancel_requests == 1
     assert [event["event_type"] for event in repository.events] == [
-        "crawl.cancel_requested"
+        "crawl.cancel_requested",
+        "crawl.cancelled",
     ]
 
 
@@ -102,15 +103,20 @@ def test_repeated_cancel_recovers_cancelling_job_without_execution() -> None:
         status="cancelling",
         trigger_type="manual",
         schedule_id=None,
+        source_site="jobsdb",
+        metrics=None,
+        request_payload={"crawl_phase": "detail"},
         error_message="operator cancelled",
     )
-    service, _repository, launcher = _service(job)
+    service, repository, orchestrator = _service(job)
 
     result = service.cancel_crawl_job(_Db(), crawl_job_id=job.id)
 
     assert result.status == "cancelled"
-    assert launcher.cancel_requests == 1
-    assert launcher.acknowledgements == 1
+    assert orchestrator.cancel_requests == 1
+    assert [event["event_type"] for event in repository.events] == [
+        "crawl.cancelled",
+    ]
 
 
 def test_schedule_backed_task_is_not_cancellable() -> None:
@@ -120,7 +126,7 @@ def test_schedule_backed_task_is_not_cancellable() -> None:
         trigger_type="schedule",
         schedule_id="schedule-id",
     )
-    service, _repository, _launcher = _service(job)
+    service, _repository, _orchestrator = _service(job)
 
     with pytest.raises(RuntimeError, match="cannot be cancelled"):
         service.cancel_crawl_job(_Db(), crawl_job_id=job.id)

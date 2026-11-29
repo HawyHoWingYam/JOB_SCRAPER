@@ -30,6 +30,15 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
         "app.services.crawl_run_projection_service",
         "app.repositories.crawl_run_repository",
         "app.sources.offertoday.research",
+        "app.messaging.redis_stream_bus",
+        "app.messaging.outbox_publisher",
+        "app.services.startup_recovery_service",
+        "app.services.crawl_job_execution_launcher",
+        "app.services.scheduler_service",
+        "app.services.headed_crawl_runtime",
+        "app.workers.run_ingest_worker",
+        "app.workers.run_enrichment_worker",
+        "app.workers.run_scheduler_worker",
     ],
 )
 def test_retired_microservices_scrapyd_and_in_app_research_modules_are_removed(
@@ -39,10 +48,23 @@ def test_retired_microservices_scrapyd_and_in_app_research_modules_are_removed(
         importlib.import_module(module_name)
 
 
+def _iter_flattened_routes(routes, prefix: str = ""):
+    for route in routes:
+        original_router = getattr(route, "original_router", None)
+        include_context = getattr(route, "include_context", None)
+        if original_router is not None and include_context is not None:
+            sub_prefix = prefix + (getattr(include_context, "prefix", "") or "")
+            yield from _iter_flattened_routes(original_router.routes, sub_prefix)
+            continue
+        route_path = getattr(route, "path", None)
+        if route_path is not None:
+            yield prefix + route_path, getattr(route, "methods", set()) or set()
+
+
 def test_main_app_mounts_in_process_retrieval_and_recommendations_without_crawl_admin() -> (
     None
 ):
-    route_paths = {getattr(route, "path", "") for route in main_app.routes}
+    route_paths = {path for path, _methods in _iter_flattened_routes(main_app.routes)}
 
     assert "/api/internal/jobs/search" in route_paths
     assert "/api/internal/jobs/search/export" in route_paths
@@ -55,9 +77,9 @@ def test_main_app_mounts_in_process_retrieval_and_recommendations_without_crawl_
 
 def test_jobs_router_mounts_static_routes_before_dynamic_job_id() -> None:
     get_paths = [
-        route.path
-        for route in jobs_api.router.routes
-        if "GET" in getattr(route, "methods", set())
+        path
+        for path, methods in _iter_flattened_routes(jobs_api.router.routes)
+        if "GET" in methods
     ]
 
     assert "/jobs/search" in get_paths
@@ -83,13 +105,21 @@ def test_runtime_capabilities_report_in_process_search_and_recommendations(
     )
     monkeypatch.setattr(
         runtime_capabilities_service,
-        "get_scheduler_runtime_status",
-        lambda: {"enabled": True},
-    )
-    monkeypatch.setattr(
-        runtime_capabilities_service,
-        "get_headed_crawl_worker_status",
-        lambda: {"ready": False},
+        "get_prefect_runtime_status",
+        lambda: {
+            "engine": "prefect",
+            "enabled": True,
+            "available": True,
+            "running": True,
+            "status": "running",
+            "api_url": "http://127.0.0.1:4200/api",
+            "ui_url": "http://127.0.0.1:4200",
+            "work_pools": {
+                "default": {"name": "default", "available": True, "status": "ready"},
+                "crawler": {"name": "crawler", "available": False, "status": "not_ready"},
+            },
+            "reason": None,
+        },
     )
     monkeypatch.setattr(
         runtime_capabilities_service,

@@ -1,8 +1,9 @@
-from datetime import datetime
 import uuid
+from datetime import datetime
 
 from sqlalchemy import (
     Boolean,
+    CheckConstraint,
     Column,
     DateTime,
     ForeignKey,
@@ -24,9 +25,23 @@ class CompanyEnrichmentRun(Base):
     """Tracks a persisted company enrichment orchestration run."""
 
     __tablename__ = "company_enrichment_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "execution_mode IN ('interactive', 'batch')",
+            name="ck_company_enrichment_runs_execution_mode",
+        ),
+    )
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     status = Column(String(32), nullable=False, default="pending", index=True)
+    execution_mode = Column(
+        String(20),
+        nullable=False,
+        default="interactive",
+        server_default="interactive",
+    )
+    provider_batch_id = Column(String(255), nullable=True, index=True)
+    prefect_flow_run_id = Column(String(64), nullable=True, index=True)
     total_items = Column(Integer, nullable=False)
     pending_items = Column(Integer, nullable=False)
     completed_items = Column(Integer, nullable=False, default=0)

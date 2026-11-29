@@ -9,10 +9,6 @@ from app.job_intelligence.sandbox_cutover.module import (
     SandboxCutover,
     VerificationReport,
 )
-from app.job_intelligence.sandbox_cutover.redis_state import (
-    RedisClearReport,
-    RedisRuntimeStateCleaner,
-)
 from app.job_intelligence.sandbox_cutover.database_state import (
     FORBIDDEN_TABLE_NAMES,
     RUNTIME_TABLE_NAMES,
@@ -29,8 +25,6 @@ __all__ = [
     "POST_START_MUTABLE_RETAINED_TABLE_NAMES",
     "RETAINED_TABLE_NAMES",
     "RUNTIME_TABLE_NAMES",
-    "RedisClearReport",
-    "RedisRuntimeStateCleaner",
     "RetentionArtifactIntegrityError",
     "SandboxCutover",
     "TargetStateReport",

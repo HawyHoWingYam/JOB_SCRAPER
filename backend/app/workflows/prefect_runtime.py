@@ -1,0 +1,484 @@
+"""One-way Prefect 3 runtime client, work-pool status, and flow-run controls (ADR-0010)."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import httpx
+
+from app.config import settings
+from app.services.source_sites import ACTIVE_CRAWL_SOURCE_SITES
+
+logger = logging.getLogger(__name__)
+
+CRAWL_DEPLOYMENT_NAME = "crawl-dispatch-flow/crawl-dispatch"
+JOB_ENRICHMENT_DEPLOYMENT_NAME = "job-enrichment-run-flow/job-enrichment"
+COMPANY_ENRICHMENT_DEPLOYMENT_NAME = (
+    "canonical-employer-enrichment-flow/canonical-employer-enrichment"
+)
+DEFAULT_WORK_POOL = "default"
+CRAWLER_WORK_POOL = "crawler"
+DIRECT_SUPPORTED_HEADED_SOURCES = frozenset(ACTIVE_CRAWL_SOURCE_SITES)
+
+
+class HeadedCrawlWorkerUnavailableError(RuntimeError):
+    """Raised when a requested headed crawl runtime is unavailable."""
+
+
+@dataclass(frozen=True)
+class PrefectTriggerResult:
+    """Structured outcome of a one-way FastAPI -> Prefect flow trigger."""
+
+    triggered: bool
+    flow_run_id: str | None = None
+    deployment_name: str | None = None
+    work_pool: str | None = None
+    prefect_ui_url: str | None = None
+    reason: str | None = None
+
+
+def build_prefect_flow_run_url(
+    flow_run_id: str | UUID | None,
+    *,
+    ui_base_url: str | None = None,
+) -> str | None:
+    """Build a direct Prefect UI URL for a flow run."""
+    normalized_id = str(flow_run_id or "").strip()
+    if not normalized_id:
+        return None
+    base = (ui_base_url or settings.prefect_ui_base_url or "").strip().rstrip("/")
+    if not base:
+        return None
+    return f"{base}/runs/flow-run/{normalized_id}"
+
+
+def ensure_crawl_runtime_ready(
+    *,
+    crawl_mode: str | None,
+    source_site: str | None = None,
+) -> None:
+    """Verify runtime readiness for the requested crawl mode and source."""
+    if str(crawl_mode or "").strip().lower() != "headed":
+        return
+
+    normalized_source = str(source_site or "").strip().lower()
+    if normalized_source in DIRECT_SUPPORTED_HEADED_SOURCES:
+        return
+
+    status = get_prefect_runtime_status()
+    crawler_pool = (status.get("work_pools") or {}).get(CRAWLER_WORK_POOL) or {}
+    if crawler_pool.get("available") is True:
+        return
+
+    raise HeadedCrawlWorkerUnavailableError(
+        "Crawler work pool is unavailable for headed execution. "
+        "Start prefect-worker-crawler (profile `crawler`) and retry."
+    )
+
+
+ensure_headed_crawl_worker_available = ensure_crawl_runtime_ready
+
+
+class PrefectOrchestrator:
+    """Thin one-way Prefect 3 REST orchestrator that degrades gracefully offline."""
+
+    def __init__(
+        self,
+        *,
+        api_url: str | None = None,
+        ui_base_url: str | None = None,
+        enabled: bool | None = None,
+        timeout_seconds: float = 2.0,
+        http_client: httpx.Client | None = None,
+    ) -> None:
+        self.api_url = (api_url or settings.prefect_api_url or "").rstrip("/")
+        self.ui_base_url = (ui_base_url or settings.prefect_ui_base_url or "").rstrip("/")
+        self.enabled = settings.prefect_enabled if enabled is None else bool(enabled)
+        self.timeout_seconds = float(timeout_seconds)
+        self._http_client = http_client
+
+    def _client(self) -> httpx.Client:
+        if self._http_client is not None:
+            return self._http_client
+        return httpx.Client(timeout=self.timeout_seconds)
+
+    def _close_if_owned(self, client: httpx.Client) -> None:
+        if self._http_client is None:
+            client.close()
+
+    def _trigger_deployment(
+        self,
+        *,
+        deployment_name: str,
+        work_pool: str,
+        parameters: dict[str, Any],
+        tags: list[str] | None = None,
+        run_name: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> PrefectTriggerResult:
+        if not self.enabled:
+            return PrefectTriggerResult(
+                triggered=False,
+                deployment_name=deployment_name,
+                work_pool=work_pool,
+                reason="prefect_disabled",
+            )
+        if not self.api_url:
+            return PrefectTriggerResult(
+                triggered=False,
+                deployment_name=deployment_name,
+                work_pool=work_pool,
+                reason="prefect_api_url_unconfigured",
+            )
+
+        client = self._client()
+        try:
+            lookup = client.get(f"{self.api_url}/deployments/name/{deployment_name}")
+            if lookup.status_code == 404:
+                logger.warning(
+                    "Prefect deployment %s is not registered yet; domain state remains persisted.",
+                    deployment_name,
+                )
+                return PrefectTriggerResult(
+                    triggered=False,
+                    deployment_name=deployment_name,
+                    work_pool=work_pool,
+                    reason="deployment_not_found",
+                )
+            lookup.raise_for_status()
+            deployment_id = lookup.json().get("id")
+            if not deployment_id:
+                return PrefectTriggerResult(
+                    triggered=False,
+                    deployment_name=deployment_name,
+                    work_pool=work_pool,
+                    reason="deployment_id_missing",
+                )
+
+            body: dict[str, Any] = {
+                "parameters": parameters,
+                "tags": list(tags or []),
+            }
+            if run_name:
+                body["name"] = run_name
+            if idempotency_key:
+                body["idempotency_key"] = idempotency_key
+
+            create_resp = client.post(
+                f"{self.api_url}/deployments/{deployment_id}/create_flow_run",
+                json=body,
+            )
+            create_resp.raise_for_status()
+            flow_run_id = str(create_resp.json().get("id") or "").strip() or None
+            return PrefectTriggerResult(
+                triggered=flow_run_id is not None,
+                flow_run_id=flow_run_id,
+                deployment_name=deployment_name,
+                work_pool=work_pool,
+                prefect_ui_url=build_prefect_flow_run_url(
+                    flow_run_id,
+                    ui_base_url=self.ui_base_url,
+                ),
+                reason=None if flow_run_id else "flow_run_id_missing",
+            )
+        except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
+            logger.warning(
+                "Prefect one-way trigger failed for deployment=%s: %s",
+                deployment_name,
+                exc,
+            )
+            return PrefectTriggerResult(
+                triggered=False,
+                deployment_name=deployment_name,
+                work_pool=work_pool,
+                reason=f"prefect_unreachable:{type(exc).__name__}",
+            )
+        finally:
+            self._close_if_owned(client)
+
+    def trigger_crawl_flow(
+        self,
+        crawl_job_id: str | UUID,
+        dispatch_plan_id: str | UUID | None = None,
+        *,
+        source_site: str | None = None,
+        crawl_phase: str | None = None,
+        crawl_mode: str | None = None,
+    ) -> PrefectTriggerResult:
+        """Trigger Prefect crawl execution one-way for an authoritative CrawlJob."""
+        tags = ["crawl"]
+        if source_site:
+            tags.append(f"source:{source_site}")
+        if crawl_phase:
+            tags.append(f"phase:{crawl_phase}")
+        if crawl_mode:
+            tags.append(f"mode:{crawl_mode}")
+        return self._trigger_deployment(
+            deployment_name=CRAWL_DEPLOYMENT_NAME,
+            work_pool=CRAWLER_WORK_POOL,
+            parameters={
+                "crawl_job_id": str(crawl_job_id),
+                "dispatch_plan_id": (
+                    str(dispatch_plan_id) if dispatch_plan_id is not None else None
+                ),
+            },
+            tags=tags,
+            run_name=f"crawl-{source_site or 'job'}-{str(crawl_job_id)[:8]}",
+            idempotency_key=f"crawl-job:{crawl_job_id}",
+        )
+
+    def trigger_job_enrichment_flow(
+        self,
+        run_id: str,
+        *,
+        execution_mode: str = "interactive",
+    ) -> PrefectTriggerResult:
+        """Trigger Prefect job enrichment one-way for a persisted EnrichmentRun."""
+        normalized_mode = (
+            "batch" if str(execution_mode or "").strip().lower() == "batch" else "interactive"
+        )
+        return self._trigger_deployment(
+            deployment_name=JOB_ENRICHMENT_DEPLOYMENT_NAME,
+            work_pool=DEFAULT_WORK_POOL,
+            parameters={
+                "run_id": str(run_id),
+                "execution_mode": normalized_mode,
+            },
+            tags=["enrichment", "jobs", f"mode:{normalized_mode}"],
+            run_name=f"job-enrichment-{str(run_id)[:8]}",
+            idempotency_key=f"enrichment-run:{run_id}:{normalized_mode}",
+        )
+
+    def trigger_company_enrichment_flow(
+        self,
+        run_id: str,
+        *,
+        execution_mode: str = "interactive",
+    ) -> PrefectTriggerResult:
+        """Trigger Prefect Canonical Employer enrichment one-way."""
+        normalized_mode = (
+            "batch" if str(execution_mode or "").strip().lower() == "batch" else "interactive"
+        )
+        return self._trigger_deployment(
+            deployment_name=COMPANY_ENRICHMENT_DEPLOYMENT_NAME,
+            work_pool=DEFAULT_WORK_POOL,
+            parameters={
+                "run_id": str(run_id),
+                "execution_mode": normalized_mode,
+            },
+            tags=["enrichment", "companies", f"mode:{normalized_mode}"],
+            run_name=f"company-enrichment-{str(run_id)[:8]}",
+            idempotency_key=f"company-enrichment-run:{run_id}:{normalized_mode}",
+        )
+
+    def cancel_flow_run(
+        self,
+        flow_run_id: str | UUID | None,
+        *,
+        message: str = "Cancelled by FastAPI control plane.",
+    ) -> bool:
+        """Request cancellation of a Prefect flow run one-way."""
+        normalized_id = str(flow_run_id or "").strip()
+        if not normalized_id or not self.enabled or not self.api_url:
+            return False
+
+        client = self._client()
+        try:
+            response = client.post(
+                f"{self.api_url}/flow_runs/{normalized_id}/set_state",
+                json={
+                    "state": {
+                        "type": "CANCELLING",
+                        "name": "Cancelling",
+                        "message": message,
+                    },
+                    "force": False,
+                },
+            )
+            response.raise_for_status()
+            return True
+        except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
+            logger.warning(
+                "Prefect cancel_flow_run failed for flow_run_id=%s: %s",
+                normalized_id,
+                exc,
+            )
+            return False
+        finally:
+            self._close_if_owned(client)
+
+    def pause_crawl_flow_run(
+        self,
+        flow_run_id: str | UUID | None,
+        *,
+        reason: str = "Manual action required",
+        timeout_seconds: int = 86_400,
+    ) -> bool:
+        """Transition a Prefect crawl flow run into PAUSED awaiting operator input."""
+        normalized_id = str(flow_run_id or "").strip()
+        if not normalized_id or not self.enabled or not self.api_url:
+            return False
+
+        pause_timeout = (
+            datetime.now(UTC) + timedelta(seconds=max(int(timeout_seconds), 60))
+        ).isoformat()
+        client = self._client()
+        try:
+            response = client.post(
+                f"{self.api_url}/flow_runs/{normalized_id}/set_state",
+                json={
+                    "state": {
+                        "type": "PAUSED",
+                        "name": "Paused",
+                        "message": reason,
+                        "state_details": {
+                            "pause_timeout": pause_timeout,
+                            "pause_reschedule": True,
+                        },
+                    },
+                    "force": False,
+                },
+            )
+            response.raise_for_status()
+            return True
+        except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
+            logger.warning(
+                "Prefect pause_crawl_flow_run failed for flow_run_id=%s: %s",
+                normalized_id,
+                exc,
+            )
+            return False
+        finally:
+            self._close_if_owned(client)
+
+    def resume_crawl_flow_run(
+        self,
+        flow_run_id: str | UUID | None,
+        *,
+        run_input: dict[str, Any] | None = None,
+    ) -> bool:
+        """Resume a paused Prefect crawl flow run one-way."""
+        normalized_id = str(flow_run_id or "").strip()
+        if not normalized_id or not self.enabled or not self.api_url:
+            return False
+
+        client = self._client()
+        try:
+            response = client.post(
+                f"{self.api_url}/flow_runs/{normalized_id}/resume",
+                json={"run_input": run_input or {}},
+            )
+            response.raise_for_status()
+            return True
+        except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
+            logger.warning(
+                "Prefect resume_crawl_flow_run failed for flow_run_id=%s: %s",
+                normalized_id,
+                exc,
+            )
+            return False
+        finally:
+            self._close_if_owned(client)
+
+    def get_runtime_status(self) -> dict[str, Any]:
+        """Inspect Prefect Server health and `default` / `crawler` work pools."""
+        base_pools = {
+            DEFAULT_WORK_POOL: {
+                "name": DEFAULT_WORK_POOL,
+                "available": False,
+                "status": "unknown",
+                "is_paused": None,
+                "concurrency_limit": None,
+            },
+            CRAWLER_WORK_POOL: {
+                "name": CRAWLER_WORK_POOL,
+                "available": False,
+                "status": "unknown",
+                "is_paused": None,
+                "concurrency_limit": None,
+            },
+        }
+        if not self.enabled:
+            return {
+                "engine": "prefect",
+                "enabled": False,
+                "available": False,
+                "running": False,
+                "status": "disabled",
+                "api_url": self.api_url,
+                "ui_url": self.ui_base_url,
+                "work_pools": base_pools,
+                "reason": "prefect_disabled",
+            }
+
+        client = self._client()
+        try:
+            health_resp = client.get(f"{self.api_url}/health")
+            health_resp.raise_for_status()
+        except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
+            return {
+                "engine": "prefect",
+                "enabled": True,
+                "available": False,
+                "running": False,
+                "status": "unreachable",
+                "api_url": self.api_url,
+                "ui_url": self.ui_base_url,
+                "work_pools": base_pools,
+                "reason": f"prefect_server_unreachable:{type(exc).__name__}",
+            }
+
+        try:
+            pools_resp = client.post(
+                f"{self.api_url}/work_pools/filter",
+                json={
+                    "work_pools": {
+                        "name": {"any_": [DEFAULT_WORK_POOL, CRAWLER_WORK_POOL]}
+                    }
+                },
+            )
+            pools_resp.raise_for_status()
+            pools_payload = pools_resp.json()
+            if isinstance(pools_payload, list):
+                for item in pools_payload:
+                    name = str(item.get("name") or "")
+                    if name not in base_pools:
+                        continue
+                    pool_status = str(item.get("status") or "NOT_READY").upper()
+                    is_paused = bool(item.get("is_paused", False))
+                    base_pools[name] = {
+                        "name": name,
+                        "available": (pool_status == "READY") and not is_paused,
+                        "status": pool_status.lower(),
+                        "is_paused": is_paused,
+                        "concurrency_limit": item.get("concurrency_limit"),
+                    }
+        except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
+            logger.debug("Prefect work_pools/filter inspection failed: %s", exc)
+        finally:
+            self._close_if_owned(client)
+
+        return {
+            "engine": "prefect",
+            "enabled": True,
+            "available": True,
+            "running": True,
+            "status": "running",
+            "api_url": self.api_url,
+            "ui_url": self.ui_base_url,
+            "work_pools": base_pools,
+            "reason": None,
+        }
+
+
+def get_prefect_runtime_status(
+    *,
+    orchestrator: PrefectOrchestrator | None = None,
+) -> dict[str, Any]:
+    """Convenience helper used by runtime capabilities and health endpoints."""
+    runtime = orchestrator or PrefectOrchestrator(timeout_seconds=1.5)
+    return runtime.get_runtime_status()

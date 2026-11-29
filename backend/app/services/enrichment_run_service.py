@@ -12,10 +12,8 @@ from app.job_intelligence.enrichment_evidence import (
     MANUAL_ORIGIN,
     source_enrichment_input_fingerprint_expression,
 )
-from app.messaging.topics import STREAM_JOB_LIFECYCLE
 from app.models.crawl_job import CrawlJob
 from app.models.enrichment_run import EnrichmentRun, EnrichmentRunItem
-from app.models.event_outbox import EventOutbox
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence
 from app.models.related_jobs_snapshot import JobRelatedJobsSnapshot
@@ -25,12 +23,13 @@ from app.models.source_job_attributes import (
     JobSourceClassificationPathNode,
 )
 from app.repositories.crawl_job_repository import CrawlJobRepository
-from app.repositories.event_outbox_repository import EventOutboxRepository
+from app.search.meilisearch_service import schedule_post_commit_job_sync
 from app.search.posted_date_filters import apply_posted_date_filters
 from app.services.ai_runtime_settings_service import AIRuntimeSettingsService
 from app.utils.async_work import await_owned, run_sync_step
 from app.utils.time import utc_now
 from app.workers.event_types import INGEST_ITEM_SETTLED_EVENT_TYPE
+from app.workflows.prefect_runtime import PrefectOrchestrator
 
 ACTIVE_RUN_STATUSES = ("pending", "running", "stopping")
 TERMINAL_RUN_STATUSES = (
@@ -130,10 +129,15 @@ class ActiveEnrichmentRunError(RuntimeError):
 class EnrichmentRunService:
     """Persist enrichment runs and their items."""
 
-    def __init__(self, db: Session):
+    def __init__(
+        self,
+        db: Session,
+        *,
+        prefect_orchestrator: PrefectOrchestrator | None = None,
+    ):
         self.db = db
         self.crawl_job_repository = CrawlJobRepository()
-        self.event_outbox_repository = EventOutboxRepository()
+        self.prefect_orchestrator = prefect_orchestrator or PrefectOrchestrator()
 
     def _query_corpus_jobs(self, *entities):
         # Both evidence tables have one row per Job. Joining them preserves
@@ -477,7 +481,19 @@ class EnrichmentRunService:
             "ineligible_jobs": max(counts["total_jobs"] - counts["ai_eligible_jobs"], 0),
         }
 
-    def create_post_scrape_run(self, job_ids: List[str]) -> EnrichmentRun:
+    @staticmethod
+    def _normalize_execution_mode(execution_mode: str | None) -> str:
+        normalized = str(execution_mode or "interactive").strip().lower() or "interactive"
+        if normalized not in {"interactive", "batch"}:
+            raise ValueError(f"Unsupported execution_mode: {execution_mode}")
+        return normalized
+
+    def create_post_scrape_run(
+        self,
+        job_ids: List[str],
+        *,
+        execution_mode: str = "interactive",
+    ) -> EnrichmentRun:
         """Persist a post-scrape run for internal `jobs.id` UUID values."""
         self._acquire_active_slot_lock()
         initial_status = "waiting" if self.get_active_run() is not None else "pending"
@@ -485,6 +501,7 @@ class EnrichmentRunService:
             source_type="post_scrape",
             job_ids=job_ids,
             initial_status=initial_status,
+            execution_mode=execution_mode,
         )
 
     def _create_run(
@@ -496,8 +513,12 @@ class EnrichmentRunService:
         initial_status: str = "pending",
         excluded_reasons_by_job_id: dict[str, str] | None = None,
         run_snapshot: dict[str, object] | None = None,
+        execution_mode: str = "interactive",
+        provider_batch_id: str | None = None,
+        prefect_flow_run_id: str | None = None,
     ) -> EnrichmentRun:
         """Persist a run and its pending items for internal `jobs.id` UUID values."""
+        normalized_mode = self._normalize_execution_mode(execution_mode)
         normalized_job_ids = [str(job_id) for job_id in job_ids]
         item_count = len(normalized_job_ids)
         excluded_reasons = excluded_reasons_by_job_id or {}
@@ -531,6 +552,12 @@ class EnrichmentRunService:
             completed_at=completed_at,
             run_snapshot=run_snapshot,
         )
+        if hasattr(EnrichmentRun, "execution_mode"):
+            run.execution_mode = normalized_mode
+        if hasattr(EnrichmentRun, "provider_batch_id") and provider_batch_id is not None:
+            run.provider_batch_id = provider_batch_id
+        if hasattr(EnrichmentRun, "prefect_flow_run_id") and prefect_flow_run_id is not None:
+            run.prefect_flow_run_id = prefect_flow_run_id
         self.db.add(run)
         self.db.flush()
 
@@ -549,13 +576,19 @@ class EnrichmentRunService:
         return run
 
     def create_post_scrape_run_for_batch(
-        self, job_ids: List[str]
+        self,
+        job_ids: List[str],
+        *,
+        execution_mode: str = "interactive",
     ) -> Optional[EnrichmentRun]:
         """Create a post-scrape run only when the scrape batch persisted rows."""
         if not job_ids:
             return None
 
-        return self.create_post_scrape_run(job_ids=job_ids)
+        return self.create_post_scrape_run(
+            job_ids=job_ids,
+            execution_mode=execution_mode,
+        )
 
     def create_manual_job_run(self, job_id: str) -> EnrichmentRun:
         """Create the internal run used by the manual-job creation workflow."""
@@ -567,6 +600,7 @@ class EnrichmentRunService:
         limit: Optional[int] = None,
         *,
         filters: PendingJobFilters | None = None,
+        execution_mode: str = "interactive",
     ) -> Optional[EnrichmentRun]:
         """Create a manual run from filtered pending unenriched jobs."""
         self._require_active_slot()
@@ -578,6 +612,7 @@ class EnrichmentRunService:
             source_type="manual_pending",
             job_ids=[str(job.id) for job in selected_jobs],
             excluded_reasons_by_job_id=excluded_reasons_by_job_id,
+            execution_mode=execution_mode,
         )
 
     def get_crawl_auto_run(self, crawl_job_id: str) -> Optional[EnrichmentRun]:
@@ -652,6 +687,8 @@ class EnrichmentRunService:
     def request_run_execution(
         self, run_id: str, *, source_service: str = "ai-api"
     ) -> bool:
+        """Trigger Prefect job enrichment one-way for a pending EnrichmentRun."""
+        _ = source_service
         run = (
             self.db.query(EnrichmentRun)
             .filter(EnrichmentRun.id == run_id)
@@ -661,29 +698,17 @@ class EnrichmentRunService:
         if run is None or run.status != "pending":
             return False
 
-        existing_request = (
-            self.db.query(EventOutbox.id)
-            .filter(
-                EventOutbox.aggregate_type == "enrichment_run",
-                EventOutbox.aggregate_id == run.id,
-                EventOutbox.event_type == "enrichment.run.requested",
-            )
-            .first()
-        )
-        if existing_request is not None:
+        if getattr(run, "prefect_flow_run_id", None):
             return False
 
-        self.event_outbox_repository.enqueue(
-            self.db,
-            topic=STREAM_JOB_LIFECYCLE,
-            aggregate_type="enrichment_run",
-            aggregate_id=run.id,
-            event_type="enrichment.run.requested",
-            payload=self._build_run_requested_payload(run),
-            source_service=source_service,
-            auto_commit=False,
+        execution_mode = getattr(run, "execution_mode", "interactive") or "interactive"
+        trigger_result = self.prefect_orchestrator.trigger_job_enrichment_flow(
+            run.id,
+            execution_mode=execution_mode,
         )
-        self.db.flush()
+        if trigger_result.flow_run_id and hasattr(run, "prefect_flow_run_id"):
+            run.prefect_flow_run_id = trigger_result.flow_run_id
+            self.db.flush()
         return True
 
     def request_ready_pending_runs(
@@ -1155,6 +1180,12 @@ class EnrichmentRunService:
                 "Stop requested by operator; in-flight items are finishing"
             )
             self.db.flush()
+            flow_run_id = getattr(run, "prefect_flow_run_id", None)
+            if flow_run_id:
+                self.prefect_orchestrator.cancel_flow_run(
+                    flow_run_id,
+                    message="Stopped by operator",
+                )
         return run
 
     def _finalize_stopping_run(
@@ -1454,7 +1485,7 @@ class EnrichmentRunService:
                 str(result.get("error")) if result.get("error") else None
             )
             item.error_code = result.get("error_code")
-            self._enqueue_job_enriched_event(run=run, item=item)
+            schedule_post_commit_job_sync(self.db, item.job_id)
         elif result.get("status") == "excluded":
             item.status = "excluded"
             item.error_message = str(result.get("error") or "job_enrichment_excluded")
@@ -1526,33 +1557,13 @@ class EnrichmentRunService:
         return {
             "run_id": run.id,
             "source_type": run.source_type,
+            "execution_mode": getattr(run, "execution_mode", "interactive"),
             "trigger_crawl_job_id": str(run.trigger_crawl_job_id)
             if run.trigger_crawl_job_id
             else None,
             "total_items": int(run.total_items or 0),
             "excluded_items": int(run.excluded_items or 0),
         }
-
-    def _enqueue_job_enriched_event(
-        self, *, run: EnrichmentRun, item: EnrichmentRunItem
-    ) -> None:
-        self.event_outbox_repository.enqueue(
-            self.db,
-            topic=STREAM_JOB_LIFECYCLE,
-            aggregate_type="job",
-            aggregate_id=str(item.job_id),
-            event_type="job.enriched",
-            payload={
-                "run_id": run.id,
-                "job_id": str(item.job_id),
-                "source_type": run.source_type,
-                "crawl_job_id": str(run.trigger_crawl_job_id)
-                if run.trigger_crawl_job_id
-                else None,
-            },
-            source_service="enrichment-worker",
-            auto_commit=False,
-        )
 
     def _prepare_execution(self, run_id: str, *, claim: bool):
         if claim and self.claim_run(run_id) is None:

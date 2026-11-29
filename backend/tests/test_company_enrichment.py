@@ -6,7 +6,7 @@ import uuid
 import os
 
 import pytest
-from fastapi import BackgroundTasks, HTTPException
+from fastapi import HTTPException
 from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
@@ -14,7 +14,6 @@ from sqlalchemy.orm import sessionmaker
 from app.api import companies as companies_api
 from app.api.companies import (
     CompanyEnrichmentRunRequest,
-    _run_persisted_company_enrichment,
     _serialize_run,
     create_company_enrichment_run,
 )
@@ -254,7 +253,6 @@ async def test_active_company_run_keeps_its_persisted_search_mode(monkeypatch):
     monkeypatch.setattr(companies_api, "CompanyEnrichmentRunService", StubRunService)
 
     result = create_company_enrichment_run(
-        BackgroundTasks(),
         CompanyEnrichmentRunRequest(web_search_enabled=False, requested_limit=25),
         db=SimpleNamespace(),
     )
@@ -288,7 +286,6 @@ async def test_company_run_rejects_unavailable_requested_search(monkeypatch):
 
     with pytest.raises(HTTPException) as raised:
         create_company_enrichment_run(
-            BackgroundTasks(),
             CompanyEnrichmentRunRequest(web_search_enabled=True, requested_limit=25),
             db=SimpleNamespace(),
         )
@@ -298,42 +295,61 @@ async def test_company_run_rejects_unavailable_requested_search(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_background_run_persists_only_sanitized_failure_details(monkeypatch):
-    recorded = {}
-    leaked_detail = "secret-key private company prompt provider response body"
+async def test_company_run_dispatches_to_prefect_one_way(monkeypatch):
+    dispatched: list[str] = []
+    created_run = SimpleNamespace(
+        id="run-prefect-1",
+        status="pending",
+        total_items=2,
+        pending_items=2,
+        completed_items=0,
+        failed_items=0,
+        mode="generate_missing",
+        requested_limit=2,
+        web_search_enabled=False,
+        execution_mode="interactive",
+        provider_batch_id=None,
+        prefect_flow_run_id="flow-run-abc",
+        started_at=None,
+        completed_at=None,
+        current_company_name=None,
+        error_message=None,
+        created_at=datetime(2026, 7, 1),
+    )
 
     class StubDB:
         def commit(self):
             pass
 
-        def rollback(self):
-            pass
-
-        def close(self):
+        def refresh(self, _run):
             pass
 
     class StubRunService:
         def __init__(self, _db):
             pass
 
-        async def execute_run(self, _run_id):
-            raise RuntimeError(leaked_detail)
+        def get_active_run(self):
+            return None
 
-        def mark_run_failed(self, run_id, error_message):
-            recorded.update(run_id=run_id, error_message=error_message)
+        def create_pending_run(self, **_kwargs):
+            return created_run
 
-    monkeypatch.setattr(companies_api, "SessionLocal", StubDB)
+        def dispatch_run_to_prefect(self, run_id):
+            dispatched.append(run_id)
+            return "flow-run-abc"
+
+    monkeypatch.setattr(companies_api, "ensure_profile_runtime_ready", lambda _scope: None)
     monkeypatch.setattr(companies_api, "CompanyEnrichmentRunService", StubRunService)
+    monkeypatch.setattr(companies_api, "_resolve_current_company_id", lambda _db, _run: None)
 
-    with pytest.raises(RuntimeError, match="error_type=RuntimeError") as raised:
-        await _run_persisted_company_enrichment("run-1")
-
-    assert recorded["run_id"] == "run-1"
-    assert recorded["error_message"] == (
-        "LLM operation failed (error_type=RuntimeError)"
+    result = create_company_enrichment_run(
+        CompanyEnrichmentRunRequest(web_search_enabled=False, requested_limit=2),
+        db=StubDB(),
     )
-    assert leaked_detail not in recorded["error_message"]
-    assert leaked_detail not in str(raised.value)
+
+    assert dispatched == ["run-prefect-1"]
+    assert result["id"] == "run-prefect-1"
+    assert result["prefect_flow_run_id"] == "flow-run-abc"
 
 
 def test_global_company_run_keeps_missing_only_targeting_and_persists_mode(company_run_db):

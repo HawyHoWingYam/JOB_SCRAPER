@@ -18,8 +18,8 @@ AUTHORITATIVE_SOURCE_WRITERS = {
         "project",
     ),
     (
-        "app/workers/run_ingest_worker.py",
-        "_persist_event",
+        "app/workflows/ingest_service.py",
+        "ingest_canonical_job",
         "project_source_attributes",
     ),
     (

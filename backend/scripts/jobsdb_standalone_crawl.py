@@ -51,9 +51,9 @@ from app.services.crawl_cancellation_token import (  # noqa: E402
 from app.services.detail_pacing import build_detail_pacing_controller  # noqa: E402
 from app.sources.contracts import build_jobsdb_canonical_job  # noqa: E402
 from app.source_classifications.runtime import load_source_query_plan  # noqa: E402
-from app.workers.run_ingest_worker import (  # noqa: E402
-    IngestWorkerService,
+from app.workflows.ingest_service import (  # noqa: E402
     InvalidIngestPayloadError,
+    JobIngestService,
 )
 
 JOBSDB_SOURCE_SITE = "jobsdb"
@@ -780,7 +780,7 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
                         source_url=target["source_url"],
                     ).to_dict()
                     if ingest_service is None:
-                        ingest_service = IngestWorkerService()
+                        ingest_service = JobIngestService()
                     try:
                         company_data = ingest_service._build_company_data(canonical)
                         company, _ = company_repository.upsert_company(

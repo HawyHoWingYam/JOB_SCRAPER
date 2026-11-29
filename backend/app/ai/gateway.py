@@ -1,0 +1,1386 @@
+"""Unified LiteLLM + PydanticAI Gateway for all LLM providers.
+
+Resolves Fernet-decrypted credentials from ``EffectiveAIRuntimeSettings`` into
+LiteLLM model routes and executes strict Pydantic v2 structured extraction with
+automatic PydanticAI validation retries.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import importlib
+import inspect
+import json
+import logging
+import os
+import sys
+import time
+from abc import ABC, abstractmethod
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from pydantic import BaseModel
+
+os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
+
+from pydantic_ai import Agent, ModelRetry, PromptedOutput, UnexpectedModelBehavior
+from pydantic_ai.messages import (
+    ModelMessage,
+    ModelRequest,
+    ModelResponse,
+    RetryPromptPart,
+    SystemPromptPart,
+    TextPart,
+    UserPromptPart,
+)
+from pydantic_ai.models.function import AgentInfo, FunctionModel
+
+from app.services.ai_runtime_settings_service import EffectiveAIRuntimeSettings
+
+logger = logging.getLogger(__name__)
+
+ZHIPU_OPENAI_BASE_URL = "https://open.bigmodel.cn/api/paas/v4"
+DEFAULT_ZHIPU_MODEL = "glm-4-flash"
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+DEFAULT_ANTHROPIC_MODEL = "claude-3-5-sonnet-20241022"
+
+DEFAULT_ANTHROPIC_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/124.0.0.0 Safari/537.36"
+    )
+}
+
+TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
+TRANSIENT_ERROR_TERMS = (
+    "timeout",
+    "timed out",
+    "connection reset",
+    "connection aborted",
+    "connection refused",
+    "connection error",
+    "server disconnected",
+    "peer closed",
+    "incomplete body",
+    "temporarily unavailable",
+    "try again later",
+    "rate limit",
+    "too many requests",
+    "resource_exhausted",
+    "unavailable",
+)
+TRANSIENT_EXCEPTION_CLASS_NAMES = {
+    "APIConnectionError",
+    "APITimeoutError",
+    "ConnectError",
+    "ConnectTimeout",
+    "ConnectionError",
+    "InternalServerError",
+    "NetworkError",
+    "PoolTimeout",
+    "RateLimitError",
+    "ReadError",
+    "ReadTimeout",
+    "RemoteProtocolError",
+    "ServiceUnavailableError",
+    "Timeout",
+    "TimeoutError",
+    "WriteError",
+    "WriteTimeout",
+}
+RETRY_DELAYS_SECONDS = (0.5, 1.0, 2.0)
+CUSTOM_RETRY_DELAYS_SECONDS = (1.0,)
+DEFAULT_CUSTOM_RESPONSE_TIMEOUT_SECONDS = 120.0
+WEB_SEARCH_CUSTOM_RESPONSE_TIMEOUT_SECONDS = 180.0
+DEFAULT_CUSTOM_MAX_OUTPUT_TOKENS = 4096
+
+
+class LLMUpstreamError(RuntimeError):
+    """Raised when an upstream LLM request fails."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        provider_name: str,
+        retryable: bool,
+        status_code: int | None = None,
+    ):
+        super().__init__(message)
+        self.provider_name = provider_name
+        self.retryable = retryable
+        self.status_code = status_code
+
+
+class LLMCapabilityError(RuntimeError):
+    """Raised when a caller requests an unsupported LLM capability."""
+
+
+class LLMProfileNotReadyError(RuntimeError):
+    """Raised when a runtime profile is not ready to serve requests."""
+
+    def __init__(self, scope: str, message: str, *, code: str):
+        super().__init__(message)
+        self.scope = scope
+        self.code = code
+
+
+def _safe_raw_response_preview(value: str | None) -> str:
+    """Describe raw provider output without exposing generated or echoed content."""
+    if value is None:
+        return "<empty>"
+    text = value.strip()
+    if not text:
+        return "<empty>"
+    if text in {"{}", "[]"}:
+        return text
+    try:
+        payload = json.loads(text)
+    except json.JSONDecodeError:
+        return f"<non-json body length={len(text.encode('utf-8'))}>"
+    if isinstance(payload, dict):
+        keys = sorted(str(key) for key in payload)[:20]
+        return f"<json object keys={keys}>"
+    if isinstance(payload, list):
+        return f"<json array items={len(payload)}>"
+    return f"<json {type(payload).__name__}>"
+
+
+class LLMResponseFormatError(LLMUpstreamError):
+    """Raised when an LLM returns a non-JSON payload for a JSON request."""
+
+    def __init__(
+        self,
+        *,
+        provider_name: str,
+        raw_response: str,
+        extracted_text: str,
+    ):
+        raw_preview = _safe_raw_response_preview(raw_response)
+        body_hash = hashlib.sha256(raw_response.encode("utf-8")).hexdigest()
+        message = (
+            f"{provider_name} response was not valid JSON. "
+            f"Extracted text shape: {_safe_raw_response_preview(extracted_text)}. "
+            f"Raw response preview: {raw_preview}. body_sha256={body_hash}"
+        )
+        super().__init__(
+            message,
+            provider_name=provider_name,
+            retryable=False,
+            status_code=None,
+        )
+        self.raw_response = raw_response
+        self.extracted_text = extracted_text
+
+
+class LLMResponseShapeError(LLMUpstreamError):
+    """Raised when a successful provider response has no usable final output."""
+
+    def __init__(self, *, provider_name: str, detail: str, raw_response: str):
+        body_hash = hashlib.sha256(raw_response.encode("utf-8")).hexdigest()
+        super().__init__(
+            (
+                f"{provider_name} response shape was invalid: {detail}. "
+                f"Raw response preview: {_safe_raw_response_preview(raw_response)}. "
+                f"body_sha256={body_hash}"
+            ),
+            provider_name=provider_name,
+            retryable=False,
+            status_code=None,
+        )
+        self.raw_response = raw_response
+
+
+def _coerce_int(value: Any) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    if isinstance(value, str) and value.isdigit():
+        return int(value)
+    return None
+
+
+def _extract_status_code(exc: Exception) -> int | None:
+    for attr_name in ("status_code", "status", "code"):
+        status_code = _coerce_int(getattr(exc, attr_name, None))
+        if status_code is not None:
+            return status_code
+
+    response = getattr(exc, "response", None)
+    if response is not None:
+        status_code = _coerce_int(getattr(response, "status_code", None))
+        if status_code is not None:
+            return status_code
+
+    return None
+
+
+def _is_transient_upstream_exception(exc: Exception) -> bool:
+    status_code = _extract_status_code(exc)
+    if status_code in TRANSIENT_STATUS_CODES:
+        return True
+
+    if any(
+        cls.__name__ in TRANSIENT_EXCEPTION_CLASS_NAMES
+        for cls in type(exc).__mro__
+    ):
+        return True
+
+    message = str(exc).lower()
+    return any(term in message for term in TRANSIENT_ERROR_TERMS)
+
+
+def _raise_upstream_error(provider_name: str, exc: Exception) -> None:
+    status_code = _extract_status_code(exc)
+    retryable = _is_transient_upstream_exception(exc)
+    message = f"{provider_name} upstream request failed"
+    if status_code is not None:
+        message += f" with status {status_code}"
+    message += f" (error_type={type(exc).__name__})"
+    raise LLMUpstreamError(
+        message,
+        provider_name=provider_name,
+        retryable=retryable,
+        status_code=status_code,
+    ) from exc
+
+
+async def _call_with_retry(
+    provider_name: str,
+    operation: Callable[[], Any],
+    *,
+    retry_delays: tuple[float, ...] = RETRY_DELAYS_SECONDS,
+) -> Any:
+    """Retry transient upstream failures with bounded backoff."""
+    max_attempts = len(retry_delays) + 1
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            result = operation()
+            if inspect.isawaitable(result):
+                result = await result
+            return result
+        except (LLMUpstreamError, LLMCapabilityError):
+            raise
+        except Exception as exc:  # noqa: BLE001
+            retryable = _is_transient_upstream_exception(exc)
+            if not retryable or attempt == max_attempts:
+                _raise_upstream_error(provider_name, exc)
+
+            delay = retry_delays[attempt - 1]
+            logger.warning(
+                "Transient %s upstream error on attempt %s/%s "
+                "error_type=%s status=%s; retrying in %.1fs",
+                provider_name,
+                attempt,
+                max_attempts,
+                type(exc).__name__,
+                _extract_status_code(exc),
+                delay,
+            )
+            await asyncio.sleep(delay)
+
+
+def _log_custom_response_metadata(
+    response: Any,
+    *,
+    endpoint_kind: str,
+    elapsed_ms: int,
+) -> None:
+    body = response.text or ""
+    headers = response.headers
+    logger.debug(
+        "Custom LLM response endpoint=%s status=%s content_type=%s "
+        "content_length=%s received_length=%s request_id=%s elapsed_ms=%s body_sha256=%s",
+        endpoint_kind,
+        response.status_code,
+        headers.get("content-type"),
+        headers.get("content-length"),
+        len(body.encode("utf-8")),
+        headers.get("x-request-id") or headers.get("request-id"),
+        elapsed_ms,
+        hashlib.sha256(body.encode("utf-8")).hexdigest(),
+    )
+
+
+def safe_llm_error_message(exc: Exception) -> str:
+    """Return a bounded error summary safe for logs, APIs, and persistence."""
+    if isinstance(exc, LLMUpstreamError):
+        return str(exc)
+    status_code = _extract_status_code(exc)
+    summary = f"LLM operation failed (error_type={type(exc).__name__}"
+    if status_code is not None:
+        summary += f", status={status_code}"
+    return f"{summary})"
+
+
+def _import_httpx():
+    llm_mod = sys.modules.get("app.ai.llm_client")
+    if llm_mod is not None:
+        hook = getattr(llm_mod, "_import_httpx", None)
+        if callable(hook) and hook is not _import_httpx:
+            return hook()
+    return importlib.import_module("httpx")
+
+
+def _import_litellm():
+    return importlib.import_module("litellm")
+
+
+def _consume_web_search_flag(
+    kwargs: dict[str, Any],
+    *,
+    provider_name: str,
+    supported: bool,
+) -> bool:
+    web_search = bool(kwargs.pop("web_search", False))
+    if web_search and not supported:
+        raise LLMCapabilityError(
+            f"{provider_name} client does not support web_search requests"
+        )
+    return web_search
+
+
+def _consume_image_kwargs(
+    kwargs: dict[str, Any],
+    *,
+    provider_name: str,
+    supported: bool,
+) -> dict[str, str] | None:
+    image_base64 = kwargs.pop("image_base64", None)
+    image_media_type = kwargs.pop("image_media_type", None)
+    if image_base64 is None:
+        return None
+    if not supported:
+        raise LLMCapabilityError(
+            f"{provider_name} client does not support image-assisted requests"
+        )
+    normalized_image = str(image_base64).strip()
+    if not normalized_image:
+        return None
+    normalized_media_type = str(image_media_type or "image/png").strip() or "image/png"
+    return {
+        "image_base64": normalized_image,
+        "image_media_type": normalized_media_type,
+    }
+
+
+def _strip_markdown_code_fence(text: str) -> str:
+    cleaned = text.strip()
+    if cleaned.startswith("```json"):
+        inner = cleaned[7:]
+        end = inner.rfind("```")
+        if end != -1:
+            return inner[:end].strip()
+    if cleaned.startswith("```"):
+        inner = cleaned[3:]
+        end = inner.rfind("```")
+        if end != -1:
+            return inner[:end].strip()
+    return cleaned
+
+
+def _extract_json_payload(
+    text: str,
+    *,
+    provider_name: str,
+    raw_response: str | None = None,
+) -> dict[str, Any]:
+    cleaned = text.strip()
+    if "```json" in cleaned:
+        start = cleaned.find("```json") + 7
+        end = cleaned.find("```", start)
+        if end != -1:
+            cleaned = cleaned[start:end].strip()
+    elif "```" in cleaned:
+        start = cleaned.find("```") + 3
+        end = cleaned.find("```", start)
+        if end != -1:
+            cleaned = cleaned[start:end].strip()
+
+    try:
+        parsed = json.loads(cleaned)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        start = cleaned.find("{")
+        end = cleaned.rfind("}") + 1
+        if start != -1 and end > start:
+            try:
+                parsed = json.loads(cleaned[start:end])
+                if isinstance(parsed, dict):
+                    return parsed
+            except json.JSONDecodeError:
+                pass
+
+    raw_payload = raw_response if raw_response is not None else cleaned
+    logger.warning(
+        "Failed to parse JSON from %s response. "
+        "Extracted text shape: %s | Raw response preview: %s",
+        provider_name,
+        _safe_raw_response_preview(cleaned),
+        _safe_raw_response_preview(raw_payload),
+    )
+    raise LLMResponseFormatError(
+        provider_name=provider_name,
+        raw_response=raw_payload,
+        extracted_text=cleaned,
+    )
+
+
+def _format_litellm_model(provider: str, model: str, api_format: str | None = None) -> str:
+    cleaned = str(model or "").strip()
+    if provider == "gemini":
+        return cleaned if cleaned.startswith("gemini/") else f"gemini/{cleaned}"
+    if provider in {"anthropic", "claude"}:
+        return cleaned if cleaned.startswith("anthropic/") else f"anthropic/{cleaned}"
+    if provider == "zhipu":
+        if cleaned.startswith(("openai/", "zhipu/")):
+            return cleaned
+        return f"openai/{cleaned}"
+    if provider == "custom":
+        if api_format in {"openai_chat_completions", "openai_chat", "openai_responses"}:
+            return cleaned if cleaned.startswith("openai/") else f"openai/{cleaned}"
+        return cleaned if cleaned.startswith("anthropic/") else f"anthropic/{cleaned}"
+    return cleaned
+
+
+@dataclass(frozen=True)
+class GatewayModelConfig:
+    """Resolved provider credentials and LiteLLM routing metadata."""
+
+    provider: str
+    model: str
+    litellm_model: str
+    api_key: str | None = None
+    api_base: str | None = None
+    api_format: str | None = None
+    extra_headers: dict[str, str] = field(default_factory=dict)
+
+
+def _required_value(value: str | None, field_name: str) -> str:
+    if not value:
+        raise ValueError(f"Missing required runtime setting: {field_name}")
+    return value
+
+
+def resolve_gateway_model_config(
+    runtime_settings: EffectiveAIRuntimeSettings,
+) -> GatewayModelConfig:
+    """Resolve Fernet-decrypted ``EffectiveAIRuntimeSettings`` into LiteLLM routing config."""
+    provider = (runtime_settings.llm_provider or "").strip().lower()
+    if provider == "mock":
+        return GatewayModelConfig(
+            provider="mock",
+            model="mock",
+            litellm_model="mock",
+        )
+    if provider == "gemini":
+        model = _required_value(runtime_settings.gemini_model, "gemini_model")
+        return GatewayModelConfig(
+            provider="gemini",
+            model=model,
+            litellm_model=_format_litellm_model("gemini", model),
+            api_key=_required_value(runtime_settings.gemini_api_key, "gemini_api_key"),
+        )
+    if provider in {"anthropic", "claude"}:
+        model = _required_value(runtime_settings.anthropic_model, "anthropic_model")
+        return GatewayModelConfig(
+            provider="anthropic",
+            model=model,
+            litellm_model=_format_litellm_model("anthropic", model),
+            api_key=_required_value(
+                runtime_settings.anthropic_api_key, "anthropic_api_key"
+            ),
+            api_base=(runtime_settings.anthropic_base_url or "").strip() or None,
+        )
+    if provider == "zhipu":
+        model = DEFAULT_ZHIPU_MODEL
+        return GatewayModelConfig(
+            provider="zhipu",
+            model=model,
+            litellm_model=_format_litellm_model("zhipu", model),
+            api_key=_required_value(runtime_settings.zhipu_api_key, "zhipu_api_key"),
+            api_base=ZHIPU_OPENAI_BASE_URL,
+        )
+    if provider == "custom":
+        api_format = (runtime_settings.custom_api_format or "anthropic").strip().lower()
+        model = _required_value(runtime_settings.custom_model, "custom_model")
+        api_key = _required_value(runtime_settings.custom_api_key, "custom_api_key")
+        if api_format in {"openai_responses", "openai_chat_completions", "openai_chat"}:
+            api_base = _required_value(
+                runtime_settings.custom_base_url, "custom_base_url"
+            ).rstrip("/")
+            return GatewayModelConfig(
+                provider="custom",
+                model=model,
+                litellm_model=_format_litellm_model("custom", model, api_format),
+                api_key=api_key,
+                api_base=api_base,
+                api_format=api_format,
+            )
+        return GatewayModelConfig(
+            provider="custom",
+            model=model,
+            litellm_model=_format_litellm_model("custom", model, "anthropic"),
+            api_key=api_key,
+            api_base=(runtime_settings.custom_base_url or "").strip() or None,
+            api_format="anthropic",
+            extra_headers=dict(DEFAULT_ANTHROPIC_HEADERS),
+        )
+    raise ValueError(f"Unsupported LLM provider: {provider}")
+
+
+class LLMClient(ABC):
+    """Abstract base class for LLM providers."""
+
+    @abstractmethod
+    async def generate(self, prompt: str, **kwargs) -> str:
+        """Generate text from a prompt."""
+
+    @abstractmethod
+    async def generate_json(self, prompt: str, **kwargs) -> dict[str, Any]:
+        """Generate structured JSON from a prompt."""
+
+    def supports_web_search(self) -> bool:
+        return False
+
+    async def probe_web_search(self, prompt: str) -> dict[str, Any]:
+        raise LLMCapabilityError("This provider does not support web search")
+
+    def _extract_json(
+        self,
+        text: str,
+        *,
+        provider_name: str,
+        raw_response: str | None = None,
+    ) -> dict[str, Any]:
+        return _extract_json_payload(
+            text,
+            provider_name=provider_name,
+            raw_response=raw_response,
+        )
+
+
+def _extract_responses_text_from_json(payload: str) -> str | None:
+    try:
+        data = json.loads(payload)
+    except json.JSONDecodeError:
+        return None
+
+    if not isinstance(data, dict):
+        raise LLMResponseShapeError(
+            provider_name="custom",
+            detail="response envelope was not a JSON object",
+            raw_response=payload,
+        )
+
+    if data.get("type") == "response.output_text.done":
+        return (data.get("text") or "").strip()
+
+    choices = data.get("choices") or []
+    first_choice = choices[0] if isinstance(choices, list) and choices else {}
+    if isinstance(first_choice, dict):
+        message = first_choice.get("message") or {}
+        if isinstance(message, dict):
+            content = message.get("content")
+            if isinstance(content, str) and content.strip():
+                return content.strip()
+
+    response = data.get("response") if isinstance(data.get("response"), dict) else {}
+    output = response.get("output") or data.get("output") or []
+    if not isinstance(output, list):
+        output = []
+
+    last_message_text = None
+    for item in output:
+        if not isinstance(item, dict) or item.get("type") != "message":
+            continue
+        message_parts = [
+            part["text"].strip()
+            for part in (item.get("content") or [])
+            if isinstance(part, dict)
+            and part.get("type") == "output_text"
+            and part.get("text")
+        ]
+        if message_parts:
+            last_message_text = " ".join(part for part in message_parts if part).strip()
+
+    return last_message_text
+
+
+def _extract_responses_text(text: str) -> str:
+    parsed = _extract_responses_text_from_json(text)
+    if parsed is not None:
+        return parsed
+
+    deltas: list[str] = []
+    saw_terminal_event = False
+    for line in text.splitlines():
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if not payload:
+            continue
+        if payload == "[DONE]":
+            saw_terminal_event = True
+            continue
+        parsed = _extract_responses_text_from_json(payload)
+        if parsed is not None:
+            return parsed
+        try:
+            event = json.loads(payload)
+        except json.JSONDecodeError as exc:
+            raise LLMResponseShapeError(
+                provider_name="custom",
+                detail="malformed SSE event",
+                raw_response=text,
+            ) from exc
+        if not isinstance(event, dict):
+            raise LLMResponseShapeError(
+                provider_name="custom",
+                detail="SSE event was not a JSON object",
+                raw_response=text,
+            )
+        if event.get("type") == "response.output_text.delta":
+            delta = event.get("delta")
+            if isinstance(delta, str) and delta:
+                deltas.append(delta)
+        elif event.get("type") in {"response.completed", "response.done"}:
+            saw_terminal_event = True
+
+    if deltas and not saw_terminal_event:
+        raise LLMResponseShapeError(
+            provider_name="custom",
+            detail="incomplete SSE stream missing terminal event",
+            raw_response=text,
+        )
+    return "".join(deltas).strip()
+
+
+def _extract_completion_content(response: Any, *, provider_name: str) -> str:
+    choices = (
+        response.get("choices")
+        if isinstance(response, dict)
+        else getattr(response, "choices", None)
+    )
+    if not isinstance(choices, list) or not choices:
+        raw = json.dumps(response, default=str) if isinstance(response, dict) else "{}"
+        raise LLMResponseShapeError(
+            provider_name=provider_name,
+            detail="missing choices[0].message.content",
+            raw_response=raw,
+        )
+    first = choices[0]
+    message = (
+        first.get("message")
+        if isinstance(first, dict)
+        else getattr(first, "message", None)
+    )
+    content = (
+        message.get("content")
+        if isinstance(message, dict)
+        else getattr(message, "content", None)
+    )
+    if isinstance(content, list):
+        text_parts = [
+            str(part.get("text") or "").strip()
+            for part in content
+            if isinstance(part, dict) and part.get("text")
+        ]
+        content = "\n".join(part for part in text_parts if part)
+    if not isinstance(content, str) or not content.strip():
+        raw = json.dumps(response, default=str) if isinstance(response, dict) else "{}"
+        raise LLMResponseShapeError(
+            provider_name=provider_name,
+            detail="missing choices[0].message.content",
+            raw_response=raw,
+        )
+    return content.strip()
+
+
+class GatewayLLMClient(LLMClient):
+    """Unified async LLM client backed by LiteLLM + OpenAI Responses web search."""
+
+    def __init__(
+        self,
+        *,
+        provider: str,
+        model: str,
+        api_key: str,
+        api_base: str | None = None,
+        api_format: str | None = None,
+        extra_headers: dict[str, str] | None = None,
+    ):
+        self.provider = provider.strip().lower()
+        self.model = model
+        self.api_key = api_key
+        self.base_url = api_base.rstrip("/") if api_base else None
+        self.api_base = self.base_url
+        self.api_format = api_format
+        self.extra_headers = dict(extra_headers or {})
+        self.litellm_model = _format_litellm_model(
+            self.provider, self.model, self.api_format
+        )
+
+    @classmethod
+    def from_config(cls, config: GatewayModelConfig) -> GatewayLLMClient:
+        if config.provider == "gemini":
+            return GeminiClient(config.api_key or "", config.model)
+        if config.provider == "zhipu":
+            return ZhipuClient(
+                config.api_key or "",
+                model=config.model,
+                api_base=config.api_base or ZHIPU_OPENAI_BASE_URL,
+            )
+        if config.provider in {"anthropic", "claude"}:
+            return AnthropicClient(
+                config.api_key or "",
+                config.model,
+                config.api_base,
+                config.extra_headers or None,
+            )
+        if config.provider == "custom":
+            if config.api_format == "openai_responses":
+                return OpenAIResponsesClient(
+                    config.api_key or "", config.model, config.api_base or ""
+                )
+            if config.api_format in {"openai_chat_completions", "openai_chat"}:
+                return OpenAIChatCompletionsClient(
+                    config.api_key or "", config.model, config.api_base or ""
+                )
+            return AnthropicClient(
+                config.api_key or "",
+                config.model,
+                config.api_base,
+                config.extra_headers or DEFAULT_ANTHROPIC_HEADERS,
+            )
+        return cls(
+            provider=config.provider,
+            model=config.model,
+            api_key=config.api_key or "",
+            api_base=config.api_base,
+            api_format=config.api_format,
+            extra_headers=config.extra_headers,
+        )
+
+    @property
+    def _error_provider_name(self) -> str:
+        if self.provider == "custom" and self.api_format in {
+            "openai_chat_completions",
+            "openai_chat",
+        }:
+            return "custom chat completions"
+        return self.provider
+
+    def supports_web_search(self) -> bool:
+        return self.provider == "custom" and self.api_format in {
+            "openai_responses",
+            "openai_chat_completions",
+            "openai_chat",
+        }
+
+    def _supports_images(self) -> bool:
+        if self.provider in {"gemini", "anthropic", "claude"}:
+            return True
+        return self.provider == "custom" and self.api_format in {
+            "openai_responses",
+            "anthropic",
+            None,
+        }
+
+    def _retry_delays(self) -> tuple[float, ...]:
+        if self.provider == "custom":
+            return CUSTOM_RETRY_DELAYS_SECONDS
+        return RETRY_DELAYS_SECONDS
+
+    async def _request_responses_text(self, prompt: str, **kwargs) -> str:
+        httpx = _import_httpx()
+        web_search = _consume_web_search_flag(
+            kwargs,
+            provider_name="custom",
+            supported=True,
+        )
+        image_payload = _consume_image_kwargs(
+            kwargs, provider_name="custom", supported=True
+        )
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        input_payload: Any = prompt
+        if image_payload is not None:
+            input_payload = [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "input_text", "text": prompt},
+                        {
+                            "type": "input_image",
+                            "image_url": (
+                                f"data:{image_payload['image_media_type']};base64,"
+                                f"{image_payload['image_base64']}"
+                            ),
+                        },
+                    ],
+                }
+            ]
+        payload: dict[str, Any] = {
+            "model": self.model,
+            "input": input_payload,
+            "stream": False,
+            "max_output_tokens": kwargs.get(
+                "max_output_tokens", DEFAULT_CUSTOM_MAX_OUTPUT_TOKENS
+            ),
+        }
+        if web_search:
+            payload["tools"] = [{"type": "web_search"}]
+            payload["reasoning"] = {"effort": "low"}
+
+        async def do_request():
+            timeout_seconds = (
+                WEB_SEARCH_CUSTOM_RESPONSE_TIMEOUT_SECONDS
+                if web_search
+                else DEFAULT_CUSTOM_RESPONSE_TIMEOUT_SECONDS
+            )
+            started_at = time.perf_counter()
+            async with httpx.AsyncClient(timeout=timeout_seconds) as client:
+                response = await client.post(
+                    f"{self.base_url}/responses",
+                    headers=headers,
+                    json=payload,
+                )
+            _log_custom_response_metadata(
+                response,
+                endpoint_kind="responses_web_search" if web_search else "responses",
+                elapsed_ms=int((time.perf_counter() - started_at) * 1000),
+            )
+            response.raise_for_status()
+            return response
+
+        response = await _call_with_retry(
+            "custom",
+            do_request,
+            retry_delays=CUSTOM_RETRY_DELAYS_SECONDS,
+        )
+        return response.text
+
+    def _extract_response_text(self, text: str) -> str:
+        return _extract_responses_text(text)
+
+    async def complete_messages(
+        self,
+        messages: Sequence[dict[str, Any]],
+        **kwargs,
+    ) -> str:
+        """Execute a multi-turn chat completion through LiteLLM (or Responses API)."""
+        web_search = _consume_web_search_flag(
+            kwargs,
+            provider_name=self._error_provider_name,
+            supported=self.supports_web_search(),
+        )
+        image_payload = _consume_image_kwargs(
+            kwargs,
+            provider_name=self._error_provider_name,
+            supported=self._supports_images(),
+        )
+
+        if self.api_format == "openai_responses" or web_search:
+            flattened = "\n\n".join(
+                f"{m.get('role', 'user').upper()}: {m.get('content', '')}"
+                if len(messages) > 1
+                else str(m.get("content", ""))
+                for m in messages
+            )
+            req_kwargs = dict(kwargs)
+            if web_search:
+                req_kwargs["web_search"] = True
+            if image_payload is not None:
+                req_kwargs.update(image_payload)
+            raw_response = await self._request_responses_text(flattened, **req_kwargs)
+            text = _extract_responses_text(raw_response)
+            if not text:
+                raise LLMResponseShapeError(
+                    provider_name="custom",
+                    detail="missing final message text",
+                    raw_response=raw_response,
+                )
+            return text
+
+        prepared_messages = [dict(m) for m in messages]
+        if image_payload is not None and prepared_messages:
+            last = prepared_messages[-1]
+            text_content = str(last.get("content") or "")
+            last["content"] = [
+                {"type": "text", "text": text_content},
+                {
+                    "type": "image_url",
+                    "image_url": {
+                        "url": (
+                            f"data:{image_payload['image_media_type']};base64,"
+                            f"{image_payload['image_base64']}"
+                        )
+                    },
+                },
+            ]
+
+        litellm = _import_litellm()
+        call_kwargs: dict[str, Any] = {
+            "model": self.litellm_model,
+            "messages": prepared_messages,
+            "api_key": self.api_key,
+            "max_tokens": kwargs.get("max_tokens", DEFAULT_CUSTOM_MAX_OUTPUT_TOKENS),
+            "timeout": kwargs.get("timeout", DEFAULT_CUSTOM_RESPONSE_TIMEOUT_SECONDS),
+            "num_retries": 0,
+        }
+        if self.api_base:
+            call_kwargs["api_base"] = self.api_base
+        if self.extra_headers:
+            call_kwargs["extra_headers"] = dict(self.extra_headers)
+        if "temperature" in kwargs and kwargs["temperature"] is not None:
+            call_kwargs["temperature"] = kwargs["temperature"]
+        if "response_format" in kwargs and kwargs["response_format"] is not None:
+            call_kwargs["response_format"] = kwargs["response_format"]
+
+        async def do_completion():
+            return await litellm.acompletion(**call_kwargs)
+
+        response = await _call_with_retry(
+            self._error_provider_name,
+            do_completion,
+            retry_delays=self._retry_delays(),
+        )
+        return _extract_completion_content(
+            response, provider_name=self._error_provider_name
+        )
+
+    async def generate(self, prompt: str, **kwargs) -> str:
+        return await self.complete_messages(
+            [{"role": "user", "content": prompt}], **kwargs
+        )
+
+    async def generate_json(self, prompt: str, **kwargs) -> dict[str, Any]:
+        json_prompt = f"{prompt}\n\nRespond with valid JSON only, no markdown."
+        text = await self.complete_messages(
+            [{"role": "user", "content": json_prompt}], **kwargs
+        )
+        return self._extract_json(
+            text,
+            provider_name=self._error_provider_name,
+            raw_response=text,
+        )
+
+    async def probe_web_search(self, prompt: str) -> dict[str, Any]:
+        if not self.supports_web_search():
+            raise LLMCapabilityError("This provider does not support web search")
+
+        raw_response = await self._request_responses_text(prompt, web_search=True)
+        try:
+            payload = json.loads(raw_response)
+        except json.JSONDecodeError as exc:
+            raise LLMResponseShapeError(
+                provider_name="custom",
+                detail="web search probe returned non-JSON output",
+                raw_response=raw_response,
+            ) from exc
+
+        if not isinstance(payload, dict):
+            raise LLMResponseShapeError(
+                provider_name="custom",
+                detail="web search probe returned a non-object JSON envelope",
+                raw_response=raw_response,
+            )
+
+        response_envelope = (
+            payload.get("response")
+            if isinstance(payload.get("response"), dict)
+            else {}
+        )
+        output = response_envelope.get("output") or payload.get("output") or []
+        if not isinstance(output, list):
+            output = []
+        output_types = [
+            str(item.get("type") or "") for item in output if isinstance(item, dict)
+        ]
+        if "web_search_call" not in output_types:
+            raise LLMResponseShapeError(
+                provider_name="custom",
+                detail="web search probe returned no web_search_call item",
+                raw_response=raw_response,
+            )
+
+        final_text = _extract_responses_text(raw_response)
+        if not final_text:
+            raise LLMResponseShapeError(
+                provider_name="custom",
+                detail="web search probe returned no final message",
+                raw_response=raw_response,
+            )
+        return {"ok": True, "output_types": output_types}
+
+
+class GeminiClient(GatewayLLMClient):
+    """Thin LiteLLM-backed compatibility wrapper for Google Gemini."""
+
+    def __init__(self, api_key: str, model: str = DEFAULT_GEMINI_MODEL):
+        super().__init__(provider="gemini", model=model, api_key=api_key)
+
+
+class ZhipuClient(GatewayLLMClient):
+    """Thin LiteLLM-backed OpenAI-compatible wrapper for Zhipu GLM."""
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = DEFAULT_ZHIPU_MODEL,
+        api_base: str = ZHIPU_OPENAI_BASE_URL,
+    ):
+        super().__init__(
+            provider="zhipu",
+            model=model,
+            api_key=api_key,
+            api_base=api_base,
+        )
+
+
+class AnthropicClient(GatewayLLMClient):
+    """Thin LiteLLM-backed compatibility wrapper for Anthropic Claude."""
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str = DEFAULT_ANTHROPIC_MODEL,
+        base_url: str | None = None,
+        default_headers: dict[str, str] | None = None,
+    ):
+        super().__init__(
+            provider="anthropic",
+            model=model,
+            api_key=api_key,
+            api_base=base_url,
+            extra_headers=default_headers,
+        )
+
+
+class OpenAIResponsesClient(GatewayLLMClient):
+    """Thin compatibility wrapper for OpenAI-compatible Responses endpoints."""
+
+    def __init__(self, api_key: str, model: str, base_url: str):
+        super().__init__(
+            provider="custom",
+            model=model,
+            api_key=api_key,
+            api_base=base_url,
+            api_format="openai_responses",
+        )
+
+
+class OpenAIChatCompletionsClient(GatewayLLMClient):
+    """Thin LiteLLM-backed Chat Completions wrapper with Responses Web Search."""
+
+    def __init__(self, api_key: str, model: str, base_url: str):
+        super().__init__(
+            provider="custom",
+            model=model,
+            api_key=api_key,
+            api_base=base_url,
+            api_format="openai_chat_completions",
+        )
+
+
+class MockClient(LLMClient):
+    """Deterministic Mock LLM client for testing."""
+
+    model = "mock"
+
+    async def generate(self, prompt: str, **kwargs) -> str:
+        _consume_web_search_flag(kwargs, provider_name="mock", supported=False)
+        _consume_image_kwargs(kwargs, provider_name="mock", supported=True)
+        return "Mock LLM response for testing purposes."
+
+    async def generate_json(self, prompt: str, **kwargs) -> dict[str, Any]:
+        _consume_web_search_flag(kwargs, provider_name="mock", supported=False)
+        _consume_image_kwargs(kwargs, provider_name="mock", supported=True)
+        prompt_lower = prompt.lower()
+
+        if 'items=["alpha", "beta", "gamma"]' in prompt_lower:
+            return {"status": "ok", "items": ["alpha", "beta", "gamma"], "count": 3}
+
+        if "canonical employer" in prompt_lower or "employer_kind" in prompt_lower:
+            return {
+                "ai_description": "Mock factual description of the employer based on hiring signals.",
+                "employer_kind": "direct",
+                "primary_industry_code": "technology_software",
+                "confidence": 0.85,
+            }
+
+        if (
+            "manual-verification" in prompt_lower
+            or "manual verification" in prompt_lower
+        ):
+            return {
+                "challenge_type": "unknown",
+                "confidence": 0.5,
+                "summary": "Mock manual-action analysis result.",
+                "recommended_actions": [
+                    "Open the verification browser and inspect the challenge."
+                ],
+                "should_resume": False,
+            }
+
+        if "related jobs ranking" in prompt_lower or "skill taxonomy candidate guidance" in prompt_lower:
+            return {
+                "summary": "Mock job insight summary.",
+                "skills": [],
+                "experience": {
+                    "experience_level": "not_specified",
+                    "experience_min_years": None,
+                    "experience_max_years": None,
+                    "summary": None,
+                    "evidence": [],
+                },
+                "related_jobs": [],
+                "confidence": 0.85,
+            }
+
+        if "allowed governed stable-code targets" in prompt_lower:
+            target_code = next(
+                (
+                    line[2:].split(" | ", 1)[0].strip()
+                    for line in prompt.splitlines()
+                    if line.startswith("- ") and " | " in line
+                ),
+                None,
+            )
+            return {
+                "classification": {
+                    "decision": "select_existing" if target_code else "invalid",
+                    "target_code": target_code,
+                    "confidence": 0.85,
+                    "reasoning": "Mock canonical classification",
+                },
+                "summary": "Mock job insight summary.",
+                "skills": [],
+                "experience": {
+                    "experience_level": "not_specified",
+                    "experience_min_years": None,
+                    "experience_max_years": None,
+                    "summary": None,
+                    "evidence": [],
+                },
+                "confidence": 0.85,
+            }
+
+        if "status" in prompt_lower and "ok" in prompt_lower:
+            return {"status": "ok"}
+
+        if "skill" in prompt_lower or "extract" in prompt_lower:
+            return {
+                "skills": ["Python", "FastAPI", "PostgreSQL", "Docker"],
+                "confidence": 0.9,
+            }
+        return {"result": "mock_response", "status": "success"}
+
+
+def build_gateway_client(runtime_settings: EffectiveAIRuntimeSettings) -> LLMClient:
+    """Build a ``GatewayLLMClient`` or ``MockClient`` from resolved runtime settings."""
+    config = resolve_gateway_model_config(runtime_settings)
+    if config.provider == "mock":
+        return MockClient()
+    return GatewayLLMClient.from_config(config)
+
+
+def _stringify_part_content(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, Sequence):
+        return "\n".join(str(item) for item in content)
+    return str(content)
+
+
+def _pydantic_messages_to_litellm(
+    messages: Sequence[ModelMessage],
+    info: AgentInfo,
+) -> list[dict[str, Any]]:
+    system_blocks: list[str] = []
+    chat_messages: list[dict[str, Any]] = []
+
+    if info.instructions:
+        system_blocks.append(info.instructions)
+
+    for message in messages:
+        if isinstance(message, ModelRequest):
+            for part in message.parts:
+                if isinstance(part, SystemPromptPart):
+                    if part.content:
+                        system_blocks.append(str(part.content))
+                elif isinstance(part, RetryPromptPart):
+                    chat_messages.append(
+                        {"role": "user", "content": part.model_response()}
+                    )
+                elif isinstance(part, UserPromptPart):
+                    chat_messages.append(
+                        {
+                            "role": "user",
+                            "content": _stringify_part_content(part.content),
+                        }
+                    )
+        elif isinstance(message, ModelResponse):
+            text_parts = [
+                part.content for part in message.parts if isinstance(part, TextPart)
+            ]
+            if text_parts:
+                chat_messages.append(
+                    {"role": "assistant", "content": "\n".join(text_parts)}
+                )
+
+    result: list[dict[str, Any]] = []
+    if system_blocks:
+        result.append({"role": "system", "content": "\n\n".join(system_blocks)})
+    result.extend(chat_messages)
+    return result
+
+
+async def run_structured_output[T: BaseModel](
+    output_type: type[T],
+    prompt: str,
+    *,
+    runtime_config: EffectiveAIRuntimeSettings | GatewayModelConfig | None = None,
+    client: Any = None,
+    system_prompt: str | None = None,
+    max_retries: int = 2,
+    web_search: bool = False,
+    validator: Callable[[T], T | None] | None = None,
+    scope: str = "jobs",
+) -> T:
+    """Run strict Pydantic v2 structured output extraction with PydanticAI retries.
+
+    - Live ``GatewayLLMClient`` instances run through ``pydantic_ai.Agent`` with
+      ``PromptedOutput(output_type)`` so malformed JSON or schema/domain
+      validation errors automatically retry with corrective feedback.
+    - Injected test doubles / ``MockClient`` invoke ``generate_json`` directly
+      and validate against ``output_type`` without adding hidden extra calls.
+    """
+    resolved_client = client
+    if resolved_client is None:
+        if isinstance(runtime_config, GatewayModelConfig):
+            resolved_client = (
+                MockClient()
+                if runtime_config.provider == "mock"
+                else GatewayLLMClient.from_config(runtime_config)
+            )
+        elif runtime_config is not None:
+            resolved_client = build_gateway_client(runtime_config)
+        else:
+            from app.ai.llm_client import resolve_current_llm_runtime
+
+            resolved_client, _runtime = resolve_current_llm_runtime(scope)
+
+    if isinstance(resolved_client, GatewayLLMClient) or callable(
+        getattr(resolved_client, "complete_messages", None)
+    ):
+        last_validator_error: list[Exception] = []
+
+        async def _model_fn(
+            messages: list[ModelMessage], info: AgentInfo
+        ) -> ModelResponse:
+            chat_messages = _pydantic_messages_to_litellm(messages, info)
+            raw_text = await resolved_client.complete_messages(
+                chat_messages,
+                web_search=web_search,
+            )
+            cleaned = _strip_markdown_code_fence(raw_text)
+            return ModelResponse(parts=[TextPart(cleaned)])
+
+        agent: Agent[None, T] = Agent(
+            model=FunctionModel(_model_fn),
+            output_type=PromptedOutput(output_type),
+            system_prompt=system_prompt or (),
+            retries=max_retries,
+        )
+
+        if validator is not None:
+
+            @agent.output_validator
+            def _domain_validate(result: T) -> T:
+                try:
+                    updated = validator(result)
+                except Exception as exc:
+                    last_validator_error.clear()
+                    last_validator_error.append(exc)
+                    raise ModelRetry(str(exc)) from exc
+                return result if updated is None else updated
+
+        try:
+            run_result = await agent.run(prompt)
+            return run_result.output
+        except UnexpectedModelBehavior as exc:
+            if last_validator_error:
+                raise last_validator_error[-1] from exc
+            provider_name = getattr(
+                resolved_client, "_error_provider_name", "gateway"
+            )
+            raise LLMResponseFormatError(
+                provider_name=provider_name,
+                raw_response=str(exc),
+                extracted_text="",
+            ) from exc
+
+    # Injected test double / MockClient path: single call + strict validation.
+    generate_json = getattr(resolved_client, "generate_json", None)
+    if not callable(generate_json):
+        raise LLMCapabilityError(
+            "Configured client does not support structured JSON output"
+        )
+    if web_search:
+        raw_payload = await generate_json(prompt, web_search=True)
+    else:
+        raw_payload = await generate_json(prompt)
+    validated = output_type.model_validate(raw_payload)
+    if validator is not None:
+        updated = validator(validated)
+        if updated is not None:
+            validated = updated
+    return validated
+
+
+__all__ = [
+    "CUSTOM_RETRY_DELAYS_SECONDS",
+    "DEFAULT_ANTHROPIC_HEADERS",
+    "DEFAULT_ANTHROPIC_MODEL",
+    "DEFAULT_CUSTOM_MAX_OUTPUT_TOKENS",
+    "DEFAULT_CUSTOM_RESPONSE_TIMEOUT_SECONDS",
+    "DEFAULT_GEMINI_MODEL",
+    "DEFAULT_ZHIPU_MODEL",
+    "RETRY_DELAYS_SECONDS",
+    "WEB_SEARCH_CUSTOM_RESPONSE_TIMEOUT_SECONDS",
+    "ZHIPU_OPENAI_BASE_URL",
+    "AnthropicClient",
+    "GatewayLLMClient",
+    "GatewayModelConfig",
+    "GeminiClient",
+    "LLMCapabilityError",
+    "LLMClient",
+    "LLMProfileNotReadyError",
+    "LLMResponseFormatError",
+    "LLMResponseShapeError",
+    "LLMUpstreamError",
+    "MockClient",
+    "OpenAIChatCompletionsClient",
+    "OpenAIResponsesClient",
+    "ZhipuClient",
+    "_call_with_retry",
+    "_consume_image_kwargs",
+    "_consume_web_search_flag",
+    "_extract_json_payload",
+    "_extract_responses_text",
+    "_import_httpx",
+    "_import_litellm",
+    "_safe_raw_response_preview",
+    "build_gateway_client",
+    "resolve_gateway_model_config",
+    "run_structured_output",
+    "safe_llm_error_message",
+]

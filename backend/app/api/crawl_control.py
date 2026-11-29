@@ -452,6 +452,10 @@ def dispatch_plan(
         raise crawl_control_http_error(exc) from exc
     assert result.dispatch_plan is not None
     response.headers["X-Crawl-Job-Id"] = str(result.crawl_job.id)
+    if getattr(result.crawl_job, "prefect_flow_run_id", None):
+        response.headers["X-Prefect-Flow-Run-Id"] = str(
+            result.crawl_job.prefect_flow_run_id
+        )
     return DispatchPlanDispatchResponseV1(
         plan=result.dispatch_plan,
         run=build_crawl_control_run_projection(

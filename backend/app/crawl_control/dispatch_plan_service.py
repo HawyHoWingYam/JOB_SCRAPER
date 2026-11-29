@@ -71,8 +71,7 @@ _DETAIL_PACING_CAPABILITY_FIELDS = (
 
 
 def _ensure_runtime_readiness(*, crawl_mode: str, source_site: str) -> None:
-    # Lazy import avoids a module cycle through CrawlJobExecutionLauncher.
-    from app.services.headed_crawl_runtime import (
+    from app.workflows.prefect_runtime import (
         ensure_headed_crawl_worker_available,
     )
 
@@ -503,7 +502,7 @@ class DispatchPlanService:
                 source_site=content.source_site,
             )
         except Exception as exc:
-            from app.services.headed_crawl_runtime import (
+            from app.workflows.prefect_runtime import (
                 HeadedCrawlWorkerUnavailableError,
             )
 
@@ -813,7 +812,7 @@ class DispatchPlanService:
         self,
         content: DispatchPlanContentV1,
     ) -> DispatchPlanReadinessV1:
-        from app.services.headed_crawl_runtime import (
+        from app.workflows.prefect_runtime import (
             HeadedCrawlWorkerUnavailableError,
         )
 

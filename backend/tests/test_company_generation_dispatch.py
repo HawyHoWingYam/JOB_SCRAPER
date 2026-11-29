@@ -36,7 +36,6 @@ def database(monkeypatch):
     Base.metadata.create_all(engine)
     factory = sessionmaker(bind=engine)
     monkeypatch.setattr(company_enrichment_service, "SessionLocal", factory)
-    monkeypatch.setattr(companies_api, "SessionLocal", factory)
     monkeypatch.setattr(companies_api, "ensure_profile_runtime_ready", lambda _scope: None)
     with factory() as db:
         company = Company(company_id="dispatch", source_site="manual",
@@ -107,9 +106,16 @@ async def test_actual_company_run_sql_leaves_loop_and_reads_available(database, 
             if not release.wait(0.6):
                 expired.set()
 
+    async def _run_company_flow():
+        db = factory()
+        try:
+            await CompanyEnrichmentRunService(db).execute_run(run_id)
+        finally:
+            db.close()
+
     event.listen(engine, "before_cursor_execute", hold)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://owned") as client:
-        pending = asyncio.create_task(companies_api._run_persisted_company_enrichment(run_id))
+        pending = asyncio.create_task(_run_company_flow())
         try:
             assert await asyncio.to_thread(entered.wait, 2), phase
             assert (await client.get("/api/test/ping")).json() == {"thread": loop_thread[0]}
@@ -184,9 +190,16 @@ async def test_cancel_drains_complete_sql_phase_before_session_close(database, m
 
     monkeypatch.setattr(cls, method, complete)
     monkeypatch.setattr(session_type, "close", close)
+    async def _run_company_flow():
+        db = factory()
+        try:
+            await CompanyEnrichmentRunService(db).execute_run(run_id)
+        finally:
+            db.close()
+
     event.listen(session_type, "after_begin", began)
     event.listen(engine, "before_cursor_execute", hold)
-    pending = asyncio.create_task(companies_api._run_persisted_company_enrichment(run_id))
+    pending = asyncio.create_task(_run_company_flow())
     try:
         assert await asyncio.to_thread(entered.wait, 2)
         pending.cancel()
@@ -316,10 +329,15 @@ async def test_run_drains_sibling_providers_before_teardown(database, monkeypatc
             assert sorted(exited) == [0, 1]
         return original_close(session)
 
+    async def _run_company_flow():
+        try:
+            await CompanyEnrichmentRunService(owned[0]).execute_run(run_id)
+        finally:
+            owned[0].close()
+
     owned = [factory()]
     monkeypatch.setattr(factory.class_, "close", close)
-    monkeypatch.setattr(companies_api, "SessionLocal", lambda: owned[0])
-    pending = asyncio.create_task(companies_api._run_persisted_company_enrichment(run_id))
+    pending = asyncio.create_task(_run_company_flow())
     try:
         await asyncio.wait_for(both.wait(), 2)
         if failure == "cancel":

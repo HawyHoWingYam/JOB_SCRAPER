@@ -21,7 +21,6 @@ from sqlalchemy.orm import sessionmaker
 from app.api import jobs as jobs_api
 from app.database import Base, get_db
 from app.models.company import Company
-from app.models.event_outbox import EventOutbox
 from app.models.job import Job
 from app.repositories.company_repository import CompanyRepository
 from app.repositories.job_repository import JobRepository
@@ -284,7 +283,6 @@ def test_recovered_company_association_survives_public_job_detail_search_and_csv
         assert status == "created"
         db.commit()
         job_id = job.id
-        assert db.query(EventOutbox).filter_by(event_type="job.description_changed").count() == 1
 
     def owned_session():
         with sessionmaker(engine)() as db:
@@ -525,7 +523,6 @@ def test_current_source_company_update_flows_through_job_and_public_reads(compan
         assert status == "created"
         db.commit()
         job_id = job.id
-        assert db.query(EventOutbox).filter_by(event_type="job.description_changed").count() == 1
 
     def owned_session():
         with sessionmaker(engine)() as db:

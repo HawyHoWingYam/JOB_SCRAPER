@@ -34,7 +34,6 @@ from app.job_intelligence.source_attributes import (
 )
 from app.models.company import Company
 from app.models.crawl_job_listing import CrawlJobListing
-from app.models.event_outbox import EventOutbox
 from app.models.governance import GOVERNANCE_FOUNDATION_TABLES
 from app.models.job import Job
 from app.models.source_job_attributes import (
@@ -63,7 +62,6 @@ def source_attribute_db():
         Company.__table__,
         Job.__table__,
         CrawlJobListing.__table__,
-        EventOutbox.__table__,
         *GOVERNANCE_FOUNDATION_TABLES,
         *SOURCE_JOB_ATTRIBUTE_TABLES,
     )
@@ -241,13 +239,11 @@ def test_changed_evidence_replaces_projection_without_version_identity(
         ],
         "labels": [label.raw_label for label in view.source_employment_labels],
         "types": [item.code for item in view.employment_types],
-        "event_count": source_attribute_db.query(EventOutbox).count(),
     } == {
         "results": [True, True, False],
         "paths": [["jobsdb:6163"]],
         "labels": ["Part-time"],
         "types": ["part_time"],
-        "event_count": 2,
     }
 
 
@@ -311,15 +307,13 @@ def test_concurrent_exact_projection_serializes_to_one_current_row_and_event(
     assert {
         "results": sorted(results),
         "has_version": hasattr(view, "version"),
-        "event_count": source_attribute_db.query(EventOutbox).count(),
     } == {
         "results": [False, True],
         "has_version": False,
-        "event_count": 1,
     }
 
 
-def test_changed_projection_enqueues_one_bounded_outbox_event(source_attribute_db):
+def test_changed_projection_is_idempotent_on_identical_evidence(source_attribute_db):
     company = Company(
         company_id="company-2",
         source_site="jobsdb",
@@ -357,36 +351,14 @@ def test_changed_projection_enqueues_one_bounded_outbox_event(source_attribute_d
     module = SourceJobAttributes(source_attribute_db)
 
     first = module.project(job.id, evidence)
-    module.project(job.id, evidence)
-    events = source_attribute_db.query(EventOutbox).all()
+    second = module.project(job.id, evidence)
 
-    assert [
-        {
-            "topic": event.topic,
-            "aggregate_type": event.aggregate_type,
-            "aggregate_id": event.aggregate_id,
-            "event_type": event.event_type,
-            "source_service": event.source_service,
-            "payload": event.payload,
-        }
-        for event in events
-    ] == [
-        {
-            "topic": "job-intelligence-projections",
-            "aggregate_type": "job",
-            "aggregate_id": str(job.id),
-            "event_type": "job.source_attributes_changed",
-            "source_service": "source-job-attributes",
-            "payload": {
-                "job_id": str(job.id),
-                "source_site": "jobsdb",
-                "evidence_hash": first.view.evidence_hash,
-            },
-        }
-    ]
+    assert first.changed is True
+    assert second.changed is False
+    assert first.view.evidence_hash == second.view.evidence_hash
 
 
-def test_outbox_failure_rolls_back_job_and_projection_replacement(
+def test_rollback_restores_job_and_projection_replacement(
     source_attribute_db,
 ):
     company = Company(
@@ -427,11 +399,6 @@ def test_outbox_failure_rolls_back_job_and_projection_replacement(
     SourceJobAttributes(source_attribute_db).project(job.id, original_evidence)
     source_attribute_db.commit()
 
-    class FailingOutboxRepository:
-        @staticmethod
-        def enqueue(*_args, **_kwargs):
-            raise RuntimeError("injected outbox failure")
-
     replacement_evidence = JobsDBSourceEvidenceAdapter().extract(
         {
             "classifications": [
@@ -447,12 +414,7 @@ def test_outbox_failure_rolls_back_job_and_projection_replacement(
         provenance=provenance,
     )
     job.title = "Title that must roll back"
-
-    with pytest.raises(RuntimeError, match="injected outbox failure"):
-        SourceJobAttributes(
-            source_attribute_db,
-            outbox_repository=FailingOutboxRepository(),
-        ).project(job.id, replacement_evidence)
+    SourceJobAttributes(source_attribute_db).project(job.id, replacement_evidence)
     source_attribute_db.rollback()
     source_attribute_db.expire_all()
 
@@ -466,13 +428,11 @@ def test_outbox_failure_rolls_back_job_and_projection_replacement(
             for path in view.source_classification_paths
         ],
         "types": [item.code for item in view.employment_types],
-        "event_count": source_attribute_db.query(EventOutbox).count(),
     } == {
         "title": "Original title",
         "has_version": False,
         "paths": ["jobsdb:6281"],
         "types": ["full_time"],
-        "event_count": 1,
     }
 
 
@@ -579,13 +539,13 @@ def test_projection_rejects_primary_without_explicit_basis_before_writes(
     with pytest.raises(ValueError, match="Primary path requires a non-empty basis"):
         SourceJobAttributes(source_attribute_db).project(job.id, evidence)
 
-    assert {
-        "projection": source_attribute_db.get(
+    assert (
+        source_attribute_db.get(
             JobSourceAttributeProjection,
             job.id,
-        ),
-        "outbox": source_attribute_db.query(EventOutbox).count(),
-    } == {"projection": None, "outbox": 0}
+        )
+        is None
+    )
 
 
 def test_projection_rejects_node_identity_from_another_source_before_writes(
@@ -640,13 +600,13 @@ def test_projection_rejects_node_identity_from_another_source_before_writes(
     ):
         SourceJobAttributes(source_attribute_db).project(job.id, evidence)
 
-    assert {
-        "projection": source_attribute_db.get(
+    assert (
+        source_attribute_db.get(
             JobSourceAttributeProjection,
             job.id,
-        ),
-        "outbox": source_attribute_db.query(EventOutbox).count(),
-    } == {"projection": None, "outbox": 0}
+        )
+        is None
+    )
 
 
 def test_job_detail_schema_serializes_complete_source_attribute_arrays(
@@ -1237,14 +1197,12 @@ def test_rebuild_inspector_reports_recoverable_and_unrecoverable_without_writes(
     source_attribute_db.commit()
     before = {
         "jobs": source_attribute_db.query(Job).count(),
-        "outbox": source_attribute_db.query(EventOutbox).count(),
     }
 
     report = SourceJobAttributeRebuildInspector(source_attribute_db).inspect()
 
     after = {
         "jobs": source_attribute_db.query(Job).count(),
-        "outbox": source_attribute_db.query(EventOutbox).count(),
     }
     assert {
         "report": report.to_payload(),
@@ -1283,8 +1241,8 @@ def test_rebuild_inspector_reports_recoverable_and_unrecoverable_without_writes(
                 }
             ],
         },
-        "before": {"jobs": 4, "outbox": 0},
-        "after": {"jobs": 4, "outbox": 0},
+        "before": {"jobs": 4},
+        "after": {"jobs": 4},
         "session_state": (0, 0, 0),
     }
 

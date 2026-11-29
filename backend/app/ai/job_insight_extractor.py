@@ -10,15 +10,17 @@ Unified extractor that requests a single JSON payload from the LLM containing:
 
 from __future__ import annotations
 
-import logging
 import json
+import logging
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from starlette.concurrency import run_in_threadpool
 
+from app.ai.gateway import GatewayLLMClient, run_structured_output
 from app.ai.llm_client import LLMUpstreamError, resolve_current_llm_runtime
+from app.ai.schemas import JobInsightOutput
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +33,8 @@ class JobInsightValidationError(ValueError):
 class CapturedJobInsight:
     """One generation and the runtime selected before awaiting its provider."""
 
-    insight: Dict[str, Any]
-    runtime_status: Dict[str, Any]
+    insight: dict[str, Any]
+    runtime_status: dict[str, Any]
 
 
 INSIGHT_PROMPT = """You are a careful job-posting analyst.
@@ -175,7 +177,7 @@ class JobInsightExtractor:
         re.IGNORECASE,
     )
 
-    _ALLOWED_EXPERIENCE_LEVELS = {
+    _ALLOWED_EXPERIENCE_LEVELS = frozenset({
         "not_specified",
         "internship",
         "entry_level",
@@ -186,13 +188,13 @@ class JobInsightExtractor:
         "manager_level",
         "director_level",
         "executive_level",
-    }
-    _ALLOWED_SKILL_DISPOSITIONS = {
+    })
+    _ALLOWED_SKILL_DISPOSITIONS = frozenset({
         "match_existing",
         "unresolved",
         "generic",
         "rejected",
-    }
+    })
     _RELATED_JOB_LIMIT = 5
     _RELATED_JOB_REASON_LIMIT = 300
 
@@ -204,8 +206,8 @@ class JobInsightExtractor:
         *,
         title: str,
         description: str,
-        skill_taxonomy_candidates: Optional[Dict[str, Any]] = None,
-        related_jobs_candidates: Optional[List[Dict[str, Any]]] = None,
+        skill_taxonomy_candidates: dict[str, Any] | None = None,
+        related_jobs_candidates: list[dict[str, Any]] | None = None,
     ) -> str:
         skill_taxonomy_candidates = skill_taxonomy_candidates or {}
         replacements = {
@@ -295,9 +297,9 @@ class JobInsightExtractor:
         *,
         title: str,
         description: str,
-        skill_taxonomy_candidates: Optional[Dict[str, Any]] = None,
-        related_jobs_candidates: Optional[List[Dict[str, Any]]] = None,
-    ) -> Dict[str, Any]:
+        skill_taxonomy_candidates: dict[str, Any] | None = None,
+        related_jobs_candidates: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         """Make one validated JSON request, preserving the plain insight shape."""
         client, _runtime = await self._resolve_runtime()
         return await self._extract(
@@ -313,8 +315,8 @@ class JobInsightExtractor:
         *,
         title: str,
         description: str,
-        skill_taxonomy_candidates: Optional[Dict[str, Any]] = None,
-        related_jobs_candidates: Optional[List[Dict[str, Any]]] = None,
+        skill_taxonomy_candidates: dict[str, Any] | None = None,
+        related_jobs_candidates: list[dict[str, Any]] | None = None,
     ) -> CapturedJobInsight:
         client, runtime = await self._resolve_runtime()
         insight = await self._extract(
@@ -332,17 +334,39 @@ class JobInsightExtractor:
         *,
         title: str,
         description: str,
-        skill_taxonomy_candidates: Optional[Dict[str, Any]],
-        related_jobs_candidates: Optional[List[Dict[str, Any]]],
-    ) -> Dict[str, Any]:
+        skill_taxonomy_candidates: dict[str, Any] | None,
+        related_jobs_candidates: list[dict[str, Any]] | None,
+    ) -> dict[str, Any]:
         prompt = self.build_prompt(
             title=title,
             description=description,
             skill_taxonomy_candidates=skill_taxonomy_candidates,
             related_jobs_candidates=related_jobs_candidates,
         )
+        skill_candidates = skill_taxonomy_candidates or {}
+        related_candidates = related_jobs_candidates or []
 
-        result: Dict[str, Any]
+        if isinstance(client, GatewayLLMClient):
+            try:
+                output = await run_structured_output(
+                    JobInsightOutput,
+                    prompt,
+                    client=client,
+                    max_retries=2,
+                    validator=lambda candidate: self._validate_output_model(
+                        candidate,
+                        skill_taxonomy_candidates=skill_candidates,
+                        related_jobs_candidates=related_candidates,
+                    ),
+                )
+            except (LLMUpstreamError, JobInsightValidationError):
+                raise
+            except Exception as exc:
+                logger.error("Unified insight extraction failed for '%s': %s", title, exc)
+                raise
+            return output.to_insight_dict()
+
+        result: dict[str, Any]
         try:
             result = await client.generate_json(prompt)
         except LLMUpstreamError:
@@ -353,24 +377,25 @@ class JobInsightExtractor:
 
         self.validate_result(
             result,
-            skill_taxonomy_candidates=skill_taxonomy_candidates or {},
-            related_jobs_candidates=related_jobs_candidates or [],
+            skill_taxonomy_candidates=skill_candidates,
+            related_jobs_candidates=related_candidates,
         )
-        summary = result.get("summary")
-        assert isinstance(summary, str)
-        summary = summary.strip()
+        validated = JobInsightOutput.model_validate(result)
+        return validated.to_insight_dict()
 
-        skills = self._normalize_skills(result.get("skills"))
-        experience = self._normalize_experience(result.get("experience"))
-        related_jobs = self._normalize_related_jobs(result.get("related_jobs"))
-
-        return {
-            "summary": summary,
-            "skills": skills,
-            "experience": experience,
-            "related_jobs": related_jobs,
-            "confidence": self._coerce_confidence(result.get("confidence")),
-        }
+    def _validate_output_model(
+        self,
+        candidate: JobInsightOutput,
+        *,
+        skill_taxonomy_candidates: dict[str, Any],
+        related_jobs_candidates: list[dict[str, Any]],
+    ) -> JobInsightOutput:
+        self.validate_result(
+            candidate.to_insight_dict(),
+            skill_taxonomy_candidates=skill_taxonomy_candidates,
+            related_jobs_candidates=related_jobs_candidates,
+        )
+        return candidate
 
     async def _resolve_runtime(self):
         client = self.llm
@@ -385,8 +410,8 @@ class JobInsightExtractor:
         self,
         result: object,
         *,
-        skill_taxonomy_candidates: Dict[str, Any],
-        related_jobs_candidates: List[Dict[str, Any]],
+        skill_taxonomy_candidates: dict[str, Any],
+        related_jobs_candidates: list[dict[str, Any]],
     ) -> None:
         if not isinstance(result, dict):
             raise JobInsightValidationError("Job insight response must be an object")
@@ -517,7 +542,7 @@ class JobInsightExtractor:
             return "- None"
         if not values:
             return "- None"
-        return "\n".join(f"- {str(value)}" for value in values if str(value).strip())
+        return "\n".join(f"- {value!s}" for value in values if str(value).strip())
 
     def _format_related_jobs_candidates(self, values: Any) -> str:
         if not isinstance(values, list) or not values:
@@ -531,16 +556,16 @@ class JobInsightExtractor:
             or "- None"
         )
 
-    def _normalize_skills(self, skills_value: Any) -> List[Dict[str, Any]]:
+    def _normalize_skills(self, skills_value: Any) -> list[dict[str, Any]]:
         if not isinstance(skills_value, list):
             return []
 
-        normalized: List[Dict[str, Any]] = []
+        normalized: list[dict[str, Any]] = []
         seen = set()
 
         for raw in skills_value:
             skill = ""
-            item: Dict[str, Any] = {}
+            item: dict[str, Any] = {}
             if isinstance(raw, dict):
                 skill = str(raw.get("skill") or raw.get("name") or "").strip()
                 item = {"name": skill}
@@ -569,10 +594,10 @@ class JobInsightExtractor:
 
         return normalized[:20]
 
-    def _normalize_related_jobs(self, value: Any) -> List[Dict[str, str]]:
+    def _normalize_related_jobs(self, value: Any) -> list[dict[str, str]]:
         if not isinstance(value, list):
             return []
-        normalized: List[Dict[str, str]] = []
+        normalized: list[dict[str, str]] = []
         for raw in value:
             if not isinstance(raw, dict):
                 continue
@@ -582,7 +607,7 @@ class JobInsightExtractor:
                 normalized.append({"job_id": job_id, "reason": reason})
         return normalized
 
-    def _normalize_experience(self, value: Any) -> Dict[str, Any]:
+    def _normalize_experience(self, value: Any) -> dict[str, Any]:
         if not isinstance(value, dict):
             return {
                 "experience_level": "not_specified",
@@ -620,7 +645,7 @@ class JobInsightExtractor:
             "evidence": self._normalize_evidence(value.get("evidence")),
         }
 
-    def _coerce_years(self, value: Any) -> Optional[int]:
+    def _coerce_years(self, value: Any) -> int | None:
         if isinstance(value, bool):
             return None
         if isinstance(value, int):
@@ -632,19 +657,19 @@ class JobInsightExtractor:
                 return years if years >= 0 else None
         return None
 
-    def _normalize_summary(self, value: Any) -> Optional[str]:
+    def _normalize_summary(self, value: Any) -> str | None:
         if not isinstance(value, str):
             return None
         normalized = value.strip()
         return normalized or None
 
-    def _normalize_evidence(self, value: Any) -> List[str]:
+    def _normalize_evidence(self, value: Any) -> list[str]:
         if isinstance(value, str):
             value = [value]
         if not isinstance(value, list):
             return []
 
-        normalized: List[str] = []
+        normalized: list[str] = []
         for item in value:
             if not isinstance(item, str):
                 continue
@@ -653,7 +678,7 @@ class JobInsightExtractor:
                 normalized.append(cleaned)
         return normalized[:3]
 
-    def _coerce_confidence(self, value: Any) -> Optional[float]:
+    def _coerce_confidence(self, value: Any) -> float | None:
         if isinstance(value, bool):
             return None
         try:
@@ -662,7 +687,7 @@ class JobInsightExtractor:
             return None
 
 
-_insight_extractor: Optional[JobInsightExtractor] = None
+_insight_extractor: JobInsightExtractor | None = None
 
 
 def get_job_insight_extractor() -> JobInsightExtractor:

@@ -21,14 +21,12 @@ from sqlalchemy.pool import StaticPool
 from alembic import command
 from app.database import Base
 from app.job_intelligence.source_attributes import EMPLOYMENT_TYPE_SEEDS
-from app.messaging.topics import STREAM_JOB_LIFECYCLE
 from app.models.company import Company
 from app.models.current_taxonomy import (
     CurrentJobSkillAssignment,
     CurrentJobSkillMention,
     CurrentTaxonomyNodeRecord,
 )
-from app.models.event_outbox import EventOutbox
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence
 from app.models.related_jobs_snapshot import (
@@ -787,7 +785,7 @@ def test_post_commit_sync_hooks_and_description_projection(monkeypatch) -> None:
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    tables = [Company.__table__, Job.__table__, EventOutbox.__table__]
+    tables = [Company.__table__, Job.__table__]
     Base.metadata.create_all(engine, tables=tables)
     db = sessionmaker(bind=engine, expire_on_commit=False)()
 
@@ -840,15 +838,13 @@ def test_post_commit_sync_hooks_and_description_projection(monkeypatch) -> None:
         db.flush()
         doc = EmbeddingDocumentBuilder().build_for_job(job)
         JobDescriptionProjection(db).sync(job, previous_hash=doc.document_hash)
-        assert db.query(EventOutbox).count() == 0
+        db.commit()
+        assert synced_batches == []
 
         JobDescriptionProjection(db).sync(job, previous_hash="0" * 64)
         meili_module.schedule_post_commit_company_sync(db, company.id)
         db.commit()
 
-        outbox = db.query(EventOutbox).one()
-        assert outbox.topic == STREAM_JOB_LIFECYCLE
-        assert outbox.event_type == "job.description_changed"
         assert synced_batches == [[job.id]]
         assert synced_companies == [company.id]
     finally:

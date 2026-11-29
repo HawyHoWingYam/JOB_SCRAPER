@@ -2,9 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
-from apscheduler.triggers.cron import CronTrigger
 from sqlalchemy.orm import Session
 
 from app.crawl_control.automation_review_contracts import (
@@ -23,6 +21,10 @@ from app.crawl_control.dispatch_plan_contracts import (
 from app.crawl_control.scope_service import CrawlScopeService
 from app.source_classifications.domain import payload_fingerprint
 from app.utils.time import utc_now
+from app.workflows.schedule_sync import (
+    compute_next_run_at,
+    validate_cron_expression,
+)
 
 
 _PRESET_SUMMARIES = {
@@ -35,7 +37,7 @@ _PRESET_SUMMARIES = {
 
 
 def _ensure_runtime_ready(*, crawl_mode: str, source_site: str) -> None:
-    from app.services.headed_crawl_runtime import (
+    from app.workflows.prefect_runtime import (
         ensure_headed_crawl_worker_available,
     )
 
@@ -73,9 +75,9 @@ class AutomationReviewService:
         if request.automation_id is not None:
             before = self.automation_service.get(request.automation_id)
 
-        trigger = CronTrigger.from_crontab(
+        validate_cron_expression(
             configuration.cron_expression,
-            timezone=configuration.timezone,
+            configuration.timezone,
         )
         scope_preview = self.scope_service.preview(
             configuration.scope,
@@ -168,7 +170,7 @@ class AutomationReviewService:
                     capabilities=readiness.capabilities,
                 )
 
-        schedule = self._schedule_summary(configuration, trigger=trigger, now=now)
+        schedule = self._schedule_summary(configuration, now=now)
         fingerprint = self._fingerprint(
             request=request,
             resolved_scope=scope_preview.resolved_scope,
@@ -205,7 +207,7 @@ class AutomationReviewService:
                 source_site=configuration.scope.source_site,
             )
         except Exception as exc:
-            from app.services.headed_crawl_runtime import (
+            from app.workflows.prefect_runtime import (
                 HeadedCrawlWorkerUnavailableError,
             )
 
@@ -227,12 +229,12 @@ class AutomationReviewService:
         )
 
     @staticmethod
-    def _schedule_summary(configuration, *, trigger, now) -> AutomationScheduleSummaryV1:
-        timezone = ZoneInfo(configuration.timezone)
-        localized_now = now.astimezone(timezone)
-        next_run = trigger.get_next_fire_time(None, localized_now)
-        if next_run is None:
-            raise ValueError("Automation cron expression has no next run")
+    def _schedule_summary(configuration, *, now) -> AutomationScheduleSummaryV1:
+        next_run = compute_next_run_at(
+            configuration.cron_expression,
+            configuration.timezone,
+            now=now,
+        )
         summary = _PRESET_SUMMARIES.get(
             configuration.cron_expression,
             f"Custom schedule ({configuration.cron_expression})",

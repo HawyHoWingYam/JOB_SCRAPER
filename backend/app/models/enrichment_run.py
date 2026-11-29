@@ -1,13 +1,14 @@
-from datetime import datetime
 import uuid
+from datetime import datetime
 
 from sqlalchemy import (
+    JSON,
+    CheckConstraint,
     Column,
     DateTime,
     ForeignKey,
     Index,
     Integer,
-    JSON,
     String,
     Text,
     Uuid,
@@ -23,6 +24,10 @@ class EnrichmentRun(Base):
 
     __tablename__ = "enrichment_runs"
     __table_args__ = (
+        CheckConstraint(
+            "execution_mode IN ('interactive', 'batch')",
+            name="ck_enrichment_runs_execution_mode",
+        ),
         Index(
             "ix_enrichment_runs_terminal_completed",
             text("completed_at DESC"),
@@ -44,6 +49,14 @@ class EnrichmentRun(Base):
         index=True,
     )
     status = Column(String(32), nullable=False, default="pending", index=True)
+    execution_mode = Column(
+        String(20),
+        nullable=False,
+        default="interactive",
+        server_default="interactive",
+    )
+    provider_batch_id = Column(String(255), nullable=True, index=True)
+    prefect_flow_run_id = Column(String(64), nullable=True, index=True)
     job_ids = Column(JSON, nullable=False)
     total_items = Column(Integer, nullable=False)
     pending_items = Column(Integer, nullable=False)

@@ -33,7 +33,6 @@ from app.models.current_taxonomy import (
     CurrentSkillCandidate,
     CurrentTaxonomyNodeRecord,
 )
-from app.models.event_outbox import EventOutbox
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence
 from app.models.related_jobs_snapshot import JobRelatedJobsSnapshot
@@ -84,7 +83,6 @@ def product_contract_db():
         Job.__table__,
         ManualJobEvidence.__table__,
         JobRelatedJobsSnapshot.__table__,
-        EventOutbox.__table__,
         *SOURCE_JOB_ATTRIBUTE_TABLES,
         *CURRENT_TAXONOMY_TABLES,
     )

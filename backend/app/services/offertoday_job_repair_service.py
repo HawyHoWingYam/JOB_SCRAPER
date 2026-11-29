@@ -20,7 +20,6 @@ from app.models.job import Job
 from app.repositories.company_repository import CompanyRepository
 from app.repositories.crawl_job_listing_repository import CrawlJobListingRepository
 from app.repositories.crawl_job_repository import CrawlJobRepository
-from app.repositories.event_outbox_repository import EventOutboxRepository
 from app.repositories.job_repository import JobRepository
 from app.search.meilisearch_service import schedule_post_commit_job_sync
 from app.sources.contracts import (
@@ -76,7 +75,6 @@ class OfferTodayJobRepairService:
         job_repository: JobRepository | None = None,
         crawl_job_listing_repository: CrawlJobListingRepository | None = None,
         crawl_job_repository: CrawlJobRepository | None = None,
-        event_outbox_repository: EventOutboxRepository | None = None,
     ) -> None:
         self.db = db
         self.company_repository = company_repository or CompanyRepository()
@@ -87,9 +85,6 @@ class OfferTodayJobRepairService:
         self.crawl_job_repository = crawl_job_repository
         if self.crawl_job_repository is None and db is not None:
             self.crawl_job_repository = CrawlJobRepository()
-        self.event_outbox_repository = (
-            event_outbox_repository or EventOutboxRepository()
-        )
         self._cached_identity_authority_index: (
             OfferTodayIdentityAuthorityIndex | None
         ) = None
@@ -315,10 +310,7 @@ class OfferTodayJobRepairService:
             raise ValueError(
                 "OfferToday canonical repair has no Source Job Attribute evidence"
             )
-        SourceJobAttributes(
-            self.db,
-            outbox_repository=self.event_outbox_repository,
-        ).project(
+        SourceJobAttributes(self.db).project(
             repaired_job.id,
             SourceJobAttributeEvidence.from_payload(
                 canonical.source_attribute_evidence

@@ -8,10 +8,14 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.config import settings
 from app.database import SessionLocal
 from app.models.app_runtime_settings import AppRuntimeSettings
-from app.services.headed_crawl_runtime import get_headed_crawl_worker_status
 from app.services.ai_runtime_settings_service import AIRuntimeSettingsService
 from app.services.source_sites import build_source_sites
 from app.services.source_classification_registry import SourceClassificationRegistry
+from app.workflows.prefect_runtime import (
+    CRAWLER_WORK_POOL,
+    DEFAULT_WORK_POOL,
+    get_prefect_runtime_status,
+)
 
 
 def _source_classification_health() -> dict[str, dict[str, Any]]:
@@ -185,16 +189,67 @@ def _source_capabilities() -> dict[str, dict[str, Any]]:
     return capabilities
 
 
-def get_scheduler_runtime_status() -> dict:
-    from app.services.scheduler_runtime import get_scheduler_runtime_status as _get_status
+def get_scheduler_runtime_status() -> dict[str, Any]:
+    prefect_status = get_prefect_runtime_status()
+    return {
+        "engine": "prefect",
+        "enabled": bool(prefect_status.get("enabled", True)),
+        "available": bool(prefect_status.get("available", False)),
+        "manual_run_available": True,
+        "owner": "prefect-server",
+        "status": prefect_status.get("status", "unknown"),
+        "running": bool(prefect_status.get("running", False)),
+        "api_url": prefect_status.get("api_url"),
+        "ui_url": prefect_status.get("ui_url"),
+        "reason": prefect_status.get("reason"),
+    }
 
-    return _get_status()
+
+def _crawl_workers_capability(prefect_status: dict[str, Any]) -> dict[str, Any]:
+    pools = prefect_status.get("work_pools") or {}
+    crawler_pool = pools.get(CRAWLER_WORK_POOL) or {
+        "name": CRAWLER_WORK_POOL,
+        "available": False,
+        "status": "unknown",
+    }
+    default_pool = pools.get(DEFAULT_WORK_POOL) or {
+        "name": DEFAULT_WORK_POOL,
+        "available": False,
+        "status": "unknown",
+    }
+    return {
+        "headed": {
+            "available": bool(crawler_pool.get("available", False)),
+            "status": crawler_pool.get("status", "unknown"),
+            "work_pool": CRAWLER_WORK_POOL,
+            "reason": (
+                None
+                if crawler_pool.get("available")
+                else prefect_status.get("reason") or "crawler_work_pool_unavailable"
+            ),
+            "start_command": "docker compose --profile crawler up -d prefect-worker-crawler",
+        },
+        "default": default_pool,
+        "crawler": crawler_pool,
+    }
 
 
 def build_runtime_capabilities() -> dict[str, Any]:
     retrieval = _in_process_capability()
     recommendations = _in_process_capability()
-    scheduler = get_scheduler_runtime_status()
+    orchestration = get_prefect_runtime_status()
+    scheduler = {
+        "engine": "prefect",
+        "enabled": bool(orchestration.get("enabled", True)),
+        "available": bool(orchestration.get("available", False)),
+        "manual_run_available": True,
+        "owner": "prefect-server",
+        "status": orchestration.get("status", "unknown"),
+        "running": bool(orchestration.get("running", False)),
+        "api_url": orchestration.get("api_url"),
+        "ui_url": orchestration.get("ui_url"),
+        "reason": orchestration.get("reason"),
+    }
 
     return {
         "search": {
@@ -214,13 +269,9 @@ def build_runtime_capabilities() -> dict[str, Any]:
             "jobs": _runtime_status("jobs"),
             "companies": _runtime_status("companies"),
         },
-        "scheduler": {
-            "available": bool(scheduler.get("enabled", True)),
-            **scheduler,
-        },
-        "crawl_workers": {
-            "headed": get_headed_crawl_worker_status(),
-        },
+        "orchestration": orchestration,
+        "scheduler": scheduler,
+        "crawl_workers": _crawl_workers_capability(orchestration),
         "manual_actions": _host_manual_action_helper_capability(),
         "sources": _source_capabilities(),
     }

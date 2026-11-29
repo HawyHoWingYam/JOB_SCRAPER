@@ -72,6 +72,7 @@ class CrawlJob(Base):
         index=True,
     )
     dispatch_plan_fingerprint = Column(String(64), nullable=True)
+    prefect_flow_run_id = Column(String(64), nullable=True, index=True)
     status = Column(String(32), nullable=False, default="queued", index=True)
     request_payload = Column(JSON, nullable=False)
     resume_context = Column(JSON(none_as_null=True), nullable=True)
