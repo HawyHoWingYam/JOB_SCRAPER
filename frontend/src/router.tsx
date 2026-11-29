@@ -27,39 +27,33 @@ import {
 } from '@tanstack/react-router';
 import { appQueryClient } from '@/api/openapiClient';
 import { AppSidebar, type WorkspacePath } from '@/components/layout/AppSidebar';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui';
-import { ManualJobExitContext } from '@/components/jobs/manualJobExitGuard';
+import {
+  ManualJobExitContext,
+  type ExitGuardFn,
+  type RegisterExitGuardFn,
+} from '@/workspaces/jobs/manualJobExitGuard';
+import type { AiLeadsTab } from '@/workspaces/aiLeads/types';
+import type { CollectionTab } from '@/workspaces/collection/types';
+import type { SettingsSection } from '@/workspaces/settings/types';
 
-const Dashboard = lazy(() => import('@/components/Dashboard'));
+const OverviewWorkspace = lazy(
+  () => import('@/workspaces/overview/OverviewWorkspace'),
+);
 const JobsWorkspace = lazy(() => import('@/workspaces/jobs/JobsWorkspace'));
 const CompaniesWorkspace = lazy(
   () => import('@/workspaces/companies/CompaniesWorkspace'),
 );
-const AIEnrichmentPage = lazy(
-  () => import('@/components/ai/AIEnrichmentPage'),
+const CollectionWorkspace = lazy(
+  () => import('@/workspaces/collection/CollectionWorkspace'),
 );
-const AISettingsPage = lazy(
-  () => import('@/components/settings/AISettingsPage'),
+const AiLeadsWorkspace = lazy(
+  () => import('@/workspaces/aiLeads/AiLeadsWorkspace'),
 );
-const CrawlTasksPage = lazy(
-  () => import('@/components/scraper/CrawlTasksPage'),
-);
-const OfferTodayKeywordPacksPage = lazy(
-  () => import('@/components/offertoday/OfferTodayKeywordPacksPage'),
+const SettingsWorkspace = lazy(
+  () => import('@/workspaces/settings/SettingsWorkspace'),
 );
 
-export interface CollectionLegacyViews {
-  Board: React.ComponentType<{ hash?: string }>;
-  Wizard: React.ComponentType<{ hash?: string }>;
-}
-
-let registeredCollectionViews: CollectionLegacyViews | null = null;
-
-export function registerCollectionViews(views: CollectionLegacyViews): void {
-  registeredCollectionViews = views;
-}
-
-export type CollectionTab = 'automations' | 'runs' | 'keywords';
+export type { AiLeadsTab, CollectionTab, SettingsSection };
 
 export interface JobsRouteSearch {
   q?: string;
@@ -75,6 +69,7 @@ export interface JobsRouteSearch {
   max_salary?: number;
   category?: string;
   drawer?: 'add' | 'edit';
+  intake?: string;
   job_id?: string;
 }
 
@@ -88,14 +83,15 @@ export interface CompaniesRouteSearch {
 
 export interface CollectionRouteSearch {
   tab?: CollectionTab;
-  legacyHash?: string;
+}
+
+export interface AiLeadsRouteSearch {
+  tab?: AiLeadsTab;
+  run?: string;
 }
 
 export interface SettingsRouteSearch {
   section?: string;
-  profile?: string;
-  return?: string;
-  returnRun?: string;
 }
 
 export const WORKSPACE_DOCUMENT_TITLES: Record<WorkspacePath, string> = {
@@ -106,12 +102,6 @@ export const WORKSPACE_DOCUMENT_TITLES: Record<WorkspacePath, string> = {
   '/ai-leads': 'AI & Leads | Job Intelligence',
   '/settings': 'Settings | Job Intelligence',
 };
-
-type ExitGuardFn = () => boolean;
-type RegisterExitGuardFn = (guard: ExitGuardFn) => () => void;
-
-const TypedManualJobExitContext =
-  ManualJobExitContext as unknown as React.Context<RegisterExitGuardFn | null>;
 
 interface ShellExitGuardController {
   registerExitGuard: RegisterExitGuardFn;
@@ -159,10 +149,34 @@ function readBooleanParam(value: unknown): boolean | undefined {
 }
 
 function normalizeCollectionTab(value: unknown): CollectionTab {
-  if (value === 'runs' || value === 'keywords' || value === 'automations') {
+  if (
+    value === 'automations' ||
+    value === 'runs' ||
+    value === 'keywords' ||
+    value === 'pacing'
+  ) {
     return value;
   }
   return 'automations';
+}
+
+function normalizeAiLeadsTab(value: unknown): AiLeadsTab {
+  if (value === 'jobs' || value === 'employers' || value === 'leads') {
+    return value;
+  }
+  return 'jobs';
+}
+
+function normalizeSettingsSection(value: unknown): SettingsSection {
+  if (
+    value === 'llm' ||
+    value === 'proxy' ||
+    value === 'search' ||
+    value === 'leads'
+  ) {
+    return value;
+  }
+  return 'llm';
 }
 
 export function normalizeLegacyHash(rawHash: string): string {
@@ -190,7 +204,7 @@ export function normalizeLegacyHash(rawHash: string): string {
 
   if (first === 'add-job') {
     const params = new URLSearchParams(rawQuery);
-    params.set('drawer', 'add');
+    params.set('intake', '1');
     return `/jobs?${params.toString()}`;
   }
 
@@ -199,22 +213,11 @@ export function normalizeLegacyHash(rawHash: string): string {
   }
 
   if (first === 'scheduler') {
-    const params = new URLSearchParams();
-    params.set('tab', 'automations');
-    if (segments.length > 1 || rawQuery) {
-      const legacySubHash = `#${cleanedPath}${rawQuery ? `?${rawQuery}` : ''}`;
-      params.set('legacyHash', legacySubHash);
-    }
-    return `/collection?${params.toString()}`;
+    return '/collection?tab=automations';
   }
 
   if (first === 'crawl-tasks') {
-    const params = new URLSearchParams();
-    params.set('tab', 'runs');
-    if (rawQuery) {
-      params.set('legacyHash', `#crawl-tasks?${rawQuery}`);
-    }
-    return `/collection?${params.toString()}`;
+    return '/collection?tab=runs';
   }
 
   if (first === 'offertoday-keywords') {
@@ -225,12 +228,36 @@ export function normalizeLegacyHash(rawHash: string): string {
     return rawQuery ? `/collection?${rawQuery}` : '/collection';
   }
 
-  if (first === 'ai' || first === 'ai-leads') {
+  if (first === 'ai') {
+    if (!rawQuery) {
+      return '/ai-leads';
+    }
+    const incoming = new URLSearchParams(rawQuery);
+    const run = incoming.get('run');
+    if (run && !incoming.has('tab')) {
+      const ordered = new URLSearchParams();
+      ordered.set('tab', 'jobs');
+      for (const [key, value] of incoming.entries()) {
+        ordered.append(key, value);
+      }
+      return `/ai-leads?${ordered.toString()}`;
+    }
+    return `/ai-leads?${incoming.toString()}`;
+  }
+
+  if (first === 'ai-leads') {
     return rawQuery ? `/ai-leads?${rawQuery}` : '/ai-leads';
   }
 
   if (first === 'settings') {
-    return rawQuery ? `/settings?${rawQuery}` : '/settings';
+    if (rawQuery) {
+      const params = new URLSearchParams(rawQuery);
+      if (params.get('section') === 'scraper-pacing') {
+        return '/collection?tab=pacing';
+      }
+      return `/settings?${rawQuery}`;
+    }
+    return '/settings';
   }
 
   return '/overview';
@@ -250,8 +277,16 @@ export interface HashHistoryWindow {
       url?: string | URL | null,
     ) => void;
   };
-  addEventListener: (type: string, listener: () => void) => void;
-  removeEventListener: (type: string, listener: () => void) => void;
+  addEventListener: (
+    type: string,
+    listener: () => void,
+    options?: boolean,
+  ) => void;
+  removeEventListener: (
+    type: string,
+    listener: () => void,
+    options?: boolean,
+  ) => void;
 }
 
 function getBrowserWindow(): HashHistoryWindow | undefined {
@@ -276,9 +311,10 @@ export function createNormalizedHashHistory(
     ? win.history.replaceState.bind(win.history)
     : null;
 
-  if (win && nativeReplaceState) {
-    const initialCanonical = normalizeLegacyHash(win.location.hash);
-    const expectedHash = `#${initialCanonical}`;
+  const normalizeRawHash = () => {
+    if (!win || !nativeReplaceState) return;
+    const canonical = normalizeLegacyHash(win.location.hash);
+    const expectedHash = `#${canonical}`;
     if (win.location.hash !== expectedHash) {
       nativeReplaceState(
         win.history.state,
@@ -286,6 +322,11 @@ export function createNormalizedHashHistory(
         `${win.location.pathname}${win.location.search}${expectedHash}`,
       );
     }
+  };
+
+  if (win && nativeReplaceState) {
+    normalizeRawHash();
+    win.addEventListener('popstate', normalizeRawHash, true);
   }
 
   const history = createHashHistory({
@@ -335,6 +376,7 @@ export function createNormalizedHashHistory(
   win.addEventListener('hashchange', syncHash);
   const originalDestroy = history.destroy;
   history.destroy = () => {
+    win.removeEventListener('popstate', normalizeRawHash, true);
     win.removeEventListener('hashchange', syncHash);
     originalDestroy();
   };
@@ -402,9 +444,9 @@ function RootLayout(): React.ReactElement {
   );
 
   return (
-    <div className="app-layout">
+    <div className="flex h-screen w-screen min-w-[320px] overflow-hidden bg-surface-0 text-ink-primary">
       <a
-        className="app-skip-link"
+        className="fixed left-3 top-3 z-[200] max-w-[calc(100vw-1.5rem)] -translate-y-[calc(100%+1rem)] break-words rounded-md border border-brand bg-surface-1 px-4 py-3 text-sm font-semibold text-ink-primary focus:translate-y-0 focus:outline-2 focus:outline-offset-2 focus:outline-brand"
         href="#main-content"
         onClick={(event) => {
           event.preventDefault();
@@ -422,12 +464,17 @@ function RootLayout(): React.ReactElement {
         onNavigate={handleSidebarNavigate}
       />
 
-      <main ref={mainRef} id="main-content" className="app-main" tabIndex={-1}>
-        <div className="app-content-wrapper">
+      <main
+        ref={mainRef}
+        id="main-content"
+        className="relative h-screen min-w-0 flex-1 overflow-y-auto bg-surface-0 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-brand"
+        tabIndex={-1}
+      >
+        <div className="mx-auto min-h-full w-full max-w-[1480px] p-6">
           <Suspense
             fallback={
               <div
-                className="app-view-loading"
+                className="flex min-h-[260px] items-center justify-center gap-3 text-sm text-ink-secondary"
                 role="status"
                 aria-live="polite"
                 aria-label="Loading view"
@@ -447,128 +494,134 @@ function RootLayout(): React.ReactElement {
 function OverviewRouteView(): React.ReactElement {
   const navigate = useNavigate();
 
-  return (
-    <Dashboard
-      onNavigateToAI={() => {
-        void navigate({ to: '/ai-leads', resetScroll: false });
-      }}
-      onNavigateToAddJob={() => {
-        void navigate({
-          to: '/jobs',
-          search: { drawer: 'add' },
-          resetScroll: false,
-        });
-      }}
-      onNavigateToTaskControl={() => {
-        void navigate({
-          to: '/collection',
-          search: { tab: 'automations' },
-          resetScroll: false,
-        });
-      }}
-      onNavigateToJobs={(filters?: {
-        skillIds?: string[];
-        sourceSite?: string;
-      }) => {
-        const search: JobsRouteSearch = {};
-        if (filters?.sourceSite) {
-          search.source_site = filters.sourceSite;
-        }
-        if (filters?.skillIds && filters.skillIds.length > 0) {
-          search.skill_ids = filters.skillIds.join(',');
-        }
-        void navigate({ to: '/jobs', search, resetScroll: false });
-      }}
-    />
+  const handleOverviewNavigate = useCallback(
+    (to: string, search?: Record<string, unknown>) => {
+      const target = resolveWorkspacePath(to);
+      switch (target) {
+        case '/jobs':
+          void navigate({
+            to: '/jobs',
+            search: (search ?? {}) as JobsRouteSearch,
+            resetScroll: false,
+          });
+          return;
+        case '/companies':
+          void navigate({
+            to: '/companies',
+            search: (search ?? {}) as CompaniesRouteSearch,
+            resetScroll: false,
+          });
+          return;
+        case '/collection':
+          void navigate({
+            to: '/collection',
+            search: (search ?? {}) as CollectionRouteSearch,
+            resetScroll: false,
+          });
+          return;
+        case '/ai-leads':
+          void navigate({
+            to: '/ai-leads',
+            search: (search ?? {}) as AiLeadsRouteSearch,
+            resetScroll: false,
+          });
+          return;
+        case '/settings':
+          void navigate({
+            to: '/settings',
+            search: (search ?? {}) as SettingsRouteSearch,
+            resetScroll: false,
+          });
+          return;
+        case '/overview':
+        default:
+          void navigate({ to: '/overview', resetScroll: false });
+      }
+    },
+    [navigate],
   );
-}
 
-function isSchedulerBoardHash(hash: string): boolean {
-  const raw = String(hash || '').replace(/^#/, '');
-  const [path] = raw.split('?', 1);
-  const parts = path.split('/').filter(Boolean);
-  return parts[0] === 'scheduler' && parts.length === 1;
+  return <OverviewWorkspace onNavigate={handleOverviewNavigate} />;
 }
 
 function CollectionRouteView(): React.ReactElement {
   const search = useSearch({ strict: false }) as CollectionRouteSearch;
   const navigate = useNavigate();
   const activeTab = normalizeCollectionTab(search.tab);
-  const effectiveSchedulerHash =
-    search.legacyHash && search.legacyHash.startsWith('#scheduler')
-      ? search.legacyHash
-      : '#scheduler';
-  const showBoard = isSchedulerBoardHash(effectiveSchedulerHash);
 
-  const handleTabChange = (nextValue: string) => {
-    const nextTab = normalizeCollectionTab(nextValue);
-    void navigate({
-      to: '/collection',
-      search: { tab: nextTab },
-      resetScroll: false,
-    });
-  };
+  const handleTabChange = useCallback(
+    (nextValue: string) => {
+      const nextTab = normalizeCollectionTab(nextValue);
+      void navigate({
+        to: '/collection',
+        search: { tab: nextTab },
+        replace: true,
+        resetScroll: false,
+      });
+    },
+    [navigate],
+  );
 
   return (
-    <section className="flex flex-col gap-5">
-      <header className="flex flex-col gap-3 border-b border-border-subtle pb-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-ink-primary">Collection</h1>
-          <p className="mt-1 text-sm text-ink-secondary">
-            Manage scheduled automations, crawl runs, and keyword packs.
-          </p>
-        </div>
+    <CollectionWorkspace
+      initialTab={activeTab}
+      onTabChange={handleTabChange}
+    />
+  );
+}
 
-        <Tabs value={activeTab} onValueChange={handleTabChange}>
-          <TabsList aria-label="Collection sections">
-            <TabsTrigger value="automations">Automations</TabsTrigger>
-            <TabsTrigger value="runs">Crawl Runs</TabsTrigger>
-            <TabsTrigger value="keywords">Keywords</TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </header>
+function AiLeadsRouteView(): React.ReactElement {
+  const search = useSearch({ strict: false }) as AiLeadsRouteSearch;
+  const navigate = useNavigate();
+  const activeTab = normalizeAiLeadsTab(search.tab);
 
-      <Suspense
-        fallback={
-          <div
-            className="app-view-loading"
-            role="status"
-            aria-live="polite"
-            aria-label="Loading collection view"
-          >
-            Loading view...
-          </div>
-        }
-      >
-        {activeTab === 'automations' &&
-          registeredCollectionViews &&
-          (showBoard ? (
-            <registeredCollectionViews.Board hash={effectiveSchedulerHash} />
-          ) : (
-            <registeredCollectionViews.Wizard hash={effectiveSchedulerHash} />
-          ))}
-        {activeTab === 'runs' && <CrawlTasksPage />}
-        {activeTab === 'keywords' && <OfferTodayKeywordPacksPage />}
-      </Suspense>
-    </section>
+  const handleTabChange = useCallback(
+    (nextValue: string) => {
+      const nextTab = normalizeAiLeadsTab(nextValue);
+      void navigate({
+        to: '/ai-leads',
+        search: {
+          tab: nextTab,
+          ...(nextTab === 'jobs' && search.run ? { run: search.run } : {}),
+        },
+        replace: true,
+        resetScroll: false,
+      });
+    },
+    [navigate, search.run],
+  );
+
+  return (
+    <AiLeadsWorkspace
+      initialTab={activeTab}
+      initialRunId={search.run ?? null}
+      onTabChange={handleTabChange}
+    />
   );
 }
 
 function SettingsRouteView(): React.ReactElement {
   const search = useSearch({ strict: false }) as SettingsRouteSearch;
   const navigate = useNavigate();
-  const initialSection = search.section || 'ai-runtime';
+  const activeSection = normalizeSettingsSection(search.section);
+
+  const handleSectionChange = useCallback(
+    (nextValue: string) => {
+      const nextSection = normalizeSettingsSection(nextValue);
+      void navigate({
+        to: '/settings',
+        search: { section: nextSection },
+        replace: true,
+        resetScroll: false,
+      });
+    },
+    [navigate],
+  );
 
   return (
-    <AISettingsPage
-      initialSection={initialSection}
-      onOpenCrawlTasks={() => {
-        void navigate({
-          to: '/collection',
-          search: { tab: 'runs' },
-          resetScroll: false,
-        });
-      }}
+    <SettingsWorkspace
+      initialSection={activeSection}
+      onSectionChange={handleSectionChange}
     />
   );
 }
@@ -623,6 +676,10 @@ const jobsRoute = createRoute({
     if (raw.drawer === 'add' || raw.drawer === 'edit') {
       search.drawer = raw.drawer;
     }
+    const intake = readStringParam(raw.intake);
+    if (intake === '1' || intake === 'true' || raw.intake === true) {
+      search.intake = '1';
+    }
     const jobId = readStringParam(raw.job_id);
     if (jobId) search.job_id = jobId;
     return search;
@@ -658,13 +715,10 @@ const collectionRoute = createRoute({
     if (
       raw.tab === 'automations' ||
       raw.tab === 'runs' ||
-      raw.tab === 'keywords'
+      raw.tab === 'keywords' ||
+      raw.tab === 'pacing'
     ) {
       search.tab = raw.tab;
-    }
-    const legacyHash = readStringParam(raw.legacyHash);
-    if (legacyHash) {
-      search.legacyHash = legacyHash;
     }
     return search;
   },
@@ -674,7 +728,18 @@ const collectionRoute = createRoute({
 const aiLeadsRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/ai-leads',
-  component: AIEnrichmentPage,
+  validateSearch: (raw: Record<string, unknown>): AiLeadsRouteSearch => {
+    const search: AiLeadsRouteSearch = {};
+    if (raw.tab === 'jobs' || raw.tab === 'employers' || raw.tab === 'leads') {
+      search.tab = raw.tab;
+    }
+    const run = readStringParam(raw.run);
+    if (run) {
+      search.run = run;
+    }
+    return search;
+  },
+  component: AiLeadsRouteView,
 });
 
 const settingsRoute = createRoute({
@@ -684,13 +749,16 @@ const settingsRoute = createRoute({
     const search: SettingsRouteSearch = {};
     const section = readStringParam(raw.section);
     if (section) search.section = section;
-    const profile = readStringParam(raw.profile);
-    if (profile) search.profile = profile;
-    const returnFlag = readStringParam(raw.return);
-    if (returnFlag) search.return = returnFlag;
-    const returnRun = readStringParam(raw.returnRun);
-    if (returnRun) search.returnRun = returnRun;
     return search;
+  },
+  beforeLoad: ({ search }) => {
+    if (search.section === 'scraper-pacing') {
+      throw redirect({
+        to: '/collection',
+        search: { tab: 'pacing' },
+        replace: true,
+      });
+    }
   },
   component: SettingsRouteView,
 });
@@ -708,35 +776,29 @@ const legacyAddJobRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/add-job',
   beforeLoad: () => {
-    throw redirect({ to: '/jobs', search: { drawer: 'add' }, replace: true });
+    throw redirect({ to: '/jobs', search: { intake: '1' }, replace: true });
   },
 });
 
 const legacySchedulerRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/scheduler',
-  beforeLoad: ({ location }) => {
-    const searchStr = location.searchStr || '';
-    const search: CollectionRouteSearch = { tab: 'automations' };
-    if (searchStr) {
-      search.legacyHash = `#scheduler${searchStr}`;
-    }
-    throw redirect({ to: '/collection', search, replace: true });
+  beforeLoad: () => {
+    throw redirect({
+      to: '/collection',
+      search: { tab: 'automations' },
+      replace: true,
+    });
   },
 });
 
 const legacySchedulerSubRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/scheduler/$',
-  beforeLoad: ({ params, location }) => {
-    const splat = params._splat ? `/${params._splat}` : '';
-    const searchStr = location.searchStr || '';
+  beforeLoad: () => {
     throw redirect({
       to: '/collection',
-      search: {
-        tab: 'automations',
-        legacyHash: `#scheduler${splat}${searchStr}`,
-      },
+      search: { tab: 'automations' },
       replace: true,
     });
   },
@@ -745,13 +807,12 @@ const legacySchedulerSubRoute = createRoute({
 const legacyCrawlTasksRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/crawl-tasks',
-  beforeLoad: ({ location }) => {
-    const searchStr = location.searchStr || '';
-    const search: CollectionRouteSearch = { tab: 'runs' };
-    if (searchStr) {
-      search.legacyHash = `#crawl-tasks${searchStr}`;
-    }
-    throw redirect({ to: '/collection', search, replace: true });
+  beforeLoad: () => {
+    throw redirect({
+      to: '/collection',
+      search: { tab: 'runs' },
+      replace: true,
+    });
   },
 });
 
@@ -770,8 +831,23 @@ const legacyOfferTodayKeywordsRoute = createRoute({
 const legacyAiRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/ai',
-  beforeLoad: () => {
-    throw redirect({ to: '/ai-leads', replace: true });
+  beforeLoad: ({ location }) => {
+    const raw = location.searchStr.startsWith('?')
+      ? location.searchStr.slice(1)
+      : location.searchStr;
+    const params = new URLSearchParams(raw);
+    const run = readStringParam(params.get('run'));
+    const rawTab = params.get('tab');
+    const search: AiLeadsRouteSearch = {};
+    if (rawTab === 'jobs' || rawTab === 'employers' || rawTab === 'leads') {
+      search.tab = rawTab;
+    } else if (run) {
+      search.tab = 'jobs';
+    }
+    if (run) {
+      search.run = run;
+    }
+    throw redirect({ to: '/ai-leads', search, replace: true });
   },
 });
 
@@ -841,26 +917,33 @@ export function AppRouterShell({
   );
 
   const ownsRouter = !routerProp;
-  const [internalRouter, setInternalRouter] = React.useState<AppRouter | null>(
-    () => (routerProp ? null : createAppRouter(historyProp)),
-  );
+  const [routerState, setRouterState] = React.useState<{
+    router: AppRouter | null;
+    version: number;
+  }>(() => ({
+    router: routerProp ? null : createAppRouter(historyProp),
+    version: 0,
+  }));
   const destroyedRef = useRef(false);
 
   useEffect(() => {
     if (!ownsRouter) return undefined;
     if (destroyedRef.current) {
       destroyedRef.current = false;
-      setInternalRouter(createAppRouter(historyProp));
+      setRouterState((prev) => ({
+        router: createAppRouter(historyProp),
+        version: prev.version + 1,
+      }));
       return undefined;
     }
-    const routerToClean = internalRouter;
+    const routerToClean = routerState.router;
     return () => {
       destroyedRef.current = true;
       routerToClean?.history.destroy();
     };
-  }, [ownsRouter, historyProp, internalRouter]);
+  }, [ownsRouter, historyProp, routerState.router]);
 
-  const activeRouter = routerProp ?? internalRouter;
+  const activeRouter = routerProp ?? routerState.router;
   const guardController = React.useMemo<ShellExitGuardController>(
     () => ({ registerExitGuard, confirmNavigation }),
     [registerExitGuard, confirmNavigation],
@@ -873,9 +956,9 @@ export function AppRouterShell({
   return (
     <QueryClientProvider client={queryClient}>
       <ShellExitGuardContext.Provider value={guardController}>
-        <TypedManualJobExitContext.Provider value={registerExitGuard}>
-          <RouterProvider router={activeRouter} />
-        </TypedManualJobExitContext.Provider>
+        <ManualJobExitContext.Provider value={registerExitGuard}>
+          <RouterProvider key={routerState.version} router={activeRouter} />
+        </ManualJobExitContext.Provider>
       </ShellExitGuardContext.Provider>
     </QueryClientProvider>
   );

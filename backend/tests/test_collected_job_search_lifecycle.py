@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import asyncio
 import csv
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -9,7 +8,6 @@ from io import StringIO
 import json
 from threading import Event
 import time
-from uuid import uuid4
 from unittest.mock import Mock
 
 from fastapi import FastAPI

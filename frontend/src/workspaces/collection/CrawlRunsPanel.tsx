@@ -1,0 +1,902 @@
+import * as React from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Loader2,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  Square,
+  Wrench,
+} from 'lucide-react';
+import {
+  Badge,
+  Button,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  NativeSelect,
+  TechnicalDetails,
+} from '@/components/ui';
+import {
+  ACTIVE_SOURCES,
+  extractErrorInfo,
+  extractFailedAttentionState,
+  extractPrefectLinkInfo,
+  formatDateTime,
+  formatSourceLabel,
+  formatStatusLabel,
+  getStatusBadgeVariant,
+  isActiveOrCancellingStatus,
+  type BoardAction,
+  type CrawlTaskListItem,
+  type ResumeStrategy,
+} from './types';
+import {
+  useCancelCrawlJobMutation,
+  useCrawlJobEventsQuery,
+  useCrawlJobMetaQuery,
+  useCrawlTaskDetailQuery,
+  useCrawlTasksQuery,
+  useDismissFailedAttentionMutation,
+  useResetBrowserProfileMutation,
+  useResumeCrawlJobMutation,
+} from './useCollectionQueries';
+
+export interface CrawlRunsPanelProps {
+  focusedRunId?: string | null;
+  onClearFocusedRun?: () => void;
+}
+
+const PAGE_SIZE = 15;
+
+function findActionEnabled(
+  actions: readonly BoardAction[] | undefined,
+  name: BoardAction['action'],
+): boolean | null {
+  if (!actions || actions.length === 0) return null;
+  const found = actions.find((item) => item.action === name);
+  return found ? found.enabled : null;
+}
+
+export function CrawlRunsPanel({
+  focusedRunId = null,
+  onClearFocusedRun,
+}: CrawlRunsPanelProps) {
+  const [sourceFilter, setSourceFilter] = React.useState<string>('all');
+  const [statusFilter, setStatusFilter] = React.useState<string>('all');
+  const [timeRange, setTimeRange] = React.useState<string>('all');
+  const [page, setPage] = React.useState<number>(1);
+  const [selectedRunId, setSelectedRunId] = React.useState<string | null>(
+    focusedRunId,
+  );
+  const [manualRecoveryOpen, setManualRecoveryOpen] = React.useState(true);
+  const [resumeStrategy, setResumeStrategy] =
+    React.useState<ResumeStrategy>('fresh_profile');
+  const [actionFeedback, setActionFeedback] = React.useState<string | null>(
+    null,
+  );
+  const [actionError, setActionError] = React.useState<ReturnType<
+    typeof extractErrorInfo
+  > | null>(null);
+
+  React.useEffect(() => {
+    if (focusedRunId) {
+      setSelectedRunId(focusedRunId);
+    }
+  }, [focusedRunId]);
+
+  const tasksQuery = useCrawlTasksQuery({
+    page,
+    pageSize: PAGE_SIZE,
+    sourceSite: sourceFilter,
+    status: statusFilter,
+    timeRange,
+  });
+
+  const tasks = React.useMemo(
+    () => (tasksQuery.data?.data.items ?? []) as CrawlTaskListItem[],
+    [tasksQuery.data],
+  );
+  const totalTasks = tasksQuery.data?.data.total ?? 0;
+  const totalPages = Math.max(1, Math.ceil(totalTasks / PAGE_SIZE));
+
+  // Auto-select first run when none is selected
+  React.useEffect(() => {
+    if (!selectedRunId && tasks.length > 0) {
+      setSelectedRunId(tasks[0].crawl_job_id);
+    }
+  }, [selectedRunId, tasks]);
+
+  const selectedTaskFromList = React.useMemo(
+    () => tasks.find((item) => item.crawl_job_id === selectedRunId) ?? null,
+    [tasks, selectedRunId],
+  );
+
+  const isSelectedActive = isActiveOrCancellingStatus(
+    selectedTaskFromList?.status ?? selectedTaskFromList?.persisted_status,
+  );
+
+  const detailQuery = useCrawlTaskDetailQuery(selectedRunId, isSelectedActive);
+  const eventsQuery = useCrawlJobEventsQuery(selectedRunId, isSelectedActive);
+
+  const detail = detailQuery.data?.data ?? null;
+  const preliminaryPrefect = extractPrefectLinkInfo(
+    selectedTaskFromList,
+    detail,
+    null,
+  );
+
+  // Only fetch /api/crawl-jobs/{id} if Prefect link info is not already present
+  const needsJobMetaFallback = Boolean(
+    selectedRunId &&
+      !preliminaryPrefect.prefectFlowRunId &&
+      !preliminaryPrefect.prefectUiUrl,
+  );
+  const jobMetaQuery = useCrawlJobMetaQuery(selectedRunId, needsJobMetaFallback);
+
+  const cancelMutation = useCancelCrawlJobMutation();
+  const resumeMutation = useResumeCrawlJobMutation();
+  const resetProfileMutation = useResetBrowserProfileMutation();
+  const dismissFailedMutation = useDismissFailedAttentionMutation();
+
+  const prefectInfo = extractPrefectLinkInfo(
+    selectedTaskFromList,
+    detail,
+    jobMetaQuery.data,
+  );
+
+  const effectiveStatus = (
+    detail?.run.status ??
+    selectedTaskFromList?.status ??
+    ''
+  )
+    .trim()
+    .toLowerCase();
+
+  const effectiveSource =
+    detail?.run.source_site ?? selectedTaskFromList?.source_site ?? '';
+  const effectivePhase =
+    detail?.run.crawl_phase ?? selectedTaskFromList?.crawl_phase ?? '';
+  const effectiveCrawlMode =
+    detail?.run.crawl_mode ?? selectedTaskFromList?.crawl_mode ?? '';
+
+  const authority = detail?.run.authority ?? selectedTaskFromList?.authority;
+  const dispatchPlanId =
+    authority?.dispatch_plan_id ??
+    selectedTaskFromList?.dispatch_plan_id ??
+    null;
+  const dispatchPlanFingerprint =
+    authority?.dispatch_plan_fingerprint ??
+    selectedTaskFromList?.dispatch_plan_fingerprint ??
+    null;
+  const planState = authority?.plan_state ?? null;
+  const requestId =
+    detailQuery.data?.requestId ?? tasksQuery.data?.requestId ?? null;
+
+  const events = eventsQuery.data?.events ?? [];
+  const failedAttentionState = extractFailedAttentionState(
+    events,
+    detail?.failure_event_sequence ??
+      selectedTaskFromList?.failure_event_sequence,
+  );
+
+  const manualGuidance = detail?.manual_action_guidance ?? null;
+  const availableStrategies: ResumeStrategy[] = React.useMemo(
+    () =>
+      manualGuidance && manualGuidance.resume_strategies.length > 0
+        ? manualGuidance.resume_strategies
+        : ['fresh_profile', 'reuse_open_browser'],
+    [manualGuidance],
+  );
+
+  React.useEffect(() => {
+    if (!availableStrategies.includes(resumeStrategy)) {
+      setResumeStrategy(availableStrategies[0] ?? 'fresh_profile');
+    }
+  }, [availableStrategies, resumeStrategy]);
+
+  const canCancel =
+    findActionEnabled(detail?.actions, 'cancel') ??
+    (effectiveStatus === 'queued' ||
+      effectiveStatus === 'running' ||
+      effectiveStatus === 'manual_action_required');
+
+  const canResume =
+    findActionEnabled(detail?.actions, 'resume_manual_action') ??
+    effectiveStatus === 'manual_action_required';
+
+  const canResetProfile =
+    findActionEnabled(detail?.actions, 'reset_browser_profile') ??
+    Boolean(
+      effectiveStatus === 'manual_action_required' &&
+        (manualGuidance?.reset_supported ?? false),
+    );
+
+  const canDismissFailed =
+    effectiveStatus === 'failed' &&
+    failedAttentionState.failureEventSequence !== null &&
+    !failedAttentionState.dismissed;
+
+  const isMutating =
+    cancelMutation.isPending ||
+    resumeMutation.isPending ||
+    resetProfileMutation.isPending ||
+    dismissFailedMutation.isPending;
+
+  const runAction = async (
+    label: string,
+    fn: () => Promise<unknown>,
+  ) => {
+    setActionError(null);
+    setActionFeedback(null);
+    try {
+      await fn();
+      setActionFeedback(label);
+    } catch (error) {
+      setActionError(extractErrorInfo(error));
+    }
+  };
+
+  const listError = tasksQuery.error ? extractErrorInfo(tasksQuery.error) : null;
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* Filter Controls */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="w-40">
+            <NativeSelect
+              aria-label="Filter runs by source"
+              value={sourceFilter}
+              onChange={(e) => {
+                setSourceFilter(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="all">All Sources</option>
+              {ACTIVE_SOURCES.map((source) => (
+                <option key={source.value} value={source.value}>
+                  {source.label}
+                </option>
+              ))}
+            </NativeSelect>
+          </div>
+          <div className="w-44">
+            <NativeSelect
+              aria-label="Filter runs by status"
+              value={statusFilter}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="all">All Statuses</option>
+              <option value="queued">Queued</option>
+              <option value="running">Running</option>
+              <option value="cancelling">Cancelling</option>
+              <option value="manual_action_required">
+                Manual Action Required
+              </option>
+              <option value="completed">Completed</option>
+              <option value="failed">Failed</option>
+              <option value="cancelled">Cancelled</option>
+            </NativeSelect>
+          </div>
+          <div className="w-36">
+            <NativeSelect
+              aria-label="Filter runs by time range"
+              value={timeRange}
+              onChange={(e) => {
+                setTimeRange(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="all">All Time</option>
+              <option value="24h">Last 24h</option>
+              <option value="7d">Last 7 days</option>
+              <option value="30d">Last 30 days</option>
+            </NativeSelect>
+          </div>
+        </div>
+
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label="Refresh crawl runs"
+          onClick={() => {
+            void tasksQuery.refetch();
+            if (selectedRunId) {
+              void detailQuery.refetch();
+              void eventsQuery.refetch();
+            }
+          }}
+          disabled={tasksQuery.isFetching}
+        >
+          <RefreshCw
+            className={`h-3.5 w-3.5 ${tasksQuery.isFetching ? 'animate-spin' : ''}`}
+            aria-hidden="true"
+          />
+          Refresh
+        </Button>
+      </div>
+
+      {/* Quiet Health Error Alert */}
+      {(listError || actionError) && (
+        <div
+          role="alert"
+          className="flex flex-col gap-2 rounded-lg border border-status-danger/40 bg-status-danger/10 p-3.5 text-sm text-status-danger"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{(listError ?? actionError)?.message}</span>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setActionError(null);
+                void tasksQuery.refetch();
+              }}
+            >
+              Retry
+            </Button>
+          </div>
+          {(listError ?? actionError)?.requestId && (
+            <TechnicalDetails label="Technical Details">
+              <span className="font-mono text-[11px]">
+                Request ID: {(listError ?? actionError)?.requestId}
+              </span>
+            </TechnicalDetails>
+          )}
+        </div>
+      )}
+
+      {actionFeedback && (
+        <div
+          role="status"
+          className="flex items-center gap-2 rounded-md border border-status-success/35 bg-status-success/10 px-3 py-2 text-xs text-status-success"
+        >
+          <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span>{actionFeedback}</span>
+        </div>
+      )}
+
+      {/* Split Master-Detail Layout */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        {/* Run List */}
+        <div className="flex flex-col gap-3 lg:col-span-5">
+          {tasksQuery.isLoading && tasks.length === 0 ? (
+            <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-surface-1 p-6 text-sm text-ink-secondary">
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              <span>Loading crawl runs…</span>
+            </div>
+          ) : tasks.length === 0 ? (
+            <div className="rounded-lg border border-border-subtle bg-surface-1 p-6 text-sm text-ink-secondary">
+              No crawl runs match the current filters.
+            </div>
+          ) : (
+            <div className="divide-y divide-border-subtle overflow-hidden rounded-lg border border-border-subtle bg-surface-1">
+              {tasks.map((task) => {
+                const isSelected = task.crawl_job_id === selectedRunId;
+                const isActive = isActiveOrCancellingStatus(task.status);
+                return (
+                  <button
+                    key={task.crawl_job_id}
+                    type="button"
+                    aria-current={isSelected ? 'true' : undefined}
+                    onClick={() => {
+                      setSelectedRunId(task.crawl_job_id);
+                      setActionFeedback(null);
+                      setActionError(null);
+                      if (focusedRunId && focusedRunId !== task.crawl_job_id) {
+                        onClearFocusedRun?.();
+                      }
+                    }}
+                    className={`flex w-full cursor-pointer flex-col gap-1.5 px-4 py-3 text-left transition-colors ${
+                      isSelected
+                        ? 'bg-surface-2/90 border-l-2 border-l-brand'
+                        : 'hover:bg-surface-2/50'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-sm font-semibold text-ink-primary">
+                          {formatSourceLabel(task.source_site)}
+                        </span>
+                        <Badge variant="outline">
+                          {formatStatusLabel(task.crawl_phase)}
+                        </Badge>
+                      </div>
+                      <Badge variant={getStatusBadgeVariant(task.status)}>
+                        {isActive && (
+                          <span
+                            className="h-1.5 w-1.5 rounded-full bg-current animate-pulse"
+                            aria-hidden="true"
+                          />
+                        )}
+                        {formatStatusLabel(task.status)}
+                      </Badge>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-xs text-ink-secondary">
+                      <span>
+                        {task.category_name ||
+                          formatStatusLabel(task.crawl_mode ?? 'headless')}
+                      </span>
+                      <span className="text-ink-muted">
+                        {formatDateTime(task.updated_at ?? task.queued_at)}
+                      </span>
+                    </div>
+                    {(task.latest_issue_text || task.error) && (
+                      <p className="line-clamp-1 text-xs text-status-warning">
+                        {task.latest_issue_text || task.error}
+                      </p>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between text-xs text-ink-secondary">
+              <span>
+                Page {page} of {totalPages} ({totalTasks} runs)
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  Prev
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                >
+                  Next
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Selected Run Inspector */}
+        <div className="flex flex-col gap-4 rounded-lg border border-border-subtle bg-surface-1 p-5 lg:col-span-7">
+          {!selectedRunId ? (
+            <div className="py-10 text-center text-sm text-ink-secondary">
+              Select a crawl run to inspect its progress, actions, and events.
+            </div>
+          ) : (
+            <>
+              {/* Header & Prefect UI Link */}
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border-subtle pb-4">
+                <div className="flex flex-col gap-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-base font-semibold text-ink-primary">
+                      {formatSourceLabel(effectiveSource)} ·{' '}
+                      {formatStatusLabel(effectivePhase)}
+                    </h3>
+                    <Badge variant={getStatusBadgeVariant(effectiveStatus)}>
+                      {formatStatusLabel(effectiveStatus)}
+                    </Badge>
+                    {effectiveCrawlMode && (
+                      <Badge variant="secondary">
+                        {formatStatusLabel(effectiveCrawlMode)}
+                      </Badge>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-muted">
+                    <span>
+                      Queued:{' '}
+                      {formatDateTime(
+                        detail?.queued_at ?? selectedTaskFromList?.queued_at,
+                      )}
+                    </span>
+                    {(detail?.started_at ?? selectedTaskFromList?.started_at) && (
+                      <span>
+                        Started:{' '}
+                        {formatDateTime(
+                          detail?.started_at ??
+                            selectedTaskFromList?.started_at,
+                        )}
+                      </span>
+                    )}
+                    {(detail?.completed_at ??
+                      selectedTaskFromList?.completed_at) && (
+                      <span>
+                        Completed:{' '}
+                        {formatDateTime(
+                          detail?.completed_at ??
+                            selectedTaskFromList?.completed_at,
+                        )}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {prefectInfo.resolvedUrl && (
+                  <a
+                    href={prefectInfo.resolvedUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-brand/40 bg-brand/10 px-3 text-xs font-semibold text-brand transition-colors hover:bg-brand/20"
+                  >
+                    <span>Open in Prefect UI</span>
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </a>
+                )}
+              </div>
+
+              {/* Operator Actions */}
+              <div className="flex flex-wrap items-center gap-2">
+                {canCancel && (
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={isMutating}
+                    onClick={() =>
+                      void runAction('Cancellation requested.', () =>
+                        cancelMutation.mutateAsync(selectedRunId),
+                      )
+                    }
+                  >
+                    <Square className="h-3.5 w-3.5" aria-hidden="true" />
+                    Cancel Run
+                  </Button>
+                )}
+
+                {canResume && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={isMutating}
+                    onClick={() =>
+                      void runAction('Run resume requested.', () =>
+                        resumeMutation.mutateAsync({
+                          crawlJobId: selectedRunId,
+                          strategy: resumeStrategy,
+                        }),
+                      )
+                    }
+                  >
+                    <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                    Resume Run
+                  </Button>
+                )}
+
+                {canResetProfile && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={isMutating}
+                    onClick={() =>
+                      void runAction('Browser profile reset completed.', () =>
+                        resetProfileMutation.mutateAsync(selectedRunId),
+                      )
+                    }
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    Reset Browser Profile
+                  </Button>
+                )}
+
+                {canDismissFailed &&
+                  failedAttentionState.failureEventSequence !== null && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={isMutating}
+                      onClick={() =>
+                        void runAction('Failed run attention dismissed.', () =>
+                          dismissFailedMutation.mutateAsync({
+                            crawlJobId: selectedRunId,
+                            expectedFailureEventSequence:
+                              failedAttentionState.failureEventSequence as number,
+                          }),
+                        )
+                      }
+                    >
+                      Dismiss Failed Attention
+                    </Button>
+                  )}
+              </div>
+
+              {/* Collapsible Manual Action Recovery — ONLY when status === 'manual_action_required' */}
+              {effectiveStatus === 'manual_action_required' && (
+                <Collapsible
+                  open={manualRecoveryOpen}
+                  onOpenChange={setManualRecoveryOpen}
+                  className="rounded-lg border border-status-warning/40 bg-status-warning/5"
+                >
+                  <CollapsibleTrigger
+                    type="button"
+                    className="flex w-full cursor-pointer items-center justify-between px-3.5 py-2.5 text-left text-xs font-semibold text-status-warning"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Wrench className="h-4 w-4" aria-hidden="true" />
+                      <span>Manual Action Recovery</span>
+                    </span>
+                    <ChevronRight
+                      className={`h-4 w-4 transition-transform ${manualRecoveryOpen ? 'rotate-90' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </CollapsibleTrigger>
+                  <CollapsibleContent className="space-y-3 border-t border-status-warning/25 px-3.5 py-3 text-xs text-ink-secondary">
+                    <p className="text-ink-primary">
+                      {manualGuidance?.message ||
+                        detail?.issue?.summary ||
+                        'Manual verification or browser intervention is required before resuming this crawl run.'}
+                    </p>
+                    {(manualGuidance?.instructions?.length ?? 0) > 0 && (
+                      <ol className="list-decimal space-y-1 pl-4">
+                        {manualGuidance?.instructions?.map((step, idx) => (
+                          <li key={idx}>{step}</li>
+                        ))}
+                      </ol>
+                    )}
+                    <div className="flex flex-wrap items-end gap-2 pt-1">
+                      <label className="grid gap-1 text-[11px] font-medium text-ink-muted">
+                        <span>Resume Strategy</span>
+                        <NativeSelect
+                          aria-label="Resume Strategy"
+                          value={resumeStrategy}
+                          onChange={(e) =>
+                            setResumeStrategy(e.target.value as ResumeStrategy)
+                          }
+                          className="h-8 text-xs"
+                        >
+                          {availableStrategies.map((strat) => (
+                            <option key={strat} value={strat}>
+                              {strat === 'fresh_profile'
+                                ? 'Fresh Browser Profile'
+                                : 'Reuse Open Browser'}
+                            </option>
+                          ))}
+                        </NativeSelect>
+                      </label>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={isMutating}
+                        onClick={() =>
+                          void runAction('Run resume requested.', () =>
+                            resumeMutation.mutateAsync({
+                              crawlJobId: selectedRunId,
+                              strategy: resumeStrategy,
+                            }),
+                          )
+                        }
+                      >
+                        Resume with Strategy
+                      </Button>
+                      {canResetProfile && (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={isMutating}
+                          onClick={() =>
+                            void runAction(
+                              'Browser profile reset completed.',
+                              () =>
+                                resetProfileMutation.mutateAsync(selectedRunId),
+                            )
+                          }
+                        >
+                          Reset Profile Lock
+                        </Button>
+                      )}
+                    </div>
+                  </CollapsibleContent>
+                </Collapsible>
+              )}
+
+              {/* Issue summary if present (non-manual) */}
+              {detail?.issue &&
+                effectiveStatus !== 'manual_action_required' && (
+                  <div className="flex items-start gap-2 rounded-md border border-status-warning/30 bg-status-warning/10 px-3 py-2 text-xs text-status-warning">
+                    <AlertTriangle
+                      className="mt-0.5 h-4 w-4 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>{detail.issue.summary}</span>
+                  </div>
+                )}
+
+              {/* Workload & Progress Metrics */}
+              {(detail?.run.listing_workload ??
+                selectedTaskFromList?.listing_workload) && (
+                <div className="grid grid-cols-3 gap-2.5">
+                  {(() => {
+                    const wl =
+                      detail?.run.listing_workload ??
+                      selectedTaskFromList?.listing_workload;
+                    if (!wl) return null;
+                    return (
+                      <>
+                        <div className="rounded-md border border-border-subtle bg-surface-0/70 p-3">
+                          <div className="text-[11px] text-ink-muted">
+                            Pages Requested
+                          </div>
+                          <div className="mt-0.5 text-base font-semibold text-ink-primary">
+                            {wl.pages_requested} / {wl.estimated_max_pages}
+                          </div>
+                        </div>
+                        <div className="rounded-md border border-border-subtle bg-surface-0/70 p-3">
+                          <div className="text-[11px] text-ink-muted">
+                            Query Targets
+                          </div>
+                          <div className="mt-0.5 text-base font-semibold text-ink-primary">
+                            {wl.query_target_count}
+                          </div>
+                        </div>
+                        <div className="rounded-md border border-border-subtle bg-surface-0/70 p-3">
+                          <div className="text-[11px] text-ink-muted">
+                            Page Depth Cap
+                          </div>
+                          <div className="mt-0.5 text-base font-semibold text-ink-primary">
+                            {wl.page_depth}
+                          </div>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {(detail?.run.detail_snapshot ??
+                selectedTaskFromList?.detail_snapshot) && (
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
+                  {(() => {
+                    const snap =
+                      detail?.run.detail_snapshot ??
+                      selectedTaskFromList?.detail_snapshot;
+                    if (!snap) return null;
+                    return (
+                      <>
+                        <div className="rounded-md border border-border-subtle bg-surface-0/70 p-3">
+                          <div className="text-[11px] text-ink-muted">
+                            Saved
+                          </div>
+                          <div className="mt-0.5 text-base font-semibold text-status-success">
+                            {snap.saved_count} / {snap.target_count}
+                          </div>
+                        </div>
+                        <div className="rounded-md border border-border-subtle bg-surface-0/70 p-3">
+                          <div className="text-[11px] text-ink-muted">
+                            Fetched
+                          </div>
+                          <div className="mt-0.5 text-base font-semibold text-ink-primary">
+                            {snap.fetched_count}
+                          </div>
+                        </div>
+                        <div className="rounded-md border border-border-subtle bg-surface-0/70 p-3">
+                          <div className="text-[11px] text-ink-muted">
+                            Failed
+                          </div>
+                          <div className="mt-0.5 text-base font-semibold text-status-danger">
+                            {snap.failed_count}
+                          </div>
+                        </div>
+                        <div className="rounded-md border border-border-subtle bg-surface-0/70 p-3">
+                          <div className="text-[11px] text-ink-muted">
+                            Remaining
+                          </div>
+                          <div className="mt-0.5 text-base font-semibold text-ink-primary">
+                            {snap.remaining_count}
+                          </div>
+                        </div>
+                      </>
+                    );
+                  })()}
+                </div>
+              )}
+
+              {/* Recent Events */}
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                    Run Events
+                  </h4>
+                  <span className="text-xs text-ink-muted">
+                    {eventsQuery.data?.total ?? events.length} total
+                  </span>
+                </div>
+                {eventsQuery.isLoading ? (
+                  <div className="flex items-center gap-2 py-2 text-xs text-ink-secondary">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Loading events…</span>
+                  </div>
+                ) : events.length === 0 ? (
+                  <p className="text-xs text-ink-muted">
+                    No events recorded yet.
+                  </p>
+                ) : (
+                  <div className="max-h-56 divide-y divide-border-subtle overflow-y-auto rounded-md border border-border-subtle bg-surface-0/60">
+                    {events.map((event) => {
+                      const summaryText =
+                        (typeof event.payload?.message === 'string' &&
+                          event.payload.message) ||
+                        (typeof event.payload?.error === 'string' &&
+                          event.payload.error) ||
+                        null;
+                      return (
+                        <div
+                          key={event.id}
+                          className="flex flex-col gap-0.5 px-3 py-2 text-xs"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium text-ink-primary">
+                              #{event.sequence_no} · {event.event_type}
+                            </span>
+                            <span className="text-[11px] text-ink-muted">
+                              {formatDateTime(event.created_at)}
+                            </span>
+                          </div>
+                          {summaryText && (
+                            <p className="text-ink-secondary">{summaryText}</p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Collapsed-by-default Technical Details */}
+              <TechnicalDetails label="Technical Details">
+                <dl className="grid grid-cols-1 gap-2 font-mono text-[11px] sm:grid-cols-2">
+                  <div>
+                    <dt className="text-ink-muted">Crawl Job ID</dt>
+                    <dd className="break-all text-ink-primary">
+                      {selectedRunId}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-ink-muted">Dispatch Plan ID</dt>
+                    <dd className="break-all text-ink-primary">
+                      {dispatchPlanId ?? '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-ink-muted">Dispatch Plan Fingerprint</dt>
+                    <dd className="break-all text-ink-primary">
+                      {dispatchPlanFingerprint ?? '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-ink-muted">Plan State</dt>
+                    <dd className="text-ink-primary">{planState ?? '—'}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-ink-muted">Prefect Flow Run ID</dt>
+                    <dd className="break-all text-ink-primary">
+                      {prefectInfo.prefectFlowRunId ?? '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-ink-muted">Request ID</dt>
+                    <dd className="break-all text-ink-primary">
+                      {requestId ?? '—'}
+                    </dd>
+                  </div>
+                </dl>
+              </TechnicalDetails>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -13,7 +13,7 @@ import {
   SheetTitle,
   TechnicalDetails,
 } from '@/components/ui';
-import { ManualJobExitContext } from '@/components/jobs/manualJobExitGuard';
+import { ManualJobExitContext } from './manualJobExitGuard';
 import { cn } from '@/lib/utils';
 import { extractRequestError, parseOptionalNonNegativeInt } from './jobsModel';
 import {
@@ -49,10 +49,6 @@ const FALLBACK_EMPLOYMENT_TYPES: EmploymentTypeOption[] = [
   { code: 'freelance', label: 'Freelance', order: 7 },
 ];
 
-type RegisterExitGuardFn = (guard: () => boolean) => () => void;
-
-const TypedExitContext =
-  ManualJobExitContext as unknown as React.Context<RegisterExitGuardFn | null>;
 
 function createIdempotencyKey(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -210,7 +206,7 @@ function JobIntakeSheetBody({
   const savedSuccessfullyRef = React.useRef(false);
 
   const saveMutation = useSaveManualJobMutation();
-  const registerExitGuard = React.useContext(TypedExitContext);
+  const registerExitGuard = React.useContext(ManualJobExitContext);
 
   const companyLookup = useCompanyLookupQuery(
     companyQuery,

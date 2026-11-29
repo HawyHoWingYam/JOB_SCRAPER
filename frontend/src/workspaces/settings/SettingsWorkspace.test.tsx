@@ -1,0 +1,354 @@
+import * as React from 'react';
+import {
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  SettingsWorkspace,
+  type SettingsWorkspaceProps,
+} from './SettingsWorkspace';
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function renderSettingsWorkspace(props?: SettingsWorkspaceProps) {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, gcTime: 0 },
+      mutations: { retry: false },
+    },
+  });
+
+  return {
+    queryClient,
+    ...render(
+      <QueryClientProvider client={queryClient}>
+        <SettingsWorkspace {...props} />
+      </QueryClientProvider>,
+    ),
+  };
+}
+
+function makeSampleAiSettings(autoPromote = false) {
+  return {
+    persisted_config: {
+      llm_provider: 'anthropic',
+      company_llm_provider: 'gemini',
+      ai_enrichment_run_concurrency: 5,
+      company_ai_enrichment_run_concurrency: 3,
+      auto_promote_high_confidence_leads: autoPromote,
+      anthropic: {
+        model: 'claude-3-5-sonnet-latest',
+        base_url: 'https://api.anthropic.com',
+        has_api_key: true,
+        api_key_preview: 'sk-a••••1234',
+        api_key_unreadable: false,
+      },
+      company_gemini: {
+        model: 'gemini-2.5-flash',
+        has_api_key: true,
+        api_key_preview: 'AIza••••9876',
+        api_key_unreadable: false,
+      },
+    },
+    effective_config: {
+      llm_provider: 'anthropic',
+      company_llm_provider: 'gemini',
+      ai_enrichment_run_concurrency: 5,
+      company_ai_enrichment_run_concurrency: 3,
+      auto_promote_high_confidence_leads: autoPromote,
+      anthropic: {
+        model: 'claude-3-5-sonnet-latest',
+        base_url: 'https://api.anthropic.com',
+        has_api_key: true,
+      },
+      company_gemini: {
+        model: 'gemini-2.5-flash',
+        has_api_key: true,
+        api_key_preview: 'AIza••••9876',
+      },
+    },
+    runtime_status: {
+      is_ready: true,
+      requires_test: false,
+      provider: 'anthropic',
+      model: 'claude-3-5-sonnet-latest',
+    },
+    company_runtime_status: {
+      is_ready: true,
+      requires_test: false,
+      provider: 'gemini',
+      model: 'gemini-2.5-flash',
+      web_search: {
+        available: true,
+        reason: null,
+        last_test_status: 'passed',
+      },
+    },
+  };
+}
+
+function makeSampleProxyPolicy() {
+  return {
+    residential_gateway_configured: true,
+    sticky_ttl_minutes: 25,
+    quarantine_minutes_challenge: 30,
+    quarantine_minutes_network: 10,
+    sources: {
+      jobsdb: {
+        source_site: 'jobsdb',
+        mode: 'sticky_session',
+        configured: true,
+        endpoint: 'http://gw.proxy.local:8080',
+        active_lease_count: 2,
+        quarantined_lease_count: 0,
+        quarantined_total: 1,
+      },
+      linkedin: {
+        source_site: 'linkedin',
+        mode: 'rotating_request',
+        configured: true,
+        endpoint: 'http://gw.proxy.local:8080',
+        active_lease_count: 4,
+        quarantined_lease_count: 1,
+        quarantined_total: 3,
+      },
+      offertoday: {
+        source_site: 'offertoday',
+        mode: 'direct_or_static_only',
+        configured: false,
+        rotating_pool_forbidden: true,
+        endpoint: null,
+        active_lease_count: 0,
+        quarantined_lease_count: 0,
+        quarantined_total: 0,
+      },
+    },
+  };
+}
+
+function makeSampleCapabilities() {
+  return {
+    search: {
+      lexical: { available: true, reason: null },
+      semantic: { available: true, reason: null },
+      hybrid: { available: true, reason: null },
+    },
+    ai: {
+      jobs: { available: true, is_ready: true },
+      companies: {
+        available: true,
+        is_ready: true,
+        web_search: { available: true, reason: null },
+      },
+    },
+    orchestration: {
+      enabled: true,
+      available: true,
+      running: true,
+      status: 'healthy',
+      api_url: 'http://prefect-server:4200/api',
+      ui_url: 'http://localhost:4200',
+      reason: null,
+    },
+    crawl_workers: {
+      default: { name: 'default-pool', available: true, status: 'ready' },
+      crawler: { name: 'crawler-pool', available: true, status: 'ready' },
+    },
+    proxy_policy: makeSampleProxyPolicy(),
+  };
+}
+
+class MockResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+describe('SettingsWorkspace', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('saves and tests LLM Provider profiles for jobs and companies scopes', async () => {
+    const user = userEvent.setup();
+    const putPayloads: Array<Record<string, unknown>> = [];
+    const testPayloads: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+      const method = (init?.method || 'GET').toUpperCase();
+
+      if (url.pathname === '/api/settings/ai' && method === 'GET') {
+        return jsonResponse(makeSampleAiSettings(false));
+      }
+      if (url.pathname === '/api/settings/ai' && method === 'PUT') {
+        const body = JSON.parse(String(init?.body || '{}')) as Record<
+          string,
+          unknown
+        >;
+        putPayloads.push(body);
+        return jsonResponse(makeSampleAiSettings(false));
+      }
+      if (url.pathname === '/api/settings/ai/test' && method === 'POST') {
+        const body = JSON.parse(String(init?.body || '{}')) as Record<
+          string,
+          unknown
+        >;
+        testPayloads.push(body);
+        return jsonResponse({
+          ok: true,
+          scope: body.scope,
+          configured_provider: 'anthropic',
+          model: 'claude-3-7-sonnet',
+          latency_ms: 412,
+        });
+      }
+      if (url.pathname === '/api/capabilities') {
+        return jsonResponse(makeSampleCapabilities());
+      }
+      return jsonResponse({});
+    });
+
+    renderSettingsWorkspace({ initialSection: 'llm' });
+
+    const jobsForm = await screen.findByRole('form', {
+      name: /Jobs AI Profile Configuration/i,
+    });
+    expect(within(jobsForm).getByText(/Saved: sk-a••••1234/)).toBeInTheDocument();
+
+    const modelInput = within(jobsForm).getByLabelText(/^Model$/i);
+    await user.clear(modelInput);
+    await user.type(modelInput, 'claude-3-7-sonnet');
+
+    await user.click(within(jobsForm).getByRole('button', { name: /^Save$/i }));
+    await waitFor(() => expect(putPayloads).toHaveLength(1));
+    expect(putPayloads[0]).toEqual({
+      llm_provider: 'anthropic',
+      ai_enrichment_run_concurrency: 5,
+      anthropic_model: 'claude-3-7-sonnet',
+      anthropic_base_url: 'https://api.anthropic.com',
+    });
+    expect(
+      await within(jobsForm).findByText(/Jobs AI Profile settings saved/i),
+    ).toBeInTheDocument();
+
+    // Test Connection inline
+    await user.click(
+      within(jobsForm).getByRole('button', { name: /Test Connection/i }),
+    );
+    await waitFor(() => expect(testPayloads).toHaveLength(1));
+    expect(testPayloads[0]).toMatchObject({ scope: 'jobs' });
+    expect(
+      await within(jobsForm).findByText(/Connection verified.*412 ms/i),
+    ).toBeInTheDocument();
+  });
+
+  it('displays Proxy Policy routing rules & lease health and falls back to /api/capabilities on 404', async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+      if (url.pathname === '/api/settings/proxy-policy') {
+        return jsonResponse({ detail: 'Not Found' }, 404);
+      }
+      if (url.pathname === '/api/capabilities') {
+        return jsonResponse(makeSampleCapabilities());
+      }
+      return jsonResponse({});
+    });
+
+    renderSettingsWorkspace({ initialSection: 'proxy' });
+
+    expect(await screen.findByText('sticky_session')).toBeInTheDocument();
+    expect(screen.getByText('rotating_request')).toBeInTheDocument();
+    expect(screen.getByText('direct_or_static_only')).toBeInTheDocument();
+    expect(screen.getByText('25 min')).toBeInTheDocument();
+    expect(screen.getByText('Rotating pool forbidden')).toBeInTheDocument();
+  });
+
+  it('displays Meilisearch & Prefect 3 status and persists Lead Inbox auto-promote toggle', async () => {
+    const user = userEvent.setup();
+    const onSectionChange = vi.fn();
+    let autoPromote = false;
+    const putPayloads: Array<Record<string, unknown>> = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+      const method = (init?.method || 'GET').toUpperCase();
+
+      if (url.pathname === '/api/capabilities') {
+        return jsonResponse(makeSampleCapabilities());
+      }
+      if (url.pathname === '/api/settings/ai' && method === 'GET') {
+        return jsonResponse(makeSampleAiSettings(autoPromote));
+      }
+      if (url.pathname === '/api/settings/ai' && method === 'PUT') {
+        const body = JSON.parse(String(init?.body || '{}')) as Record<
+          string,
+          unknown
+        >;
+        putPayloads.push(body);
+        autoPromote = Boolean(body.auto_promote_high_confidence_leads);
+        return jsonResponse(makeSampleAiSettings(autoPromote));
+      }
+      return jsonResponse({});
+    });
+
+    renderSettingsWorkspace({
+      initialSection: 'search',
+      onSectionChange,
+    });
+
+    // Search & Orchestration section
+    expect(await screen.findByText('Meilisearch Retrieval')).toBeInTheDocument();
+    expect(screen.getByText('Hybrid Vector Search')).toBeInTheDocument();
+    expect(screen.getByText('Prefect 3 Orchestration')).toBeInTheDocument();
+    const prefectLink = screen.getByRole('link', {
+      name: /Open Prefect Web UI/i,
+    });
+    expect(prefectLink).toHaveAttribute('href', 'http://localhost:4200');
+
+    // Switch to Lead Inbox Policy section
+    await user.click(screen.getByRole('tab', { name: /Lead Inbox Policy/i }));
+    expect(onSectionChange).toHaveBeenCalledWith('leads');
+
+    expect(
+      await screen.findByText(/employer_kind === "direct"/i),
+    ).toBeInTheDocument();
+    const toggle = screen.getByRole('switch', {
+      name: /Auto-Promote High-Confidence Leads/i,
+    });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+    await user.click(toggle);
+    await waitFor(() =>
+      expect(putPayloads).toEqual([
+        { auto_promote_high_confidence_leads: true },
+      ]),
+    );
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+  });
+});

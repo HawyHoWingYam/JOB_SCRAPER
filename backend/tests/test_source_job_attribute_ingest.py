@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import os
 from types import SimpleNamespace
 from uuid import uuid4

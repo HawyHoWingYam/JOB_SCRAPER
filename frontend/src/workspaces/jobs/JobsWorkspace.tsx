@@ -130,12 +130,15 @@ export function JobsWorkspace() {
   );
 
   const drawerMode: 'add' | 'edit' = editingJob ? 'edit' : 'add';
-  const isDrawerOpen = routeSearch.drawer === 'add' || Boolean(editingJob);
+  const isDrawerOpen =
+    routeSearch.drawer === 'add' ||
+    routeSearch.intake === '1' ||
+    Boolean(editingJob);
 
   const syncRouteSearch = React.useCallback(
     (
       nextFilters: JobsFilterState,
-      extras?: { drawer?: 'add' | 'edit'; job_id?: string },
+      extras?: { drawer?: 'add' | 'edit'; intake?: string; job_id?: string },
     ) => {
       const nextRouteSearch = routeSearchFromFilters(nextFilters, extras);
       lastRouteSignatureRef.current = getRouteFilterSignature(nextRouteSearch);
@@ -159,9 +162,10 @@ export function JobsWorkspace() {
       }
       syncRouteSearch(nextFilters, {
         drawer: routeSearch.drawer,
+        intake: routeSearch.intake,
       });
     },
-    [routeSearch.drawer, syncRouteSearch],
+    [routeSearch.drawer, routeSearch.intake, syncRouteSearch],
   );
 
   const updateImmediate = React.useCallback(
@@ -387,7 +391,7 @@ export function JobsWorkspace() {
   const handleDrawerOpenChange = (open: boolean) => {
     if (!open) {
       setEditingJob(null);
-      if (routeSearch.drawer) {
+      if (routeSearch.drawer || routeSearch.intake) {
         syncRouteSearch(appliedFilters);
       }
     } else {

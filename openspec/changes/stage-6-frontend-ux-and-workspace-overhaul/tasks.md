@@ -16,12 +16,12 @@
 
 ## 3. Slice 2 — Unified `Collection` Control Plane (Execute After Stage 5)
 
-- [ ] 3.1 Consolidate `Scheduler`, `Crawl Tasks`, `OfferToday/LinkedIn Keywords`, `Scraper Pacing`, and Proxy Policy status into tabbed views under `frontend/src/workspaces/collection/` with Prefect Web UI run links and collapsible technical metadata drawers
-- [ ] 3.2 Add backend inline keyword mutation endpoints (`PATCH`/`POST`/`DELETE` logging every change to the keyword mutation log while preserving frozen `CrawlDispatchPlan` snapshots per ADR-0011) and inline switch/add/edit UI controls for OfferToday and LinkedIn keyword packs while retaining CSV download/upload for bulk edits
+- [x] 3.1 Consolidate `Scheduler`, `Crawl Tasks`, `OfferToday/LinkedIn Keywords`, `Scraper Pacing`, and Proxy Policy status into tabbed views under `frontend/src/workspaces/collection/` with Prefect Web UI run links and collapsible technical metadata drawers
+- [x] 3.2 Add backend inline keyword mutation endpoints (`PATCH`/`POST`/`DELETE` logging every change to the keyword mutation log while preserving frozen `CrawlDispatchPlan` snapshots per ADR-0011) and inline switch/add/edit UI controls for OfferToday and LinkedIn keyword packs while retaining CSV download/upload for bulk edits
 
 ## 4. Slice 3 — `AI & Leads`, `Overview`, `Settings`, Cleanup & Docs (Execute After Stage 5)
 
-- [ ] 4.1 Build unified `AI & Leads` workspace (`frontend/src/workspaces/aiLeads/`) combining Job & `Canonical Employer` AI batch consoles (with interactive vs 50%-cheaper Batch API toggle, eliminating `"I have reviewed current runs"` lockouts) and the **LinkedIn Hiring Posts Lead Inbox** (`Review`, `Match Employer`, `Promote to Jobs`, `Dismiss`, plus opt-in `>= 0.90` direct-employer auto-promote setting toggle per ADR-0013)
-- [ ] 4.2 Upgrade `Overview` with exception-first operational cards and visual `recharts` skill/source/region charts, and modernize `Settings` (LLM Providers, Proxy Policy, Search backend, Lead Inbox auto-promote policy)
-- [ ] 4.3 Delete retired legacy `.jsx`/`.css` monoliths and hand-written response decoders; update Vitest and Playwright E2E suites to assert behavioral outcomes; update `README.md` to reflect the multi-region, multi-source platform
-- [ ] 4.4 Run full frontend verification (`tsc --noEmit`, `npm run lint`, `npm test`, `npm run build`, and core Playwright E2E workflows)
+- [x] 4.1 Build unified `AI & Leads` workspace (`frontend/src/workspaces/aiLeads/`) combining Job & `Canonical Employer` AI batch consoles (with interactive vs 50%-cheaper Batch API toggle, eliminating `"I have reviewed current runs"` lockouts) and the **LinkedIn Hiring Posts Lead Inbox** (`Review`, `Match Employer`, `Promote to Jobs`, `Dismiss`, plus opt-in `>= 0.90` direct-employer auto-promote setting toggle per ADR-0013)
+- [x] 4.2 Upgrade `Overview` with exception-first operational cards and visual `recharts` skill/source/region charts, and modernize `Settings` (LLM Providers, Proxy Policy, Search backend, Lead Inbox auto-promote policy)
+- [x] 4.3 Delete retired legacy `.jsx`/`.css` monoliths and hand-written response decoders; update Vitest and Playwright E2E suites to assert behavioral outcomes; update `README.md` to reflect the multi-region, multi-source platform
+- [x] 4.4 Run full frontend verification (`tsc --noEmit`, `npm run lint`, `npm test`, `npm run build`, and core Playwright E2E workflows)

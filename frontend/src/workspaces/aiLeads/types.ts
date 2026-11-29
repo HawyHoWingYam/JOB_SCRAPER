@@ -1,0 +1,253 @@
+import type { components } from '@/api/generated/schema';
+
+export type AiLeadsTab = 'jobs' | 'employers' | 'leads';
+export type ExecutionMode = 'interactive' | 'batch';
+export type LeadStatus = 'pending_review' | 'promoted' | 'dismissed';
+
+export type SocialHiringLead =
+  components['schemas']['SocialHiringLeadItemSchema'];
+export type LeadListResponse = components['schemas']['LeadListResponseSchema'];
+export type LeadPromoteRequest =
+  components['schemas']['LeadPromoteRequestSchema'];
+export type LeadPromoteResponse =
+  components['schemas']['LeadPromoteResponseSchema'];
+export type LeadDismissResponse =
+  components['schemas']['LeadDismissResponseSchema'];
+export type HiringContactEvidence =
+  components['schemas']['HiringContactEvidenceSchema'];
+export type PendingSelectionScope =
+  components['schemas']['PendingSelectionScopeSchema'];
+export type CompanyEnrichmentRunRequest =
+  components['schemas']['CompanyEnrichmentRunRequest'];
+
+export interface AiExcludedDetail {
+  source_classification_id?: string | null;
+  source_classification_name?: string | null;
+  count: number;
+  reason?: string | null;
+  job_ids?: string[];
+}
+
+export interface JobEnrichmentRun {
+  id: string;
+  source_type?: string | null;
+  trigger_crawl_job_id?: string | null;
+  status: string;
+  total_items: number;
+  pending_items: number;
+  completed_items: number;
+  failed_items: number;
+  cancelled_items?: number;
+  excluded_items?: number;
+  excluded_details?: AiExcludedDetail[];
+  started_at?: string | null;
+  completed_at?: string | null;
+  created_at?: string | null;
+  stop_requested_at?: string | null;
+  current_job_title?: string | null;
+  in_progress_items?: number;
+  last_failed_job_title?: string | null;
+  execution_mode?: ExecutionMode | string | null;
+  provider_batch_id?: string | null;
+  prefect_flow_run_id?: string | null;
+  prefect_ui_url?: string | null;
+  error_message?: string | null;
+}
+
+export interface JobEnrichmentRunsResponse {
+  runs: JobEnrichmentRun[];
+}
+
+export interface JobEnrichmentRunItem {
+  id: string;
+  run_id: string;
+  job_id: string;
+  position: number;
+  status: string;
+  started_at?: string | null;
+  completed_at?: string | null;
+  created_at?: string | null;
+  error_message?: string | null;
+  error_code?: string | null;
+  attempt_count?: number;
+}
+
+export interface JobEnrichmentRunItemsResponse {
+  items: JobEnrichmentRunItem[];
+  total?: number;
+  page?: number;
+  page_size?: number;
+}
+
+export interface AiOverviewResponse {
+  total_jobs: number;
+  enriched_jobs: number;
+  eligible_enriched_jobs?: number;
+  ai_eligible_jobs?: number;
+  ineligible_jobs?: number;
+  pending_jobs: number;
+  manual_pending_jobs?: number;
+  needs_job_description?: number;
+  running_runs: number;
+  active_runs: number;
+  failed_jobs: number;
+  failed_items: number;
+  last_completed_run?: JobEnrichmentRun | null;
+}
+
+export interface PendingSubclassificationOption {
+  id: string;
+  source_site: string;
+  name: string;
+  breadcrumb?: string;
+}
+
+export interface PendingClassificationOption {
+  id: string;
+  source_site: string;
+  name: string;
+  subclassifications?: string[];
+  subclassification_options?: PendingSubclassificationOption[];
+}
+
+export interface PendingSourceFilterOption {
+  source_site: string;
+  classifications: PendingClassificationOption[];
+}
+
+export interface AiPendingFilterOptionsResponse {
+  sources: PendingSourceFilterOption[];
+}
+
+export interface AiPendingPreviewResponse {
+  matching_pending_count: number;
+  selected_item_count: number;
+  effective_item_count: number;
+  excluded_item_count: number;
+  excluded_items?: AiExcludedDetail[];
+}
+
+export interface CompanyEnrichmentRunRecord {
+  id: string;
+  status: string;
+  total_items: number;
+  pending_items: number;
+  completed_items: number;
+  failed_items: number;
+  mode: string;
+  requested_limit: number;
+  web_search_enabled: boolean;
+  execution_mode?: ExecutionMode | string | null;
+  provider_batch_id?: string | null;
+  prefect_flow_run_id?: string | null;
+  prefect_ui_url?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  current_company_id?: string | null;
+  current_company_name?: string | null;
+  error_message?: string | null;
+  created_at?: string | null;
+}
+
+export interface CompanyEnrichmentRunItemRecord {
+  id: string;
+  run_id: string;
+  company_id: string;
+  position: number;
+  status: string;
+  error_message?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  created_at?: string | null;
+}
+
+export interface CompanyEnrichmentRunItemsResponse {
+  items: CompanyEnrichmentRunItemRecord[];
+}
+
+export interface AiCapabilitiesPayload {
+  ai?: {
+    jobs?: {
+      available?: boolean;
+      is_ready?: boolean;
+      provider?: string | null;
+      model?: string | null;
+      reason?: string | null;
+    };
+    companies?: {
+      available?: boolean;
+      is_ready?: boolean;
+      provider?: string | null;
+      model?: string | null;
+      reason?: string | null;
+      web_search?: {
+        available?: boolean;
+        reason?: string | null;
+        last_test_status?: string | null;
+      };
+    };
+  };
+}
+
+export interface EmployerSearchMatch {
+  id: string;
+  name: string;
+  location?: string | null;
+  canonical_employer_id?: string | null;
+  canonical_employer_name?: string | null;
+  employer_kind?: 'direct' | 'agency' | string | null;
+}
+
+export interface ApiErrorSummary {
+  message: string;
+  status: number | null;
+  requestId: string | null;
+}
+
+export function extractApiError(error: unknown): ApiErrorSummary {
+  if (error && typeof error === 'object') {
+    const record = error as {
+      message?: unknown;
+      status?: unknown;
+      requestId?: unknown;
+    };
+    return {
+      message:
+        typeof record.message === 'string' && record.message.trim()
+          ? record.message.trim()
+          : 'Request failed. Please try again.',
+      status:
+        typeof record.status === 'number' && Number.isFinite(record.status)
+          ? record.status
+          : null,
+      requestId:
+        typeof record.requestId === 'string' && record.requestId.trim()
+          ? record.requestId.trim()
+          : null,
+    };
+  }
+  return {
+    message:
+      typeof error === 'string' && error.trim()
+        ? error.trim()
+        : 'Request failed. Please try again.',
+    status: null,
+    requestId: null,
+  };
+}
+
+export function formatSourceSiteLabel(sourceSite?: string | null): string {
+  const normalized = String(sourceSite ?? '')
+    .trim()
+    .toLowerCase();
+  const labels: Record<string, string> = {
+    jobsdb: 'JobsDB',
+    jobstreet_sg: 'JobStreet SG',
+    ctgoodjobs: 'CTgoodjobs',
+    offertoday: 'OfferToday',
+    linkedin: 'LinkedIn',
+    social_post: 'Social Posts',
+    manual: 'Manual',
+  };
+  return labels[normalized] ?? (sourceSite || 'Unknown');
+}

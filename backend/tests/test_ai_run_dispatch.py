@@ -3,7 +3,6 @@
 import asyncio
 import os
 from threading import Event, Lock, get_ident
-from types import SimpleNamespace
 
 from fastapi import FastAPI
 import httpx

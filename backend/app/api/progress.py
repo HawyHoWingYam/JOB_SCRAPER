@@ -11,15 +11,12 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.request_monitoring import build_monitoring_log_event
-from app.database import SessionLocal
 from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.services.crawl_task_snapshot_service import (
     build_crawl_task_snapshot as _shared_build_crawl_task_snapshot,
     collect_progress_payload,
 )
 from app.services.source_category_registry import get_source_category_registry
-from app.utils.time import utc_now
-from app.crawl_modes import resolve_crawl_mode
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/scrape", tags=["progress"])

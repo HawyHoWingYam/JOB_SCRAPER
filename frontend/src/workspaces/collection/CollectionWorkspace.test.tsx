@@ -1,0 +1,1727 @@
+import * as React from 'react';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CollectionWorkspace } from './CollectionWorkspace';
+import {
+  hasActiveOrCancellingRuns,
+  resolvePrefectUrl,
+  type CollectionTab,
+  type KeywordEntry,
+  type TaskControlBoardProjection,
+} from './types';
+
+interface MockJsonResponseOptions {
+  status?: number;
+  headers?: Record<string, string>;
+}
+
+function jsonResponse(
+  body: unknown,
+  { status = 200, headers = {} }: MockJsonResponseOptions = {},
+): Response {
+  return new Response(body === null ? 'null' : JSON.stringify(body), {
+    status,
+    headers: {
+      'Content-Type': 'application/json',
+      ...headers,
+    },
+  });
+}
+
+function csvResponse(content: string, filename: string): Response {
+  return new Response(content, {
+    status: 200,
+    headers: {
+      'Content-Type': 'text/csv; charset=utf-8',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+    },
+  });
+}
+
+function renderCollectionWorkspace(options?: {
+  initialTab?: CollectionTab;
+  onTabChange?: (tab: string) => void;
+}) {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+        gcTime: 0,
+      },
+      mutations: {
+        retry: false,
+      },
+    },
+  });
+
+  const utils = render(
+    <QueryClientProvider client={queryClient}>
+      <CollectionWorkspace
+        initialTab={options?.initialTab}
+        onTabChange={options?.onTabChange}
+      />
+    </QueryClientProvider>,
+  );
+
+  return { ...utils, queryClient };
+}
+
+function makeBoard(
+  selectedSource: TaskControlBoardProjection['selected_source'] = 'jobsdb',
+): TaskControlBoardProjection {
+  return {
+    selected_source: selectedSource,
+    all_clear: false,
+    refreshed_at: '2026-11-29T07:30:00Z',
+    source_summaries: [
+      {
+        source_site: 'jobsdb',
+        state: 'running',
+        active_run_count: 1,
+        attention_count: 1,
+        upcoming_count: 1,
+      },
+      {
+        source_site: 'jobstreet_sg',
+        state: 'all_clear',
+        active_run_count: 0,
+        attention_count: 0,
+        upcoming_count: 0,
+      },
+      {
+        source_site: 'ctgoodjobs',
+        state: 'all_clear',
+        active_run_count: 0,
+        attention_count: 0,
+        upcoming_count: 0,
+      },
+      {
+        source_site: 'offertoday',
+        state: 'all_clear',
+        active_run_count: 0,
+        attention_count: 0,
+        upcoming_count: 0,
+      },
+      {
+        source_site: 'linkedin',
+        state: 'all_clear',
+        active_run_count: 0,
+        attention_count: 0,
+        upcoming_count: 1,
+      },
+    ],
+    needs_attention: [
+      {
+        item_id: 'attn-1',
+        kind: 'manual_action',
+        code: 'MANUAL_CHALLENGE',
+        priority: 1,
+        entity_kind: 'run',
+        entity_id: 'run-manual-1',
+        source_site: selectedSource,
+        title: 'Cloudflare challenge waiting',
+        summary: 'Solve challenge in headed browser and resume.',
+        primary_action: { action: 'view_task', enabled: true },
+        secondary_actions: [{ action: 'cancel', enabled: true }],
+      },
+    ],
+    active_runs: [
+      {
+        run: {
+          crawl_job_id: 'run-active-1',
+          source_site: selectedSource,
+          crawl_phase: 'listing',
+          crawl_mode: 'headless',
+          status: 'running',
+          trigger_kind: 'scheduled_automation',
+          queued_at: '2026-11-29T07:00:00Z',
+          started_at: '2026-11-29T07:01:00Z',
+          updated_at: '2026-11-29T07:20:00Z',
+          listing_workload: {
+            page_depth: 10,
+            pages_requested: 4,
+            estimated_max_pages: 20,
+            query_target_count: 2,
+            run_page_cap: 200,
+          },
+          authority: {
+            authority_kind: 'dispatch_plan',
+            dispatch_plan_id: 'plan-active-1',
+            dispatch_plan_fingerprint: 'fp-active-1',
+            plan_state: 'consumed',
+            authored_scope: {
+              source_site: selectedSource,
+              mode: 'all',
+              classification_ids: [],
+            },
+            readiness: {
+              status: 'ready',
+              checked_at: '2026-11-29T07:00:00Z',
+            },
+            resolved_scope: {
+              source_site: selectedSource,
+              authored_scope: {
+                source_site: selectedSource,
+                mode: 'all',
+                classification_ids: [],
+              },
+              classification_expansion_hash: 'hash-1',
+              query_target_count: 2,
+              query_targets: [],
+              selected_classifications: [],
+            },
+          },
+        },
+        actions: [
+          { action: 'view_task', enabled: true },
+          { action: 'cancel', enabled: true },
+        ],
+      },
+    ],
+    upcoming: [
+      {
+        automation_id: 'auto-1',
+        name: `Morning ${selectedSource} sweep`,
+        source_site: selectedSource,
+        crawl_phase: 'listing',
+        crawl_mode: 'headless',
+        lifecycle_state: 'active',
+        authored_scope: {
+          source_site: selectedSource,
+          mode: 'all',
+          classification_ids: [],
+        },
+        resolved_scope_summary: {
+          selected_classification_count: 3,
+          query_target_count: 3,
+        },
+        schedule: {
+          cron_expression: '0 4 * * *',
+          human_summary: 'Every day at 04:00',
+          timezone: 'Asia/Hong_Kong',
+          next_run_at: '2026-11-30T04:00:00+08:00',
+        },
+        created_at: '2026-11-01T00:00:00Z',
+        updated_at: '2026-11-28T00:00:00Z',
+        actions: [
+          { action: 'run_now', enabled: true },
+          { action: 'pause', enabled: true },
+          { action: 'edit', enabled: true },
+          { action: 'archive', enabled: true },
+        ],
+      },
+    ],
+    archived_automations: [
+      {
+        automation_id: 'auto-archived-1',
+        name: 'Legacy Weekend Crawl',
+        source_site: selectedSource,
+        crawl_phase: 'detail',
+        crawl_mode: 'headless',
+        lifecycle_state: 'archived',
+        authored_scope: {
+          source_site: selectedSource,
+          mode: 'all',
+          classification_ids: [],
+        },
+        schedule: {
+          cron_expression: '0 3 * * 0',
+          human_summary: 'Weekly Sunday 03:00',
+          timezone: 'Asia/Hong_Kong',
+          next_run_at: null,
+        },
+        created_at: '2026-10-01T00:00:00Z',
+        updated_at: '2026-11-10T00:00:00Z',
+        actions: [
+          { action: 'restore', enabled: true },
+          { action: 'delete_review', enabled: true },
+        ],
+      },
+    ],
+  };
+}
+
+function createApiMock(overrides?: {
+  proxyPolicyStatus?: number;
+  initialOfferTodayKeywords?: KeywordEntry[];
+  initialLinkedInKeywords?: KeywordEntry[];
+}) {
+  const offerTodayEntries: KeywordEntry[] =
+    overrides?.initialOfferTodayKeywords ?? [
+      {
+        id: 'ot-kw-1',
+        classification_id: 'offertoday:it',
+        classification_label: 'Information Technology',
+        keyword: 'cloud engineer',
+        normalized_keyword: 'cloud engineer',
+        enabled: true,
+        notes: 'Core HK cloud role',
+        last_new_job_ids: 14,
+        last_duplicate_rate: 0.2,
+        last_run_at: '2026-11-28T09:00:00Z',
+        updated_at: '2026-11-28T09:00:00Z',
+      },
+      {
+        id: 'ot-kw-2',
+        classification_id: 'offertoday:finance',
+        classification_label: 'Banking & Finance',
+        keyword: 'quant developer',
+        normalized_keyword: 'quant developer',
+        enabled: false,
+        notes: 'Paused for now',
+        last_new_job_ids: 3,
+        last_duplicate_rate: 0.5,
+        last_run_at: '2026-11-27T09:00:00Z',
+        updated_at: '2026-11-27T09:00:00Z',
+      },
+    ];
+
+  const linkedInEntries: KeywordEntry[] =
+    overrides?.initialLinkedInKeywords ?? [
+      {
+        id: 'li-kw-1',
+        classification_id: 'linkedin:it',
+        classification_label: 'Information Technology',
+        keyword: 'platform engineer',
+        normalized_keyword: 'platform engineer',
+        enabled: true,
+        notes: 'LinkedIn HK/SG sweep',
+        last_new_job_ids: 22,
+        last_duplicate_rate: 0.15,
+        last_run_at: '2026-11-28T11:00:00Z',
+        updated_at: '2026-11-28T11:00:00Z',
+      },
+    ];
+
+  const pacingBySource: Record<
+    string,
+    {
+      source_site: string;
+      interval_min_seconds: number;
+      interval_max_seconds: number;
+      burst_size: number;
+      burst_pause_seconds: number;
+    }
+  > = {
+    jobsdb: {
+      source_site: 'jobsdb',
+      interval_min_seconds: 1,
+      interval_max_seconds: 3,
+      burst_size: 20,
+      burst_pause_seconds: 30,
+    },
+    jobstreet_sg: {
+      source_site: 'jobstreet_sg',
+      interval_min_seconds: 1.5,
+      interval_max_seconds: 3.5,
+      burst_size: 20,
+      burst_pause_seconds: 30,
+    },
+    ctgoodjobs: {
+      source_site: 'ctgoodjobs',
+      interval_min_seconds: 2,
+      interval_max_seconds: 4,
+      burst_size: 15,
+      burst_pause_seconds: 40,
+    },
+    offertoday: {
+      source_site: 'offertoday',
+      interval_min_seconds: 1,
+      interval_max_seconds: 2,
+      burst_size: 25,
+      burst_pause_seconds: 25,
+    },
+    linkedin: {
+      source_site: 'linkedin',
+      interval_min_seconds: 2,
+      interval_max_seconds: 5,
+      burst_size: 10,
+      burst_pause_seconds: 60,
+    },
+  };
+
+  const proxyPolicyPayload = {
+    residential_gateway_configured: true,
+    sticky_ttl_minutes: 20,
+    quarantine_minutes_challenge: 30,
+    quarantine_minutes_network: 10,
+    sources: {
+      jobsdb: {
+        source_site: 'jobsdb',
+        mode: 'sticky_session',
+        allowed_modes: ['direct', 'sticky_session'],
+        configured: true,
+        endpoint: 'http://gateway.example:8000',
+        active_lease_count: 2,
+        quarantined_lease_count: 0,
+      },
+      jobstreet_sg: {
+        source_site: 'jobstreet_sg',
+        mode: 'sticky_session',
+        allowed_modes: ['direct', 'sticky_session'],
+        configured: true,
+        endpoint: 'http://gateway.example:8000',
+        active_lease_count: 1,
+        quarantined_lease_count: 0,
+      },
+      ctgoodjobs: {
+        source_site: 'ctgoodjobs',
+        mode: 'rotating_request',
+        allowed_modes: ['direct', 'rotating_request'],
+        configured: true,
+        endpoint: 'http://gateway.example:8000',
+        active_lease_count: 4,
+        quarantined_lease_count: 1,
+      },
+      offertoday: {
+        source_site: 'offertoday',
+        mode: 'direct_or_static_only',
+        allowed_modes: ['direct', 'direct_or_static_only'],
+        configured: false,
+        endpoint: null,
+        active_lease_count: 0,
+        quarantined_lease_count: 0,
+        rotating_pool_forbidden: true,
+      },
+      linkedin: {
+        source_site: 'linkedin',
+        mode: 'rotating_request',
+        allowed_modes: ['direct', 'rotating_request'],
+        configured: true,
+        endpoint: 'http://gateway.example:8000',
+        active_lease_count: 5,
+        quarantined_lease_count: 2,
+      },
+    },
+  };
+
+  const calls: Array<{ method: string; url: string; body?: unknown }> = [];
+
+  const fetchMock = vi.fn(
+    async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = (init?.method ?? 'GET').toUpperCase();
+      let parsedBody: unknown;
+      if (typeof init?.body === 'string' && init.body.trim()) {
+        try {
+          parsedBody = JSON.parse(init.body);
+        } catch {
+          parsedBody = init.body;
+        }
+      }
+      calls.push({ method, url, body: parsedBody });
+
+      // Task Control Board
+      if (url.startsWith('/api/task-control-board') && method === 'GET') {
+        const parsed = new URL(url, 'http://localhost');
+        const sourceSite = (parsed.searchParams.get('source_site') ??
+          'jobsdb') as TaskControlBoardProjection['selected_source'];
+        return jsonResponse(makeBoard(sourceSite), {
+          headers: { 'X-Request-ID': 'req-board-101' },
+        });
+      }
+
+      // Source classifications
+      if (url.startsWith('/api/source-classifications/') && method === 'GET') {
+        const source = decodeURIComponent(
+          url.replace('/api/source-classifications/', '').split('?')[0],
+        );
+        return jsonResponse({
+          source_site: source,
+          classifications: [
+            {
+              id: `${source}:it`,
+              label: 'Information Technology',
+              native_id: 'it',
+              active: true,
+            },
+            {
+              id: `${source}:finance`,
+              label: 'Banking & Finance',
+              native_id: 'finance',
+              active: true,
+            },
+          ],
+        });
+      }
+
+      // Automations review / create / lifecycle / delete
+      if (url === '/api/automations/reviews' && method === 'POST') {
+        const req = parsedBody as { configuration: { scope: { source_site: string } } };
+        return jsonResponse({
+          input_fingerprint: 'review-fp-abc123',
+          authored_scope: req.configuration.scope,
+          resolved_scope: {
+            source_site: req.configuration.scope.source_site,
+            authored_scope: req.configuration.scope,
+            classification_expansion_hash: 'exp-1',
+            query_target_count: 2,
+            query_targets: [],
+            selected_classifications: [],
+          },
+          schedule_summary: {
+            cron_expression: '0 4 * * *',
+            human_summary: 'Every day at 04:00',
+            timezone: 'Asia/Hong_Kong',
+            next_run_at: '2026-11-30T04:00:00+08:00',
+          },
+          readiness: {
+            status: 'ready',
+            checked_at: '2026-11-29T07:30:00Z',
+            blocking_errors: [],
+          },
+          listing_workload: {
+            estimated_max_pages: 20,
+            page_depth: 10,
+            query_target_count: 2,
+            run_page_cap: 200,
+            system_run_page_cap: 5000,
+            within_operator_cap: true,
+            within_system_cap: true,
+          },
+        });
+      }
+
+      if (url === '/api/automations' && method === 'POST') {
+        return jsonResponse(
+          {
+            created_at: '2026-11-29T07:30:00Z',
+            updated_at: '2026-11-29T07:30:00Z',
+            snapshot: {
+              automation_id: 'auto-new-1',
+              lifecycle_state: 'paused',
+              configuration: (parsedBody as { configuration: unknown })
+                .configuration,
+            },
+          },
+          { status: 201 },
+        );
+      }
+
+      if (/^\/api\/automations\/[^/]+\/(pause|resume|archive|restore)$/.test(url)) {
+        return jsonResponse({
+          created_at: '2026-11-01T00:00:00Z',
+          updated_at: '2026-11-29T07:31:00Z',
+          snapshot: {
+            automation_id: 'auto-1',
+            lifecycle_state: 'paused',
+            configuration: {},
+          },
+        });
+      }
+
+      if (/^\/api\/automations\/[^/]+\/delete-reviews$/.test(url)) {
+        return jsonResponse({
+          review_token: 'del-token-999',
+          expires_at: '2026-11-29T08:00:00Z',
+          impact: {
+            automation_id: 'auto-archived-1',
+            crawl_job_count: 12,
+            schedule_execution_count: 15,
+            preserved_records: ['crawl_jobs', 'run_history'],
+            removed_records: ['automation'],
+          },
+        });
+      }
+
+      if (/^\/api\/automations\/[^/]+$/.test(url) && method === 'DELETE') {
+        return jsonResponse({
+          automation_id: 'auto-archived-1',
+          crawl_job_count: 12,
+          schedule_execution_count: 15,
+          preserved_records: ['crawl_jobs', 'run_history'],
+          removed_records: ['automation'],
+        });
+      }
+
+      // Dispatch plans
+      if (url === '/api/dispatch-plans' && method === 'POST') {
+        return jsonResponse(
+          {
+            confirmation_token: 'confirm-dispatch-777',
+            plan: {
+              plan_id: 'plan-oneoff-1',
+              plan_fingerprint: 'fp-oneoff-1',
+              state: 'prepared',
+              confirmation_required: true,
+              detail_target_count: 0,
+              prepared_at: '2026-11-29T07:30:00Z',
+              expires_at: '2026-11-29T08:00:00Z',
+              prepared_by: 'local-operator',
+              readiness: {
+                status: 'ready',
+                checked_at: '2026-11-29T07:30:00Z',
+                blocking_errors: [],
+              },
+              content: {
+                source_site: 'jobsdb',
+                crawl_phase: 'listing',
+                trigger_kind: 'one_off',
+                authored_scope: {
+                  source_site: 'jobsdb',
+                  mode: 'all',
+                  classification_ids: [],
+                },
+                resolved_scope: {
+                  source_site: 'jobsdb',
+                  authored_scope: {
+                    source_site: 'jobsdb',
+                    mode: 'all',
+                    classification_ids: [],
+                  },
+                  classification_expansion_hash: 'h1',
+                  query_target_count: 4,
+                  query_targets: [],
+                  selected_classifications: [],
+                },
+              },
+            },
+          },
+          { status: 201 },
+        );
+      }
+
+      if (/^\/api\/dispatch-plans\/[^/]+\/dispatch$/.test(url) && method === 'POST') {
+        return jsonResponse(
+          {
+            plan: { plan_id: 'plan-oneoff-1', state: 'consumed' },
+            run: {
+              crawl_job_id: 'run-dispatched-1',
+              source_site: 'jobsdb',
+              crawl_phase: 'listing',
+              crawl_mode: 'headless',
+              status: 'queued',
+              trigger_kind: 'one_off',
+              queued_at: '2026-11-29T07:32:00Z',
+              updated_at: '2026-11-29T07:32:00Z',
+              authority: {
+                authority_kind: 'dispatch_plan',
+                dispatch_plan_id: 'plan-oneoff-1',
+                dispatch_plan_fingerprint: 'fp-oneoff-1',
+                plan_state: 'consumed',
+                authored_scope: {
+                  source_site: 'jobsdb',
+                  mode: 'all',
+                  classification_ids: [],
+                },
+                readiness: {
+                  status: 'ready',
+                  checked_at: '2026-11-29T07:32:00Z',
+                },
+                resolved_scope: {
+                  source_site: 'jobsdb',
+                  authored_scope: {
+                    source_site: 'jobsdb',
+                    mode: 'all',
+                    classification_ids: [],
+                  },
+                  classification_expansion_hash: 'h1',
+                  query_target_count: 4,
+                  query_targets: [],
+                  selected_classifications: [],
+                },
+              },
+            },
+          },
+          { status: 202 },
+        );
+      }
+
+      // Crawl runs list
+      if (url.startsWith('/api/crawl-jobs/tasks?') || url === '/api/crawl-jobs/tasks') {
+        return jsonResponse(
+          {
+            items: [
+              {
+                crawl_job_id: 'run-1',
+                source_site: 'linkedin',
+                crawl_phase: 'listing',
+                crawl_mode: 'headless',
+                status: 'completed',
+                persisted_status: 'completed',
+                updated_at: '2026-11-29T07:10:00Z',
+                queued_at: '2026-11-29T07:00:00Z',
+                dispatch_plan_id: 'dp-linkedin-001',
+                dispatch_plan_fingerprint: 'fp-sha256-linkedin-001',
+                prefect_flow_run_id: 'flow-run-abc-123',
+                authority: {
+                  authority_kind: 'dispatch_plan',
+                  dispatch_plan_id: 'dp-linkedin-001',
+                  dispatch_plan_fingerprint: 'fp-sha256-linkedin-001',
+                  plan_state: 'consumed',
+                  authored_scope: {
+                    source_site: 'linkedin',
+                    mode: 'all',
+                    classification_ids: [],
+                  },
+                  readiness: {
+                    status: 'ready',
+                    checked_at: '2026-11-29T07:00:00Z',
+                  },
+                  resolved_scope: {
+                    source_site: 'linkedin',
+                    authored_scope: {
+                      source_site: 'linkedin',
+                      mode: 'all',
+                      classification_ids: [],
+                    },
+                    classification_expansion_hash: 'eh1',
+                    query_target_count: 10,
+                    query_targets: [],
+                    selected_classifications: [],
+                  },
+                },
+                listing_completed: true,
+                listing_partial: false,
+                listing_condition_count: 10,
+                listing_natural_condition_count: 10,
+                listing_capped_condition_count: 0,
+              },
+              {
+                crawl_job_id: 'run-manual-1',
+                source_site: 'jobsdb',
+                crawl_phase: 'detail',
+                crawl_mode: 'headed',
+                status: 'manual_action_required',
+                persisted_status: 'manual_action_required',
+                updated_at: '2026-11-29T07:15:00Z',
+                queued_at: '2026-11-29T07:05:00Z',
+                dispatch_plan_id: 'dp-jobsdb-002',
+                dispatch_plan_fingerprint: 'fp-sha256-jobsdb-002',
+                prefect_flow_run_id: 'flow-run-manual-999',
+                prefect_ui_url: 'http://prefect.local:4200/runs/flow-run/flow-run-manual-999',
+                authority: {
+                  authority_kind: 'dispatch_plan',
+                  dispatch_plan_id: 'dp-jobsdb-002',
+                  dispatch_plan_fingerprint: 'fp-sha256-jobsdb-002',
+                  plan_state: 'consumed',
+                  authored_scope: {
+                    source_site: 'jobsdb',
+                    mode: 'all',
+                    classification_ids: [],
+                  },
+                  readiness: {
+                    status: 'ready',
+                    checked_at: '2026-11-29T07:05:00Z',
+                  },
+                  resolved_scope: {
+                    source_site: 'jobsdb',
+                    authored_scope: {
+                      source_site: 'jobsdb',
+                      mode: 'all',
+                      classification_ids: [],
+                    },
+                    classification_expansion_hash: 'eh2',
+                    query_target_count: 5,
+                    query_targets: [],
+                    selected_classifications: [],
+                  },
+                },
+                listing_completed: false,
+                listing_partial: false,
+                listing_condition_count: 0,
+                listing_natural_condition_count: 0,
+                listing_capped_condition_count: 0,
+              },
+              {
+                crawl_job_id: 'run-failed-1',
+                source_site: 'ctgoodjobs',
+                crawl_phase: 'listing',
+                crawl_mode: 'headed',
+                status: 'failed',
+                persisted_status: 'failed',
+                updated_at: '2026-11-29T06:50:00Z',
+                queued_at: '2026-11-29T06:40:00Z',
+                dispatch_plan_id: 'dp-ct-003',
+                dispatch_plan_fingerprint: 'fp-sha256-ct-003',
+                authority: {
+                  authority_kind: 'dispatch_plan',
+                  dispatch_plan_id: 'dp-ct-003',
+                  dispatch_plan_fingerprint: 'fp-sha256-ct-003',
+                  plan_state: 'consumed',
+                  authored_scope: {
+                    source_site: 'ctgoodjobs',
+                    mode: 'all',
+                    classification_ids: [],
+                  },
+                  readiness: {
+                    status: 'ready',
+                    checked_at: '2026-11-29T06:40:00Z',
+                  },
+                  resolved_scope: {
+                    source_site: 'ctgoodjobs',
+                    authored_scope: {
+                      source_site: 'ctgoodjobs',
+                      mode: 'all',
+                      classification_ids: [],
+                    },
+                    classification_expansion_hash: 'eh3',
+                    query_target_count: 2,
+                    query_targets: [],
+                    selected_classifications: [],
+                  },
+                },
+                listing_completed: false,
+                listing_partial: false,
+                listing_condition_count: 0,
+                listing_natural_condition_count: 0,
+                listing_capped_condition_count: 0,
+              },
+            ],
+            total: 3,
+            page: 1,
+            page_size: 15,
+            time_range: 'all',
+            refreshed_at: '2026-11-29T07:30:00Z',
+          },
+          { headers: { 'X-Request-ID': 'req-runs-list-01' } },
+        );
+      }
+
+      // Crawl task detail
+      if (url === '/api/crawl-jobs/tasks/run-1' && method === 'GET') {
+        return jsonResponse(
+          {
+            persisted_status: 'completed',
+            queued_at: '2026-11-29T07:00:00Z',
+            started_at: '2026-11-29T07:01:00Z',
+            completed_at: '2026-11-29T07:10:00Z',
+            updated_at: '2026-11-29T07:10:00Z',
+            actions: [{ action: 'view_logs', enabled: true }],
+            run: {
+              crawl_job_id: 'run-1',
+              source_site: 'linkedin',
+              crawl_phase: 'listing',
+              crawl_mode: 'headless',
+              status: 'completed',
+              trigger_kind: 'scheduled_automation',
+              queued_at: '2026-11-29T07:00:00Z',
+              updated_at: '2026-11-29T07:10:00Z',
+              listing_workload: {
+                page_depth: 10,
+                pages_requested: 10,
+                estimated_max_pages: 10,
+                query_target_count: 10,
+                run_page_cap: 200,
+              },
+              authority: {
+                authority_kind: 'dispatch_plan',
+                dispatch_plan_id: 'dp-linkedin-001',
+                dispatch_plan_fingerprint: 'fp-sha256-linkedin-001',
+                plan_state: 'consumed',
+                authored_scope: {
+                  source_site: 'linkedin',
+                  mode: 'all',
+                  classification_ids: [],
+                },
+                readiness: {
+                  status: 'ready',
+                  checked_at: '2026-11-29T07:00:00Z',
+                },
+                resolved_scope: {
+                  source_site: 'linkedin',
+                  authored_scope: {
+                    source_site: 'linkedin',
+                    mode: 'all',
+                    classification_ids: [],
+                  },
+                  classification_expansion_hash: 'eh1',
+                  query_target_count: 10,
+                  query_targets: [],
+                  selected_classifications: [],
+                },
+              },
+            },
+          },
+          { headers: { 'X-Request-ID': 'req-detail-run-1' } },
+        );
+      }
+
+      if (url === '/api/crawl-jobs/tasks/run-manual-1' && method === 'GET') {
+        return jsonResponse(
+          {
+            persisted_status: 'manual_action_required',
+            queued_at: '2026-11-29T07:05:00Z',
+            started_at: '2026-11-29T07:06:00Z',
+            updated_at: '2026-11-29T07:15:00Z',
+            manual_action_guidance: {
+              source_site: 'jobsdb',
+              message: 'Complete Cloudflare verification in Chrome window.',
+              instructions: [
+                'Open the active browser window and clear verification.',
+                'Click Resume once the job listing page renders.',
+              ],
+              resume_supported: true,
+              resume_strategies: ['fresh_profile', 'reuse_open_browser'],
+              reset_supported: true,
+              profile_scope: 'fresh',
+            },
+            actions: [
+              { action: 'cancel', enabled: true },
+              { action: 'resume_manual_action', enabled: true },
+              { action: 'reset_browser_profile', enabled: true },
+            ],
+            run: {
+              crawl_job_id: 'run-manual-1',
+              source_site: 'jobsdb',
+              crawl_phase: 'detail',
+              crawl_mode: 'headed',
+              status: 'manual_action_required',
+              trigger_kind: 'one_off',
+              queued_at: '2026-11-29T07:05:00Z',
+              updated_at: '2026-11-29T07:15:00Z',
+              authority: {
+                authority_kind: 'dispatch_plan',
+                dispatch_plan_id: 'dp-jobsdb-002',
+                dispatch_plan_fingerprint: 'fp-sha256-jobsdb-002',
+                plan_state: 'consumed',
+                authored_scope: {
+                  source_site: 'jobsdb',
+                  mode: 'all',
+                  classification_ids: [],
+                },
+                readiness: {
+                  status: 'ready',
+                  checked_at: '2026-11-29T07:05:00Z',
+                },
+                resolved_scope: {
+                  source_site: 'jobsdb',
+                  authored_scope: {
+                    source_site: 'jobsdb',
+                    mode: 'all',
+                    classification_ids: [],
+                  },
+                  classification_expansion_hash: 'eh2',
+                  query_target_count: 5,
+                  query_targets: [],
+                  selected_classifications: [],
+                },
+              },
+            },
+          },
+          { headers: { 'X-Request-ID': 'req-detail-manual-1' } },
+        );
+      }
+
+      if (url === '/api/crawl-jobs/tasks/run-failed-1' && method === 'GET') {
+        return jsonResponse(
+          {
+            persisted_status: 'failed',
+            queued_at: '2026-11-29T06:40:00Z',
+            updated_at: '2026-11-29T06:50:00Z',
+            issue: {
+              issue_class: 'network',
+              summary: 'Upstream timeout during listing sweep.',
+            },
+            actions: [{ action: 'view_logs', enabled: true }],
+            run: {
+              crawl_job_id: 'run-failed-1',
+              source_site: 'ctgoodjobs',
+              crawl_phase: 'listing',
+              crawl_mode: 'headed',
+              status: 'failed',
+              trigger_kind: 'one_off',
+              queued_at: '2026-11-29T06:40:00Z',
+              updated_at: '2026-11-29T06:50:00Z',
+              authority: {
+                authority_kind: 'dispatch_plan',
+                dispatch_plan_id: 'dp-ct-003',
+                dispatch_plan_fingerprint: 'fp-sha256-ct-003',
+                plan_state: 'consumed',
+                authored_scope: {
+                  source_site: 'ctgoodjobs',
+                  mode: 'all',
+                  classification_ids: [],
+                },
+                readiness: {
+                  status: 'ready',
+                  checked_at: '2026-11-29T06:40:00Z',
+                },
+                resolved_scope: {
+                  source_site: 'ctgoodjobs',
+                  authored_scope: {
+                    source_site: 'ctgoodjobs',
+                    mode: 'all',
+                    classification_ids: [],
+                  },
+                  classification_expansion_hash: 'eh3',
+                  query_target_count: 2,
+                  query_targets: [],
+                  selected_classifications: [],
+                },
+              },
+            },
+          },
+          { headers: { 'X-Request-ID': 'req-detail-failed-1' } },
+        );
+      }
+
+      // Crawl job events
+      if (url.startsWith('/api/crawl-jobs/run-failed-1/events')) {
+        return jsonResponse({
+          total: 2,
+          events: [
+            {
+              id: 1,
+              crawl_job_id: 'run-failed-1',
+              sequence_no: 1,
+              event_type: 'crawl.started',
+              emitted_by: 'worker',
+              payload: { message: 'Started listing crawl' },
+              created_at: '2026-11-29T06:41:00Z',
+            },
+            {
+              id: 2,
+              crawl_job_id: 'run-failed-1',
+              sequence_no: 7,
+              event_type: 'crawl.failed',
+              emitted_by: 'worker',
+              payload: { error: 'Upstream timeout' },
+              created_at: '2026-11-29T06:50:00Z',
+            },
+          ],
+        });
+      }
+
+      if (/^\/api\/crawl-jobs\/[^/]+\/events/.test(url)) {
+        return jsonResponse({
+          total: 1,
+          events: [
+            {
+              id: 10,
+              crawl_job_id: 'run-1',
+              sequence_no: 1,
+              event_type: 'crawl.completed',
+              emitted_by: 'worker',
+              payload: { message: 'Completed cleanly' },
+              created_at: '2026-11-29T07:10:00Z',
+            },
+          ],
+        });
+      }
+
+      // Crawl job actions
+      if (/^\/api\/crawl-jobs\/[^/]+\/cancel$/.test(url) && method === 'POST') {
+        return jsonResponse({ id: 'run-manual-1', status: 'cancelling' });
+      }
+      if (/^\/api\/crawl-jobs\/[^/]+\/resume$/.test(url) && method === 'POST') {
+        return jsonResponse({ id: 'run-manual-1', status: 'queued' });
+      }
+      if (
+        /^\/api\/crawl-jobs\/[^/]+\/reset-browser-profile$/.test(url) &&
+        method === 'POST'
+      ) {
+        return jsonResponse({ status: 'reset', crawl_job_id: 'run-manual-1' });
+      }
+      if (
+        /^\/api\/crawl-jobs\/[^/]+\/dismiss-failed-attention$/.test(url) &&
+        method === 'POST'
+      ) {
+        return jsonResponse({
+          crawl_job_id: 'run-failed-1',
+          failure_event_sequence: 7,
+          dismissal_event_sequence: 8,
+          replayed: false,
+        });
+      }
+      if (/^\/api\/crawl-jobs\/[^/]+$/.test(url) && method === 'GET') {
+        return jsonResponse({
+          id: 'run-failed-1',
+          source_site: 'ctgoodjobs',
+          status: 'failed',
+          prefect_flow_run_id: null,
+          prefect_ui_url: null,
+        });
+      }
+
+      // Keyword Packs (OfferToday & LinkedIn)
+      const keywordMatch = url.match(
+        /^\/api\/(offertoday|linkedin)-keyword-packs(.*)$/,
+      );
+      if (keywordMatch) {
+        const packSource = keywordMatch[1];
+        const rest = keywordMatch[2];
+        const list =
+          packSource === 'linkedin' ? linkedInEntries : offerTodayEntries;
+
+        const computeCounts = () => {
+          const counts: Record<string, number> = {};
+          for (const item of list) {
+            if (item.enabled) {
+              counts[item.classification_id] =
+                (counts[item.classification_id] ?? 0) + 1;
+            }
+          }
+          return counts;
+        };
+
+        if (rest === '' && method === 'GET') {
+          return jsonResponse({
+            items: [...list],
+            enabled_counts: computeCounts(),
+            catalog_fingerprint: `cat-fp-${packSource}-v1`,
+            catalog_updated_at: '2026-11-29T07:00:00Z',
+          });
+        }
+
+        if (rest === '/csv' && method === 'GET') {
+          return csvResponse(
+            'classification_id,keyword,enabled,notes\n',
+            `${packSource}-keyword-packs.csv`,
+          );
+        }
+
+        if (rest === '/csv/preview' && method === 'POST') {
+          return jsonResponse({
+            valid: true,
+            csv_hash: `csv-hash-${packSource}-1`,
+            confirmation_token: `csv-confirm-${packSource}-1`,
+            diff: [{ action: 'add', keyword: 'mlops' }],
+            errors: [],
+            warnings: [],
+            resulting_enabled_counts: { [`${packSource}:it`]: 2 },
+            workload_impact: { total_enabled: 2 },
+          });
+        }
+
+        if (rest === '/csv/confirm' && method === 'POST') {
+          return jsonResponse({
+            added: 1,
+            updated: 0,
+            disabled: 0,
+            csv_hash: `csv-hash-${packSource}-1`,
+            resulting_enabled_counts: { [`${packSource}:it`]: 2 },
+          });
+        }
+
+        if (rest === '/entries' && method === 'POST') {
+          const req = parsedBody as {
+            classification_id: string;
+            keyword: string;
+            enabled: boolean;
+            notes: string;
+          };
+          const created: KeywordEntry = {
+            id: `${packSource}-kw-${list.length + 10}`,
+            classification_id: req.classification_id,
+            classification_label:
+              req.classification_id.endsWith(':finance')
+                ? 'Banking & Finance'
+                : 'Information Technology',
+            keyword: req.keyword,
+            normalized_keyword: req.keyword.toLowerCase(),
+            enabled: req.enabled,
+            notes: req.notes,
+            updated_at: '2026-11-29T07:35:00Z',
+          };
+          list.push(created);
+          return jsonResponse(
+            {
+              action: 'add',
+              catalog_fingerprint: `cat-fp-${packSource}-v2`,
+              enabled_counts: computeCounts(),
+              entry: created,
+              mutation_hash: 'mut-add-1',
+            },
+            { status: 201 },
+          );
+        }
+
+        const entryMatch = rest.match(/^\/entries\/([^/]+)$/);
+        if (entryMatch) {
+          const entryId = decodeURIComponent(entryMatch[1]);
+          const idx = list.findIndex((item) => item.id === entryId);
+          if (method === 'PATCH' && idx >= 0) {
+            const patch = parsedBody as {
+              keyword?: string;
+              enabled?: boolean;
+              notes?: string;
+            };
+            const updated: KeywordEntry = {
+              ...list[idx],
+              ...(patch.keyword !== undefined
+                ? {
+                    keyword: patch.keyword,
+                    normalized_keyword: patch.keyword.toLowerCase(),
+                  }
+                : {}),
+              ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+              ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+            };
+            list[idx] = updated;
+            return jsonResponse({
+              action: 'update',
+              catalog_fingerprint: `cat-fp-${packSource}-v3`,
+              enabled_counts: computeCounts(),
+              entry: updated,
+              mutation_hash: 'mut-upd-1',
+            });
+          }
+          if (method === 'DELETE' && idx >= 0) {
+            list.splice(idx, 1);
+            return jsonResponse({
+              action: 'delete',
+              deleted_entry_id: entryId,
+              catalog_fingerprint: `cat-fp-${packSource}-v4`,
+              enabled_counts: computeCounts(),
+              entry: null,
+              mutation_hash: 'mut-del-1',
+            });
+          }
+        }
+      }
+
+      // Scraper Pacing
+      if (url === '/api/settings/scraper-pacing' && method === 'GET') {
+        return jsonResponse({
+          active_detail_task_count: 1,
+          items: Object.values(pacingBySource),
+        });
+      }
+
+      const pacingUpdateMatch = url.match(
+        /^\/api\/settings\/scraper-pacing\/([^/]+)$/,
+      );
+      if (pacingUpdateMatch && method === 'PUT') {
+        const sourceSite = decodeURIComponent(pacingUpdateMatch[1]);
+        const update = parsedBody as {
+          interval_min_seconds: number;
+          interval_max_seconds: number;
+          burst_size: number;
+          burst_pause_seconds: number;
+        };
+        pacingBySource[sourceSite] = { source_site: sourceSite, ...update };
+        return jsonResponse(pacingBySource[sourceSite]);
+      }
+
+      const pacingResetMatch = url.match(
+        /^\/api\/settings\/scraper-pacing\/([^/]+)\/reset$/,
+      );
+      if (pacingResetMatch && method === 'POST') {
+        const sourceSite = decodeURIComponent(pacingResetMatch[1]);
+        pacingBySource[sourceSite] = {
+          source_site: sourceSite,
+          interval_min_seconds: 1,
+          interval_max_seconds: 3,
+          burst_size: 20,
+          burst_pause_seconds: 30,
+        };
+        return jsonResponse(pacingBySource[sourceSite]);
+      }
+
+      // Proxy Policy + Capabilities fallback
+      if (url === '/api/settings/proxy-policy' && method === 'GET') {
+        if (overrides?.proxyPolicyStatus && overrides.proxyPolicyStatus >= 400) {
+          return jsonResponse(
+            { detail: 'Not found' },
+            { status: overrides.proxyPolicyStatus },
+          );
+        }
+        return jsonResponse(proxyPolicyPayload);
+      }
+
+      if (url === '/api/capabilities' && method === 'GET') {
+        return jsonResponse({ proxy_policy: proxyPolicyPayload });
+      }
+
+      return jsonResponse({ detail: `Unhandled ${method} ${url}` }, { status: 404 });
+    },
+  );
+
+  return { fetchMock, calls };
+}
+
+class ResizeObserverMock {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+
+describe('CollectionWorkspace', () => {
+  beforeEach(() => {
+    vi.restoreAllMocks();
+    vi.stubGlobal('ResizeObserver', ResizeObserverMock);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('switches across all 4 tabs, fires onTabChange, and respects Quiet Health', async () => {
+    const { fetchMock } = createApiMock();
+    vi.stubGlobal('fetch', fetchMock);
+    const onTabChange = vi.fn();
+    const user = userEvent.setup();
+
+    renderCollectionWorkspace({ initialTab: 'automations', onTabChange });
+
+    // Automations tab is visible by default with all 5 active sources
+    expect(await screen.findByText('Morning jobsdb sweep')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /JobsDB/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /JobStreet SG/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /CTgoodjobs/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /OfferToday/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /LinkedIn Jobs/i }),
+    ).toBeInTheDocument();
+
+    // Quiet Health: zero defensive telemetry banners or review lockouts
+    expect(screen.queryByText(/Read status: Current/i)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/I have reviewed current runs/i),
+    ).not.toBeInTheDocument();
+
+    // Switch to Crawl Runs
+    await user.click(screen.getByRole('tab', { name: /Crawl Runs/i }));
+    expect(onTabChange).toHaveBeenCalledWith('runs');
+    expect(
+      await screen.findByRole('link', { name: /Open in Prefect UI/i }),
+    ).toBeInTheDocument();
+
+    // Switch to Keywords
+    await user.click(screen.getByRole('tab', { name: /Keywords/i }));
+    expect(onTabChange).toHaveBeenCalledWith('keywords');
+    expect(await screen.findByText('cloud engineer')).toBeInTheDocument();
+
+    // Switch to Pacing & Proxy
+    await user.click(screen.getByRole('tab', { name: /Pacing & Proxy/i }));
+    expect(onTabChange).toHaveBeenCalledWith('pacing');
+    expect(
+      await screen.findByText('Source-Aware Proxy Policy'),
+    ).toBeInTheDocument();
+  });
+
+  it('supports automations source switching, lifecycle actions, schedule creation sheet, and one-off dispatch', async () => {
+    const { fetchMock, calls } = createApiMock();
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    renderCollectionWorkspace({ initialTab: 'automations' });
+
+    expect(await screen.findByText('Morning jobsdb sweep')).toBeInTheDocument();
+
+    // Switch source to LinkedIn Jobs
+    await user.click(screen.getByRole('button', { name: /LinkedIn Jobs/i }));
+    expect(
+      await screen.findByText('Morning linkedin sweep'),
+    ).toBeInTheDocument();
+
+    // Pause an active schedule
+    await user.click(screen.getByRole('button', { name: /^Pause$/i }));
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'POST' &&
+            call.url === '/api/automations/auto-1/pause',
+        ),
+      ).toBe(true);
+    });
+
+    // Open New Schedule Sheet -> Review -> Create
+    await user.click(screen.getByRole('button', { name: /New Schedule/i }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(
+      within(dialog).getByLabelText(/Schedule Name/i),
+      'Nightly LinkedIn IT',
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: /Review Schedule/i }),
+    );
+    expect(
+      await within(dialog).findByText(/Schedule Review Ready/i),
+    ).toBeInTheDocument();
+    await user.click(
+      within(dialog).getByRole('button', { name: /Create Schedule/i }),
+    );
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) => call.method === 'POST' && call.url === '/api/automations',
+        ),
+      ).toBe(true);
+    });
+
+    // Open Run Once Sheet -> Prepare Plan -> Dispatch Run
+    await user.click(screen.getByRole('button', { name: /Run Once/i }));
+    const runDialog = await screen.findByRole('dialog');
+    await user.click(
+      within(runDialog).getByRole('button', { name: /Prepare Plan/i }),
+    );
+    expect(
+      await within(runDialog).findByText(/Dispatch Plan Prepared/i),
+    ).toBeInTheDocument();
+    await user.click(
+      within(runDialog).getByRole('button', { name: /Dispatch Run/i }),
+    );
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'POST' &&
+            call.url === '/api/dispatch-plans/plan-oneoff-1/dispatch',
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('supports archived schedule restore and permanent delete review flow', async () => {
+    const { fetchMock, calls } = createApiMock();
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    renderCollectionWorkspace({ initialTab: 'automations' });
+
+    expect(await screen.findByText('Morning jobsdb sweep')).toBeInTheDocument();
+
+    // Expand Archived Schedules collapsible
+    await user.click(
+      screen.getByRole('button', { name: /Archived Schedules/i }),
+    );
+    expect(screen.getByText('Legacy Weekend Crawl')).toBeInTheDocument();
+
+    // Restore archived schedule
+    await user.click(screen.getByRole('button', { name: /^Restore$/i }));
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'POST' &&
+            call.url === '/api/automations/auto-archived-1/restore',
+        ),
+      ).toBe(true);
+    });
+
+    // Permanent delete -> review impact -> confirm delete
+    await user.click(screen.getByRole('button', { name: /^Delete$/i }));
+    const confirmDialog = await screen.findByRole('dialog');
+    expect(
+      await within(confirmDialog).findByText(/Historical crawl runs preserved/i),
+    ).toBeInTheDocument();
+    await user.click(
+      within(confirmDialog).getByRole('button', { name: /Delete Permanently/i }),
+    );
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'DELETE' &&
+            call.url === '/api/automations/auto-archived-1' &&
+            (call.body as { review_token?: string })?.review_token ===
+              'del-token-999',
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('renders Prefect UI links, collapsed-by-default TechnicalDetails, Manual Action Recovery only for manual_action_required, and run actions', async () => {
+    const { fetchMock, calls } = createApiMock();
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    renderCollectionWorkspace({ initialTab: 'runs' });
+
+    // First run (run-1, completed) has prefect_flow_run_id fallback URL
+    const prefectLink = await screen.findByRole('link', {
+      name: /Open in Prefect UI/i,
+    });
+    expect(prefectLink).toHaveAttribute(
+      'href',
+      'http://127.0.0.1:4200/runs/flow-run/flow-run-abc-123',
+    );
+
+    // Manual Action Recovery MUST NOT appear for completed run
+    expect(
+      screen.queryByText(/Manual Action Recovery/i),
+    ).not.toBeInTheDocument();
+
+    // Technical Details starts collapsed; fingerprint & plan ID hidden until expanded
+    expect(
+      screen.queryByText('fp-sha256-linkedin-001'),
+    ).not.toBeInTheDocument();
+    await user.click(
+      screen.getByRole('button', { name: /Technical Details/i }),
+    );
+    expect(screen.getByText('dp-linkedin-001')).toBeInTheDocument();
+    expect(screen.getByText('fp-sha256-linkedin-001')).toBeInTheDocument();
+    expect(screen.getByText('consumed')).toBeInTheDocument();
+    expect(screen.getByText('flow-run-abc-123')).toBeInTheDocument();
+    expect(screen.getByText('req-detail-run-1')).toBeInTheDocument();
+
+    // Select manual_action_required run -> shows custom prefect_ui_url + Manual Action Recovery
+    await user.click(
+      screen.getByRole('button', { name: /JobsDB.*Manual Action Required/i }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByRole('link', { name: /Open in Prefect UI/i }),
+      ).toHaveAttribute(
+        'href',
+        'http://prefect.local:4200/runs/flow-run/flow-run-manual-999',
+      );
+    });
+    expect(screen.getByText(/Manual Action Recovery/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Complete Cloudflare verification/i),
+    ).toBeInTheDocument();
+
+    // Trigger Resume and Reset Browser Profile
+    await user.click(screen.getByRole('button', { name: /^Resume Run$/i }));
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'POST' &&
+            call.url === '/api/crawl-jobs/run-manual-1/resume',
+        ),
+      ).toBe(true);
+    });
+
+    await user.click(
+      screen.getByRole('button', { name: /^Reset Browser Profile$/i }),
+    );
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'POST' &&
+            call.url === '/api/crawl-jobs/run-manual-1/reset-browser-profile',
+        ),
+      ).toBe(true);
+    });
+
+    // Select failed run -> Dismiss Failed Attention sends expected_failure_event_sequence from events
+    await user.click(
+      screen.getByRole('button', { name: /CTgoodjobs.*Failed/i }),
+    );
+    const dismissBtn = await screen.findByRole('button', {
+      name: /Dismiss Failed Attention/i,
+    });
+    await user.click(dismissBtn);
+    await waitFor(() => {
+      const dismissCall = calls.find(
+        (call) =>
+          call.method === 'POST' &&
+          call.url === '/api/crawl-jobs/run-failed-1/dismiss-failed-attention',
+      );
+      expect(dismissCall?.body).toEqual({
+        expected_failure_event_sequence: 7,
+      });
+    });
+
+    // Smart polling helper verifies polling activates ONLY for active/cancelling runs
+    expect(
+      hasActiveOrCancellingRuns([
+        { status: 'completed', persisted_status: 'completed' },
+        { status: 'failed', persisted_status: 'failed' },
+      ]),
+    ).toBe(false);
+    expect(
+      hasActiveOrCancellingRuns([
+        { status: 'cancelling', persisted_status: 'cancelling' },
+      ]),
+    ).toBe(true);
+    expect(resolvePrefectUrl(null, 'run-xyz')).toBe(
+      'http://127.0.0.1:4200/runs/flow-run/run-xyz',
+    );
+  });
+
+  it('supports inline OfferToday & LinkedIn keyword toggle, add, edit, delete, and CSV preview/confirm', async () => {
+    const { fetchMock, calls } = createApiMock();
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    renderCollectionWorkspace({ initialTab: 'keywords' });
+
+    // OfferToday loaded initially with enabled count badge X / 150
+    expect(await screen.findByText('cloud engineer')).toBeInTheDocument();
+    expect(screen.getByText('1 / 150 enabled')).toBeInTheDocument();
+
+    // Toggle existing keyword switch (PATCH /api/offertoday-keyword-packs/entries/ot-kw-1)
+    await user.click(
+      screen.getByRole('switch', { name: /Toggle cloud engineer/i }),
+    );
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'PATCH' &&
+            call.url === '/api/offertoday-keyword-packs/entries/ot-kw-1' &&
+            (call.body as { enabled?: boolean })?.enabled === false,
+        ),
+      ).toBe(true);
+    });
+
+    // Add Keyword inline (POST /api/offertoday-keyword-packs/entries)
+    await user.click(screen.getByRole('button', { name: /Add Keyword/i }));
+    await user.type(screen.getByLabelText(/New keyword text/i), 'data engineer');
+    await user.type(
+      screen.getByLabelText(/New keyword notes/i),
+      'High priority HK',
+    );
+    await user.click(screen.getByRole('button', { name: /Save Keyword/i }));
+    expect(await screen.findByText('data engineer')).toBeInTheDocument();
+    expect(
+      calls.some(
+        (call) =>
+          call.method === 'POST' &&
+          call.url === '/api/offertoday-keyword-packs/entries',
+      ),
+    ).toBe(true);
+
+    // Edit Keyword inline (PATCH /api/offertoday-keyword-packs/entries/...)
+    await user.click(
+      screen.getByRole('button', { name: /Edit data engineer/i }),
+    );
+    const editInput = screen.getByLabelText(/Edit keyword data engineer/i);
+    await user.clear(editInput);
+    await user.type(editInput, 'senior data engineer');
+    await user.click(
+      screen.getByRole('button', { name: /Save data engineer/i }),
+    );
+    expect(await screen.findByText('senior data engineer')).toBeInTheDocument();
+
+    // Delete Keyword inline (DELETE /api/offertoday-keyword-packs/entries/...)
+    await user.click(
+      screen.getByRole('button', { name: /Delete senior data engineer/i }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.queryByText('senior data engineer'),
+      ).not.toBeInTheDocument();
+    });
+
+    // Switch to LinkedIn keyword packs & run Bulk CSV Download + Preview -> Confirm flow
+    await user.click(screen.getByRole('button', { name: /^LinkedIn$/i }));
+    expect(await screen.findByText('platform engineer')).toBeInTheDocument();
+    expect(screen.getByText('1 / 150 enabled')).toBeInTheDocument();
+
+    // Live search filtering
+    await user.type(screen.getByLabelText(/Search keywords/i), 'nonexistent');
+    expect(
+      screen.getByText(/No keywords match the current filter/i),
+    ).toBeInTheDocument();
+    await user.clear(screen.getByLabelText(/Search keywords/i));
+    expect(screen.getByText('platform engineer')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^Download CSV$/i }));
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'GET' &&
+            call.url === '/api/linkedin-keyword-packs/csv',
+        ),
+      ).toBe(true);
+    });
+
+    await user.click(screen.getByRole('button', { name: /^Bulk CSV$/i }));
+    await user.type(
+      screen.getByLabelText(/CSV Content/i),
+      'classification_id,keyword,enabled,notes\nlinkedin:it,mlops,true,New pack',
+    );
+    await user.click(screen.getByRole('button', { name: /Preview CSV/i }));
+    expect(await screen.findByText(/CSV Preview Result/i)).toBeInTheDocument();
+    expect(screen.getByText(/Changes detected: 1/i)).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole('button', { name: /Confirm CSV Import/i }),
+    );
+    expect(
+      await screen.findByText(/CSV import applied: 1 added/i),
+    ).toBeInTheDocument();
+    expect(
+      calls.some(
+        (call) =>
+          call.method === 'POST' &&
+          call.url === '/api/linkedin-keyword-packs/csv/confirm',
+      ),
+    ).toBe(true);
+  });
+
+  it('saves and resets scraper pacing and displays proxy policy (including capabilities fallback)', async () => {
+    const { fetchMock, calls } = createApiMock({ proxyPolicyStatus: 404 });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    renderCollectionWorkspace({ initialTab: 'pacing' });
+
+    // All 5 active sources appear in Scraper Pacing & Proxy Policy
+    expect(
+      await screen.findByLabelText('LinkedIn Jobs Min Interval'),
+    ).toHaveValue(2);
+
+    // Update LinkedIn pacing & Save
+    const minInput = screen.getByLabelText('LinkedIn Jobs Min Interval');
+    await user.clear(minInput);
+    await user.type(minInput, '3');
+    await user.click(
+      screen.getByRole('button', { name: /Save LinkedIn Jobs pacing/i }),
+    );
+    await waitFor(() => {
+      const putCall = calls.find(
+        (call) =>
+          call.method === 'PUT' &&
+          call.url === '/api/settings/scraper-pacing/linkedin',
+      );
+      expect(putCall?.body).toMatchObject({
+        interval_min_seconds: 3,
+        interval_max_seconds: 5,
+      });
+    });
+
+    // Reset LinkedIn pacing
+    await user.click(
+      screen.getByRole('button', { name: /Reset LinkedIn Jobs pacing/i }),
+    );
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (call) =>
+            call.method === 'POST' &&
+            call.url === '/api/settings/scraper-pacing/linkedin/reset',
+        ),
+      ).toBe(true);
+    });
+
+    // Proxy Policy fell back to /api/capabilities and shows all routing modes + lease counts
+    expect(
+      calls.some((call) => call.url === '/api/capabilities'),
+    ).toBe(true);
+    const jobsdbProxyCard = screen.getByLabelText('JobsDB proxy policy');
+    expect(within(jobsdbProxyCard).getByText('Sticky Session')).toBeInTheDocument();
+    expect(
+      within(jobsdbProxyCard).getAllByText('sticky_session').length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(within(jobsdbProxyCard).getByText('2')).toBeInTheDocument();
+
+    const linkedinProxyCard = screen.getByLabelText(
+      'LinkedIn Jobs proxy policy',
+    );
+    expect(
+      within(linkedinProxyCard).getByText('Rotating Request'),
+    ).toBeInTheDocument();
+    expect(
+      within(linkedinProxyCard).getAllByText('rotating_request').length,
+    ).toBeGreaterThanOrEqual(2);
+    expect(within(linkedinProxyCard).getByText('5')).toBeInTheDocument();
+
+    const offertodayProxyCard = screen.getByLabelText(
+      'OfferToday proxy policy',
+    );
+    expect(
+      within(offertodayProxyCard).getByText('Direct / Static Only'),
+    ).toBeInTheDocument();
+    expect(
+      within(offertodayProxyCard).getAllByText('direct_or_static_only').length,
+    ).toBeGreaterThanOrEqual(2);
+  });
+});

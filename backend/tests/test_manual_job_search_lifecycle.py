@@ -7,7 +7,7 @@ from threading import Event
 import time
 from io import StringIO
 import os
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient

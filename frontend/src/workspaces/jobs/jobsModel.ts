@@ -168,7 +168,7 @@ export function filtersFromRouteSearch(search: JobsRouteSearch): JobsFilterState
 
 export function routeSearchFromFilters(
   filters: JobsFilterState,
-  extras?: { drawer?: 'add' | 'edit'; job_id?: string },
+  extras?: { drawer?: 'add' | 'edit'; intake?: string; job_id?: string },
 ): JobsRouteSearch {
   const next: JobsRouteSearch = {};
   if (filters.q.trim()) next.q = filters.q.trim();
@@ -188,6 +188,7 @@ export function routeSearchFromFilters(
   if (parsedMax !== null) next.max_salary = parsedMax;
 
   if (extras?.drawer) next.drawer = extras.drawer;
+  if (extras?.intake) next.intake = extras.intake;
   if (extras?.job_id) next.job_id = extras.job_id;
   return next;
 }
