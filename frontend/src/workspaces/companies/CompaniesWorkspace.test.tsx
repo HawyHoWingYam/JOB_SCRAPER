@@ -116,7 +116,7 @@ function makeGroupedSampleCompanies() {
       primary_industry_label_zh_hk: '企業軟件與 SaaS',
       industry_override_by_operator: false,
       employer_kind_override_by_operator: false,
-      job_count: 14,
+      job_count: 22,
       ai_description: 'Enterprise cloud infrastructure and SaaS platform.',
       ai_description_updated_at: '2026-11-28T10:00:00Z',
       created_at: '2026-11-20T00:00:00Z',
@@ -139,7 +139,7 @@ function makeGroupedSampleCompanies() {
       primary_industry_label_zh_hk: '企業軟件與 SaaS',
       industry_override_by_operator: false,
       employer_kind_override_by_operator: false,
-      job_count: 8,
+      job_count: 22,
       ai_description: null,
       ai_description_updated_at: null,
       created_at: '2026-11-21T00:00:00Z',
@@ -339,7 +339,7 @@ describe('CompaniesWorkspace', () => {
         'Technology & Software › Enterprise Software & SaaS',
       ),
     ).toBeInTheDocument();
-    // Summed job count across HK (14) + SG (8) = 22
+    // Canonical siblings carrying aggregated job_count: 22 render 22 jobs (not double-counted 44)
     expect(within(acmeCard).getByText('22 jobs')).toBeInTheDocument();
 
     const agencyCard = screen
@@ -371,7 +371,7 @@ describe('CompaniesWorkspace', () => {
     ) as Record<string, string>;
     expect(searchPayload).toEqual({
       company_id: '11111111-1111-4111-8111-111111111111',
-      q: 'Acme Cloud',
+      company_name: 'Acme Cloud',
     });
   });
 
@@ -723,6 +723,7 @@ describe('CompaniesWorkspace', () => {
   it('supports 1-click Enrich Description on a company card and Retry Failed on a failed AI run', async () => {
     const user = userEvent.setup();
     const postCalls: string[] = [];
+    const mutableMichaelPage = { ...makeGroupedSampleCompanies()[2] };
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = new URL(
@@ -775,7 +776,7 @@ describe('CompaniesWorkspace', () => {
 
       if (url.pathname === '/api/companies' && method === 'GET') {
         return jsonResponse({
-          items: [makeGroupedSampleCompanies()[2]],
+          items: [mutableMichaelPage],
           total: 1,
           page: 1,
           page_size: 25,
@@ -789,6 +790,8 @@ describe('CompaniesWorkspace', () => {
         method === 'POST'
       ) {
         postCalls.push(url.pathname);
+        mutableMichaelPage.ai_description =
+          'Global recruitment agency serving HK and SG.';
         return jsonResponse({
           company_id: '33333333-3333-4333-8333-333333333333',
           ai_description: 'Global recruitment agency serving HK and SG.',
@@ -932,5 +935,121 @@ describe('CompaniesWorkspace', () => {
       ).toBe(true);
     });
     expect(screen.getByRole('button', { name: 'Acme Cloud' })).toBeInTheDocument();
+  });
+
+  it('sends ONLY modified fields on classification PATCH, invalidates jobs & overview caches, and syncs cleared route search params on navigation', async () => {
+    const user = userEvent.setup();
+    const companies = makeGroupedSampleCompanies();
+    const patchBodies: Array<Record<string, unknown>> = [];
+    const invalidatedKeys: string[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+      const method = (init?.method ?? 'GET').toUpperCase();
+
+      if (url.pathname === '/api/companies/industries') {
+        return jsonResponse({
+          industries: [
+            {
+              code: 'technology_software',
+              parent_code: null,
+              level: 1,
+              name_en: 'Technology & Software',
+              name_zh_hk: '科技與軟件',
+              children: [
+                {
+                  code: 'tech_enterprise_saas',
+                  parent_code: 'technology_software',
+                  level: 2,
+                  name_en: 'Enterprise Software & SaaS',
+                  name_zh_hk: '企業軟件與 SaaS',
+                  children: [],
+                },
+              ],
+            },
+          ],
+        });
+      }
+      if (url.pathname === '/api/companies/enrichment-runs/current') {
+        return jsonResponse(null);
+      }
+      if (url.pathname === '/api/companies' && method === 'GET') {
+        return jsonResponse({
+          items: companies,
+          total: companies.length,
+          page: 1,
+          page_size: 25,
+          total_pages: 1,
+        });
+      }
+      if (
+        url.pathname ===
+          '/api/companies/11111111-1111-4111-8111-111111111111/classification' &&
+        method === 'PATCH'
+      ) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<
+          string,
+          unknown
+        >;
+        patchBodies.push(body);
+        return jsonResponse({
+          id: '11111111-1111-4111-8111-111111111111',
+          canonical_employer_id: 'ce-acme-cloud',
+          employer_kind: body.employer_kind ?? 'direct',
+          primary_industry_code: 'tech_enterprise_saas',
+          employer_kind_override_by_operator: true,
+          industry_override_by_operator: false,
+        });
+      }
+      return jsonResponse({}, { status: 404 });
+    });
+
+    const { queryClient, router } = renderCompaniesWorkspace({
+      initialPath:
+        '/companies?company_id=11111111-1111-4111-8111-111111111111&country=SG&employer_kind=direct&industry=tech_enterprise_saas',
+      enrichmentPollIntervalMs: 60_000,
+    });
+    const invalidateSpy = vi
+      .spyOn(queryClient, 'invalidateQueries')
+      .mockImplementation(async (filters) => {
+        if (filters?.queryKey) {
+          invalidatedKeys.push(JSON.stringify(filters.queryKey));
+        }
+      });
+
+    // Sheet opens automatically from ?company_id=... and changing ONLY employer_kind omits primary_industry_code
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByRole('heading', { name: 'Acme Cloud' }),
+    ).toBeInTheDocument();
+    await user.selectOptions(
+      within(dialog).getByLabelText('Employer Kind'),
+      'agency',
+    );
+    await user.click(
+      within(dialog).getByRole('button', { name: /Save Classification/i }),
+    );
+
+    await waitFor(() => expect(patchBodies).toHaveLength(1));
+    expect(patchBodies[0]).toEqual({ employer_kind: 'agency' });
+    expect(patchBodies[0]).not.toHaveProperty('primary_industry_code');
+
+    expect(invalidatedKeys).toContain(JSON.stringify(['jobs', 'search']));
+    expect(invalidatedKeys).toContain(JSON.stringify(['jobs', 'detail']));
+    expect(invalidatedKeys).toContain(JSON.stringify(['overview', 'facets']));
+
+    // Navigating back to /companies (clearing all params) closes drawer and resets filters
+    await router.navigate({ to: '/companies', search: {} });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(screen.getByLabelText('Filter by country')).toHaveValue('all');
+    expect(screen.getByLabelText('Filter by employer kind')).toHaveValue('all');
+    expect(screen.getByLabelText('Filter by industry sector')).toHaveValue('');
+
+    invalidateSpy.mockRestore();
   });
 });

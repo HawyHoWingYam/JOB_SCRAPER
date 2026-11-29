@@ -198,6 +198,77 @@ export interface EmployerSearchMatch {
   employer_kind?: 'direct' | 'agency' | string | null;
 }
 
+export type LeadDiscoveryProviderName = 'serper' | 'brave' | 'apify';
+
+export interface LeadDiscoveryProviderInfo {
+  configured: boolean;
+  env_var: string;
+}
+
+export interface LeadDiscoveryProvidersResponse {
+  configured_providers: string[];
+  default_provider: string;
+  providers: Record<string, LeadDiscoveryProviderInfo>;
+  linkedin_live_browser?: {
+    available: boolean;
+    status: string;
+    browser_profile_path?: string | null;
+  };
+  manual_ingest_available?: boolean;
+}
+
+export interface LeadTriageTriggerRequest {
+  queries?: string[];
+  provider?: LeadDiscoveryProviderName | null;
+  limit_per_query?: number;
+  include_pending?: boolean;
+}
+
+export interface LeadTriageTriggerResponse {
+  status: string;
+  triggered?: boolean;
+  execution?: string;
+  provider?: string;
+  queries?: string[];
+  include_pending?: boolean;
+  flow_run_id?: string | null;
+  prefect_ui_url?: string | null;
+  reason?: string | null;
+  discovered_count?: number;
+  ingested_count?: number;
+  triaged_count?: number;
+  leads_created?: number;
+  auto_promoted_count?: number;
+}
+
+export interface ManualSocialPostIngestItem {
+  post_url: string;
+  raw_text?: string | null;
+  author_name?: string | null;
+  author_headline?: string | null;
+}
+
+export interface ManualSocialPostIngestRequest {
+  posts: ManualSocialPostIngestItem[];
+  run_triage?: boolean;
+}
+
+export interface ManualSocialPostIngestSkipped {
+  post_url: string;
+  reason: string;
+  message: string;
+}
+
+export interface ManualSocialPostIngestResponse {
+  ingested_count: number;
+  duplicate_count: number;
+  skipped: ManualSocialPostIngestSkipped[];
+  post_ids: string[];
+  triage_results: Array<Record<string, unknown>>;
+  leads_created: number;
+  auto_promoted_count: number;
+}
+
 export interface ApiErrorSummary {
   message: string;
   status: number | null;

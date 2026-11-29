@@ -155,8 +155,8 @@ export interface CompanyEnrichmentDescriptionResult {
 }
 
 export interface CompanyClassificationPayload {
-  employer_kind: EmployerKind;
-  primary_industry_code: string | null;
+  employer_kind?: EmployerKind;
+  primary_industry_code?: string | null;
 }
 
 export interface CompanyClassificationResponse {

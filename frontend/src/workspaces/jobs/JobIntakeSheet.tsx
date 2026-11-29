@@ -138,6 +138,8 @@ function extractDuplicateToken(error: unknown): string | null {
   };
   if (candidate.status !== 409) return null;
   const token =
+    candidate.details?.confirmation ??
+    candidate.detail?.confirmation ??
     candidate.details?.duplicate_confirmation ??
     candidate.detail?.duplicate_confirmation;
   return typeof token === 'string' && token.length === 64 ? token : null;
@@ -221,13 +223,18 @@ function JobIntakeSheetBody({
   React.useEffect(() => {
     if (!open || !registerExitGuard) return undefined;
     return registerExitGuard(() => {
-      if (!isDirty) return true;
+      if (savedSuccessfullyRef.current || !isDirty) return true;
       return window.confirm('Discard unsaved job changes?');
     });
   }, [isDirty, open, registerExitGuard]);
 
   const handleOpenChange = (nextOpen: boolean) => {
-    if (!nextOpen && isDirty && !saveMutation.isPending) {
+    if (
+      !nextOpen &&
+      !savedSuccessfullyRef.current &&
+      isDirty &&
+      !saveMutation.isPending
+    ) {
       const confirmed = window.confirm('Discard unsaved job changes?');
       if (!confirmed) return;
     }

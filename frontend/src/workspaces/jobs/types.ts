@@ -19,7 +19,8 @@ export type BackendSourceSite =
   | 'ctgoodjobs'
   | 'offertoday'
   | 'linkedin'
-  | 'manual';
+  | 'manual'
+  | 'social_post';
 
 export type EffectiveCurrency = '' | 'HKD' | 'SGD' | 'USD';
 

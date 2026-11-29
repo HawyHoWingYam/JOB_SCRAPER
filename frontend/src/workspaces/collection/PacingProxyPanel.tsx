@@ -115,17 +115,45 @@ export function PacingProxyPanel() {
 
   const handleSavePacing = async (sourceSite: ActiveSourceSite) => {
     const draft = drafts[sourceSite];
-    const minInterval = Number(draft.interval_min_seconds);
-    const maxInterval = Number(draft.interval_max_seconds);
-    const burstSize = Number.parseInt(draft.burst_size, 10);
-    const burstPause = Number(draft.burst_pause_seconds);
+    const minStr = draft.interval_min_seconds.trim();
+    const maxStr = draft.interval_max_seconds.trim();
+    const burstSizeStr = draft.burst_size.trim();
+    const burstPauseStr = draft.burst_pause_seconds.trim();
+
+    if (!minStr || !maxStr || !burstSizeStr || !burstPauseStr) {
+      setSourceFeedback((prev) => ({
+        ...prev,
+        [sourceSite]: {
+          kind: 'error',
+          text: 'All pacing fields are required.',
+        },
+      }));
+      return;
+    }
+
+    const minInterval = Number(minStr);
+    const maxInterval = Number(maxStr);
+    const burstSize = Number(burstSizeStr);
+    const burstPause = Number(burstPauseStr);
 
     if (
       !Number.isFinite(minInterval) ||
-      minInterval < 0 ||
+      minInterval < 0.1 ||
+      minInterval > 60 ||
       !Number.isFinite(maxInterval) ||
-      maxInterval < minInterval
+      maxInterval < 0.1 ||
+      maxInterval > 60
     ) {
+      setSourceFeedback((prev) => ({
+        ...prev,
+        [sourceSite]: {
+          kind: 'error',
+          text: 'Min and max interval must be between 0.1 and 60 seconds.',
+        },
+      }));
+      return;
+    }
+    if (maxInterval < minInterval) {
       setSourceFeedback((prev) => ({
         ...prev,
         [sourceSite]: {
@@ -135,22 +163,30 @@ export function PacingProxyPanel() {
       }));
       return;
     }
-    if (!Number.isSafeInteger(burstSize) || burstSize < 1) {
+    if (
+      !Number.isSafeInteger(burstSize) ||
+      burstSize < 1 ||
+      burstSize > 1000
+    ) {
       setSourceFeedback((prev) => ({
         ...prev,
         [sourceSite]: {
           kind: 'error',
-          text: 'Burst size must be a whole number of at least 1.',
+          text: 'Burst size must be a whole number between 1 and 1000.',
         },
       }));
       return;
     }
-    if (!Number.isFinite(burstPause) || burstPause < 0) {
+    if (
+      !Number.isFinite(burstPause) ||
+      burstPause < 0 ||
+      burstPause > 3600
+    ) {
       setSourceFeedback((prev) => ({
         ...prev,
         [sourceSite]: {
           kind: 'error',
-          text: 'Burst pause must be zero or greater.',
+          text: 'Burst pause must be between 0 and 3600 seconds.',
         },
       }));
       return;
@@ -406,8 +442,9 @@ export function PacingProxyPanel() {
                       <span>Min Interval (s)</span>
                       <Input
                         type="number"
-                        step="0.5"
-                        min={0}
+                        step="0.1"
+                        min={0.1}
+                        max={60}
                         aria-label={`${source.label} Min Interval`}
                         value={draft.interval_min_seconds}
                         onChange={(e) =>
@@ -424,8 +461,9 @@ export function PacingProxyPanel() {
                       <span>Max Interval (s)</span>
                       <Input
                         type="number"
-                        step="0.5"
-                        min={0}
+                        step="0.1"
+                        min={0.1}
+                        max={60}
                         aria-label={`${source.label} Max Interval`}
                         value={draft.interval_max_seconds}
                         onChange={(e) =>
@@ -442,7 +480,9 @@ export function PacingProxyPanel() {
                       <span>Burst Size</span>
                       <Input
                         type="number"
+                        step={1}
                         min={1}
+                        max={1000}
                         aria-label={`${source.label} Burst Size`}
                         value={draft.burst_size}
                         onChange={(e) =>
@@ -459,7 +499,9 @@ export function PacingProxyPanel() {
                       <span>Burst Pause (s)</span>
                       <Input
                         type="number"
+                        step="1"
                         min={0}
+                        max={3600}
                         aria-label={`${source.label} Burst Pause`}
                         value={draft.burst_pause_seconds}
                         onChange={(e) =>

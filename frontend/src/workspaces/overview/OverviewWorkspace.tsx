@@ -148,7 +148,12 @@ export function OverviewWorkspace({
   }, [facetsQuery.data]);
 
   const primaryLoadError =
-    statsQuery.error || skillsQuery.error || facetsQuery.error;
+    statsQuery.error ||
+    skillsQuery.error ||
+    facetsQuery.error ||
+    aiQuery.error ||
+    manualCrawlQuery.error ||
+    pendingLeadsQuery.error;
 
   const activeJobsCount = statsQuery.data?.total_jobs;
   const enrichedJobsCount = statsQuery.data?.enriched_jobs;

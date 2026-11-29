@@ -10,7 +10,7 @@ import {
   RefreshCw,
   Save,
 } from 'lucide-react';
-import { Badge, Button, Input, NativeSelect, Switch } from '@/components/ui';
+import { Badge, Button, Input, NativeSelect } from '@/components/ui';
 import {
   useAiSettingsQuery,
   useRuntimeCapabilitiesQuery,
@@ -38,7 +38,6 @@ interface ScopeDraftState {
   apiFormat: string;
   apiKey: string;
   concurrency: string;
-  webSearchDefault: boolean;
 }
 
 interface ScopeFeedback {
@@ -71,7 +70,6 @@ function buildScopeDraft(
   settings: AiSettingsResponse | undefined,
   scope: AiScopeKey,
   providerOverride?: string,
-  webSearchAvailable?: boolean,
 ): ScopeDraftState {
   const provider =
     providerOverride ??
@@ -107,7 +105,6 @@ function buildScopeDraft(
       'openai_chat_completions',
     apiKey: '',
     concurrency: String(rawConcurrency ?? 5),
-    webSearchDefault: Boolean(webSearchAvailable),
   };
 }
 
@@ -175,18 +172,16 @@ function buildTestPayloadForScope(
   };
 
   if (draft.provider === 'anthropic') {
-    if (draft.model.trim()) profile.anthropic_model = draft.model.trim();
-    if (draft.baseUrl.trim()) {
-      profile.anthropic_base_url = draft.baseUrl.trim();
-    }
+    profile.anthropic_model = draft.model.trim() || null;
+    profile.anthropic_base_url = draft.baseUrl.trim() || null;
     if (draft.apiKey.trim()) profile.anthropic_api_key = draft.apiKey.trim();
   } else if (draft.provider === 'gemini') {
-    if (draft.model.trim()) profile.gemini_model = draft.model.trim();
+    profile.gemini_model = draft.model.trim() || null;
     if (draft.apiKey.trim()) profile.gemini_api_key = draft.apiKey.trim();
   } else if (draft.provider === 'custom') {
-    if (draft.model.trim()) profile.custom_model = draft.model.trim();
-    if (draft.baseUrl.trim()) profile.custom_base_url = draft.baseUrl.trim();
-    if (draft.apiFormat) profile.custom_api_format = draft.apiFormat;
+    profile.custom_model = draft.model.trim() || null;
+    profile.custom_base_url = draft.baseUrl.trim() || null;
+    profile.custom_api_format = draft.apiFormat || null;
     if (draft.apiKey.trim()) profile.custom_api_key = draft.apiKey.trim();
   } else if (draft.provider === 'zhipu') {
     if (draft.apiKey.trim()) profile.zhipu_api_key = draft.apiKey.trim();
@@ -225,7 +220,7 @@ function ScopeConfigCard({
   const testMutation = useTestAiProfileMutation();
 
   const [draft, setDraft] = React.useState<ScopeDraftState>(() =>
-    buildScopeDraft(settings, scope, undefined, webSearchAvailable),
+    buildScopeDraft(settings, scope),
   );
   const [showKey, setShowKey] = React.useState(false);
   const [saveFeedback, setSaveFeedback] = React.useState<ScopeFeedback | null>(
@@ -240,9 +235,9 @@ function ScopeConfigCard({
   React.useEffect(() => {
     if (settings && !syncedOnceRef.current) {
       syncedOnceRef.current = true;
-      setDraft(buildScopeDraft(settings, scope, undefined, webSearchAvailable));
+      setDraft(buildScopeDraft(settings, scope));
     }
-  }, [settings, scope, webSearchAvailable]);
+  }, [settings, scope]);
 
   const { persisted, effective } = getProviderSection(
     settings,
@@ -269,7 +264,7 @@ function ScopeConfigCard({
     setSaveFeedback(null);
     setTestFeedback(null);
     setDraft((prev) => ({
-      ...buildScopeDraft(settings, scope, nextProvider, prev.webSearchDefault),
+      ...buildScopeDraft(settings, scope, nextProvider),
       concurrency: prev.concurrency,
     }));
   };
@@ -281,12 +276,7 @@ function ScopeConfigCard({
     updateMutation.mutate(payload, {
       onSuccess: (updated) => {
         setDraft((prev) => ({
-          ...buildScopeDraft(
-            updated,
-            scope,
-            prev.provider,
-            prev.webSearchDefault,
-          ),
+          ...buildScopeDraft(updated, scope, prev.provider),
           apiKey: '',
         }));
         setSaveFeedback({
@@ -514,19 +504,16 @@ function ScopeConfigCard({
 
         {scope === 'companies' && (
           <div className="flex flex-col gap-1 sm:col-span-2">
-            <div className="flex items-center justify-between rounded-lg border border-border-subtle bg-surface-0 px-3 py-2.5">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface-0 px-3 py-2.5">
               <div className="flex items-center gap-2">
                 <Globe
                   className="h-4 w-4 text-ink-secondary"
                   aria-hidden="true"
                 />
                 <div className="flex flex-col">
-                  <label
-                    htmlFor="companies-web-search-toggle"
-                    className="text-xs font-medium text-ink-primary"
-                  >
+                  <span className="text-xs font-medium text-ink-primary">
                     Web Search Grounding
-                  </label>
+                  </span>
                   <span className="text-[11px] text-ink-muted">
                     {webSearchAvailable
                       ? 'Verified ready for employer lookups.'
@@ -535,14 +522,21 @@ function ScopeConfigCard({
                   </span>
                 </div>
               </div>
-              <Switch
-                id="companies-web-search-toggle"
-                aria-label="Companies Web Search"
-                checked={draft.webSearchDefault}
-                onCheckedChange={(checked) =>
-                  setDraft({ ...draft, webSearchDefault: checked })
+              <Badge
+                variant={
+                  webSearchAvailable
+                    ? 'success'
+                    : webSearchReason
+                      ? 'warning'
+                      : 'secondary'
                 }
-              />
+              >
+                {webSearchAvailable
+                  ? 'Verified'
+                  : webSearchReason
+                    ? 'Unavailable'
+                    : 'Unverified'}
+              </Badge>
             </div>
           </div>
         )}

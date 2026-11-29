@@ -120,7 +120,7 @@ export function usePendingLeadsSummaryQuery() {
     queryKey: overviewKeys.pendingLeads(),
     queryFn: async ({ signal }) => {
       const payload = (await apiFetchJson(
-        apiPath('/leads?status=pending_review&limit=5&page_size=5'),
+        apiPath('/leads?status=pending_review&page_size=5'),
         { signal },
       )) as LeadListSummary | null;
       const items = Array.isArray(payload?.items) ? payload.items : [];

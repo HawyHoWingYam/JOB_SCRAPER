@@ -6,6 +6,7 @@ import {
 } from '@tanstack/react-query';
 import { apiPath } from '@/api/base';
 import { apiFetchJson } from '@/api/client';
+import type { AiSettingsResponse } from '@/workspaces/settings/types';
 import type {
   AiCapabilitiesPayload,
   AiOverviewResponse,
@@ -19,11 +20,16 @@ import type {
   JobEnrichmentRun,
   JobEnrichmentRunItemsResponse,
   JobEnrichmentRunsResponse,
+  LeadDiscoveryProvidersResponse,
   LeadDismissResponse,
   LeadListResponse,
   LeadPromoteRequest,
   LeadPromoteResponse,
   LeadStatus,
+  LeadTriageTriggerRequest,
+  LeadTriageTriggerResponse,
+  ManualSocialPostIngestRequest,
+  ManualSocialPostIngestResponse,
   PendingSelectionScope,
 } from './types';
 
@@ -43,6 +49,7 @@ export const aiLeadsKeys = {
   leads: (status: LeadStatus, page: number, pageSize: number) =>
     ['ai-leads', 'leads', status, page, pageSize] as const,
   leadsRoot: () => ['ai-leads', 'leads'] as const,
+  leadProviders: () => ['ai-leads', 'lead-providers'] as const,
   aiSettings: () => ['settings', 'ai'] as const,
   employerSearch: (query: string) =>
     ['ai-leads', 'employer-search', query] as const,
@@ -411,37 +418,33 @@ export function useLeadsQuery(params: {
   });
 }
 
-interface AiSettingsPartialPayload {
-  persisted_config?: {
-    auto_promote_high_confidence_leads?: boolean;
-  };
-  effective_config?: {
-    auto_promote_high_confidence_leads?: boolean;
-  };
-}
+type AiSettingsCacheRecord = AiSettingsResponse & {
+  auto_promote_high_confidence_leads?: boolean | null;
+};
 
 export function useLeadAutoPromoteQuery() {
-  return useQuery<boolean>({
+  return useQuery<AiSettingsCacheRecord, unknown, boolean>({
     queryKey: aiLeadsKeys.aiSettings(),
     queryFn: async ({ signal }) => {
       const payload = (await apiFetchJson(apiPath('/settings/ai'), {
         signal,
-      })) as AiSettingsPartialPayload | null;
-      const effective =
-        payload?.effective_config?.auto_promote_high_confidence_leads;
-      if (typeof effective === 'boolean') return effective;
-      const persisted =
-        payload?.persisted_config?.auto_promote_high_confidence_leads;
-      if (typeof persisted === 'boolean') return persisted;
-      return false;
+      })) as AiSettingsCacheRecord | null;
+      return payload ?? {};
     },
+    select: (data) =>
+      Boolean(
+        data?.effective_config?.auto_promote_high_confidence_leads ??
+          data?.persisted_config?.auto_promote_high_confidence_leads ??
+          data?.auto_promote_high_confidence_leads ??
+          false,
+      ),
     retry: false,
   });
 }
 
 export function useUpdateLeadAutoPromoteMutation() {
   const queryClient = useQueryClient();
-  return useMutation<boolean, unknown, boolean>({
+  return useMutation<AiSettingsCacheRecord, unknown, boolean>({
     mutationFn: async (enabled) => {
       const payload = (await apiFetchJson(apiPath('/settings/ai'), {
         method: 'PUT',
@@ -449,14 +452,89 @@ export function useUpdateLeadAutoPromoteMutation() {
         body: JSON.stringify({
           auto_promote_high_confidence_leads: enabled,
         }),
-      })) as AiSettingsPartialPayload | null;
-      const updated =
-        payload?.effective_config?.auto_promote_high_confidence_leads ??
-        payload?.persisted_config?.auto_promote_high_confidence_leads;
-      return typeof updated === 'boolean' ? updated : enabled;
+      })) as AiSettingsCacheRecord | null;
+      if (payload && typeof payload === 'object') {
+        return payload;
+      }
+      return {
+        persisted_config: { auto_promote_high_confidence_leads: enabled },
+        effective_config: { auto_promote_high_confidence_leads: enabled },
+      };
     },
-    onSuccess: (updatedValue) => {
-      queryClient.setQueryData(aiLeadsKeys.aiSettings(), updatedValue);
+    onSuccess: (updated) => {
+      queryClient.setQueryData(aiLeadsKeys.aiSettings(), updated);
+      void queryClient.invalidateQueries({ queryKey: aiLeadsKeys.leadsRoot() });
+    },
+  });
+}
+
+export function useLeadDiscoveryProvidersQuery() {
+  return useQuery<LeadDiscoveryProvidersResponse | null>({
+    queryKey: aiLeadsKeys.leadProviders(),
+    queryFn: async ({ signal }) => {
+      try {
+        const payload = (await apiFetchJson(apiPath('/leads/providers'), {
+          signal,
+        })) as Partial<LeadDiscoveryProvidersResponse> | null;
+        if (
+          payload &&
+          typeof payload === 'object' &&
+          Array.isArray(payload.configured_providers) &&
+          payload.providers &&
+          typeof payload.providers === 'object'
+        ) {
+          return payload as LeadDiscoveryProvidersResponse;
+        }
+        return null;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          throw error;
+        }
+        return null;
+      }
+    },
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+export function useTriggerLeadTriageMutation() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    LeadTriageTriggerResponse,
+    unknown,
+    LeadTriageTriggerRequest
+  >({
+    mutationFn: async (request) => {
+      return (await apiFetchJson(apiPath('/leads/triage'), {
+        method: 'POST',
+        timeoutMs: 60_000,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request),
+      })) as LeadTriageTriggerResponse;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: aiLeadsKeys.leadsRoot() });
+    },
+  });
+}
+
+export function useIngestSocialPostsMutation() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    ManualSocialPostIngestResponse,
+    unknown,
+    ManualSocialPostIngestRequest
+  >({
+    mutationFn: async (request) => {
+      return (await apiFetchJson(apiPath('/leads/ingest-posts'), {
+        method: 'POST',
+        timeoutMs: 60_000,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request),
+      })) as ManualSocialPostIngestResponse;
+    },
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: aiLeadsKeys.leadsRoot() });
     },
   });

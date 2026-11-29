@@ -4463,6 +4463,33 @@
             "title": "Execution Mode",
             "type": "string"
           },
+          "job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Id"
+          },
+          "job_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Ids"
+          },
           "limit": {
             "default": 100,
             "maximum": 5000.0,
@@ -5952,6 +5979,32 @@
       },
       "JobSearchFiltersSchema": {
         "properties": {
+          "canonical_employer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Filter by Canonical Employer UUID across all linked source companies",
+            "title": "Canonical Employer Id"
+          },
+          "company_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Filter by Company UUID (expands to sibling companies sharing canonical_employer_id)",
+            "title": "Company Id"
+          },
           "company_industry_code": {
             "anyOf": [
               {
@@ -6100,6 +6153,27 @@
             ],
             "title": "Experience Years To"
           },
+          "job_origin": {
+            "anyOf": [
+              {
+                "enum": [
+                  "jobsdb",
+                  "jobstreet_sg",
+                  "ctgoodjobs",
+                  "offertoday",
+                  "linkedin",
+                  "manual",
+                  "social_post"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Alias fallback mapped to source_site when source_site is unset",
+            "title": "Job Origin"
+          },
           "location": {
             "anyOf": [
               {
@@ -6247,6 +6321,29 @@
               }
             ],
             "title": "Source Site"
+          },
+          "source_sites": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "jobsdb",
+                    "jobstreet_sg",
+                    "ctgoodjobs",
+                    "offertoday",
+                    "linkedin",
+                    "manual",
+                    "social_post"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Sites"
           },
           "technology_ids": {
             "anyOf": [
@@ -7092,6 +7189,49 @@
           "operator_authored_fields"
         ],
         "title": "LeadPromoteResponseSchema",
+        "type": "object"
+      },
+      "LeadTriageTriggerRequest": {
+        "additionalProperties": false,
+        "description": "Trigger LinkedIn Hiring Posts discovery and/or pending post triage.",
+        "properties": {
+          "include_pending": {
+            "default": true,
+            "title": "Include Pending",
+            "type": "boolean"
+          },
+          "limit_per_query": {
+            "default": 20,
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Limit Per Query",
+            "type": "integer"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "enum": [
+                  "serper",
+                  "brave",
+                  "apify"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "queries": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Queries",
+            "type": "array"
+          }
+        },
+        "title": "LeadTriageTriggerRequest",
         "type": "object"
       },
       "LinkedInKeywordCsvConfirmRequestV1": {
@@ -7972,6 +8112,19 @@
             ],
             "title": "Company"
           },
+          "country_code": {
+            "anyOf": [
+              {
+                "maxLength": 2,
+                "minLength": 2,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
           "description": {
             "anyOf": [
               {
@@ -8062,11 +8215,18 @@
             "title": "Posted Date"
           },
           "salary_currency": {
+            "anyOf": [
+              {
+                "maxLength": 3,
+                "minLength": 3,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": "HKD",
-            "maxLength": 3,
-            "minLength": 3,
-            "title": "Salary Currency",
-            "type": "string"
+            "title": "Salary Currency"
           },
           "salary_max": {
             "anyOf": [
@@ -8092,6 +8252,23 @@
             ],
             "title": "Salary Min"
           },
+          "salary_period": {
+            "anyOf": [
+              {
+                "enum": [
+                  "monthly",
+                  "annual",
+                  "daily",
+                  "hourly"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary Period"
+          },
           "title": {
             "maxLength": 255,
             "minLength": 1,
@@ -8104,6 +8281,99 @@
           "title"
         ],
         "title": "ManualJobCreateSchema",
+        "type": "object"
+      },
+      "ManualSocialPostIngestItem": {
+        "additionalProperties": false,
+        "description": "One operator-submitted LinkedIn hiring post URL or copied post payload.",
+        "properties": {
+          "author_headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Headline"
+          },
+          "author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Name"
+          },
+          "author_profile_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Profile Url"
+          },
+          "image_urls": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Image Urls",
+            "type": "array"
+          },
+          "post_url": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Post Url",
+            "type": "string"
+          },
+          "raw_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Text"
+          }
+        },
+        "required": [
+          "post_url"
+        ],
+        "title": "ManualSocialPostIngestItem",
+        "type": "object"
+      },
+      "ManualSocialPostIngestRequest": {
+        "additionalProperties": false,
+        "description": "Batch direct import of LinkedIn hiring post URLs or pasted content.",
+        "properties": {
+          "posts": {
+            "items": {
+              "$ref": "#/components/schemas/ManualSocialPostIngestItem"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Posts",
+            "type": "array"
+          },
+          "run_triage": {
+            "default": true,
+            "title": "Run Triage",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "posts"
+        ],
+        "title": "ManualSocialPostIngestRequest",
         "type": "object"
       },
       "NewCompanyChoiceSchema": {
@@ -8818,6 +9088,21 @@
       "PendingSelectionScopeSchema": {
         "description": "Source-qualified, date-bounded scope for AI batch selection.",
         "properties": {
+          "job_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Ids"
+          },
           "posted_date_from": {
             "anyOf": [
               {
@@ -9436,6 +9721,21 @@
           "query_semantics_hash"
         ],
         "title": "SelectedClassificationSnapshotV1",
+        "type": "object"
+      },
+      "SingleJobEnrichRequest": {
+        "properties": {
+          "execution_mode": {
+            "default": "interactive",
+            "enum": [
+              "interactive",
+              "batch"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          }
+        },
+        "title": "SingleJobEnrichRequest",
         "type": "object"
       },
       "SocialHiringLeadItemSchema": {
@@ -10098,7 +10398,7 @@
     },
     "/api/ai/enrich": {
       "post": {
-        "description": "Start batch AI enrichment for unenriched jobs.",
+        "description": "Start batch or targeted single/multi-job AI enrichment.",
         "operationId": "start_enrichment_api_ai_enrich_post",
         "requestBody": {
           "content": {
@@ -10131,6 +10431,65 @@
           }
         },
         "summary": "Start Enrichment",
+        "tags": [
+          "ai"
+        ]
+      }
+    },
+    "/api/ai/jobs/{job_id}/enrich": {
+      "post": {
+        "description": "Start AI enrichment targeting one specific job.",
+        "operationId": "start_single_job_enrichment_api_ai_jobs__job_id__enrich_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SingleJobEnrichRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Start Single Job Enrichment",
         "tags": [
           "ai"
         ]
@@ -11355,9 +11714,15 @@
             "name": "status",
             "required": false,
             "schema": {
-              "default": "pending",
-              "title": "Status",
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
             }
           },
           {
@@ -13372,6 +13737,92 @@
             }
           },
           {
+            "description": "Filter by multiple job source sites",
+            "in": "query",
+            "name": "source_sites",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "enum": [
+                      "jobsdb",
+                      "jobstreet_sg",
+                      "ctgoodjobs",
+                      "offertoday",
+                      "linkedin",
+                      "manual",
+                      "social_post"
+                    ],
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by multiple job source sites",
+              "title": "Source Sites"
+            }
+          },
+          {
+            "description": "Filter by job origin (mapped as fallback to source_site)",
+            "in": "query",
+            "name": "job_origin",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by job origin (mapped as fallback to source_site)",
+              "title": "Job Origin"
+            }
+          },
+          {
+            "description": "Filter by Company UUID (expands to sibling companies sharing canonical_employer_id)",
+            "in": "query",
+            "name": "company_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by Company UUID (expands to sibling companies sharing canonical_employer_id)",
+              "title": "Company Id"
+            }
+          },
+          {
+            "description": "Filter by Canonical Employer UUID",
+            "in": "query",
+            "name": "canonical_employer_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by Canonical Employer UUID",
+              "title": "Canonical Employer Id"
+            }
+          },
+          {
             "description": "Filter by two-letter country code (e.g. HK, SG)",
             "in": "query",
             "name": "country_code",
@@ -14197,6 +14648,149 @@
           }
         },
         "summary": "List Leads",
+        "tags": [
+          "leads"
+        ]
+      }
+    },
+    "/api/leads/discovery-status": {
+      "get": {
+        "description": "Report configured LinkedIn hiring post discovery providers and live browser readiness.",
+        "operationId": "get_leads_discovery_providers_api_leads_discovery_status_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Leads Discovery Providers Api Leads Discovery Status Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Leads Discovery Providers",
+        "tags": [
+          "leads"
+        ]
+      }
+    },
+    "/api/leads/ingest-posts": {
+      "post": {
+        "description": "Directly ingest public LinkedIn post URL(s) or pasted hiring post text into Lead Inbox.",
+        "operationId": "ingest_manual_social_posts_api_leads_ingest_posts_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ManualSocialPostIngestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Ingest Manual Social Posts Api Leads Ingest Posts Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ingest Manual Social Posts",
+        "tags": [
+          "leads"
+        ]
+      }
+    },
+    "/api/leads/providers": {
+      "get": {
+        "description": "Report configured LinkedIn hiring post discovery providers and live browser readiness.",
+        "operationId": "get_leads_discovery_providers_api_leads_providers_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Leads Discovery Providers Api Leads Providers Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Leads Discovery Providers",
+        "tags": [
+          "leads"
+        ]
+      }
+    },
+    "/api/leads/triage": {
+      "post": {
+        "description": "Trigger LinkedIn Hiring Posts cookieless discovery and 3-stage Lead Inbox triage.",
+        "operationId": "trigger_leads_triage_api_leads_triage_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/LeadTriageTriggerRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Trigger Leads Triage Api Leads Triage Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trigger Leads Triage",
         "tags": [
           "leads"
         ]

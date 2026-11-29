@@ -5,10 +5,13 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CollectionWorkspace } from './CollectionWorkspace';
 import {
+  ACTIVE_SOURCES,
   MANUAL_ACTION_HELPER_COMMANDS,
   MANUAL_ACTION_HELPER_URL,
   POLITE_PACING_PRESETS,
+  getStatusBadgeVariant,
   hasActiveOrCancellingRuns,
+  isActiveOrCancellingStatus,
   resolvePrefectUrl,
   type ActiveSourceSite,
   type CollectionTab,
@@ -1653,9 +1656,22 @@ describe('CollectionWorkspace', () => {
 
     renderCollectionWorkspace({ initialTab: 'keywords' });
 
-    // OfferToday loaded initially with enabled count badge X / 150
+    // OfferToday loaded initially with all-categories enabled count badge (no 150 warning)
     expect(await screen.findByText('cloud engineer')).toBeInTheDocument();
+    expect(
+      screen.getByText('1 enabled (max 150 / category)'),
+    ).toBeInTheDocument();
+
+    // Selecting a single category shows per-category X / 150 enabled format
+    await user.selectOptions(
+      screen.getByLabelText(/Filter keywords by classification/i),
+      'offertoday:it',
+    );
     expect(screen.getByText('1 / 150 enabled')).toBeInTheDocument();
+    await user.selectOptions(
+      screen.getByLabelText(/Filter keywords by classification/i),
+      'all',
+    );
 
     // Toggle existing keyword switch (PATCH /api/offertoday-keyword-packs/entries/ot-kw-1)
     await user.click(
@@ -1714,7 +1730,9 @@ describe('CollectionWorkspace', () => {
     // Switch to LinkedIn keyword packs & run Bulk CSV Download + Preview -> Confirm flow
     await user.click(screen.getByRole('button', { name: /^LinkedIn$/i }));
     expect(await screen.findByText('platform engineer')).toBeInTheDocument();
-    expect(screen.getByText('1 / 150 enabled')).toBeInTheDocument();
+    expect(
+      screen.getByText('1 enabled (max 150 / category)'),
+    ).toBeInTheDocument();
 
     // Live search filtering
     await user.type(screen.getByLabelText(/Search keywords/i), 'nonexistent');
@@ -2063,5 +2081,172 @@ describe('CollectionWorkspace', () => {
             'run-manual-1',
       ),
     ).toBe(true);
+  });
+
+  it('enforces safe source defaults, dispatching status, LinkedIn headless-only mode, edit detail error gating, cancel error handling, empty resume strategies, 8-col CSV placeholder, and pacing bounds', async () => {
+    // 1. Source defaults & dispatching status
+    const bySource = Object.fromEntries(
+      ACTIVE_SOURCES.map((src) => [src.value, src]),
+    );
+    expect(bySource.jobsdb.defaultPageDepth).toBe(3);
+    expect(bySource.jobsdb.defaultRunPageCap).toBe(500);
+    expect(bySource.jobstreet_sg.defaultRunPageCap).toBe(500);
+    expect(bySource.ctgoodjobs.defaultRunPageCap).toBe(500);
+    expect(bySource.offertoday.defaultRunPageCap).toBe(300);
+    expect(bySource.linkedin.defaultRunPageCap).toBe(1500);
+    expect(bySource.linkedin.supportedCrawlModes).toEqual(['headless']);
+    expect(bySource.jobsdb.supportedCrawlModes).toEqual(['headless', 'headed']);
+    expect(isActiveOrCancellingStatus('dispatching')).toBe(true);
+    expect(getStatusBadgeVariant('dispatching')).toBe('default');
+
+    // 2. LinkedIn AutomationSheet hides headed option + edit detail error disables Review Schedule + Active Run Cancel catches error
+    const user = userEvent.setup();
+    const { fetchMock: baseMock, calls } = createApiMock();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url === '/api/crawl-jobs/run-active-1/cancel' && method === 'POST') {
+          return jsonResponse(
+            { detail: { message: 'Cancel rejected by worker' } },
+            { status: 409 },
+          );
+        }
+        if (url === '/api/automations/auto-1' && method === 'GET') {
+          return jsonResponse(
+            { detail: { message: 'Failed to load automation detail' } },
+            { status: 500 },
+          );
+        }
+        if (url === '/api/crawl-jobs/tasks/run-manual-1' && method === 'GET') {
+          const resp = await baseMock(input, init);
+          const payload = (await resp.json()) as Record<string, unknown>;
+          return jsonResponse({
+            ...payload,
+            actions: [
+              { action: 'cancel', enabled: true },
+              { action: 'resume_manual_action', enabled: false },
+            ],
+            manual_action_guidance: {
+              ...(payload.manual_action_guidance as Record<string, unknown>),
+              resume_strategies: [],
+            },
+          });
+        }
+        return baseMock(input, init);
+      }),
+    );
+
+    renderCollectionWorkspace({ initialTab: 'automations' });
+    await screen.findByText(/Morning jobsdb sweep/i);
+
+    // Active run Cancel catches error cleanly into alert banner
+    const activeSection = screen.getByRole('region', { name: /Active Runs/i });
+    await user.click(
+      within(activeSection).getByRole('button', { name: /^Cancel$/i }),
+    );
+    expect(
+      await screen.findByText(/Cancel rejected by worker/i),
+    ).toBeInTheDocument();
+
+    // Edit mode detail error surfaces alert & disables Review Schedule
+    await user.click(screen.getByRole('button', { name: /^Edit$/i }));
+    const editDialog = await screen.findByRole('dialog');
+    expect(
+      await within(editDialog).findByText(/Failed to load automation detail/i),
+    ).toBeInTheDocument();
+    expect(
+      within(editDialog).getByRole('button', { name: /Review Schedule/i }),
+    ).toBeDisabled();
+    await user.click(within(editDialog).getByRole('button', { name: /^Cancel$/i }));
+
+    // Switch to LinkedIn -> Run Once hides Headed option and shows polite headless helper note
+    await user.click(screen.getByRole('button', { name: /LinkedIn Jobs/i }));
+    await user.click(screen.getByRole('button', { name: /Run Once/i }));
+    const liDialog = await screen.findByRole('dialog');
+    const browserModeSelect = within(liDialog).getByLabelText('Browser Mode');
+    expect(
+      within(browserModeSelect).queryByRole('option', { name: 'Headed' }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(liDialog).getByText(/uses polite headless crawling/i),
+    ).toBeInTheDocument();
+    await user.click(within(liDialog).getByRole('button', { name: /^Cancel$/i }));
+
+    // Runs tab: empty resume_strategies & disabled resume_manual_action gates Resume with Strategy
+    await user.click(screen.getByRole('tab', { name: /Crawl Runs/i }));
+    await screen.findByRole('link', { name: /Open in Prefect UI/i });
+    await user.click(
+      screen.getByRole('button', { name: /JobsDB.*Manual Action Required/i }),
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /Resume with Strategy/i }),
+      ).toBeDisabled();
+    });
+
+    // Keywords tab: CSV textarea uses exact 8-column header placeholder
+    await user.click(screen.getByRole('tab', { name: /Keywords/i }));
+    await screen.findByText('cloud engineer');
+    await user.click(screen.getByRole('button', { name: /^Bulk CSV$/i }));
+    expect(screen.getByLabelText('CSV Content')).toHaveAttribute(
+      'placeholder',
+      'classification_id,classification_label,keyword,enabled,notes,last_new_job_ids,last_duplicate_rate,last_run_at',
+    );
+
+    // Pacing tab: rejects blank & out-of-bounds values without sending PUT
+    await user.click(screen.getByRole('tab', { name: /Pacing & Proxy/i }));
+    const minInput = await screen.findByLabelText('JobsDB Min Interval');
+    const jobsdbCard = minInput.closest('[aria-label="JobsDB pacing settings"]')!;
+    const putCountBefore = calls.filter(
+      (c) => c.method === 'PUT' && c.url.includes('/scraper-pacing/'),
+    ).length;
+
+    await user.clear(minInput);
+    await user.click(
+      within(jobsdbCard as HTMLElement).getByRole('button', {
+        name: /Save JobsDB pacing/i,
+      }),
+    );
+    expect(
+      await within(jobsdbCard as HTMLElement).findByText(
+        /All pacing fields are required/i,
+      ),
+    ).toBeInTheDocument();
+
+    await user.type(minInput, '0.05');
+    await user.click(
+      within(jobsdbCard as HTMLElement).getByRole('button', {
+        name: /Save JobsDB pacing/i,
+      }),
+    );
+    expect(
+      await within(jobsdbCard as HTMLElement).findByText(
+        /between 0\.1 and 60 seconds/i,
+      ),
+    ).toBeInTheDocument();
+
+    const burstSizeInput = screen.getByLabelText('JobsDB Burst Size');
+    await user.clear(minInput);
+    await user.type(minInput, '1');
+    await user.clear(burstSizeInput);
+    await user.type(burstSizeInput, '1500');
+    await user.click(
+      within(jobsdbCard as HTMLElement).getByRole('button', {
+        name: /Save JobsDB pacing/i,
+      }),
+    );
+    expect(
+      await within(jobsdbCard as HTMLElement).findByText(
+        /between 1 and 1000/i,
+      ),
+    ).toBeInTheDocument();
+
+    expect(
+      calls.filter(
+        (c) => c.method === 'PUT' && c.url.includes('/scraper-pacing/'),
+      ).length,
+    ).toBe(putCountBefore);
   });
 });

@@ -158,6 +158,7 @@ export function useCompanyLookupQuery(queryText: string, enabled: boolean) {
     queryFn: async ({ signal }) => {
       const params = new URLSearchParams({
         projection: 'lookup',
+        status: 'all',
         page: '1',
         page_size: '25',
       });
@@ -226,7 +227,6 @@ export function useEnrichJobMutation() {
             job_id: jobId,
             job_ids: [jobId],
             limit: 1,
-            all_pending_acknowledged: true,
           }),
         })) as EnrichJobResult;
       } catch (error) {

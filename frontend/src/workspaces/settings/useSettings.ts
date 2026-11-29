@@ -44,6 +44,9 @@ export function useUpdateAiSettingsMutation() {
       void queryClient.invalidateQueries({
         queryKey: settingsKeys.capabilities(),
       });
+      void queryClient.invalidateQueries({
+        queryKey: ['ai-leads', 'leads'],
+      });
     },
   });
 }

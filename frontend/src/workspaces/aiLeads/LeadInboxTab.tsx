@@ -4,9 +4,12 @@ import {
   Building2,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   Loader2,
   MapPin,
+  Plus,
   RefreshCw,
   Search,
   Sparkles,
@@ -17,7 +20,14 @@ import {
 import {
   Badge,
   Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   Input,
+  NativeSelect,
   Sheet,
   SheetContent,
   SheetDescription,
@@ -29,17 +39,23 @@ import {
 import { cn } from '@/lib/utils';
 import {
   useDismissLeadMutation,
+  useIngestSocialPostsMutation,
   useLeadAutoPromoteQuery,
+  useLeadDiscoveryProvidersQuery,
   useLeadsQuery,
   useMatchEmployerSearchQuery,
   usePromoteLeadMutation,
+  useTriggerLeadTriageMutation,
   useUpdateLeadAutoPromoteMutation,
 } from './useAiLeads';
 import {
   extractApiError,
   type EmployerSearchMatch,
+  type LeadDiscoveryProviderName,
   type LeadPromoteRequest,
   type LeadStatus,
+  type LeadTriageTriggerResponse,
+  type ManualSocialPostIngestResponse,
   type SocialHiringLead,
 } from './types';
 
@@ -191,13 +207,16 @@ function LeadReviewSheet({
         ? {
             ...prev,
             matched_company_id: match.id,
-            matched_canonical_employer_id:
-              match.canonical_employer_id ?? prev.matched_canonical_employer_id,
+            matched_canonical_employer_id: match.canonical_employer_id ?? null,
           }
         : prev,
     );
     setSelectedEmployerName(match.canonical_employer_name || match.name);
   };
+
+  const hasMatchedEmployer = Boolean(
+    draft.matched_company_id || draft.matched_canonical_employer_id,
+  );
 
   const handleClearEmployer = () => {
     setDraft((prev) =>
@@ -236,7 +255,7 @@ function LeadReviewSheet({
               >
                 Match Employer
               </label>
-              {draft.matched_company_id && (
+              {hasMatchedEmployer && (
                 <button
                   type="button"
                   onClick={handleClearEmployer}
@@ -248,11 +267,14 @@ function LeadReviewSheet({
               )}
             </div>
 
-            {draft.matched_company_id && (
+            {hasMatchedEmployer && (
               <div className="flex items-center gap-2 rounded-md border border-brand/30 bg-brand/10 px-2.5 py-1.5 text-xs text-ink-primary">
                 <Building2 className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
                 <span className="font-medium">
-                  Matched: {selectedEmployerName || draft.matched_company_id}
+                  Matched:{' '}
+                  {selectedEmployerName ||
+                    draft.matched_company_id ||
+                    draft.matched_canonical_employer_id}
                 </span>
               </div>
             )}
@@ -510,19 +532,265 @@ const STATUS_OPTIONS: ReadonlyArray<{ value: LeadStatus; label: string }> = [
   { value: 'dismissed', label: 'Dismissed' },
 ];
 
+const LEADS_PAGE_SIZE = 20;
+
+const PROVIDER_LABELS: Record<string, string> = {
+  serper: 'Serper',
+  brave: 'Brave',
+  apify: 'Apify',
+};
+
+interface ImportPostDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onSuccess: (summary: ManualSocialPostIngestResponse) => void;
+}
+
+function ImportPostDialog({
+  open,
+  onOpenChange,
+  onSuccess,
+}: ImportPostDialogProps) {
+  const ingestMutation = useIngestSocialPostsMutation();
+  const [postUrl, setPostUrl] = React.useState('');
+  const [rawText, setRawText] = React.useState('');
+  const [authorName, setAuthorName] = React.useState('');
+  const [authorHeadline, setAuthorHeadline] = React.useState('');
+  const [validationError, setValidationError] = React.useState<string | null>(
+    null,
+  );
+  const [skippedWarning, setSkippedWarning] = React.useState<string | null>(
+    null,
+  );
+
+  React.useEffect(() => {
+    if (open) {
+      setValidationError(null);
+      setSkippedWarning(null);
+      ingestMutation.reset();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const resetForm = () => {
+    setPostUrl('');
+    setRawText('');
+    setAuthorName('');
+    setAuthorHeadline('');
+    setValidationError(null);
+    setSkippedWarning(null);
+  };
+
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    setValidationError(null);
+    setSkippedWarning(null);
+
+    const trimmedUrl = postUrl.trim();
+    const trimmedText = rawText.trim();
+    if (!trimmedUrl && !trimmedText) {
+      setValidationError(
+        'Provide a LinkedIn post URL or paste the hiring post text.',
+      );
+      return;
+    }
+
+    const effectiveUrl = trimmedUrl || 'manual://pasted-hiring-post';
+    ingestMutation.mutate(
+      {
+        posts: [
+          {
+            post_url: effectiveUrl,
+            raw_text: trimmedText || null,
+            author_name: authorName.trim() || null,
+            author_headline: authorHeadline.trim() || null,
+          },
+        ],
+        run_triage: true,
+      },
+      {
+        onSuccess: (response) => {
+          if (
+            response.ingested_count === 0 &&
+            response.skipped &&
+            response.skipped.length > 0
+          ) {
+            setSkippedWarning(
+              response.skipped[0].message ||
+                'Could not fetch post content automatically. Paste the post text directly below.',
+            );
+            return;
+          }
+          onSuccess(response);
+          resetForm();
+          onOpenChange(false);
+        },
+      },
+    );
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-lg">
+        <DialogHeader>
+          <DialogTitle>Import LinkedIn Hiring Post</DialogTitle>
+          <DialogDescription>
+            Paste a public LinkedIn post URL or hiring post text to ingest and
+            extract structured leads immediately.
+          </DialogDescription>
+        </DialogHeader>
+
+        <form onSubmit={handleSubmit} className="flex flex-col gap-3">
+          <div className="flex flex-col gap-1">
+            <label
+              htmlFor="import-post-url"
+              className="text-xs font-medium text-ink-secondary"
+            >
+              LinkedIn Post URL
+            </label>
+            <Input
+              id="import-post-url"
+              value={postUrl}
+              onChange={(event) => setPostUrl(event.target.value)}
+              placeholder="https://www.linkedin.com/posts/..."
+            />
+          </div>
+
+          <div className="flex flex-col gap-1">
+            <label
+              htmlFor="import-post-text"
+              className="text-xs font-medium text-ink-secondary"
+            >
+              Hiring Post Text (optional if URL is public)
+            </label>
+            <textarea
+              id="import-post-text"
+              rows={5}
+              value={rawText}
+              onChange={(event) => setRawText(event.target.value)}
+              placeholder="Paste hiring post details, role requirements, salary, and contact CTA..."
+              className="w-full rounded-md border border-border-strong bg-surface-0 px-3 py-2 text-sm text-ink-primary placeholder:text-ink-muted focus-visible:border-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="import-post-author"
+                className="text-xs font-medium text-ink-secondary"
+              >
+                Author Name (optional)
+              </label>
+              <Input
+                id="import-post-author"
+                value={authorName}
+                onChange={(event) => setAuthorName(event.target.value)}
+                placeholder="e.g. Grace Wong"
+              />
+            </div>
+
+            <div className="flex flex-col gap-1">
+              <label
+                htmlFor="import-post-headline"
+                className="text-xs font-medium text-ink-secondary"
+              >
+                Author Headline (optional)
+              </label>
+              <Input
+                id="import-post-headline"
+                value={authorHeadline}
+                onChange={(event) => setAuthorHeadline(event.target.value)}
+                placeholder="e.g. Engineering Manager at Acme"
+              />
+            </div>
+          </div>
+
+          {(validationError || skippedWarning || ingestMutation.isError) && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-md border border-status-danger/40 bg-status-danger/10 px-3 py-2 text-xs text-ink-primary"
+            >
+              <AlertCircle
+                className="mt-0.5 h-4 w-4 shrink-0 text-status-danger"
+                aria-hidden="true"
+              />
+              <span>
+                {validationError ||
+                  skippedWarning ||
+                  extractApiError(ingestMutation.error).message}
+              </span>
+            </div>
+          )}
+
+          <DialogFooter className="pt-1">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={ingestMutation.isPending}
+              onClick={() => onOpenChange(false)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={ingestMutation.isPending}
+            >
+              {ingestMutation.isPending ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
+              )}
+              Import &amp; Extract Leads
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function formatTriageFeedback(result: LeadTriageTriggerResponse): string {
+  if (result.status === 'queued' && result.triggered) {
+    return `Discovery & triage queued via Prefect (${result.provider || 'default'}).`;
+  }
+  if (result.status === 'not_dispatched') {
+    return result.reason || 'Triage dispatch was skipped.';
+  }
+  const created = result.leads_created ?? 0;
+  const promoted = result.auto_promoted_count ?? 0;
+  return `Triage completed (${result.provider || 'inline'}): ${created} lead${created === 1 ? '' : 's'} extracted${promoted > 0 ? `, ${promoted} auto-promoted` : ''}.`;
+}
+
 export function LeadInboxTab() {
   const [statusFilter, setStatusFilter] =
     React.useState<LeadStatus>('pending_review');
+  const [page, setPage] = React.useState(1);
   const [reviewLead, setReviewLead] = React.useState<SocialHiringLead | null>(
     null,
   );
   const [sheetOpen, setSheetOpen] = React.useState(false);
+  const [importOpen, setImportOpen] = React.useState(false);
+  const [triageQuery, setTriageQuery] = React.useState('');
+  const [triageProvider, setTriageProvider] = React.useState<
+    'auto' | LeadDiscoveryProviderName
+  >('auto');
+  const [collectionNotice, setCollectionNotice] = React.useState<{
+    message: string;
+    prefectUrl?: string | null;
+  } | null>(null);
 
-  const leadsQuery = useLeadsQuery({ status: statusFilter });
+  const leadsQuery = useLeadsQuery({
+    status: statusFilter,
+    page,
+    pageSize: LEADS_PAGE_SIZE,
+  });
+  const providersQuery = useLeadDiscoveryProvidersQuery();
   const autoPromoteQuery = useLeadAutoPromoteQuery();
   const updateAutoPromoteMutation = useUpdateLeadAutoPromoteMutation();
   const promoteMutation = usePromoteLeadMutation();
   const dismissMutation = useDismissLeadMutation();
+  const triggerTriageMutation = useTriggerLeadTriageMutation();
 
   const autoPromoteEnabled =
     autoPromoteQuery.data ??
@@ -535,6 +803,35 @@ export function LeadInboxTab() {
     dismissed: 0,
   };
   const leads = leadsQuery.data?.items ?? [];
+  const totalLeads = leadsQuery.data?.total ?? 0;
+  const pageSize = leadsQuery.data?.page_size ?? LEADS_PAGE_SIZE;
+  const totalPages = Math.max(1, Math.ceil(totalLeads / pageSize));
+  const showPagination = totalLeads > pageSize || page > 1;
+
+  const handleStatusFilterChange = (nextStatus: LeadStatus) => {
+    setStatusFilter(nextStatus);
+    setPage(1);
+  };
+
+  const handleTriggerTriage = () => {
+    setCollectionNotice(null);
+    const trimmed = triageQuery.trim();
+    triggerTriageMutation.mutate(
+      {
+        queries: trimmed ? [trimmed] : [],
+        provider: triageProvider === 'auto' ? null : triageProvider,
+        include_pending: true,
+      },
+      {
+        onSuccess: (response) => {
+          setCollectionNotice({
+            message: formatTriageFeedback(response),
+            prefectUrl: response.prefect_ui_url ?? null,
+          });
+        },
+      },
+    );
+  };
 
   const handleOpenReview = (lead: SocialHiringLead) => {
     promoteMutation.reset();
@@ -568,65 +865,171 @@ export function LeadInboxTab() {
   const mutationError =
     updateAutoPromoteMutation.error ||
     dismissMutation.error ||
+    triggerTriageMutation.error ||
     (!sheetOpen ? promoteMutation.error : null);
+
+  const providersData = providersQuery.data;
 
   return (
     <div className="flex flex-col gap-4">
-      {/* Header Bar: Status Filter + Opt-In Auto-Promote */}
-      <div className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-surface-1 p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div
-          role="group"
-          aria-label="Lead Status Filter"
-          className="flex flex-wrap items-center gap-1.5"
-        >
-          {STATUS_OPTIONS.map((option) => {
-            const count = counts[option.value] ?? 0;
-            const active = statusFilter === option.value;
-            return (
-              <button
-                key={option.value}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setStatusFilter(option.value)}
-                className={cn(
-                  'inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
-                  active
-                    ? 'border-brand/40 bg-brand/15 text-brand'
-                    : 'border-border-subtle bg-surface-0 text-ink-secondary hover:text-ink-primary',
-                )}
+      {/* Header Bar: Status Filter + Opt-In Auto-Promote + LinkedIn Post Collection */}
+      <div className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-surface-1 p-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div
+            role="group"
+            aria-label="Lead Status Filter"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {STATUS_OPTIONS.map((option) => {
+              const count = counts[option.value] ?? 0;
+              const active = statusFilter === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handleStatusFilterChange(option.value)}
+                  className={cn(
+                    'inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer',
+                    active
+                      ? 'border-brand/40 bg-brand/15 text-brand'
+                      : 'border-border-subtle bg-surface-0 text-ink-secondary hover:text-ink-primary',
+                  )}
+                >
+                  <span>{option.label}</span>
+                  <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[11px] tabular-nums text-ink-primary">
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Opt-In Auto-Promote Switch (ADR-0013 default false) */}
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface-0 px-3.5 py-2">
+            <div className="flex flex-col">
+              <label
+                htmlFor="leads-auto-promote-switch"
+                className="text-xs font-medium text-ink-primary"
               >
-                <span>{option.label}</span>
-                <span className="rounded-full bg-surface-2 px-1.5 py-0.5 text-[11px] tabular-nums text-ink-primary">
-                  {count}
-                </span>
-              </button>
-            );
-          })}
+                Auto-Promote (&ge; 0.90 &amp; Direct Employers Only)
+              </label>
+              <span className="text-[11px] text-ink-muted">
+                Opt-in. Agencies and lower-confidence leads always wait for
+                review.
+              </span>
+            </div>
+            <Switch
+              id="leads-auto-promote-switch"
+              aria-label="Auto-Promote High-Confidence Leads"
+              checked={autoPromoteEnabled}
+              disabled={updateAutoPromoteMutation.isPending}
+              onCheckedChange={(checked) =>
+                updateAutoPromoteMutation.mutate(checked)
+              }
+            />
+          </div>
         </div>
 
-        {/* Opt-In Auto-Promote Switch (ADR-0013 default false) */}
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface-0 px-3.5 py-2">
-          <div className="flex flex-col">
-            <label
-              htmlFor="leads-auto-promote-switch"
-              className="text-xs font-medium text-ink-primary"
-            >
-              Auto-Promote (&ge; 0.90 &amp; Direct Employers Only)
-            </label>
-            <span className="text-[11px] text-ink-muted">
-              Opt-in. Agencies and lower-confidence leads always wait for
-              review.
-            </span>
+        {/* LinkedIn Hiring Posts Discovery & Direct Import Toolbar */}
+        <div className="flex flex-col gap-2.5 border-t border-border-subtle pt-3">
+          <div className="flex flex-col gap-2 md:flex-row md:items-center">
+            <Input
+              id="leads-triage-query"
+              aria-label="Discovery Query"
+              value={triageQuery}
+              onChange={(event) => setTriageQuery(event.target.value)}
+              placeholder="Optional LinkedIn post discovery query (leave blank to triage pending posts)..."
+              className="flex-1"
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <NativeSelect
+                id="leads-triage-provider"
+                aria-label="Discovery Provider"
+                value={triageProvider}
+                onChange={(event) =>
+                  setTriageProvider(
+                    event.target.value as 'auto' | LeadDiscoveryProviderName,
+                  )
+                }
+                className="w-36"
+              >
+                <option value="auto">Auto Provider</option>
+                <option value="serper">Serper</option>
+                <option value="brave">Brave</option>
+                <option value="apify">Apify</option>
+              </NativeSelect>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={triggerTriageMutation.isPending}
+                onClick={handleTriggerTriage}
+              >
+                {triggerTriageMutation.isPending ? (
+                  <Loader2
+                    className="h-3.5 w-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                Discover &amp; Triage Posts
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setImportOpen(true)}
+              >
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                Import Post
+              </Button>
+            </div>
           </div>
-          <Switch
-            id="leads-auto-promote-switch"
-            aria-label="Auto-Promote High-Confidence Leads"
-            checked={autoPromoteEnabled}
-            disabled={updateAutoPromoteMutation.isPending}
-            onCheckedChange={(checked) =>
-              updateAutoPromoteMutation.mutate(checked)
-            }
-          />
+
+          {providersData && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-ink-muted">
+              <span>Discovery providers:</span>
+              {Object.entries(providersData.providers).map(([key, info]) => (
+                <Badge
+                  key={key}
+                  variant={info.configured ? 'success' : 'secondary'}
+                >
+                  {PROVIDER_LABELS[key] ?? key}:{' '}
+                  {info.configured ? 'Configured' : 'Not configured'}
+                </Badge>
+              ))}
+              {providersData.linkedin_live_browser?.available && (
+                <Badge variant="outline">Live Browser Ready</Badge>
+              )}
+            </div>
+          )}
+
+          {collectionNotice && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-status-success/40 bg-status-success/10 px-3 py-2 text-xs text-status-success"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                {collectionNotice.message}
+              </span>
+              {collectionNotice.prefectUrl && (
+                <a
+                  href={collectionNotice.prefectUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-medium underline"
+                >
+                  Open in Prefect
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
+              )}
+            </div>
+          )}
         </div>
       </div>
 
@@ -842,8 +1245,54 @@ export function LeadInboxTab() {
               </article>
             );
           })}
+
+          {showPagination && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border-subtle bg-surface-1 px-4 py-2.5 text-xs text-ink-secondary">
+              <span>
+                Page {page} of {totalPages} ({totalLeads} total)
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={page <= 1 || leadsQuery.isFetching}
+                  onClick={() => setPage((prev) => Math.max(1, prev - 1))}
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                  Previous
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  disabled={page >= totalPages || leadsQuery.isFetching}
+                  onClick={() =>
+                    setPage((prev) => Math.min(totalPages, prev + 1))
+                  }
+                >
+                  Next
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       )}
+
+      <ImportPostDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        onSuccess={(response) => {
+          const dupNote =
+            response.duplicate_count > 0
+              ? ` (${response.duplicate_count} duplicate skipped)`
+              : '';
+          setCollectionNotice({
+            message: `Imported ${response.ingested_count} post${response.ingested_count === 1 ? '' : 's'}${dupNote} · ${response.leads_created} lead${response.leads_created === 1 ? '' : 's'} extracted.`,
+          });
+        }}
+      />
 
       <LeadReviewSheet
         lead={reviewLead}

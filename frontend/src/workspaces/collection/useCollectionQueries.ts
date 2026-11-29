@@ -12,6 +12,7 @@ import {
 } from '@/api/client';
 import {
   hasActiveOrCancellingRuns,
+  isActiveOrCancellingStatus,
   MANUAL_ACTION_HELPER_URL,
   type ActiveSourceSite,
   type AutomationCreateRequest,
@@ -342,7 +343,13 @@ export function useCrawlTaskDetailQuery(
         requestId: response.requestId ?? null,
       };
     },
-    refetchInterval: pollActive ? 4000 : false,
+    refetchInterval: (query) => {
+      const detailStatus = query.state.data?.data?.run?.status;
+      if (detailStatus) {
+        return isActiveOrCancellingStatus(detailStatus) ? 4000 : false;
+      }
+      return pollActive ? 4000 : false;
+    },
     retry: false,
   });
 }

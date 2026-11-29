@@ -78,6 +78,7 @@ const BACKEND_SOURCE_SITES = new Set<BackendSourceSite>([
   'offertoday',
   'linkedin',
   'manual',
+  'social_post',
 ]);
 
 export const DEFAULT_JOBS_FILTERS: JobsFilterState = {
@@ -152,7 +153,7 @@ export function filtersFromRouteSearch(search: JobsRouteSearch): JobsFilterState
     sources: sources.map((item) => item.toLowerCase() as SourceSiteKey),
     skillIds: splitCsvParam(search.skill_ids),
     companyId: search.company_id?.trim() ?? '',
-    companyName: '',
+    companyName: search.company_name?.trim() ?? '',
     categoryIds: splitCsvParam(search.category),
     currency: normalizeCurrency(search.currency),
     salaryMin:
@@ -178,7 +179,12 @@ export function routeSearchFromFilters(
   if (filters.industryL2) next.sub_industry = filters.industryL2;
   if (filters.sources.length > 0) next.source_site = filters.sources.join(',');
   if (filters.skillIds.length > 0) next.skill_ids = filters.skillIds.join(',');
-  if (filters.companyId) next.company_id = filters.companyId;
+  if (filters.companyId) {
+    next.company_id = filters.companyId;
+    if (filters.companyName.trim()) {
+      next.company_name = filters.companyName.trim();
+    }
+  }
   if (filters.categoryIds.length > 0) next.category = filters.categoryIds.join(',');
   if (filters.currency) next.currency = filters.currency;
 
@@ -243,8 +249,6 @@ export function buildJobSearchRequest(
       BACKEND_SOURCE_SITES.has(filters.sources[0] as BackendSourceSite)
     ) {
       structuredFilters.source_site = filters.sources[0];
-    } else if (filters.sources.length === 1 && filters.sources[0] === 'social_post') {
-      structuredFilters.job_origin = 'social_post';
     } else {
       structuredFilters.source_sites = filters.sources;
     }
@@ -358,11 +362,26 @@ export function formatSourceLabel(raw?: string | null): string {
 }
 
 export function resolveJobSourceKey(job: JobListItem | JobDetailRecord): string | null {
-  if (job.job_origin === 'social_post' || job.origin === 'social_post') {
+  const normalizedJobOrigin = job.job_origin?.trim().toLowerCase() ?? '';
+  const normalizedOrigin = job.origin?.trim().toLowerCase() ?? '';
+  if (normalizedJobOrigin === 'social_post' || normalizedOrigin === 'social_post') {
     return 'social_post';
   }
   if (job.source_site) return job.source_site.toLowerCase();
-  if (job.origin === 'manual' || job.job_origin === 'manual') return 'manual';
+  if (
+    normalizedOrigin === 'manual' ||
+    normalizedOrigin === 'manual_entry' ||
+    normalizedJobOrigin === 'manual' ||
+    normalizedJobOrigin === 'manual_entry'
+  ) {
+    return 'manual';
+  }
+  if (normalizedJobOrigin && normalizedJobOrigin !== 'source') {
+    return normalizedJobOrigin;
+  }
+  if (normalizedOrigin && normalizedOrigin !== 'source') {
+    return normalizedOrigin;
+  }
   const pathSource = job.source_classification_paths?.[0]?.source_site;
   if (pathSource) return pathSource.toLowerCase();
   const jobIdPrefix = job.job_id?.split(':')[0]?.toLowerCase();
@@ -485,12 +504,21 @@ export interface JobSkillChip {
 export function getJobSkillChips(job: JobListItem | JobDetailRecord): JobSkillChip[] {
   const chips: JobSkillChip[] = [];
   const seen = new Set<string>();
+  const structuredSkills = job.skill_state?.skills ?? [];
 
-  for (const item of job.skill_state?.skills ?? []) {
-    const id = item.code || item.name;
-    if (!id || seen.has(id.toLowerCase())) continue;
-    seen.add(id.toLowerCase());
-    chips.push({ id, label: item.name || item.code });
+  if (structuredSkills.length > 0) {
+    for (const item of structuredSkills) {
+      const code = String(item.code ?? '').trim();
+      const name = String(item.name ?? '').trim();
+      if (!code) continue;
+      const codeKey = code.toLowerCase();
+      const nameKey = name.toLowerCase();
+      if (seen.has(codeKey) || (nameKey && seen.has(nameKey))) continue;
+      seen.add(codeKey);
+      if (nameKey) seen.add(nameKey);
+      chips.push({ id: code, label: name || code });
+    }
+    return chips;
   }
 
   for (const rawSkill of job.skills ?? []) {
@@ -516,7 +544,9 @@ export function isManualEditableJob(job: JobListItem | JobDetailRecord): boolean
   return (
     Boolean(job.manual_editable) ||
     job.origin === 'manual' ||
+    job.origin === 'manual_entry' ||
     job.job_origin === 'manual' ||
+    job.job_origin === 'manual_entry' ||
     job.source_site === 'manual'
   );
 }

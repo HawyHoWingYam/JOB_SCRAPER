@@ -510,11 +510,18 @@ export function AutomationsPanel({ onInspectRun }: AutomationsPanelProps) {
                             size="sm"
                             variant="danger"
                             disabled={cancelRunMutation.isPending}
-                            onClick={() =>
-                              void cancelRunMutation.mutateAsync(
-                                run.crawl_job_id,
-                              )
-                            }
+                            onClick={() => {
+                              void (async () => {
+                                setActionError(null);
+                                try {
+                                  await cancelRunMutation.mutateAsync(
+                                    run.crawl_job_id,
+                                  );
+                                } catch (error) {
+                                  setActionError(extractErrorInfo(error));
+                                }
+                              })();
+                            }}
                           >
                             Cancel
                           </Button>

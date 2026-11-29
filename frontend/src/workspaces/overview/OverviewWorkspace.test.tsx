@@ -277,4 +277,62 @@ describe('OverviewWorkspace', () => {
       expect(screen.getByTestId('jobs-probe')).toHaveTextContent('"country":"HK"'),
     );
   });
+
+  it('requests /api/leads without unused limit param and surfaces alert query failures instead of silently showing 0 alerts', async () => {
+    const requestedUrls: string[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const rawUrl = typeof input === 'string' ? input : input.toString();
+      requestedUrls.push(rawUrl);
+      const url = new URL(rawUrl, 'http://localhost');
+
+      if (url.pathname === '/api/stats/overview') {
+        return jsonResponse({
+          total_jobs: 100,
+          enriched_jobs: 80,
+          pending_enrichment: 20,
+        });
+      }
+      if (url.pathname === '/api/ai/overview') {
+        return jsonResponse({ failed_jobs: 0, pending_jobs: 20 });
+      }
+      if (url.pathname === '/api/stats/skills') {
+        return jsonResponse({
+          processed_total: 80,
+          matched_job_total: 70,
+          match_coverage: 88,
+          skills: [],
+        });
+      }
+      if (url.pathname === '/api/jobs/search/facets') {
+        return jsonResponse({ sources: [], countries: [] });
+      }
+      if (url.pathname === '/api/crawl-jobs/tasks') {
+        return jsonResponse({ items: [], total: 0 });
+      }
+      if (url.pathname === '/api/leads') {
+        return jsonResponse(
+          { detail: 'Lead inbox database unavailable' },
+          503,
+        );
+      }
+      return jsonResponse({});
+    });
+
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <OverviewWorkspace />
+      </QueryClientProvider>,
+    );
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/Lead inbox database unavailable/i);
+    expect(
+      requestedUrls.some(
+        (entry) =>
+          entry.includes('/api/leads?status=pending_review&page_size=5') &&
+          !entry.includes('limit='),
+      ),
+    ).toBe(true);
+  });
 });

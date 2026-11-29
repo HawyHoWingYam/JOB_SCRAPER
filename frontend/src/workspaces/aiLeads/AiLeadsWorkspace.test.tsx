@@ -720,4 +720,295 @@ describe('AiLeadsWorkspace', () => {
     await user.click(dismissButtons[1]);
     await waitFor(() => expect(dismissCalls).toEqual(['lead-2']));
   });
+
+  it('preserves full AiSettingsResponse in [settings, ai] cache, supports Lead Inbox pagination, canonical-only match clearing, discovery triage, and manual post import', async () => {
+    const user = userEvent.setup();
+    const leadsPagesRequested: Array<{ status: string; page: string }> = [];
+    const triagePayloads: Array<Record<string, unknown>> = [];
+    const ingestPayloads: Array<Record<string, unknown>> = [];
+    const promoteCalls: Array<{ id: string; body: Record<string, unknown> }> =
+      [];
+
+    const canonicalOnlyLead = {
+      ...makeSampleLeads()[0],
+      id: 'lead-canonical-only',
+      title: 'Principal Infrastructure Engineer',
+      matched_company_id: null,
+      matched_canonical_employer_id: 'ce-canonical-only',
+      matched_employer_name: 'Harbour Cloud Group',
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+      const method = (init?.method || 'GET').toUpperCase();
+
+      if (url.pathname === '/api/settings/ai' && method === 'GET') {
+        return jsonResponse({
+          persisted_config: {
+            llm_provider: 'anthropic',
+            auto_promote_high_confidence_leads: false,
+          },
+          effective_config: {
+            llm_provider: 'anthropic',
+            auto_promote_high_confidence_leads: false,
+          },
+          runtime_status: { is_ready: true },
+        });
+      }
+
+      if (url.pathname === '/api/settings/ai' && method === 'PUT') {
+        const body = JSON.parse(String(init?.body || '{}')) as Record<
+          string,
+          unknown
+        >;
+        return jsonResponse({
+          persisted_config: {
+            llm_provider: 'anthropic',
+            auto_promote_high_confidence_leads: Boolean(
+              body.auto_promote_high_confidence_leads,
+            ),
+          },
+          effective_config: {
+            llm_provider: 'anthropic',
+            auto_promote_high_confidence_leads: Boolean(
+              body.auto_promote_high_confidence_leads,
+            ),
+          },
+          runtime_status: { is_ready: true },
+        });
+      }
+
+      if (url.pathname === '/api/leads/providers' && method === 'GET') {
+        return jsonResponse({
+          configured_providers: ['serper'],
+          default_provider: 'serper',
+          providers: {
+            serper: { configured: true, env_var: 'SERPER_API_KEY' },
+            brave: { configured: false, env_var: 'BRAVE_SEARCH_API_KEY' },
+            apify: { configured: false, env_var: 'APIFY_API_TOKEN' },
+          },
+          linkedin_live_browser: { available: true, status: 'live' },
+          manual_ingest_available: true,
+        });
+      }
+
+      if (url.pathname === '/api/leads/triage' && method === 'POST') {
+        const body = JSON.parse(String(init?.body || '{}')) as Record<
+          string,
+          unknown
+        >;
+        triagePayloads.push(body);
+        return jsonResponse({
+          status: 'completed',
+          triggered: false,
+          execution: 'inline',
+          provider: body.provider ?? 'serper',
+          leads_created: 3,
+          auto_promoted_count: 1,
+        });
+      }
+
+      if (url.pathname === '/api/leads/ingest-posts' && method === 'POST') {
+        const body = JSON.parse(String(init?.body || '{}')) as Record<
+          string,
+          unknown
+        >;
+        ingestPayloads.push(body);
+        return jsonResponse({
+          ingested_count: 1,
+          duplicate_count: 0,
+          skipped: [],
+          post_ids: ['post-manual-1'],
+          triage_results: [{ leads_created: 2, auto_promoted_count: 0 }],
+          leads_created: 2,
+          auto_promoted_count: 0,
+        });
+      }
+
+      if (url.pathname === '/api/leads' && method === 'GET') {
+        const status = url.searchParams.get('status') || 'pending_review';
+        const page = url.searchParams.get('page') || '1';
+        leadsPagesRequested.push({ status, page });
+        return jsonResponse({
+          items:
+            page === '2'
+              ? [{ ...canonicalOnlyLead, id: 'lead-page-2', title: 'Page Two Lead' }]
+              : [canonicalOnlyLead],
+          total: status === 'pending_review' ? 45 : 1,
+          page: Number(page),
+          page_size: 20,
+          counts_by_status: {
+            pending_review: 45,
+            promoted: 1,
+            dismissed: 0,
+          },
+          auto_promote_high_confidence_leads: false,
+        });
+      }
+
+      if (url.pathname === '/api/companies') {
+        return jsonResponse({
+          items: [
+            {
+              id: 'comp-standalone-1',
+              name: 'Standalone Startup',
+              canonical_employer_id: null,
+              employer_kind: 'direct',
+            },
+          ],
+          total: 1,
+        });
+      }
+
+      if (url.pathname.endsWith('/promote') && method === 'POST') {
+        const leadId = url.pathname.split('/')[3];
+        const body = JSON.parse(String(init?.body || '{}')) as Record<
+          string,
+          unknown
+        >;
+        promoteCalls.push({ id: leadId, body });
+        return jsonResponse({
+          already_promoted: false,
+          operator_authored_fields: Object.keys(body),
+          lead: { ...canonicalOnlyLead, id: leadId, status: 'promoted' },
+          job: { id: 'job-new-2', title: canonicalOnlyLead.title },
+        });
+      }
+
+      return jsonResponse({});
+    });
+
+    const { queryClient } = renderAiLeadsWorkspace({ initialTab: 'leads' });
+
+    expect(
+      await screen.findByText('Principal Infrastructure Engineer'),
+    ).toBeInTheDocument();
+
+    // Provider badges from GET /api/leads/providers render cleanly
+    expect(await screen.findByText(/Serper: Configured/i)).toBeInTheDocument();
+    expect(screen.getByText('Live Browser Ready')).toBeInTheDocument();
+
+    // Toggle Auto-Promote -> ['settings', 'ai'] cache stores full AiSettingsResponse object (NOT boolean)
+    const autoPromoteSwitch = screen.getByRole('switch', {
+      name: /Auto-Promote High-Confidence Leads/i,
+    });
+    await user.click(autoPromoteSwitch);
+    await waitFor(() => {
+      const cached = queryClient.getQueryData(['settings', 'ai']);
+      expect(typeof cached).toBe('object');
+      expect(cached).toMatchObject({
+        effective_config: {
+          llm_provider: 'anthropic',
+          auto_promote_high_confidence_leads: true,
+        },
+      });
+    });
+
+    // Review Sheet shows Matched banner & Clear match button when only matched_canonical_employer_id is set
+    await user.click(screen.getByRole('button', { name: /Review & Match/i }));
+    const reviewDialog = await screen.findByRole('dialog');
+    expect(
+      within(reviewDialog).getByText(/Matched: Harbour Cloud Group/i),
+    ).toBeInTheDocument();
+    expect(
+      within(reviewDialog).getByRole('button', { name: /Clear match/i }),
+    ).toBeInTheDocument();
+
+    // Picking a company with canonical_employer_id: null clears matched_canonical_employer_id to null
+    await user.type(
+      within(reviewDialog).getByLabelText(/Match Employer/i),
+      'Standalone',
+    );
+    await user.click(
+      await within(reviewDialog).findByRole('button', {
+        name: /Standalone Startup/i,
+      }),
+    );
+    await user.click(
+      within(reviewDialog).getByRole('button', { name: /Promote to Jobs/i }),
+    );
+    await waitFor(() => expect(promoteCalls).toHaveLength(1));
+    expect(promoteCalls[0].body).toEqual({
+      matched_company_id: 'comp-standalone-1',
+      matched_canonical_employer_id: null,
+    });
+
+    // Pagination: Page 1 of 3 -> Next loads page 2 -> switching status resets to page 1
+    expect(screen.getByText(/Page 1 of 3 \(45 total\)/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Next$/i }));
+    expect(await screen.findByText('Page Two Lead')).toBeInTheDocument();
+    expect(leadsPagesRequested).toContainEqual({
+      status: 'pending_review',
+      page: '2',
+    });
+
+    await user.click(screen.getByRole('button', { name: /Promoted/i }));
+    await waitFor(() =>
+      expect(leadsPagesRequested).toContainEqual({
+        status: 'promoted',
+        page: '1',
+      }),
+    );
+
+    // Discover & Triage Posts calls POST /api/leads/triage
+    await user.type(
+      screen.getByLabelText(/Discovery Query/i),
+      'hiring platform engineer HK',
+    );
+    await user.selectOptions(
+      screen.getByLabelText(/Discovery Provider/i),
+      'serper',
+    );
+    await user.click(
+      screen.getByRole('button', { name: /Discover & Triage Posts/i }),
+    );
+    await waitFor(() => expect(triagePayloads).toHaveLength(1));
+    expect(triagePayloads[0]).toEqual({
+      queries: ['hiring platform engineer HK'],
+      provider: 'serper',
+      include_pending: true,
+    });
+    expect(
+      await screen.findByText(/3 leads extracted, 1 auto-promoted/i),
+    ).toBeInTheDocument();
+
+    // Import Post modal calls POST /api/leads/ingest-posts
+    await user.click(screen.getByRole('button', { name: /Import Post/i }));
+    const importDialog = await screen.findByRole('dialog');
+    await user.type(
+      within(importDialog).getByLabelText(/LinkedIn Post URL/i),
+      'https://www.linkedin.com/posts/grace-hiring-123',
+    );
+    await user.type(
+      within(importDialog).getByLabelText(/Hiring Post Text/i),
+      'Hiring Staff Go Engineer in HK, 80k HKD/mo.',
+    );
+    await user.type(
+      within(importDialog).getByLabelText(/Author Name/i),
+      'Grace Wong',
+    );
+    await user.click(
+      within(importDialog).getByRole('button', {
+        name: /Import & Extract Leads/i,
+      }),
+    );
+    await waitFor(() => expect(ingestPayloads).toHaveLength(1));
+    expect(ingestPayloads[0]).toEqual({
+      posts: [
+        {
+          post_url: 'https://www.linkedin.com/posts/grace-hiring-123',
+          raw_text: 'Hiring Staff Go Engineer in HK, 80k HKD/mo.',
+          author_name: 'Grace Wong',
+          author_headline: null,
+        },
+      ],
+      run_triage: true,
+    });
+    expect(
+      await screen.findByText(/Imported 1 post.*2 leads extracted/i),
+    ).toBeInTheDocument();
+  });
 });

@@ -35,9 +35,29 @@ export interface paths {
         put?: never;
         /**
          * Start Enrichment
-         * @description Start batch AI enrichment for unenriched jobs.
+         * @description Start batch or targeted single/multi-job AI enrichment.
          */
         post: operations["start_enrichment_api_ai_enrich_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ai/jobs/{job_id}/enrich": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Single Job Enrichment
+         * @description Start AI enrichment targeting one specific job.
+         */
+        post: operations["start_single_job_enrichment_api_ai_jobs__job_id__enrich_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1236,6 +1256,86 @@ export interface paths {
         get: operations["list_leads_api_leads_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/leads/discovery-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Leads Discovery Providers
+         * @description Report configured LinkedIn hiring post discovery providers and live browser readiness.
+         */
+        get: operations["get_leads_discovery_providers_api_leads_discovery_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/leads/ingest-posts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest Manual Social Posts
+         * @description Directly ingest public LinkedIn post URL(s) or pasted hiring post text into Lead Inbox.
+         */
+        post: operations["ingest_manual_social_posts_api_leads_ingest_posts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/leads/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Leads Discovery Providers
+         * @description Report configured LinkedIn hiring post discovery providers and live browser readiness.
+         */
+        get: operations["get_leads_discovery_providers_api_leads_providers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/leads/triage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Trigger Leads Triage
+         * @description Trigger LinkedIn Hiring Posts cookieless discovery and 3-stage Lead Inbox triage.
+         */
+        post: operations["trigger_leads_triage_api_leads_triage_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3240,6 +3340,10 @@ export interface components {
              * @enum {string}
              */
             execution_mode: "interactive" | "batch";
+            /** Job Id */
+            job_id?: string | null;
+            /** Job Ids */
+            job_ids?: string[] | null;
             /**
              * Limit
              * @default 100
@@ -3686,6 +3790,16 @@ export interface components {
         /** JobSearchFiltersSchema */
         JobSearchFiltersSchema: {
             /**
+             * Canonical Employer Id
+             * @description Filter by Canonical Employer UUID across all linked source companies
+             */
+            canonical_employer_id?: string | null;
+            /**
+             * Company Id
+             * @description Filter by Company UUID (expands to sibling companies sharing canonical_employer_id)
+             */
+            company_id?: string | null;
+            /**
              * Company Industry Code
              * @description Company Industry code (L1 matches L2 children; agencies excluded)
              */
@@ -3725,6 +3839,11 @@ export interface components {
             experience_years_from?: number | null;
             /** Experience Years To */
             experience_years_to?: number | null;
+            /**
+             * Job Origin
+             * @description Alias fallback mapped to source_site when source_site is unset
+             */
+            job_origin?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "manual" | "social_post") | null;
             /** Location */
             location?: string | null;
             /** Posted Date From */
@@ -3753,6 +3872,8 @@ export interface components {
             source_classification_ids?: string[] | null;
             /** Source Site */
             source_site?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "manual" | "social_post") | null;
+            /** Source Sites */
+            source_sites?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "manual" | "social_post")[] | null;
             /** Technology Ids */
             technology_ids?: string[] | null;
         };
@@ -3994,6 +4115,26 @@ export interface components {
             lead: components["schemas"]["SocialHiringLeadItemSchema"];
             /** Operator Authored Fields */
             operator_authored_fields: string[];
+        };
+        /**
+         * LeadTriageTriggerRequest
+         * @description Trigger LinkedIn Hiring Posts discovery and/or pending post triage.
+         */
+        LeadTriageTriggerRequest: {
+            /**
+             * Include Pending
+             * @default true
+             */
+            include_pending: boolean;
+            /**
+             * Limit Per Query
+             * @default 20
+             */
+            limit_per_query: number;
+            /** Provider */
+            provider?: ("serper" | "brave" | "apify") | null;
+            /** Queries */
+            queries?: string[];
         };
         /** LinkedInKeywordCsvConfirmRequestV1 */
         LinkedInKeywordCsvConfirmRequestV1: {
@@ -4296,6 +4437,8 @@ export interface components {
         ManualJobCreateSchema: {
             /** Company */
             company: components["schemas"]["ExistingCompanyChoiceSchema"] | components["schemas"]["NewCompanyChoiceSchema"];
+            /** Country Code */
+            country_code?: string | null;
             /** Description */
             description?: string | null;
             /** Duplicate Confirmation */
@@ -4314,13 +4457,46 @@ export interface components {
              * Salary Currency
              * @default HKD
              */
-            salary_currency: string;
+            salary_currency: string | null;
             /** Salary Max */
             salary_max?: number | null;
             /** Salary Min */
             salary_min?: number | null;
+            /** Salary Period */
+            salary_period?: ("monthly" | "annual" | "daily" | "hourly") | null;
             /** Title */
             title: string;
+        };
+        /**
+         * ManualSocialPostIngestItem
+         * @description One operator-submitted LinkedIn hiring post URL or copied post payload.
+         */
+        ManualSocialPostIngestItem: {
+            /** Author Headline */
+            author_headline?: string | null;
+            /** Author Name */
+            author_name?: string | null;
+            /** Author Profile Url */
+            author_profile_url?: string | null;
+            /** Image Urls */
+            image_urls?: string[];
+            /** Post Url */
+            post_url: string;
+            /** Raw Text */
+            raw_text?: string | null;
+        };
+        /**
+         * ManualSocialPostIngestRequest
+         * @description Batch direct import of LinkedIn hiring post URLs or pasted content.
+         */
+        ManualSocialPostIngestRequest: {
+            /** Posts */
+            posts: components["schemas"]["ManualSocialPostIngestItem"][];
+            /**
+             * Run Triage
+             * @default true
+             */
+            run_triage: boolean;
         };
         /** NewCompanyChoiceSchema */
         NewCompanyChoiceSchema: {
@@ -4592,6 +4768,8 @@ export interface components {
          * @description Source-qualified, date-bounded scope for AI batch selection.
          */
         PendingSelectionScopeSchema: {
+            /** Job Ids */
+            job_ids?: string[] | null;
             /** Posted Date From */
             posted_date_from?: string | null;
             /** Posted Date To */
@@ -4799,6 +4977,15 @@ export interface components {
             node_key: string;
             /** Query Semantics Hash */
             query_semantics_hash: string;
+        };
+        /** SingleJobEnrichRequest */
+        SingleJobEnrichRequest: {
+            /**
+             * Execution Mode
+             * @default interactive
+             * @enum {string}
+             */
+            execution_mode: "interactive" | "batch";
         };
         /** SocialHiringLeadItemSchema */
         SocialHiringLeadItemSchema: {
@@ -5049,6 +5236,41 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["EnrichRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_single_job_enrichment_api_ai_jobs__job_id__enrich_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SingleJobEnrichRequest"] | null;
             };
         };
         responses: {
@@ -5853,7 +6075,7 @@ export interface operations {
         parameters: {
             query?: {
                 q?: string | null;
-                status?: string;
+                status?: string | null;
                 employer_kind?: ("direct" | "agency") | null;
                 industry_code?: string | null;
                 country_code?: string | null;
@@ -7089,6 +7311,14 @@ export interface operations {
                 q?: string | null;
                 /** @description Filter by job source site */
                 source_site?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "manual" | "social_post" | "") | null;
+                /** @description Filter by multiple job source sites */
+                source_sites?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "manual" | "social_post")[] | null;
+                /** @description Filter by job origin (mapped as fallback to source_site) */
+                job_origin?: string | null;
+                /** @description Filter by Company UUID (expands to sibling companies sharing canonical_employer_id) */
+                company_id?: string | null;
+                /** @description Filter by Canonical Employer UUID */
+                canonical_employer_id?: string | null;
                 /** @description Filter by two-letter country code (e.g. HK, SG) */
                 country_code?: string | null;
                 /** @description Filter by employer kind (direct or agency) */
@@ -7354,6 +7584,120 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LeadListResponseSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_leads_discovery_providers_api_leads_discovery_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    ingest_manual_social_posts_api_leads_ingest_posts_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ManualSocialPostIngestRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_leads_discovery_providers_api_leads_providers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    trigger_leads_triage_api_leads_triage_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["LeadTriageTriggerRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */

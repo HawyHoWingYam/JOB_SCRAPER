@@ -17,6 +17,7 @@ export interface SourceMetadata {
   label: string;
   market: string;
   defaultCrawlMode: 'headless' | 'headed';
+  supportedCrawlModes: readonly ('headless' | 'headed')[];
   defaultPageDepth: number;
   defaultRunPageCap: number;
   requiresSingleClassification?: boolean;
@@ -28,32 +29,36 @@ export const ACTIVE_SOURCES: readonly SourceMetadata[] = [
     label: 'JobsDB',
     market: 'HK',
     defaultCrawlMode: 'headless',
-    defaultPageDepth: 10,
-    defaultRunPageCap: 200,
+    supportedCrawlModes: ['headless', 'headed'],
+    defaultPageDepth: 3,
+    defaultRunPageCap: 500,
   },
   {
     value: 'jobstreet_sg',
     label: 'JobStreet SG',
     market: 'SG',
     defaultCrawlMode: 'headless',
-    defaultPageDepth: 10,
-    defaultRunPageCap: 200,
+    supportedCrawlModes: ['headless', 'headed'],
+    defaultPageDepth: 3,
+    defaultRunPageCap: 500,
   },
   {
     value: 'ctgoodjobs',
     label: 'CTgoodjobs',
     market: 'HK',
     defaultCrawlMode: 'headed',
-    defaultPageDepth: 10,
-    defaultRunPageCap: 200,
+    supportedCrawlModes: ['headless', 'headed'],
+    defaultPageDepth: 3,
+    defaultRunPageCap: 500,
   },
   {
     value: 'offertoday',
     label: 'OfferToday',
     market: 'HK',
     defaultCrawlMode: 'headless',
-    defaultPageDepth: 100,
-    defaultRunPageCap: 20000,
+    supportedCrawlModes: ['headless', 'headed'],
+    defaultPageDepth: 3,
+    defaultRunPageCap: 300,
     requiresSingleClassification: true,
   },
   {
@@ -61,8 +66,9 @@ export const ACTIVE_SOURCES: readonly SourceMetadata[] = [
     label: 'LinkedIn Jobs',
     market: 'HK / SG',
     defaultCrawlMode: 'headless',
-    defaultPageDepth: 10,
-    defaultRunPageCap: 200,
+    supportedCrawlModes: ['headless'],
+    defaultPageDepth: 3,
+    defaultRunPageCap: 1500,
   },
 ] as const;
 
@@ -351,8 +357,9 @@ export function getSourceMetadata(sourceSite: string): SourceMetadata {
       label: sourceSite,
       market: 'HK',
       defaultCrawlMode: 'headless',
-      defaultPageDepth: 10,
-      defaultRunPageCap: 200,
+      supportedCrawlModes: ['headless', 'headed'],
+      defaultPageDepth: 3,
+      defaultRunPageCap: 500,
     }
   );
 }
@@ -366,6 +373,7 @@ export function formatSourceLabel(sourceSite: string): string {
 
 const ACTIVE_CRAWL_STATUSES = new Set([
   'queued',
+  'dispatching',
   'running',
   'cancelling',
   'pending',
@@ -515,6 +523,7 @@ export function getStatusBadgeVariant(
   if (
     normalized === 'running' ||
     normalized === 'queued' ||
+    normalized === 'dispatching' ||
     normalized === 'pending' ||
     normalized === 'in_progress'
   ) {

@@ -78,7 +78,7 @@ function normalizeKindParam(value: string | undefined): EmployerKindFilter {
 function buildJobsHref(employer: CanonicalEmployerView): string {
   const params = new URLSearchParams();
   params.set('company_id', employer.primaryCompanyId);
-  params.set('q', employer.name);
+  params.set('company_name', employer.name);
   return `#/jobs?${params.toString()}`;
 }
 
@@ -150,7 +150,7 @@ export function CompaniesWorkspace({
     [navigate],
   );
 
-  // Sync external URL navigation into local state
+  // Sync external URL navigation (including browser Back/Forward clearing params) into local state
   const prevRouteQRef = React.useRef(routeSearch.q ?? '');
   React.useEffect(() => {
     const nextQ = routeSearch.q ?? '';
@@ -162,25 +162,64 @@ export function CompaniesWorkspace({
     }
   }, [routeSearch.q]);
 
+  const prevRouteCompanyIdRef = React.useRef<string | null>(
+    routeSearch.company_id ?? null,
+  );
   React.useEffect(() => {
-    if (routeSearch.company_id) {
-      setSelectedEmployerKey(routeSearch.company_id);
+    const nextCompanyId = routeSearch.company_id ?? null;
+    if (nextCompanyId !== prevRouteCompanyIdRef.current) {
+      prevRouteCompanyIdRef.current = nextCompanyId;
+      setSelectedEmployerKey(nextCompanyId);
     }
   }, [routeSearch.company_id]);
 
-  // Sync ?industry=... once async taxonomy loads (e.g. deep-linked L2 code)
-  const syncedRouteIndustryRef = React.useRef<string | undefined>(
-    resolvedRouteIndustry ? routeSearch.industry : undefined,
+  const prevRouteCountryRef = React.useRef<CountryFilter>(
+    normalizeCountryParam(routeSearch.country),
   );
   React.useEffect(() => {
+    const nextCountry = normalizeCountryParam(routeSearch.country);
+    if (nextCountry !== prevRouteCountryRef.current) {
+      prevRouteCountryRef.current = nextCountry;
+      setCountryFilter(nextCountry);
+      setPage(1);
+    }
+  }, [routeSearch.country]);
+
+  const prevRouteKindRef = React.useRef<EmployerKindFilter>(
+    normalizeKindParam(routeSearch.employer_kind),
+  );
+  React.useEffect(() => {
+    const nextKind = normalizeKindParam(routeSearch.employer_kind);
+    if (nextKind !== prevRouteKindRef.current) {
+      prevRouteKindRef.current = nextKind;
+      setEmployerKindFilter(nextKind);
+      setPage(1);
+    }
+  }, [routeSearch.employer_kind]);
+
+  // Sync ?industry=... once async taxonomy loads and when cleared on browser Back
+  const syncedRouteIndustryRef = React.useRef<string>(
+    resolvedRouteIndustry ? (routeSearch.industry ?? '') : '',
+  );
+  React.useEffect(() => {
+    const nextIndustry = routeSearch.industry ?? '';
+    if (!nextIndustry) {
+      if (syncedRouteIndustryRef.current !== '') {
+        syncedRouteIndustryRef.current = '';
+        setIndustryL1('');
+        setIndustryL2('');
+        setPage(1);
+      }
+      return;
+    }
     if (
-      routeSearch.industry &&
       resolvedRouteIndustry &&
-      syncedRouteIndustryRef.current !== routeSearch.industry
+      syncedRouteIndustryRef.current !== nextIndustry
     ) {
-      syncedRouteIndustryRef.current = routeSearch.industry;
+      syncedRouteIndustryRef.current = nextIndustry;
       setIndustryL1(resolvedRouteIndustry.l1Code);
       setIndustryL2(resolvedRouteIndustry.l2Code ?? '');
+      setPage(1);
     }
   }, [routeSearch.industry, resolvedRouteIndustry]);
 
@@ -309,12 +348,14 @@ export function CompaniesWorkspace({
   const handleOpenEmployer = (employer: CanonicalEmployerView) => {
     updateClassificationMutation.reset();
     enrichSingleMutation.reset();
+    prevRouteCompanyIdRef.current = employer.primaryCompanyId;
     setSelectedEmployerKey(employer.key);
     updateRouteSearch({ company_id: employer.primaryCompanyId });
   };
 
   const handleSheetOpenChange = (open: boolean) => {
     if (!open) {
+      prevRouteCompanyIdRef.current = null;
       setSelectedEmployerKey(null);
       updateRouteSearch({ company_id: undefined });
     }
@@ -325,7 +366,7 @@ export function CompaniesWorkspace({
       to: '/jobs',
       search: {
         company_id: employer.primaryCompanyId,
-        q: employer.name,
+        company_name: employer.name,
       },
     });
   };
@@ -349,6 +390,7 @@ export function CompaniesWorkspace({
   };
 
   const handleEmployerKindChange = (value: EmployerKindFilter) => {
+    prevRouteKindRef.current = value;
     setEmployerKindFilter(value);
     setPage(1);
     updateRouteSearch({
@@ -357,6 +399,7 @@ export function CompaniesWorkspace({
   };
 
   const handleCountryChange = (value: CountryFilter) => {
+    prevRouteCountryRef.current = value;
     setCountryFilter(value);
     setPage(1);
     updateRouteSearch({
@@ -365,6 +408,7 @@ export function CompaniesWorkspace({
   };
 
   const handleIndustryL1Change = (value: string) => {
+    syncedRouteIndustryRef.current = value;
     setIndustryL1(value);
     setIndustryL2('');
     setPage(1);
@@ -372,6 +416,7 @@ export function CompaniesWorkspace({
   };
 
   const handleIndustryL2Change = (value: string) => {
+    syncedRouteIndustryRef.current = value || industryL1;
     setIndustryL2(value);
     setPage(1);
     updateRouteSearch({ industry: value || industryL1 || undefined });
@@ -381,6 +426,9 @@ export function CompaniesWorkspace({
     setSearchInput('');
     setDebouncedQuery('');
     prevRouteQRef.current = '';
+    prevRouteCountryRef.current = 'all';
+    prevRouteKindRef.current = 'all';
+    syncedRouteIndustryRef.current = '';
     setStatusFilter('all');
     setEmployerKindFilter('all');
     setCountryFilter('all');

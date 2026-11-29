@@ -284,7 +284,7 @@ export function useEnrichSingleCompanyMutation() {
         apiPath(
           `/companies/${encodeURIComponent(companyId)}/enrich-description${suffix}`,
         ),
-        { method: 'POST' },
+        { method: 'POST', timeoutMs: 60000 },
       )) as CompanyEnrichmentDescriptionResult;
     },
     onSuccess: (result, variables) => {
@@ -316,6 +316,9 @@ export function useEnrichSingleCompanyMutation() {
         companiesKeys.detail(targetId),
         (previous) => (previous ? patchRecord(previous) : previous),
       );
+
+      void queryClient.invalidateQueries({ queryKey: companiesKeys.lists() });
+      void queryClient.invalidateQueries({ queryKey: companiesKeys.details() });
     },
   });
 }
@@ -333,11 +336,14 @@ export function useUpdateCompanyClassificationMutation(
       employer: CanonicalEmployerView;
       payload: CompanyClassificationPayload;
     }): Promise<CompanyClassificationResponse | null> => {
-      // Matches CompanyClassificationUpdateSchema (extra="forbid") strictly.
-      const requestBody: CompanyClassificationPayload = {
-        employer_kind: payload.employer_kind,
-        primary_industry_code: payload.primary_industry_code,
-      };
+      // Matches CompanyClassificationUpdateSchema (extra="forbid") strictly — send ONLY modified fields.
+      const requestBody: CompanyClassificationPayload = {};
+      if (payload.employer_kind !== undefined) {
+        requestBody.employer_kind = payload.employer_kind;
+      }
+      if (payload.primary_industry_code !== undefined) {
+        requestBody.primary_industry_code = payload.primary_industry_code;
+      }
       return (await apiFetchJson(
         apiPath(
           `/companies/${encodeURIComponent(employer.primaryCompanyId)}/classification`,
@@ -350,12 +356,17 @@ export function useUpdateCompanyClassificationMutation(
       )) as CompanyClassificationResponse | null;
     },
     onSuccess: (serverResponse, { employer, payload }) => {
+      const kindWasUpdated = payload.employer_kind !== undefined;
+      const industryWasUpdated = payload.primary_industry_code !== undefined;
       const effectiveKind =
-        serverResponse?.employer_kind ?? payload.employer_kind;
+        serverResponse?.employer_kind ??
+        (kindWasUpdated ? payload.employer_kind : employer.employerKind);
       const effectivePrimaryCode =
         serverResponse?.primary_industry_code !== undefined
           ? serverResponse.primary_industry_code
-          : payload.primary_industry_code;
+          : industryWasUpdated
+            ? payload.primary_industry_code
+            : employer.primaryIndustryCode;
       const resolved = resolveIndustry(catalog, {
         primaryCode: effectivePrimaryCode,
         l1Code: serverResponse?.industry_l1_code,
@@ -401,9 +412,14 @@ export function useUpdateCompanyClassificationMutation(
               : resolved.l1Label ?? resolved.l2Label ?? null,
           industry_override_by_operator:
             serverResponse?.industry_override_by_operator ??
-            Boolean(resolved.primaryIndustryCode),
+            (industryWasUpdated
+              ? Boolean(resolved.primaryIndustryCode)
+              : record.industry_override_by_operator),
           employer_kind_override_by_operator:
-            serverResponse?.employer_kind_override_by_operator ?? true,
+            serverResponse?.employer_kind_override_by_operator ??
+            (kindWasUpdated
+              ? true
+              : record.employer_kind_override_by_operator),
           ...(Array.isArray(serverResponse?.grouped_sources)
             ? { grouped_sources: serverResponse.grouped_sources }
             : {}),
@@ -429,6 +445,10 @@ export function useUpdateCompanyClassificationMutation(
         { queryKey: companiesKeys.details() },
         (previous) => (previous ? patchRecord(previous) : previous),
       );
+
+      void queryClient.invalidateQueries({ queryKey: ['jobs', 'search'] });
+      void queryClient.invalidateQueries({ queryKey: ['jobs', 'detail'] });
+      void queryClient.invalidateQueries({ queryKey: ['overview', 'facets'] });
     },
   });
 }

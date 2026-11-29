@@ -721,7 +721,9 @@ export function normalizeCanonicalEmployers(
         .map((r) => readJobCount(r))
         .filter((n): n is number => n !== null);
       if (counts.length > 0) {
-        jobCount = counts.reduce((sum, n) => sum + n, 0);
+        jobCount = canonicalEmployerId
+          ? Math.max(...counts)
+          : counts.reduce((sum, n) => sum + n, 0);
       }
     }
 

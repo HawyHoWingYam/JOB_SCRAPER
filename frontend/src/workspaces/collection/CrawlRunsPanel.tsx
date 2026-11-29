@@ -138,14 +138,23 @@ export function CrawlRunsPanel({
     [tasks, selectedRunId],
   );
 
-  const isSelectedActive = isActiveOrCancellingStatus(
+  const isSelectedListActive = isActiveOrCancellingStatus(
     selectedTaskFromList?.status ?? selectedTaskFromList?.persisted_status,
   );
 
-  const detailQuery = useCrawlTaskDetailQuery(selectedRunId, isSelectedActive);
-  const eventsQuery = useCrawlJobEventsQuery(selectedRunId, isSelectedActive);
-
+  const detailQuery = useCrawlTaskDetailQuery(
+    selectedRunId,
+    isSelectedListActive,
+  );
   const detail = detailQuery.data?.data ?? null;
+
+  const isSelectedActive = isActiveOrCancellingStatus(
+    detail?.run.status ??
+      selectedTaskFromList?.status ??
+      selectedTaskFromList?.persisted_status,
+  );
+
+  const eventsQuery = useCrawlJobEventsQuery(selectedRunId, isSelectedActive);
   const preliminaryPrefect = extractPrefectLinkInfo(
     selectedTaskFromList,
     detail,
@@ -221,17 +230,19 @@ export function CrawlRunsPanel({
   );
 
   const manualGuidance = detail?.manual_action_guidance ?? null;
-  const availableStrategies: ResumeStrategy[] = React.useMemo(
-    () =>
-      manualGuidance && manualGuidance.resume_strategies.length > 0
-        ? manualGuidance.resume_strategies
-        : ['fresh_profile', 'reuse_open_browser'],
-    [manualGuidance],
-  );
+  const availableStrategies: ResumeStrategy[] = React.useMemo(() => {
+    if (manualGuidance === null) {
+      return ['fresh_profile'];
+    }
+    return manualGuidance.resume_strategies;
+  }, [manualGuidance]);
 
   React.useEffect(() => {
-    if (!availableStrategies.includes(resumeStrategy)) {
-      setResumeStrategy(availableStrategies[0] ?? 'fresh_profile');
+    if (
+      availableStrategies.length > 0 &&
+      !availableStrategies.includes(resumeStrategy)
+    ) {
+      setResumeStrategy(availableStrategies[0]);
     }
   }, [availableStrategies, resumeStrategy]);
 
@@ -1066,7 +1077,11 @@ export function CrawlRunsPanel({
                       <Button
                         size="sm"
                         variant="primary"
-                        disabled={isMutating}
+                        disabled={
+                          isMutating ||
+                          !canResume ||
+                          availableStrategies.length === 0
+                        }
                         onClick={() =>
                           void runAction('Run resume requested.', () =>
                             resumeMutation.mutateAsync({

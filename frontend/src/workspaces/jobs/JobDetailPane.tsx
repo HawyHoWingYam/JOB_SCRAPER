@@ -216,7 +216,13 @@ export function JobDetailPane({
   );
   const postedDate = formatShortDate(job.posted_date);
   const originalUrl = getSafeHttpUrl(job.original_job_url);
-  const alternates = getAlternateSources(job);
+  const detailAlternates = fullDetail ? getAlternateSources(fullDetail) : [];
+  const summaryAlternates =
+    selectedSummary && selectedSummary.id === job.id
+      ? getAlternateSources(selectedSummary)
+      : [];
+  const alternates =
+    detailAlternates.length > 0 ? detailAlternates : summaryAlternates;
   const skillChips = getJobSkillChips(job);
   const showHiringContact = isSocialPostJob(job);
   const contact = job.hiring_contact_evidence ?? null;

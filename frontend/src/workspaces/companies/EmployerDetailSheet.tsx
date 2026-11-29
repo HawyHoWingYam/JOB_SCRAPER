@@ -110,16 +110,35 @@ export function EmployerDetailSheet({
     setSavedConfirmed(false);
   };
 
+  const initialEmployerKind = employer?.employerKind ?? 'direct';
+  const initialPrimaryIndustryCode =
+    employer?.industryL2Code ||
+    employer?.industryL1Code ||
+    employer?.primaryIndustryCode ||
+    null;
+  const nextPrimaryIndustryCode = industryL2 || industryL1 || null;
+  const hasClassificationChanges = Boolean(
+    employer &&
+      (employerKind !== initialEmployerKind ||
+        nextPrimaryIndustryCode !== initialPrimaryIndustryCode),
+  );
+
   const submitClassification = async (event?: React.FormEvent) => {
     event?.preventDefault();
     if (!employer) return;
     setSavedConfirmed(false);
-    const primaryCode = industryL2 || industryL1 || null;
+    const payload: CompanyClassificationPayload = {};
+    if (employerKind !== initialEmployerKind) {
+      payload.employer_kind = employerKind;
+    }
+    if (nextPrimaryIndustryCode !== initialPrimaryIndustryCode) {
+      payload.primary_industry_code = nextPrimaryIndustryCode;
+    }
+    if (Object.keys(payload).length === 0) {
+      return;
+    }
     try {
-      await onSaveClassification(employer, {
-        employer_kind: employerKind,
-        primary_industry_code: primaryCode,
-      });
+      await onSaveClassification(employer, payload);
       setSavedConfirmed(true);
     } catch {
       // Error surfaced via saveError inline alert
@@ -440,7 +459,7 @@ export function EmployerDetailSheet({
                     type="submit"
                     variant="primary"
                     size="sm"
-                    disabled={isSavingClassification}
+                    disabled={isSavingClassification || !hasClassificationChanges}
                   >
                     {isSavingClassification && (
                       <Loader2

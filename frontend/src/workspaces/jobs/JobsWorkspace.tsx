@@ -68,6 +68,7 @@ function getRouteFilterSignature(search: JobsRouteSearch): string {
     country: search.country ?? '',
     skill_ids: search.skill_ids ?? '',
     company_id: search.company_id ?? '',
+    company_name: search.company_name ?? '',
     industry: search.industry ?? '',
     sub_industry: search.sub_industry ?? '',
     direct_only: Boolean(search.direct_only),
@@ -246,6 +247,13 @@ export function JobsWorkspace() {
       setPinnedJobId(routeSearch.job_id);
     }
   }, [incomingSignature, routeSearch]);
+
+  // Sync direct /jobs?job_id=<new> navigation even when filter params are unchanged
+  React.useEffect(() => {
+    if (!routeSearch.job_id) return;
+    setSelectedJobId(routeSearch.job_id);
+    setPinnedJobId(routeSearch.job_id);
+  }, [routeSearch.job_id]);
 
   const searchQuery = useJobsSearchQuery(appliedFilters, page, PAGE_SIZE);
   const filterMetaQuery = useJobFiltersMetaQuery();
@@ -459,6 +467,43 @@ export function JobsWorkspace() {
     return map;
   }, [skillOptions]);
 
+  const resolvedCompanyName = React.useMemo(() => {
+    if (!draftFilters.companyId) return '';
+    if (draftFilters.companyName.trim()) {
+      return draftFilters.companyName.trim();
+    }
+    if (appliedFilters.companyId === draftFilters.companyId) {
+      const exactMatch = jobs.find(
+        (job) =>
+          job.company_id === draftFilters.companyId &&
+          Boolean(job.company_name?.trim()),
+      );
+      if (exactMatch?.company_name) return exactMatch.company_name.trim();
+      const firstNamed = jobs.find((job) => Boolean(job.company_name?.trim()));
+      if (firstNamed?.company_name) return firstNamed.company_name.trim();
+    }
+    return '';
+  }, [
+    appliedFilters.companyId,
+    draftFilters.companyId,
+    draftFilters.companyName,
+    jobs,
+  ]);
+
+  const effectiveFacetFilters = React.useMemo<JobsFilterState>(() => {
+    if (
+      draftFilters.companyId &&
+      !draftFilters.companyName &&
+      resolvedCompanyName
+    ) {
+      return {
+        ...draftFilters,
+        companyName: resolvedCompanyName,
+      };
+    }
+    return draftFilters;
+  }, [draftFilters, resolvedCompanyName]);
+
   const activeChips = React.useMemo<ActiveChip[]>(() => {
     const chips: ActiveChip[] = [];
     if (draftFilters.country !== 'ALL') {
@@ -514,7 +559,7 @@ export function JobsWorkspace() {
     if (draftFilters.companyId) {
       chips.push({
         key: 'company',
-        label: `Company: ${draftFilters.companyName || draftFilters.companyId}`,
+        label: `Company: ${resolvedCompanyName || draftFilters.companyId}`,
         onRemove: () => updateImmediate({ companyId: '', companyName: '' }),
       });
     }
@@ -567,6 +612,7 @@ export function JobsWorkspace() {
     draftFilters,
     handleToggleSkillFilter,
     industryCatalog,
+    resolvedCompanyName,
     skillNameMap,
     updateImmediate,
   ]);
@@ -728,7 +774,7 @@ export function JobsWorkspace() {
       <div className="flex flex-col gap-3.5 lg:flex-row lg:items-start">
         {railOpen && (
           <JobsFacetRail
-            filters={draftFilters}
+            filters={effectiveFacetFilters}
             facets={facets}
             filterMeta={filterMetaQuery.data}
             industryCatalog={industryCatalog}

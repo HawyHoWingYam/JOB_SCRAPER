@@ -61,6 +61,7 @@ export interface JobsRouteSearch {
   country?: string;
   skill_ids?: string;
   company_id?: string;
+  company_name?: string;
   industry?: string;
   sub_industry?: string;
   direct_only?: boolean;
@@ -659,6 +660,8 @@ const jobsRoute = createRoute({
     if (skillIds) search.skill_ids = skillIds;
     const companyId = readStringParam(raw.company_id);
     if (companyId) search.company_id = companyId;
+    const companyName = readStringParam(raw.company_name);
+    if (companyName) search.company_name = companyName;
     const industry = readStringParam(raw.industry);
     if (industry) search.industry = industry;
     const subIndustry = readStringParam(raw.sub_industry);

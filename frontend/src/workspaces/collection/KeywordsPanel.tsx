@@ -427,13 +427,16 @@ export function KeywordsPanel() {
         <div className="flex flex-wrap items-center gap-2">
           <Badge
             variant={
+              classificationFilter !== 'all' &&
               displayedEnabledCount >= KEYWORD_ENABLED_LIMIT
                 ? 'warning'
                 : 'default'
             }
             title="Maximum 150 enabled keywords per classification"
           >
-            {displayedEnabledCount} / {KEYWORD_ENABLED_LIMIT} enabled
+            {classificationFilter === 'all'
+              ? `${displayedEnabledCount} enabled (max ${KEYWORD_ENABLED_LIMIT} / category)`
+              : `${displayedEnabledCount} / ${KEYWORD_ENABLED_LIMIT} enabled`}
           </Badge>
           <Button
             size="sm"
@@ -686,7 +689,7 @@ export function KeywordsPanel() {
                 setCsvContent(e.target.value);
                 setCsvPreview(null);
               }}
-              placeholder="classification_id,keyword,enabled,notes"
+              placeholder="classification_id,classification_label,keyword,enabled,notes,last_new_job_ids,last_duplicate_rate,last_run_at"
               className="w-full rounded-md border border-border-strong bg-surface-0 px-3 py-2 font-mono text-xs text-ink-primary placeholder:text-ink-muted focus-visible:border-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/40"
             />
           </label>

@@ -351,4 +351,94 @@ describe('SettingsWorkspace', () => {
     );
     expect(toggle).toHaveAttribute('aria-checked', 'true');
   });
+
+  it('shows read-only Web Search verification badge, sends null when clearing baseUrl on Test Connection, and invalidates lead queries on save', async () => {
+    const user = userEvent.setup();
+    const testPayloads: Array<Record<string, unknown>> = [];
+    let leadsInvalidated = false;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+      const method = (init?.method || 'GET').toUpperCase();
+
+      if (url.pathname === '/api/settings/ai' && method === 'GET') {
+        return jsonResponse(makeSampleAiSettings(false));
+      }
+      if (url.pathname === '/api/settings/ai' && method === 'PUT') {
+        return jsonResponse(makeSampleAiSettings(false));
+      }
+      if (url.pathname === '/api/settings/ai/test' && method === 'POST') {
+        const body = JSON.parse(String(init?.body || '{}')) as Record<
+          string,
+          unknown
+        >;
+        testPayloads.push(body);
+        return jsonResponse({
+          ok: true,
+          scope: body.scope,
+          configured_provider: 'anthropic',
+          model: 'claude-3-5-sonnet-latest',
+          latency_ms: 210,
+        });
+      }
+      if (url.pathname === '/api/capabilities') {
+        return jsonResponse(makeSampleCapabilities());
+      }
+      return jsonResponse({});
+    });
+
+    const { queryClient } = renderSettingsWorkspace({ initialSection: 'llm' });
+    const invalidateSpy = vi
+      .spyOn(queryClient, 'invalidateQueries')
+      .mockImplementation(async (filters) => {
+        if (
+          JSON.stringify(filters?.queryKey) ===
+          JSON.stringify(['ai-leads', 'leads'])
+        ) {
+          leadsInvalidated = true;
+        }
+      });
+
+    const companiesForm = await screen.findByRole('form', {
+      name: /Companies AI Profile Configuration/i,
+    });
+    // No dead editable switch for Web Search Grounding; read-only verification badge instead
+    expect(
+      within(companiesForm).queryByRole('switch', {
+        name: /Companies Web Search/i,
+      }),
+    ).not.toBeInTheDocument();
+    expect(within(companiesForm).getByText('Verified')).toBeInTheDocument();
+
+    // Clearing Base URL on Jobs AI Profile and clicking Test Connection sends explicit null while omitting blank apiKey
+    const jobsForm = screen.getByRole('form', {
+      name: /Jobs AI Profile Configuration/i,
+    });
+    const baseUrlInput = within(jobsForm).getByLabelText(/^Base URL$/i);
+    await user.clear(baseUrlInput);
+    await user.click(
+      within(jobsForm).getByRole('button', { name: /Test Connection/i }),
+    );
+
+    await waitFor(() => expect(testPayloads).toHaveLength(1));
+    expect(testPayloads[0]).toEqual({
+      scope: 'jobs',
+      profile: {
+        llm_provider: 'anthropic',
+        anthropic_model: 'claude-3-5-sonnet-latest',
+        anthropic_base_url: null,
+      },
+    });
+    expect(
+      (testPayloads[0].profile as Record<string, unknown>).anthropic_api_key,
+    ).toBeUndefined();
+
+    // Saving AI settings invalidates ['ai-leads', 'leads']
+    await user.click(within(jobsForm).getByRole('button', { name: /^Save$/i }));
+    await waitFor(() => expect(leadsInvalidated).toBe(true));
+    invalidateSpy.mockRestore();
+  });
 });

@@ -145,7 +145,11 @@ export function AutomationSheet({
       setPhase(row.crawl_phase);
       setScopeMode(row.authored_scope.mode);
       setSelectedClassificationIds(row.authored_scope.classification_ids ?? []);
-      setCrawlMode(row.crawl_mode);
+      setCrawlMode(
+        meta.supportedCrawlModes.includes(row.crawl_mode)
+          ? row.crawl_mode
+          : meta.defaultCrawlMode,
+      );
       setPageDepth(String(meta.defaultPageDepth));
       setRunPageCap(String(meta.defaultRunPageCap));
       setBacklogKind(
@@ -193,12 +197,20 @@ export function AutomationSheet({
     setSelectedClassificationIds(cfg.scope.classification_ids ?? []);
     if (cfg.listing_settings) {
       setPhase('listing');
-      setCrawlMode(cfg.listing_settings.crawl_mode);
+      setCrawlMode(
+        sourceMeta.supportedCrawlModes.includes(cfg.listing_settings.crawl_mode)
+          ? cfg.listing_settings.crawl_mode
+          : sourceMeta.defaultCrawlMode,
+      );
       setPageDepth(String(cfg.listing_settings.page_depth));
       setRunPageCap(String(cfg.listing_settings.run_page_cap));
     } else if (cfg.detail_settings) {
       setPhase('detail');
-      setCrawlMode(cfg.detail_settings.crawl_mode);
+      setCrawlMode(
+        sourceMeta.supportedCrawlModes.includes(cfg.detail_settings.crawl_mode)
+          ? cfg.detail_settings.crawl_mode
+          : sourceMeta.defaultCrawlMode,
+      );
       setBacklogKind(
         cfg.detail_settings.backlog_scope.kind === 'crawl_scope'
           ? 'crawl_scope'
@@ -209,7 +221,14 @@ export function AutomationSheet({
         setDetailRunCap(String(cfg.detail_settings.limit.detail_run_cap));
       }
     }
-  }, [target, automationDetailQuery.data]);
+  }, [target, automationDetailQuery.data, sourceMeta.defaultCrawlMode, sourceMeta.supportedCrawlModes]);
+
+  // Enforce supported crawl mode when source changes (e.g. LinkedIn is headless-only)
+  React.useEffect(() => {
+    if (!sourceMeta.supportedCrawlModes.includes(crawlMode)) {
+      setCrawlMode(sourceMeta.defaultCrawlMode);
+    }
+  }, [crawlMode, sourceMeta.defaultCrawlMode, sourceMeta.supportedCrawlModes]);
 
   // Auto-select first classification for OfferToday when classifications load
   React.useEffect(() => {
@@ -456,7 +475,13 @@ export function AutomationSheet({
     }
   };
 
+  const isEditDetailLoading =
+    target?.kind === 'edit' && automationDetailQuery.isLoading;
+  const editDetailError =
+    target?.kind === 'edit' ? automationDetailQuery.error : null;
+
   const activeError =
+    editDetailError ??
     reviewMutation.error ??
     createMutation.error ??
     updateMutation.error ??
@@ -510,6 +535,13 @@ export function AutomationSheet({
         </SheetHeader>
 
         <div className="flex flex-col gap-4 py-2">
+          {isEditDetailLoading && (
+            <div className="flex items-center gap-2 rounded-md border border-border-subtle bg-surface-0 px-3 py-2 text-xs text-ink-secondary">
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              <span>Loading schedule configuration…</span>
+            </div>
+          )}
+
           {validationError && (
             <div
               role="alert"
@@ -616,10 +648,20 @@ export function AutomationSheet({
                     }}
                   >
                     <option value="headless">Headless</option>
-                    <option value="headed">Headed</option>
+                    {sourceMeta.supportedCrawlModes.includes('headed') && (
+                      <option value="headed">Headed</option>
+                    )}
                   </NativeSelect>
                 </label>
               </div>
+
+              {!sourceMeta.supportedCrawlModes.includes('headed') && (
+                <p className="text-[11px] text-ink-muted">
+                  {formatSourceLabel(sourceSite)} uses polite headless crawling
+                  and opens a visible verification browser automatically if
+                  paused for manual verification.
+                </p>
+              )}
 
               {/* Scope */}
               <div className="grid gap-2 rounded-lg border border-border-subtle bg-surface-0/50 p-3">
@@ -992,7 +1034,9 @@ export function AutomationSheet({
               <Button
                 variant="outline"
                 onClick={handleReviewSchedule}
-                disabled={isSubmitting}
+                disabled={
+                  isSubmitting || isEditDetailLoading || Boolean(editDetailError)
+                }
               >
                 {reviewMutation.isPending ? (
                   <>
@@ -1008,6 +1052,8 @@ export function AutomationSheet({
                 onClick={handleSaveSchedule}
                 disabled={
                   isSubmitting ||
+                  isEditDetailLoading ||
+                  Boolean(editDetailError) ||
                   !reviewResult ||
                   reviewResult.readiness.status === 'blocked'
                 }

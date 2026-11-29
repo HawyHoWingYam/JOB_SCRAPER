@@ -10,7 +10,14 @@ import {
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ManualJobExitContext } from './manualJobExitGuard';
 import type { JobsRouteSearch } from '@/router';
+import {
+  DEFAULT_JOBS_FILTERS,
+  buildJobSearchRequest,
+  getJobSkillChips,
+  resolveJobSourceKey,
+} from './jobsModel';
 import JobsWorkspace from './JobsWorkspace';
 import type { JobDetailRecord, JobListItem } from './types';
 
@@ -914,17 +921,20 @@ describe('JobsWorkspace', () => {
       );
     });
 
-    // 1-click Enrich This Job calls POST /api/ai/enrich
+    // 1-click Enrich This Job calls POST /api/ai/enrich without all_pending_acknowledged
     await user.click(
       within(detailPane).getByRole('button', { name: /Enrich This Job/i }),
     );
     await waitFor(() => {
       expect(api.enrichCalls).toHaveLength(1);
-      expect(api.enrichCalls[0].body).toMatchObject({
+      expect(api.enrichCalls[0].body).toEqual({
         job_id: JOB_1_SUMMARY.id,
+        job_ids: [JOB_1_SUMMARY.id],
         limit: 1,
-        all_pending_acknowledged: true,
       });
+      expect(api.enrichCalls[0].body).not.toHaveProperty(
+        'all_pending_acknowledged',
+      );
     });
     expect(
       await within(detailPane).findByText(/Enrichment queued/i),
@@ -1085,5 +1095,258 @@ describe('JobsWorkspace', () => {
     expect(api.manualCalls[0].body).toMatchObject({
       title: 'VP of Data Architecture',
     });
+    // Saving cleanly closes drawer WITHOUT prompting "Discard unsaved job changes?" again
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('verifies social_post source_site filter, canonical skill chips without display-name leaks, manual_entry origin normalization, preserved alternate_sources, 409 confirmation token, status=all lookup, and route job_id/company_name hydration', async () => {
+    // 1. jobsModel unit assertions
+    const socialReq = buildJobSearchRequest(
+      { ...DEFAULT_JOBS_FILTERS, sources: ['social_post'] },
+      1,
+      25,
+    );
+    expect(socialReq.scope.layers[0].structured_filters).toMatchObject({
+      source_site: 'social_post',
+    });
+
+    const chips = getJobSkillChips({
+      ...JOB_DETAILS[JOB_1_SUMMARY.id],
+      skills: ['Python', 'Amazon Web Services', 'Node.js'],
+      skill_state: {
+        job_id: JOB_1_SUMMARY.id,
+        skills: [
+          {
+            code: 'python',
+            name: 'Python',
+            confidence: 0.95,
+            mention_count: 2,
+            provenance: {},
+            source: 'ai',
+          },
+          {
+            code: 'aws',
+            name: 'Amazon Web Services',
+            confidence: 0.9,
+            mention_count: 1,
+            provenance: {},
+            source: 'ai',
+          },
+        ],
+      },
+    });
+    expect(chips).toEqual([
+      { id: 'python', label: 'Python' },
+      { id: 'aws', label: 'Amazon Web Services' },
+    ]);
+
+    expect(
+      resolveJobSourceKey({
+        ...JOB_3_MANUAL_SUMMARY,
+        source_site: null,
+        origin: 'manual_entry',
+        job_origin: null,
+      }),
+    ).toBe('manual');
+
+    // 2. Runtime behavior: preserved alternates when detail returns [], status=all company lookup, 409 confirmation token, clean save without confirm prompt, route job_id + company_name sync
+    const user = userEvent.setup();
+    const companyLookupUrls: string[] = [];
+    const manualBodies: Array<Record<string, unknown>> = [];
+    const confirmToken = 'a'.repeat(64);
+    let firstManualAttempt = true;
+    const exitGuards: Array<() => boolean> = [];
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = (init?.method ?? 'GET').toUpperCase();
+        const parsedBody =
+          typeof init?.body === 'string' && init.body.trim().startsWith('{')
+            ? (JSON.parse(init.body) as Record<string, unknown>)
+            : {};
+
+        if (url.includes('/api/jobs/search') && method === 'POST') {
+          return makeJsonResponse({
+            jobs: [JOB_1_SUMMARY, JOB_2_SOCIAL_SUMMARY],
+            total: 2,
+            page: 1,
+            page_size: 25,
+            total_pages: 1,
+            result_kind: 'exhaustive',
+            facets: {},
+          });
+        }
+        if (url.includes('/api/companies/industries')) {
+          return makeJsonResponse({ industries: [] });
+        }
+        if (url.includes('/api/jobs/filters')) {
+          return makeJsonResponse({
+            locations: [],
+            regions: [],
+            employment_types: [],
+            source_classifications: [],
+          });
+        }
+        if (url.includes('/api/job-intelligence/skills/tree')) {
+          return makeJsonResponse({ nodes: [] });
+        }
+        if (url.includes('/api/companies?') && method === 'GET') {
+          companyLookupUrls.push(url);
+          return makeJsonResponse({
+            items: [
+              {
+                id: 'aaaa1111-1111-4111-8111-111111111111',
+                name: 'FinCore Labs',
+                location: 'Singapore',
+              },
+            ],
+            total: 1,
+          });
+        }
+        if (url.includes('/api/jobs/manual') && method === 'POST') {
+          manualBodies.push(parsedBody);
+          if (firstManualAttempt) {
+            firstManualAttempt = false;
+            return makeJsonResponse(
+              {
+                detail: {
+                  message: 'Potential duplicate job detected',
+                  confirmation: confirmToken,
+                },
+              },
+              { status: 409 },
+            );
+          }
+          return makeJsonResponse({
+            ...JOB_DETAILS[JOB_3_MANUAL_SUMMARY.id],
+            id: '55555555-5555-4555-8555-555555555555',
+            title: String(parsedBody.title ?? 'Duplicate Confirmed Role'),
+          });
+        }
+        if (url.includes('/similar')) {
+          return makeJsonResponse({
+            source_job_id: JOB_1_SUMMARY.id,
+            recommendations: [],
+          });
+        }
+        if (url.endsWith(`/api/jobs/${JOB_1_SUMMARY.id}`)) {
+          // Detail omits alternate_sources -> JobDetailPane must preserve JOB_1_SUMMARY.alternate_sources
+          return makeJsonResponse({
+            ...JOB_DETAILS[JOB_1_SUMMARY.id],
+            alternate_sources: [],
+          });
+        }
+        if (url.endsWith(`/api/jobs/${JOB_2_SOCIAL_SUMMARY.id}`)) {
+          return makeJsonResponse(JOB_DETAILS[JOB_2_SOCIAL_SUMMARY.id]);
+        }
+        return makeJsonResponse({});
+      }),
+    );
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 0 } },
+    });
+    const rootRoute = createRootRoute({ component: () => <Outlet /> });
+    const jobsRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      path: '/jobs',
+      validateSearch: (raw: Record<string, unknown>): JobsRouteSearch =>
+        raw as JobsRouteSearch,
+      component: JobsWorkspace,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([jobsRoute]),
+      history: createMemoryHistory({
+        initialEntries: [
+          `/jobs?company_id=${JOB_1_SUMMARY.company_id}`,
+        ],
+      }),
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ManualJobExitContext.Provider
+          value={(guard) => {
+            exitGuards.push(guard);
+            return () => {};
+          }}
+        >
+          <RouterProvider router={router} />
+        </ManualJobExitContext.Provider>
+      </QueryClientProvider>,
+    );
+
+    // Company chip resolves FinCore Labs from search results instead of displaying raw UUID
+    expect(
+      await screen.findByText('Company: FinCore Labs'),
+    ).toBeInTheDocument();
+
+    // Detail pane preserves summary alternate_sources (JobStreet SG) even though detail returned []
+    const detailPane = screen.getByRole('region', {
+      name: 'Job detail preview',
+    });
+    expect(
+      await within(detailPane).findByText(/JobStreet SG/i),
+    ).toBeInTheDocument();
+
+    // Navigating to /jobs?job_id=<JOB_2> updates selected job preview
+    await router.navigate({
+      to: '/jobs',
+      search: {
+        company_id: JOB_1_SUMMARY.company_id ?? undefined,
+        job_id: JOB_2_SOCIAL_SUMMARY.id,
+      },
+    });
+    expect(
+      await within(detailPane).findByRole('heading', {
+        name: 'Founding AI Engineer (Hiring Direct)',
+      }),
+    ).toBeInTheDocument();
+
+    // Open Add Job sheet -> Existing company lookup sends status=all
+    await user.click(screen.getByRole('button', { name: /Add Job/i }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(
+      within(dialog).getByRole('button', { name: /Existing Company/i }),
+    );
+    await waitFor(() => {
+      expect(
+        companyLookupUrls.some((u) => u.includes('status=all')),
+      ).toBe(true);
+    });
+
+    // Switch back to New Company, trigger 409 with details.confirmation -> Save Anyway succeeds without confirm prompt
+    await user.click(
+      within(dialog).getByRole('button', { name: /New Company/i }),
+    );
+    await user.type(
+      within(dialog).getByLabelText(/Job Title/i),
+      'Duplicate Confirmed Role',
+    );
+    await user.type(
+      within(dialog).getByLabelText(/Company Name/i),
+      'FinCore Labs',
+    );
+    await user.click(within(dialog).getByRole('button', { name: 'Save Job' }));
+
+    const saveAnywayBtn = await within(dialog).findByRole('button', {
+      name: /Save Anyway/i,
+    });
+    await user.click(saveAnywayBtn);
+
+    await waitFor(() => expect(manualBodies).toHaveLength(2));
+    expect(manualBodies[1].duplicate_confirmation).toBe(confirmToken);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    // Exit guard must allow navigation without prompting after successful save
+    expect(exitGuards.every((guard) => guard() === true)).toBe(true);
+    expect(confirmSpy).not.toHaveBeenCalled();
   });
 });
