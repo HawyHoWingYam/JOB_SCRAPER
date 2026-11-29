@@ -1,15 +1,17 @@
 from __future__ import annotations
 
 import asyncio
-from concurrent.futures import ThreadPoolExecutor
 import logging
 import os
+from collections.abc import Awaitable, Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any
 
 from app.config import settings
 from app.crawl_modes import resolve_crawl_mode
 from app.manual_actions.live_browser_registry import get_live_browser_registry
+from app.scraper.access_block import classify_public_access_evidence
 from app.scraper.browser_launch import launch_persistent_context_with_fallback
 from app.scraper.browser_profile_recovery import (
     PROFILE_SCOPE_FIXED,
@@ -22,27 +24,29 @@ from app.scraper.browser_profile_recovery import (
     is_profile_lock_error,
     operation_profile_path,
 )
-from app.scraper.access_block import classify_public_access_evidence
 from app.scraper.ctgoodjobs.category_registry import CTGOODJOBS_BASE_URL
 from app.scraper.ctgoodjobs.html_fetcher import CTGoodJobsFetchError, looks_like_interstitial_html
 from app.scraper.ctgoodjobs.page_state import (
     CTGoodJobsTerminalUnavailableError,
     classify_ctgoodjobs_detail_page,
 )
-from app.scraper.proxy_rotation import build_ctgoodjobs_proxy_runtime
 from app.scraper.manual_action import (
-    ManualActionRequiredError,
+    RESUMABLE_SESSION_CLASSIFICATIONS,
     RESUME_STRATEGY_FRESH_PROFILE,
     RESUME_STRATEGY_REUSE_OPEN_BROWSER,
+    ManualActionRequiredError,
     build_session_recovery_manual_action,
     resolve_manual_action_cdp_connect_host,
 )
-from app.utils.anti_detection import ExponentialBackoff
+from app.scraper.proxy_rotation import (
+    ProxyLeaseUnavailableError,
+    build_source_proxy_runtime,
+)
 from app.services.crawl_cancellation_token import (
     CrawlCancellationRequested,
     NoopCrawlCancellationToken,
 )
-
+from app.utils.anti_detection import ExponentialBackoff
 
 PageContentFetcher = Callable[[str], Awaitable[str]]
 SyncPageContentFetcher = Callable[[str], str]
@@ -54,6 +58,12 @@ HEADED_DISPLAY_UNAVAILABLE_MARKERS = (
     "Missing X server or $DISPLAY",
     "use 'xvfb-run",
 )
+
+
+def _load_sync_playwright():
+    from playwright.sync_api import sync_playwright
+
+    return sync_playwright
 
 
 class CTGoodJobsBrowserPageScraper:
@@ -99,7 +109,7 @@ class CTGoodJobsBrowserPageScraper:
         self._last_page_title: str | None = None
         self._last_page_url: str | None = None
         self._last_response_status: int | None = None
-        self._proxy_runtime = build_ctgoodjobs_proxy_runtime(settings_source=settings)
+        self._proxy_runtime = build_source_proxy_runtime("ctgoodjobs", settings_obj=settings)
         self._proxy_lease = None
         self._resolved_user_data_dir: Path | None = None
         self._profile_scope = PROFILE_SCOPE_FIXED
@@ -144,13 +154,12 @@ class CTGoodJobsBrowserPageScraper:
                             browser_channel=self.browser_channel,
                             configured_path=self.user_data_dir,
                         )
-                    except Exception as cleanup_error:
+                    except Exception as cleanup_error:  # noqa: BLE001
                         logger.warning(
                             "ctgoodjobs_browser_profile_cleanup_failed crawl_job_id=%s error_type=%s",
                             self.request_payload.get("crawl_job_id"),
                             type(cleanup_error).__name__,
                         )
-        return None
 
     async def fetch_page_html(
         self,
@@ -172,15 +181,22 @@ class CTGoodJobsBrowserPageScraper:
                     title=self._last_page_title,
                     text=html if len(html) <= 65536 else html[:4096],
                 )
-                if (
-                    access_evidence is not None
-                    and access_evidence.classification == "ip_blocked"
-                ):
+                classification = (
+                    access_evidence.classification if access_evidence is not None else None
+                )
+                if classification == "ip_blocked":
                     if self._proxy_runtime.enabled:
-                        await self._proxy_runtime.report_challenge(
-                            stage=stage,
-                            lease=self._proxy_lease,
-                        )
+                        if access_evidence.status_code in {403, 429}:
+                            await self._proxy_runtime.report_http_failure(
+                                stage=stage,
+                                lease=self._proxy_lease,
+                                status_code=access_evidence.status_code,
+                            )
+                        else:
+                            await self._proxy_runtime.report_challenge(
+                                stage=stage,
+                                lease=self._proxy_lease,
+                            )
                     logger.warning(
                         "SCRAPE_FETCH_MANUAL_ACTION source=ctgoodjobs "
                         "crawl_job_id=%s stage=%s classification=ip_blocked "
@@ -199,7 +215,71 @@ class CTGoodJobsBrowserPageScraper:
                         evidence=access_evidence.to_payload(),
                         resume_context=self._browser_resume_context(),
                     )
-                if self._looks_like_interstitial(html):
+                if classification == "source_blocked":
+                    if self._proxy_runtime.enabled:
+                        if access_evidence.status_code in {403, 429}:
+                            await self._proxy_runtime.report_http_failure(
+                                stage=stage,
+                                lease=self._proxy_lease,
+                                status_code=access_evidence.status_code,
+                            )
+                        else:
+                            await self._proxy_runtime.report_challenge(
+                                stage=stage,
+                                lease=self._proxy_lease,
+                            )
+                    logger.warning(
+                        "SCRAPE_FETCH_MANUAL_ACTION source=ctgoodjobs "
+                        "crawl_job_id=%s stage=%s classification=source_blocked "
+                        "status_code=%s reason=%s",
+                        self.request_payload.get("crawl_job_id"),
+                        stage,
+                        access_evidence.status_code,
+                        access_evidence.reason,
+                    )
+                    raise self._build_access_block_manual_action(
+                        classification="source_blocked",
+                        stage=stage,
+                        blocked_url=access_evidence.final_url or url,
+                        referer=referer,
+                        evidence=access_evidence.to_payload(),
+                    )
+                if classification == "access_denied":
+                    if self._proxy_runtime.enabled:
+                        await self._proxy_runtime.report_http_failure(
+                            stage=stage,
+                            lease=self._proxy_lease,
+                            status_code=access_evidence.status_code or self._last_response_status,
+                        )
+                        if attempt < self.max_attempts - 1:
+                            logger.warning(
+                                "SCRAPE_FETCH_RETRY source=ctgoodjobs crawl_job_id=%s "
+                                "stage=%s classification=access_denied attempt=%s/%s",
+                                self.request_payload.get("crawl_job_id"),
+                                stage,
+                                attempt + 1,
+                                self.max_attempts,
+                            )
+                            await self._reset_runtime_for_retry()
+                            await self.cancellation_token.sleep(backoff.get_delay(attempt))
+                            continue
+                    logger.warning(
+                        "SCRAPE_FETCH_MANUAL_ACTION source=ctgoodjobs "
+                        "crawl_job_id=%s stage=%s classification=access_denied "
+                        "status_code=%s reason=%s",
+                        self.request_payload.get("crawl_job_id"),
+                        stage,
+                        access_evidence.status_code,
+                        access_evidence.reason,
+                    )
+                    raise self._build_access_block_manual_action(
+                        classification="access_denied",
+                        stage=stage,
+                        blocked_url=access_evidence.final_url or url,
+                        referer=referer,
+                        evidence=access_evidence.to_payload(),
+                    )
+                if classification == "waf_challenge" or self._looks_like_interstitial(html):
                     if self._proxy_runtime.enabled:
                         await self._proxy_runtime.report_challenge(
                             stage=stage,
@@ -292,7 +372,7 @@ class CTGoodJobsBrowserPageScraper:
         if self._runtime_started:
             return
 
-        from playwright.sync_api import sync_playwright
+        sync_playwright = _load_sync_playwright()
 
         self._sync_playwright = sync_playwright().start()
         if self.resume_strategy == RESUME_STRATEGY_REUSE_OPEN_BROWSER:
@@ -615,7 +695,7 @@ class CTGoodJobsBrowserPageScraper:
                 browser_channel=self.browser_channel,
                 configured_path=self.user_data_dir,
             )
-        except Exception as cleanup_error:
+        except Exception as cleanup_error:  # noqa: BLE001
             logger.info(
                 "ctgoodjobs_browser_profile_retry_unavailable crawl_job_id=%s error_type=%s",
                 self.request_payload.get("crawl_job_id"),
@@ -636,9 +716,70 @@ class CTGoodJobsBrowserPageScraper:
         )
         return True
 
+    def _build_access_block_manual_action(
+        self,
+        *,
+        classification: str,
+        stage: str,
+        blocked_url: str,
+        referer: str | None,
+        evidence: dict[str, Any],
+    ) -> ManualActionRequiredError:
+        normalized = str(classification or "").strip().lower()
+        resume_context = self._browser_resume_context()
+        if normalized in RESUMABLE_SESSION_CLASSIFICATIONS:
+            return build_session_recovery_manual_action(
+                source_site="ctgoodjobs",
+                stage=stage,
+                blocked_url=blocked_url,
+                referer=referer,
+                classification=normalized,
+                evidence=evidence,
+                resume_context=resume_context,
+            )
+        if normalized == "source_blocked":
+            return ManualActionRequiredError(
+                source_site="ctgoodjobs",
+                stage=stage,
+                blocked_url=blocked_url,
+                referer=referer,
+                classification="source_blocked",
+                message=(
+                    "CTGoodJobs explicitly blocked access to this page. "
+                    "Inspect the browser page or rotate proxy/network before resuming."
+                ),
+                instructions=[
+                    "Inspect the blocked CTGoodJobs page in the browser.",
+                    "Switch to a clean network or proxy exit before resuming this crawl.",
+                ],
+                evidence=evidence,
+                resume_context=resume_context,
+            )
+        return ManualActionRequiredError(
+            source_site="ctgoodjobs",
+            stage=stage,
+            blocked_url=blocked_url,
+            referer=referer,
+            classification=normalized or "access_denied",
+            action_type="session_recovery",
+            message=(
+                "CTGoodJobs denied access (HTTP 403). Rotate proxy/network or verify "
+                "access in the browser, then resume this crawl."
+            ),
+            instructions=[
+                "Verify CTGoodJobs loads cleanly or rotate to a healthy proxy exit.",
+                "Resume this crawl once access is restored; completed progress is preserved.",
+            ],
+            evidence=evidence,
+            resume_context=resume_context,
+        )
+
     def _raise_if_proxy_unavailable(self, exc: Exception) -> None:
         message = str(exc or "")
-        if "Unable to acquire a usable CTGoodJobs proxy lease" not in message:
+        if not isinstance(exc, ProxyLeaseUnavailableError) and (
+            "Unable to acquire a usable CTGoodJobs proxy lease" not in message
+            and "Unable to acquire a usable ctgoodjobs proxy lease" not in message
+        ):
             return
 
         raise ManualActionRequiredError(
@@ -666,7 +807,7 @@ class CTGoodJobsBrowserPageScraper:
                         configured_path=self.user_data_dir,
                         browser_channel=self.browser_channel,
                     )
-                except Exception as cleanup_error:
+                except Exception as cleanup_error:  # noqa: BLE001
                     logger.info(
                         "ctgoodjobs_browser_profile_orphan_cleanup_skipped crawl_job_id=%s error_type=%s",
                         owner_id,

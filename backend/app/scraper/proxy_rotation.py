@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 from collections import deque
+from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 
 import httpx
@@ -16,7 +18,35 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-PROXY_STAGES = ("registry", "category_page", "detail_page")
+SourceProxyMode = Literal[
+    "direct",
+    "sticky_session",
+    "rotating_request",
+    "direct_or_static_only",
+]
+SUPPORTED_PROXY_MODES: tuple[SourceProxyMode, ...] = (
+    "direct",
+    "sticky_session",
+    "rotating_request",
+    "direct_or_static_only",
+)
+ALLOWED_PROXY_MODES_BY_SOURCE: dict[str, frozenset[SourceProxyMode]] = {
+    "jobsdb": frozenset({"direct", "sticky_session"}),
+    "jobstreet_sg": frozenset({"direct", "sticky_session"}),
+    "ctgoodjobs": frozenset({"direct", "rotating_request"}),
+    "linkedin": frozenset({"direct", "rotating_request"}),
+    "offertoday": frozenset({"direct", "direct_or_static_only"}),
+}
+DEFAULT_PROXY_MODE_BY_SOURCE: dict[str, SourceProxyMode] = {
+    "jobsdb": "direct",
+    "jobstreet_sg": "direct",
+    "ctgoodjobs": "rotating_request",
+    "linkedin": "rotating_request",
+    "offertoday": "direct_or_static_only",
+}
+DEFAULT_STICKY_TTL_MINUTES = 20
+
+PROXY_STAGES = ("registry", "category_page", "detail_page", "listing_page")
 PROXY_METRIC_KEYS = (
     "proxy_requests_total",
     "proxy_requests_success",
@@ -24,18 +54,31 @@ PROXY_METRIC_KEYS = (
     "proxy_requests_network_fail",
     "proxy_requests_http_fail",
 )
-_ACTIVE_PROXY_RUNTIME: ContextVar[CTGoodJobsProxyRuntime | None] = ContextVar(
-    "ctgoodjobs_proxy_runtime",
-    default=None,
-)
+
+_ACTIVE_SOURCE_PROXY_RUNTIMES: dict[str, ContextVar[SourceProxyRuntime | None]] = {}
+
+
+class ProxyLeaseUnavailableError(RuntimeError):
+    """Raised when a proxy runtime cannot acquire any healthy lease."""
 
 
 def _utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def _new_lease_id() -> str:
+    return uuid.uuid4().hex
+
+
 def _empty_stage_metrics() -> dict[str, int]:
     return {key: 0 for key in PROXY_METRIC_KEYS}
+
+
+def _normalize_source_site(source_site: str | None) -> str:
+    normalized = str(source_site or "").strip().lower()
+    if not normalized:
+        raise ValueError("source_site cannot be empty")
+    return normalized
 
 
 def _normalize_proxy_url(value: str | None) -> str:
@@ -45,6 +88,33 @@ def _normalize_proxy_url(value: str | None) -> str:
     if "://" not in normalized:
         normalized = f"http://{normalized}"
     return normalized
+
+
+def redact_proxy_url(proxy_url: str | None) -> str:
+    """Redact any embedded userinfo credentials before logging or serializing."""
+
+    raw = str(proxy_url or "").strip()
+    if not raw:
+        return ""
+    has_scheme = "://" in raw
+    candidate = raw if has_scheme else f"http://{raw}"
+    try:
+        parsed = urlsplit(candidate)
+    except ValueError:
+        if "@" in raw:
+            host_part = raw.rsplit("@", 1)[-1]
+            return f"http://***@{host_part}"
+        return "***"
+
+    netloc = parsed.netloc
+    if "@" in netloc:
+        host_part = netloc.rsplit("@", 1)[-1]
+        redacted_netloc = f"***@{host_part}"
+    else:
+        redacted_netloc = netloc
+    return urlunsplit(
+        (parsed.scheme, redacted_netloc, parsed.path, parsed.query, parsed.fragment)
+    )
 
 
 def _parse_provider_auth_header(value: str | None) -> dict[str, str]:
@@ -66,7 +136,9 @@ def _build_playwright_proxy_config_from_url(proxy_url: str) -> dict[str, str]:
     parsed = urlsplit(_normalize_proxy_url(proxy_url))
     netloc_without_auth = parsed.netloc.rsplit("@", 1)[-1]
     config = {
-        "server": urlunsplit((parsed.scheme, netloc_without_auth, parsed.path, parsed.query, parsed.fragment)),
+        "server": urlunsplit(
+            (parsed.scheme, netloc_without_auth, parsed.path, parsed.query, parsed.fragment)
+        ),
     }
 
     if parsed.username is not None:
@@ -77,12 +149,74 @@ def _build_playwright_proxy_config_from_url(proxy_url: str) -> dict[str, str]:
     return config
 
 
+def build_httpx_client_kwargs(lease: ProxyLease | None) -> dict[str, Any]:
+    if lease is None:
+        return {}
+    return {"proxy": lease.proxy_url}
+
+
+def build_requests_proxy_kwargs(lease: ProxyLease | None) -> dict[str, Any]:
+    if lease is None:
+        return {}
+    return {
+        "proxies": {
+            "http": lease.proxy_url,
+            "https": lease.proxy_url,
+        }
+    }
+
+
+def build_playwright_proxy_config(lease: ProxyLease | None) -> dict[str, str] | None:
+    if lease is None:
+        return None
+    return _build_playwright_proxy_config_from_url(lease.proxy_url)
+
+
 @dataclass(frozen=True)
 class ProxyLease:
     proxy_url: str
     provider_name: str
     identity: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
+    lease_id: str = field(default_factory=_new_lease_id)
+
+    @property
+    def redacted_proxy_url(self) -> str:
+        return redact_proxy_url(self.proxy_url)
+
+    def __repr__(self) -> str:
+        return (
+            f"{type(self).__name__}("
+            f"proxy_url={self.redacted_proxy_url!r}, "
+            f"provider_name={self.provider_name!r}, "
+            f"identity={self.identity!r}, "
+            f"lease_id={self.lease_id!r})"
+        )
+
+
+@dataclass(frozen=True)
+class StickySessionLease(ProxyLease):
+    session_id: str = ""
+    expires_at: datetime | None = None
+    source_site: str = ""
+
+    def is_expired(self, *, now: datetime | None = None) -> bool:
+        if self.expires_at is None:
+            return False
+        current_time = now or _utc_now()
+        return current_time >= self.expires_at
+
+    def __repr__(self) -> str:
+        return (
+            f"{type(self).__name__}("
+            f"proxy_url={self.redacted_proxy_url!r}, "
+            f"provider_name={self.provider_name!r}, "
+            f"identity={self.identity!r}, "
+            f"lease_id={self.lease_id!r}, "
+            f"session_id={self.session_id!r}, "
+            f"source_site={self.source_site!r}, "
+            f"expires_at={self.expires_at!r})"
+        )
 
 
 class ProxyProvider(Protocol):
@@ -94,24 +228,133 @@ class ProxyProvider(Protocol):
 
 
 class StaticProxyProvider:
-    def __init__(self, *, proxy_url: str, provider_name: str = "static") -> None:
+    def __init__(
+        self,
+        *,
+        proxy_url: str,
+        provider_name: str = "static",
+        identity: str | None = None,
+    ) -> None:
         self.proxy_url = _normalize_proxy_url(proxy_url)
         self.provider_name = provider_name
+        self.identity = identity
 
     async def acquire_lease(self) -> ProxyLease:
         return ProxyLease(
             proxy_url=self.proxy_url,
             provider_name=self.provider_name,
-            identity=None,
+            identity=self.identity,
             metadata={
                 "https_capable": _proxy_url_supports_https_tunneling(self.proxy_url),
+                "proxy": redact_proxy_url(self.proxy_url),
             },
         )
 
-    async def quarantine(self, lease: ProxyLease) -> None:  # pragma: no cover - static endpoint is best-effort
+    async def quarantine(self, lease: ProxyLease) -> None:
         logger.warning(
-            "CTGoodJobs static proxy lease marked unhealthy but cannot be quarantined individually: proxy=%s",
-            lease.proxy_url,
+            "Static proxy lease marked unhealthy but cannot be quarantined individually: proxy=%s",
+            redact_proxy_url(lease.proxy_url),
+        )
+
+
+class RotatingGatewayProxyProvider:
+    """Residential gateway provider that rotates `{session_id}` per request lease."""
+
+    def __init__(
+        self,
+        *,
+        gateway_url_template: str,
+        source_site: str,
+        provider_name: str = "rotating_gateway",
+    ) -> None:
+        self.gateway_url_template = _normalize_proxy_url(gateway_url_template)
+        self.source_site = _normalize_source_site(source_site)
+        self.provider_name = provider_name
+
+    async def acquire_lease(self) -> ProxyLease:
+        session_id = f"{self.source_site}-{uuid.uuid4().hex[:12]}"
+        proxy_url = (
+            self.gateway_url_template.replace("{session_id}", session_id)
+            if "{session_id}" in self.gateway_url_template
+            else self.gateway_url_template
+        )
+        identity = f"{self.source_site}:rotating:{session_id}"
+        return ProxyLease(
+            proxy_url=proxy_url,
+            provider_name=self.provider_name,
+            identity=identity,
+            metadata={
+                "https_capable": _proxy_url_supports_https_tunneling(proxy_url),
+                "proxy": redact_proxy_url(proxy_url),
+                "session_id": session_id,
+                "source_site": self.source_site,
+            },
+        )
+
+    async def quarantine(self, lease: ProxyLease) -> None:
+        logger.warning(
+            "Rotating residential proxy session quarantined: source=%s identity=%s proxy=%s",
+            self.source_site,
+            lease.identity,
+            redact_proxy_url(lease.proxy_url),
+        )
+
+
+class StickySessionProxyProvider:
+    """Residential gateway provider minting TTL-bound sticky session leases."""
+
+    def __init__(
+        self,
+        *,
+        gateway_url_template: str,
+        source_site: str,
+        ttl_minutes: int = DEFAULT_STICKY_TTL_MINUTES,
+        provider_name: str = "sticky_residential",
+        clock: Callable[[], datetime] = _utc_now,
+    ) -> None:
+        normalized_ttl = int(ttl_minutes)
+        if normalized_ttl < 1:
+            raise ValueError("sticky_ttl_minutes must be at least 1")
+        self.gateway_url_template = _normalize_proxy_url(gateway_url_template)
+        self.source_site = _normalize_source_site(source_site)
+        self.ttl_minutes = normalized_ttl
+        self.provider_name = provider_name
+        self._clock = clock
+
+    async def acquire_lease(self) -> StickySessionLease:
+        now = self._clock()
+        session_id = f"{self.source_site}-{uuid.uuid4().hex[:12]}"
+        lease_id = _new_lease_id()
+        proxy_url = (
+            self.gateway_url_template.replace("{session_id}", session_id)
+            if "{session_id}" in self.gateway_url_template
+            else self.gateway_url_template
+        )
+        identity = f"{self.source_site}:sticky:{session_id}"
+        expires_at = now + timedelta(minutes=self.ttl_minutes)
+        return StickySessionLease(
+            proxy_url=proxy_url,
+            provider_name=self.provider_name,
+            identity=identity,
+            lease_id=lease_id,
+            session_id=session_id,
+            expires_at=expires_at,
+            source_site=self.source_site,
+            metadata={
+                "https_capable": _proxy_url_supports_https_tunneling(proxy_url),
+                "proxy": redact_proxy_url(proxy_url),
+                "proxy_mode": "sticky_session",
+                "session_id": session_id,
+                "source_site": self.source_site,
+            },
+        )
+
+    async def quarantine(self, lease: ProxyLease) -> None:
+        logger.warning(
+            "Sticky residential proxy lease quarantined: source=%s lease_id=%s proxy=%s",
+            self.source_site,
+            lease.lease_id,
+            redact_proxy_url(lease.proxy_url),
         )
 
 
@@ -134,28 +377,38 @@ class ProxyPoolApiProvider:
         self.request_headers = dict(request_headers or {})
         self.provider_name = provider_name
         self.timeout_s = max(float(timeout_s), 1.0)
+        self._raw_proxies_by_lease_id: dict[str, str] = {}
 
     async def acquire_lease(self) -> ProxyLease:
         response = await self._request("GET", self.get_path)
         response.raise_for_status()
         payload = self._parse_response_payload(response)
         proxy_url = _normalize_proxy_url(payload["proxy_url"])
-        return ProxyLease(
+        raw_proxy = str(payload.get("raw_proxy") or payload["proxy_url"])
+        identity = payload.get("identity")
+        redacted_identity = (
+            redact_proxy_url(identity)
+            if isinstance(identity, str) and "@" in identity
+            else identity
+        )
+        lease = ProxyLease(
             proxy_url=proxy_url,
             provider_name=self.provider_name,
-            identity=payload.get("identity"),
+            identity=redacted_identity,
             metadata={
                 "https_capable": bool(
                     payload.get("https_capable", _proxy_url_supports_https_tunneling(proxy_url))
                 ),
-                "raw_proxy": payload.get("raw_proxy") or payload["proxy_url"],
+                "proxy": redact_proxy_url(proxy_url),
             },
         )
+        self._raw_proxies_by_lease_id[lease.lease_id] = raw_proxy
+        return lease
 
     async def quarantine(self, lease: ProxyLease) -> None:
         if not self.delete_path:
             return
-        proxy_value = lease.metadata.get("raw_proxy") or lease.proxy_url
+        proxy_value = self._raw_proxies_by_lease_id.pop(lease.lease_id, None) or lease.proxy_url
         response = await self._request("GET", self.delete_path, params={"proxy": proxy_value})
         response.raise_for_status()
 
@@ -196,12 +449,14 @@ class ProxyPoolApiProvider:
             return {
                 "proxy_url": payload,
                 "raw_proxy": payload,
-                "identity": payload,
+                "identity": redact_proxy_url(payload),
                 "https_capable": _proxy_url_supports_https_tunneling(payload),
             }
 
         if not isinstance(payload, dict):
-            raise ValueError(f"Unsupported proxy pool response payload: {payload!r}")
+            raise ValueError(  # noqa: TRY004
+                f"Unsupported proxy pool response payload type: {type(payload).__name__}"
+            )
 
         raw_proxy = payload.get("proxy")
         if not raw_proxy and isinstance(payload.get("https"), str):
@@ -209,17 +464,28 @@ class ProxyPoolApiProvider:
         if not raw_proxy and payload.get("host") and payload.get("port"):
             raw_proxy = f"{payload['host']}:{payload['port']}"
         if not raw_proxy:
-            raise ValueError(f"Proxy pool response did not include a proxy address: {payload!r}")
+            raise ValueError("Proxy pool response did not include a proxy address")
 
         https_value = payload.get("https_capable", payload.get("https"))
-        https_capable = bool(https_value) if not isinstance(https_value, str) else https_value.lower() == "true"
-        identity = str(payload.get("id") or payload.get("identity") or raw_proxy)
+        https_capable = (
+            bool(https_value)
+            if not isinstance(https_value, str)
+            else https_value.lower() == "true"
+        )
+        identity = str(payload.get("id") or payload.get("identity") or redact_proxy_url(str(raw_proxy)))
         return {
             "proxy_url": raw_proxy,
             "raw_proxy": raw_proxy,
             "identity": identity,
             "https_capable": https_capable,
         }
+
+
+_ROTATING_OR_DYNAMIC_PROVIDER_TYPES = (
+    ProxyPoolApiProvider,
+    RotatingGatewayProxyProvider,
+    StickySessionProxyProvider,
+)
 
 
 @dataclass
@@ -234,6 +500,7 @@ class ProxyHealthRecord:
     consecutive_challenges: int = 0
     consecutive_network_failures: int = 0
     consecutive_http_403_429_failures: int = 0
+    consecutive_block_outcomes: int = 0
     score: int = 0
     recent_outcomes: deque[str] = field(default_factory=lambda: deque(maxlen=10))
 
@@ -292,6 +559,7 @@ class InMemoryProxyHealthService:
         state.consecutive_challenges = 0
         state.consecutive_network_failures = 0
         state.consecutive_http_403_429_failures = 0
+        state.consecutive_block_outcomes = 0
         state.score += 1
         state.recent_outcomes.append("success")
         state.last_used_at = now or _utc_now()
@@ -304,13 +572,16 @@ class InMemoryProxyHealthService:
         current_time = now or _utc_now()
         state.challenge_count += 1
         state.consecutive_challenges += 1
+        state.consecutive_block_outcomes += 1
         state.consecutive_network_failures = 0
         state.consecutive_http_403_429_failures = 0
         state.score -= 3
         state.recent_outcomes.append("challenge")
         state.last_used_at = current_time
-        if state.consecutive_challenges >= 2:
-            state.quarantine_until = current_time + timedelta(minutes=self.quarantine_minutes_challenge)
+        if state.consecutive_challenges >= 2 or state.consecutive_block_outcomes >= 2:
+            state.quarantine_until = current_time + timedelta(
+                minutes=self.quarantine_minutes_challenge
+            )
             return True
         return False
 
@@ -323,11 +594,14 @@ class InMemoryProxyHealthService:
         state.consecutive_network_failures += 1
         state.consecutive_challenges = 0
         state.consecutive_http_403_429_failures = 0
+        state.consecutive_block_outcomes = 0
         state.score -= 2
         state.recent_outcomes.append("network_fail")
         state.last_used_at = current_time
         if state.consecutive_network_failures >= 2:
-            state.quarantine_until = current_time + timedelta(minutes=self.quarantine_minutes_network)
+            state.quarantine_until = current_time + timedelta(
+                minutes=self.quarantine_minutes_network
+            )
             return True
         return False
 
@@ -348,13 +622,20 @@ class InMemoryProxyHealthService:
         if status_code in {403, 429}:
             state.http_403_429_count += 1
             state.consecutive_http_403_429_failures += 1
+            state.consecutive_block_outcomes += 1
             state.score -= 3
             state.recent_outcomes.append("http_403_429")
-            if state.consecutive_http_403_429_failures >= 2:
-                state.quarantine_until = current_time + timedelta(minutes=self.quarantine_minutes_challenge)
+            if (
+                state.consecutive_http_403_429_failures >= 2
+                or state.consecutive_block_outcomes >= 2
+            ):
+                state.quarantine_until = current_time + timedelta(
+                    minutes=self.quarantine_minutes_challenge
+                )
                 return True
             return False
         state.consecutive_http_403_429_failures = 0
+        state.consecutive_block_outcomes = 0
         if status_code is not None and status_code >= 500:
             state.http_5xx_count += 1
             state.score -= 1
@@ -376,24 +657,31 @@ class ProxySelectionPolicy:
         min_seconds_between_reuse: float = 0.0,
         require_https_capable: bool = False,
         max_provider_attempts: int = 5,
+        source_site: str = "ctgoodjobs",
     ) -> None:
         self.min_seconds_between_reuse = max(float(min_seconds_between_reuse), 0.0)
         self.require_https_capable = bool(require_https_capable)
         self.max_provider_attempts = max(1, int(max_provider_attempts))
+        self.source_site = _normalize_source_site(source_site)
 
     async def acquire_lease(
         self,
         provider: ProxyProvider,
         health_service: InMemoryProxyHealthService,
+        *,
+        now: datetime | None = None,
     ) -> ProxyLease:
         for _ in range(self.max_provider_attempts):
             lease = await provider.acquire_lease()
             if self.require_https_capable and not bool(lease.metadata.get("https_capable", False)):
                 continue
-            if lease.identity and health_service.is_quarantined(lease.identity):
+            if lease.identity and health_service.is_quarantined(lease.identity, now=now):
                 continue
             if lease.identity and self.min_seconds_between_reuse > 0:
-                seconds_since_last_use = health_service.seconds_since_last_use(lease.identity)
+                seconds_since_last_use = health_service.seconds_since_last_use(
+                    lease.identity,
+                    now=now,
+                )
                 if (
                     seconds_since_last_use is not None
                     and seconds_since_last_use < self.min_seconds_between_reuse
@@ -401,15 +689,89 @@ class ProxySelectionPolicy:
                     continue
             if lease.identity and health_service.should_deprioritize(lease.identity):
                 continue
-            health_service.mark_lease_used(lease)
+            health_service.mark_lease_used(lease, now=now)
             return lease
-        raise RuntimeError("Unable to acquire a usable CTGoodJobs proxy lease")
+
+        source_label = "CTGoodJobs" if self.source_site == "ctgoodjobs" else self.source_site
+        raise ProxyLeaseUnavailableError(
+            f"Unable to acquire a usable {source_label} proxy lease"
+        )
 
 
-class CTGoodJobsProxyRuntime:
+@dataclass(frozen=True)
+class SourceProxyPolicy:
+    source_site: str
+    mode: SourceProxyMode
+    sticky_ttl_minutes: int = DEFAULT_STICKY_TTL_MINUTES
+    allow_rotating_pool: bool = False
+
+    def __post_init__(self) -> None:
+        normalized_source = _normalize_source_site(self.source_site)
+        normalized_mode = str(self.mode or "").strip().lower()
+        if normalized_mode not in SUPPORTED_PROXY_MODES:
+            raise ValueError(
+                f"Unsupported proxy mode {self.mode!r} for source {normalized_source!r}; "
+                f"expected one of {SUPPORTED_PROXY_MODES}"
+            )
+
+        allowed_modes = ALLOWED_PROXY_MODES_BY_SOURCE.get(normalized_source)
+        if allowed_modes is not None and normalized_mode not in allowed_modes:
+            raise ValueError(
+                f"Source {normalized_source!r} does not allow proxy mode {normalized_mode!r}; "
+                f"allowed modes: {sorted(allowed_modes)}"
+            )
+
+        if normalized_source == "offertoday" and (
+            normalized_mode in {"rotating_request", "sticky_session"}
+            or self.allow_rotating_pool
+        ):
+            raise ValueError(
+                "OfferToday forbids rotating proxy pools and sticky/rotating proxy modes; "
+                "use direct or direct_or_static_only with a single static HK ISP proxy"
+            )
+
+        if int(self.sticky_ttl_minutes) < 1:
+            raise ValueError("sticky_ttl_minutes must be at least 1")
+
+        object.__setattr__(self, "source_site", normalized_source)
+        object.__setattr__(self, "mode", normalized_mode)
+        object.__setattr__(self, "sticky_ttl_minutes", int(self.sticky_ttl_minutes))
+        object.__setattr__(
+            self,
+            "allow_rotating_pool",
+            normalized_mode == "rotating_request",
+        )
+
+    def validate_provider(self, provider: ProxyProvider | None) -> None:
+        if provider is None:
+            return
+        if self.mode == "direct":
+            raise ValueError(
+                f"Proxy provider cannot be attached when {self.source_site!r} uses direct mode"
+            )
+        if self.source_site == "offertoday" or self.mode == "direct_or_static_only":
+            if isinstance(provider, _ROTATING_OR_DYNAMIC_PROVIDER_TYPES) or not isinstance(
+                provider, StaticProxyProvider
+            ):
+                raise ValueError(
+                    f"Source {self.source_site!r} in {self.mode!r} mode strictly rejects "
+                    f"rotating or dynamic proxy provider {type(provider).__name__}; "
+                    "only direct connections or a single StaticProxyProvider are permitted"
+                )
+            if "{session_id}" in provider.proxy_url:
+                raise ValueError(
+                    f"Source {self.source_site!r} cannot use dynamic {{session_id}} templates "
+                    "in a static proxy URL"
+                )
+
+
+class SourceProxyRuntime:
     def __init__(
         self,
         *,
+        source_site: str = "ctgoodjobs",
+        mode: SourceProxyMode | None = None,
+        policy: SourceProxyPolicy | None = None,
         provider: ProxyProvider | None = None,
         health_service: InMemoryProxyHealthService | None = None,
         selection_policy: ProxySelectionPolicy | None = None,
@@ -417,34 +779,124 @@ class CTGoodJobsProxyRuntime:
         enabled: bool | None = None,
         provider_name: str | None = None,
         request_timeout_s: float = 30.0,
+        sticky_ttl_minutes: int = DEFAULT_STICKY_TTL_MINUTES,
+        clock: Callable[[], datetime] = _utc_now,
     ) -> None:
+        normalized_source = _normalize_source_site(
+            policy.source_site if policy is not None else source_site
+        )
+        resolved_mode = (
+            policy.mode
+            if policy is not None
+            else mode
+            or DEFAULT_PROXY_MODE_BY_SOURCE.get(normalized_source, "direct")
+        )
+        self.policy = policy or SourceProxyPolicy(
+            source_site=normalized_source,
+            mode=resolved_mode,
+            sticky_ttl_minutes=sticky_ttl_minutes,
+        )
+        self.source_site = self.policy.source_site
+        self.mode: SourceProxyMode = self.policy.mode
+        self.policy.validate_provider(provider)
+
         self.provider = provider
         self.health_service = health_service or InMemoryProxyHealthService()
-        self.selection_policy = selection_policy or ProxySelectionPolicy()
+        self.selection_policy = selection_policy or ProxySelectionPolicy(
+            source_site=self.source_site
+        )
         self.request_headers = dict(request_headers or {})
         self.enabled = bool(enabled if enabled is not None else provider is not None)
         self.provider_name = provider_name or (
             getattr(provider, "provider_name", None) if provider is not None else "disabled"
         )
         self.request_timeout_s = max(float(request_timeout_s), 1.0)
+        self._clock = clock
+        self._active_sticky_lease: StickySessionLease | None = None
         self._totals = _empty_stage_metrics()
         self._stage_metrics = {stage: _empty_stage_metrics() for stage in PROXY_STAGES}
         self._quarantined_total = 0
 
+    @property
+    def active_sticky_lease(self) -> StickySessionLease | None:
+        return self._active_sticky_lease
+
+    @property
+    def current_lease_id(self) -> str | None:
+        if self._active_sticky_lease is None:
+            return None
+        return self._active_sticky_lease.lease_id
+
     async def acquire_lease(self) -> ProxyLease | None:
         if not self.enabled or self.provider is None:
             return None
-        return await self.selection_policy.acquire_lease(self.provider, self.health_service)
+        now = self._clock()
+        if self.mode == "sticky_session":
+            active = self._active_sticky_lease
+            if (
+                active is not None
+                and not active.is_expired(now=now)
+                and not self.health_service.is_quarantined(active.identity, now=now)
+            ):
+                self.health_service.mark_lease_used(active, now=now)
+                return active
+            return await self._acquire_fresh_sticky_lease(now=now)
+
+        return await self.selection_policy.acquire_lease(
+            self.provider,
+            self.health_service,
+            now=now,
+        )
+
+    async def rotate_sticky_lease(
+        self,
+        *,
+        reason: str = "manual_rotation",
+    ) -> StickySessionLease | None:
+        if not self.enabled or self.provider is None or self.mode != "sticky_session":
+            return None
+        previous = self._active_sticky_lease
+        self._active_sticky_lease = None
+        new_lease = await self._acquire_fresh_sticky_lease(now=self._clock())
+        logger.info(
+            "Rotated sticky proxy lease: source=%s reason=%s previous_lease_id=%s new_lease_id=%s proxy=%s",
+            self.source_site,
+            reason,
+            previous.lease_id if previous is not None else None,
+            new_lease.lease_id,
+            new_lease.redacted_proxy_url,
+        )
+        return new_lease
+
+    async def _acquire_fresh_sticky_lease(self, *, now: datetime) -> StickySessionLease:
+        assert self.provider is not None
+        lease = await self.selection_policy.acquire_lease(
+            self.provider,
+            self.health_service,
+            now=now,
+        )
+        if not isinstance(lease, StickySessionLease):
+            lease = StickySessionLease(
+                proxy_url=lease.proxy_url,
+                provider_name=lease.provider_name,
+                identity=lease.identity,
+                metadata=dict(lease.metadata),
+                lease_id=lease.lease_id,
+                session_id=str(lease.metadata.get("session_id") or lease.lease_id),
+                expires_at=now + timedelta(minutes=self.policy.sticky_ttl_minutes),
+                source_site=self.source_site,
+            )
+        self._active_sticky_lease = lease
+        return lease
 
     def build_httpx_client_kwargs(self, lease: ProxyLease | None) -> dict[str, Any]:
-        if lease is None:
-            return {}
-        return {"proxy": lease.proxy_url}
+        return build_httpx_client_kwargs(lease)
+
+    def build_requests_proxy_kwargs(self, lease: ProxyLease | None) -> dict[str, Any]:
+        return build_requests_proxy_kwargs(lease)
 
     def build_playwright_proxy_config(self, lease: ProxyLease | None) -> dict[str, str] | None:
-        if lease is None:
-            return None
-        return _build_playwright_proxy_config_from_url(lease.proxy_url)
+        return build_playwright_proxy_config(lease)
 
     def merge_request_headers(self, headers: dict[str, str]) -> dict[str, str]:
         return {
@@ -453,10 +905,19 @@ class CTGoodJobsProxyRuntime:
         }
 
     def metadata(self) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
+            "source_site": self.source_site,
+            "proxy_mode": self.mode,
             "proxy_enabled": bool(self.enabled),
             "proxy_provider": self.provider_name if self.enabled else "disabled",
         }
+        if self._active_sticky_lease is not None:
+            payload["sticky_lease_id"] = self._active_sticky_lease.lease_id
+            payload["sticky_session_id"] = self._active_sticky_lease.session_id
+            payload["sticky_proxy"] = self._active_sticky_lease.redacted_proxy_url
+            if self._active_sticky_lease.expires_at is not None:
+                payload["sticky_expires_at"] = self._active_sticky_lease.expires_at.isoformat()
+        return payload
 
     def metrics_snapshot(self) -> dict[str, Any]:
         return {
@@ -472,22 +933,32 @@ class CTGoodJobsProxyRuntime:
         self._record_metric("proxy_requests_total", stage)
         self._record_metric("proxy_requests_success", stage)
         if lease is not None:
-            self.health_service.record_success(lease)
+            self.health_service.record_success(lease, now=self._clock())
 
     async def report_challenge(self, *, stage: str, lease: ProxyLease | None) -> None:
         self._record_metric("proxy_requests_total", stage)
         self._record_metric("proxy_requests_challenge", stage)
+        should_quarantine = (
+            self.health_service.record_challenge(lease, now=self._clock())
+            if lease is not None
+            else False
+        )
         await self._handle_quarantine(
             lease=lease,
-            should_quarantine=self.health_service.record_challenge(lease) if lease is not None else False,
+            should_quarantine=should_quarantine,
         )
 
     async def report_network_failure(self, *, stage: str, lease: ProxyLease | None) -> None:
         self._record_metric("proxy_requests_total", stage)
         self._record_metric("proxy_requests_network_fail", stage)
+        should_quarantine = (
+            self.health_service.record_network_failure(lease, now=self._clock())
+            if lease is not None
+            else False
+        )
         await self._handle_quarantine(
             lease=lease,
-            should_quarantine=self.health_service.record_network_failure(lease) if lease is not None else False,
+            should_quarantine=should_quarantine,
         )
 
     async def report_http_failure(
@@ -499,8 +970,19 @@ class CTGoodJobsProxyRuntime:
     ) -> None:
         self._record_metric("proxy_requests_total", stage)
         self._record_metric("proxy_requests_http_fail", stage)
-        if lease is not None:
-            self.health_service.record_http_failure(lease, status_code=status_code)
+        should_quarantine = (
+            self.health_service.record_http_failure(
+                lease,
+                status_code=status_code,
+                now=self._clock(),
+            )
+            if lease is not None
+            else False
+        )
+        await self._handle_quarantine(
+            lease=lease,
+            should_quarantine=should_quarantine,
+        )
 
     def _record_metric(self, key: str, stage: str) -> None:
         if key in self._totals:
@@ -509,88 +991,411 @@ class CTGoodJobsProxyRuntime:
             self._stage_metrics[stage][key] += 1
 
     async def _handle_quarantine(self, *, lease: ProxyLease | None, should_quarantine: bool) -> None:
-        if not should_quarantine or lease is None or self.provider is None:
+        if not should_quarantine or lease is None:
             return
         self._quarantined_total += 1
+        if (
+            self._active_sticky_lease is not None
+            and (
+                self._active_sticky_lease.lease_id == lease.lease_id
+                or (
+                    lease.identity is not None
+                    and self._active_sticky_lease.identity == lease.identity
+                )
+            )
+        ):
+            self._active_sticky_lease = None
+        if self.provider is None:
+            return
         try:
             await self.provider.quarantine(lease)
-        except Exception:  # pragma: no cover - quarantine cleanup is best-effort
-            logger.exception("Failed to quarantine CTGoodJobs proxy lease: %s", lease.proxy_url)
+        except Exception:
+            logger.exception(
+                "Failed to quarantine %s proxy lease: proxy=%s",
+                self.source_site,
+                redact_proxy_url(lease.proxy_url),
+            )
 
 
-def get_active_ctgoodjobs_proxy_runtime() -> CTGoodJobsProxyRuntime | None:
-    return _ACTIVE_PROXY_RUNTIME.get()
+class CTGoodJobsProxyRuntime(SourceProxyRuntime):
+    """Backward-compatible CTGoodJobs alias backed by SourceProxyRuntime."""
+
+    def __init__(
+        self,
+        *,
+        source_site: str = "ctgoodjobs",
+        provider: ProxyProvider | None = None,
+        health_service: InMemoryProxyHealthService | None = None,
+        selection_policy: ProxySelectionPolicy | None = None,
+        request_headers: dict[str, str] | None = None,
+        enabled: bool | None = None,
+        provider_name: str | None = None,
+        request_timeout_s: float = 30.0,
+        mode: SourceProxyMode | None = None,
+        policy: SourceProxyPolicy | None = None,
+        clock: Callable[[], datetime] = _utc_now,
+    ) -> None:
+        super().__init__(
+            source_site=source_site,
+            mode=mode or "rotating_request",
+            policy=policy,
+            provider=provider,
+            health_service=health_service,
+            selection_policy=selection_policy,
+            request_headers=request_headers,
+            enabled=enabled,
+            provider_name=provider_name,
+            request_timeout_s=request_timeout_s,
+            clock=clock,
+        )
+
+
+def _runtime_context_var(source_site: str) -> ContextVar[SourceProxyRuntime | None]:
+    normalized = _normalize_source_site(source_site)
+    var = _ACTIVE_SOURCE_PROXY_RUNTIMES.get(normalized)
+    if var is None:
+        var = ContextVar(f"{normalized}_proxy_runtime", default=None)
+        _ACTIVE_SOURCE_PROXY_RUNTIMES[normalized] = var
+    return var
+
+
+def get_active_source_proxy_runtime(source_site: str) -> SourceProxyRuntime | None:
+    return _runtime_context_var(source_site).get()
 
 
 @contextmanager
-def activate_ctgoodjobs_proxy_runtime(runtime: CTGoodJobsProxyRuntime | None):
-    token = _ACTIVE_PROXY_RUNTIME.set(runtime)
+def activate_source_proxy_runtime(
+    source_site: str,
+    runtime: SourceProxyRuntime | None,
+):
+    var = _runtime_context_var(source_site)
+    token = var.set(runtime)
     try:
         yield runtime
     finally:
-        _ACTIVE_PROXY_RUNTIME.reset(token)
+        var.reset(token)
+
+
+def get_active_ctgoodjobs_proxy_runtime() -> SourceProxyRuntime | None:
+    return get_active_source_proxy_runtime("ctgoodjobs")
+
+
+@contextmanager
+def activate_ctgoodjobs_proxy_runtime(runtime: SourceProxyRuntime | None):
+    with activate_source_proxy_runtime("ctgoodjobs", runtime) as active:
+        yield active
+
+
+def _build_rotating_url_provider(
+    *,
+    proxy_url: str,
+    source_site: str,
+    provider_name: str,
+) -> ProxyProvider:
+    if "{session_id}" in proxy_url:
+        return RotatingGatewayProxyProvider(
+            gateway_url_template=proxy_url,
+            source_site=source_site,
+            provider_name=provider_name,
+        )
+    return StaticProxyProvider(
+        proxy_url=proxy_url,
+        provider_name=provider_name,
+    )
+
+
+def _resolve_quarantine_windows(
+    settings_obj: Any,
+    *,
+    source_site: str,
+) -> tuple[int, int]:
+    if source_site == "ctgoodjobs":
+        challenge_minutes = getattr(
+            settings_obj,
+            "ctgoodjobs_proxy_quarantine_minutes_challenge",
+            getattr(settings_obj, "proxy_quarantine_minutes_challenge", 15),
+        )
+        network_minutes = getattr(
+            settings_obj,
+            "ctgoodjobs_proxy_quarantine_minutes_network",
+            getattr(settings_obj, "proxy_quarantine_minutes_network", 10),
+        )
+        return int(challenge_minutes), int(network_minutes)
+
+    return (
+        int(getattr(settings_obj, "proxy_quarantine_minutes_challenge", 15)),
+        int(getattr(settings_obj, "proxy_quarantine_minutes_network", 10)),
+    )
+
+
+def build_source_proxy_runtime(
+    source_site: str,
+    settings_obj: Any = None,
+    *,
+    client: httpx.AsyncClient | None = None,
+    provider: ProxyProvider | None = None,
+    clock: Callable[[], datetime] = _utc_now,
+) -> SourceProxyRuntime:
+    """Build a source-aware proxy runtime enforcing each platform's routing policy."""
+
+    cfg = settings if settings_obj is None else settings_obj
+    normalized_source = _normalize_source_site(source_site)
+    default_mode = DEFAULT_PROXY_MODE_BY_SOURCE.get(normalized_source, "direct")
+    raw_mode = getattr(cfg, f"{normalized_source}_proxy_mode", default_mode) or default_mode
+    sticky_ttl_minutes = int(
+        getattr(cfg, "proxy_sticky_ttl_minutes", DEFAULT_STICKY_TTL_MINUTES)
+        or DEFAULT_STICKY_TTL_MINUTES
+    )
+    policy = SourceProxyPolicy(
+        source_site=normalized_source,
+        mode=str(raw_mode).strip().lower(),  # type: ignore[arg-type]
+        sticky_ttl_minutes=sticky_ttl_minutes,
+    )
+
+    quarantine_challenge_minutes, quarantine_network_minutes = _resolve_quarantine_windows(
+        cfg,
+        source_site=normalized_source,
+    )
+    health_service = InMemoryProxyHealthService(
+        quarantine_minutes_challenge=quarantine_challenge_minutes,
+        quarantine_minutes_network=quarantine_network_minutes,
+    )
+    request_timeout_s = float(getattr(cfg, "ctgoodjobs_proxy_request_timeout_s", 30.0) or 30.0)
+    runtime_cls: type[SourceProxyRuntime] = (
+        CTGoodJobsProxyRuntime if normalized_source == "ctgoodjobs" else SourceProxyRuntime
+    )
+
+    if provider is not None:
+        policy.validate_provider(provider)
+        return runtime_cls(
+            source_site=normalized_source,
+            policy=policy,
+            provider=provider,
+            health_service=health_service,
+            selection_policy=ProxySelectionPolicy(source_site=normalized_source),
+            enabled=True,
+            provider_name=getattr(provider, "provider_name", "custom"),
+            request_timeout_s=request_timeout_s,
+            clock=clock,
+        )
+
+    if policy.mode == "direct":
+        return runtime_cls(
+            source_site=normalized_source,
+            policy=policy,
+            enabled=False,
+            provider_name="disabled",
+            health_service=health_service,
+            request_timeout_s=request_timeout_s,
+            clock=clock,
+        )
+
+    if normalized_source == "offertoday":
+        forbidden_pool_url = getattr(cfg, "offertoday_proxy_pool_api_base_url", None)
+        forbidden_provider = str(
+            getattr(cfg, "offertoday_proxy_provider", "") or ""
+        ).strip().lower()
+        if forbidden_pool_url or forbidden_provider in {"pool_api", "proxy_pool", "rotating"}:
+            raise ValueError(
+                "OfferToday strictly rejects rotating proxy pools; "
+                "configure direct or a single static HK ISP proxy via offertoday_static_proxy_url"
+            )
+        static_url = getattr(cfg, "offertoday_static_proxy_url", None)
+        if not static_url:
+            return SourceProxyRuntime(
+                source_site="offertoday",
+                policy=policy,
+                enabled=False,
+                provider=None,
+                provider_name="direct",
+                health_service=health_service,
+                request_timeout_s=request_timeout_s,
+                clock=clock,
+            )
+        if "{session_id}" in str(static_url):
+            raise ValueError(
+                "OfferToday static proxy URL cannot contain dynamic {session_id} templates"
+            )
+        static_provider = StaticProxyProvider(
+            proxy_url=str(static_url),
+            provider_name="static_hk",
+        )
+        return SourceProxyRuntime(
+            source_site="offertoday",
+            policy=policy,
+            provider=static_provider,
+            enabled=True,
+            provider_name="static_hk",
+            health_service=health_service,
+            request_timeout_s=request_timeout_s,
+            clock=clock,
+        )
+
+    if policy.mode == "sticky_session":
+        gateway_url = getattr(cfg, f"{normalized_source}_proxy_url", None) or getattr(
+            cfg, "proxy_residential_gateway_url", None
+        )
+        if not gateway_url:
+            raise ValueError(
+                f"{normalized_source} sticky_session mode requires "
+                f"{normalized_source}_proxy_url or proxy_residential_gateway_url"
+            )
+        sticky_provider = StickySessionProxyProvider(
+            gateway_url_template=str(gateway_url),
+            source_site=normalized_source,
+            ttl_minutes=policy.sticky_ttl_minutes,
+            clock=clock,
+        )
+        return SourceProxyRuntime(
+            source_site=normalized_source,
+            policy=policy,
+            provider=sticky_provider,
+            health_service=health_service,
+            selection_policy=ProxySelectionPolicy(source_site=normalized_source),
+            enabled=True,
+            provider_name=sticky_provider.provider_name,
+            request_timeout_s=request_timeout_s,
+            clock=clock,
+        )
+
+    if normalized_source == "ctgoodjobs":
+        ctgoodjobs_enabled = bool(getattr(cfg, "ctgoodjobs_proxy_enabled", False))
+        residential_gateway = getattr(cfg, "proxy_residential_gateway_url", None)
+        request_headers = _parse_provider_auth_header(
+            getattr(cfg, "ctgoodjobs_proxy_provider_auth_header", None)
+        )
+        selection_policy = ProxySelectionPolicy(
+            min_seconds_between_reuse=getattr(
+                cfg,
+                "ctgoodjobs_proxy_min_seconds_between_reuse",
+                0.0,
+            ),
+            require_https_capable=bool(
+                getattr(cfg, "ctgoodjobs_proxy_require_https_capable", False)
+            ),
+            source_site="ctgoodjobs",
+        )
+
+        if ctgoodjobs_enabled:
+            provider_name = str(
+                getattr(cfg, "ctgoodjobs_proxy_provider", "static") or "static"
+            ).strip().lower()
+            if provider_name == "static":
+                static_url = getattr(cfg, "ctgoodjobs_proxy_static_url", None) or residential_gateway
+                resolved_provider = _build_rotating_url_provider(
+                    proxy_url=str(static_url or ""),
+                    source_site="ctgoodjobs",
+                    provider_name=provider_name,
+                )
+            elif provider_name in {"pool_api", "proxy_pool"}:
+                api_base_url = str(
+                    getattr(cfg, "ctgoodjobs_proxy_pool_api_base_url", "") or ""
+                ).strip()
+                if not api_base_url:
+                    raise ValueError(
+                        "ctgoodjobs_proxy_pool_api_base_url must be configured for pool_api proxy mode"
+                    )
+                resolved_provider = ProxyPoolApiProvider(
+                    api_base_url=api_base_url,
+                    get_path=getattr(cfg, "ctgoodjobs_proxy_pool_get_path", "/get"),
+                    delete_path=getattr(cfg, "ctgoodjobs_proxy_pool_delete_path", None),
+                    client=client,
+                    request_headers=request_headers,
+                    provider_name=provider_name,
+                    timeout_s=request_timeout_s,
+                )
+            else:
+                raise ValueError(f"Unsupported CTGoodJobs proxy provider: {provider_name}")
+
+            return CTGoodJobsProxyRuntime(
+                policy=policy,
+                provider=resolved_provider,
+                provider_name=provider_name,
+                health_service=health_service,
+                selection_policy=selection_policy,
+                request_headers=request_headers,
+                enabled=True,
+                request_timeout_s=request_timeout_s,
+                clock=clock,
+            )
+
+        if residential_gateway:
+            resolved_provider = _build_rotating_url_provider(
+                proxy_url=str(residential_gateway),
+                source_site="ctgoodjobs",
+                provider_name="residential_gateway",
+            )
+            return CTGoodJobsProxyRuntime(
+                policy=policy,
+                provider=resolved_provider,
+                provider_name="residential_gateway",
+                health_service=health_service,
+                selection_policy=selection_policy,
+                request_headers=request_headers,
+                enabled=True,
+                request_timeout_s=request_timeout_s,
+                clock=clock,
+            )
+
+        return CTGoodJobsProxyRuntime(
+            policy=policy,
+            enabled=False,
+            provider_name="disabled",
+            health_service=health_service,
+            selection_policy=selection_policy,
+            request_timeout_s=request_timeout_s,
+            clock=clock,
+        )
+
+    # Other rotating_request sources (e.g. linkedin)
+    rotating_url = getattr(cfg, f"{normalized_source}_proxy_url", None) or getattr(
+        cfg, "proxy_residential_gateway_url", None
+    )
+    if not rotating_url:
+        return SourceProxyRuntime(
+            source_site=normalized_source,
+            policy=policy,
+            enabled=False,
+            provider_name="disabled",
+            health_service=health_service,
+            request_timeout_s=request_timeout_s,
+            clock=clock,
+        )
+    resolved_provider = _build_rotating_url_provider(
+        proxy_url=str(rotating_url),
+        source_site=normalized_source,
+        provider_name="rotating_gateway",
+    )
+    return SourceProxyRuntime(
+        source_site=normalized_source,
+        policy=policy,
+        provider=resolved_provider,
+        health_service=health_service,
+        selection_policy=ProxySelectionPolicy(source_site=normalized_source),
+        enabled=True,
+        provider_name=resolved_provider.provider_name,
+        request_timeout_s=request_timeout_s,
+        clock=clock,
+    )
 
 
 def build_ctgoodjobs_proxy_runtime(
     *,
     settings_source: Any = settings,
     client: httpx.AsyncClient | None = None,
+    clock: Callable[[], datetime] = _utc_now,
 ) -> CTGoodJobsProxyRuntime:
     if not bool(getattr(settings_source, "ctgoodjobs_proxy_enabled", False)):
-        return CTGoodJobsProxyRuntime(enabled=False, provider_name="disabled")
-
-    provider_name = str(getattr(settings_source, "ctgoodjobs_proxy_provider", "static") or "static").strip().lower()
-    request_headers = _parse_provider_auth_header(
-        getattr(settings_source, "ctgoodjobs_proxy_provider_auth_header", None)
-    )
-
-    if provider_name == "static":
-        provider: ProxyProvider = StaticProxyProvider(
-            proxy_url=getattr(settings_source, "ctgoodjobs_proxy_static_url", None),
-            provider_name=provider_name,
+        return CTGoodJobsProxyRuntime(
+            enabled=False,
+            provider_name="disabled",
+            clock=clock,
         )
-    elif provider_name in {"pool_api", "proxy_pool"}:
-        api_base_url = str(getattr(settings_source, "ctgoodjobs_proxy_pool_api_base_url", "") or "").strip()
-        if not api_base_url:
-            raise ValueError("ctgoodjobs_proxy_pool_api_base_url must be configured for pool_api proxy mode")
-        provider = ProxyPoolApiProvider(
-            api_base_url=api_base_url,
-            get_path=getattr(settings_source, "ctgoodjobs_proxy_pool_get_path", "/get"),
-            delete_path=getattr(settings_source, "ctgoodjobs_proxy_pool_delete_path", None),
-            client=client,
-            request_headers=request_headers,
-            provider_name=provider_name,
-            timeout_s=getattr(settings_source, "ctgoodjobs_proxy_request_timeout_s", 30.0),
-        )
-    else:
-        raise ValueError(f"Unsupported CTGoodJobs proxy provider: {provider_name}")
-
-    return CTGoodJobsProxyRuntime(
-        provider=provider,
-        provider_name=provider_name,
-        health_service=InMemoryProxyHealthService(
-            quarantine_minutes_challenge=getattr(
-                settings_source,
-                "ctgoodjobs_proxy_quarantine_minutes_challenge",
-                15,
-            ),
-            quarantine_minutes_network=getattr(
-                settings_source,
-                "ctgoodjobs_proxy_quarantine_minutes_network",
-                10,
-            ),
-        ),
-        selection_policy=ProxySelectionPolicy(
-            min_seconds_between_reuse=getattr(
-                settings_source,
-                "ctgoodjobs_proxy_min_seconds_between_reuse",
-                0.0,
-            ),
-            require_https_capable=bool(
-                getattr(settings_source, "ctgoodjobs_proxy_require_https_capable", False)
-            ),
-        ),
-        request_headers=request_headers,
-        enabled=True,
-        request_timeout_s=getattr(settings_source, "ctgoodjobs_proxy_request_timeout_s", 30.0),
+    runtime = build_source_proxy_runtime(
+        "ctgoodjobs",
+        settings_obj=settings_source,
+        client=client,
+        clock=clock,
     )
+    assert isinstance(runtime, CTGoodJobsProxyRuntime)
+    return runtime

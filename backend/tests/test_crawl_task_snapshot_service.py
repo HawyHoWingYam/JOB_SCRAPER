@@ -1,29 +1,28 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
 
-from app.crawl_control.task_control_board_contracts import (
-    ListingRecoveryProjectionV1,
-)
 from app.crawl_control.contracts import (
     AuthoredCrawlScopeV1,
     QueryTargetSnapshotV1,
     ResolvedRunScopeV1,
     SelectedClassificationSnapshotV1,
 )
-from app.source_classifications.domain import payload_fingerprint
-from app.services.crawl_task_snapshot_service import build_crawl_task_snapshot
+from app.crawl_control.task_control_board_contracts import (
+    ListingRecoveryProjectionV1,
+)
 from app.crawl_control.task_control_board_service import (
     build_crawl_task_detail_projection,
 )
 from app.schemas.crawl_job import CrawlTaskListItemSchema
+from app.services.crawl_task_snapshot_service import build_crawl_task_snapshot
+from app.source_classifications.domain import payload_fingerprint
 
-
-NOW = datetime(2026, 7, 15, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 7, 15, 12, 0, tzinfo=UTC)
 CRAWL_JOB_ID = UUID("00000000-0000-0000-0000-000000000001")
 DISPATCH_PLAN_ID = UUID("00000000-0000-0000-0000-000000000002")
 
@@ -933,3 +932,48 @@ def test_snapshot_projects_recorded_detail_pacing_and_missing_value() -> None:
         events=[],
     )
     assert listing["detail_pacing"] is None
+
+
+@pytest.mark.parametrize(
+    ("classification", "expected_issue_class", "expected_ip_blocked"),
+    [
+        ("source_blocked", "source_blocked", False),
+        ("access_denied", "access_denied", False),
+        ("auth_expired", "session_expired", False),
+        ("waf_challenge", "waf_challenge", False),
+        ("ip_blocked", "ip_blocked", True),
+    ],
+)
+def test_snapshot_explicit_classification_precedes_substring_fallbacks(
+    classification: str,
+    expected_issue_class: str,
+    expected_ip_blocked: bool,
+) -> None:
+    manual_action_event = _event(
+        {
+            "manual_action": {
+                "action_type": "session_recovery",
+                "source_site": "jobsdb",
+                "stage": "detail_page",
+                "classification": classification,
+                "blocked_url": "https://hk.jobsdb.com/job/123",
+                # Deliberately contains substrings that would hijack naive fallbacks
+                "message": "Possible IP block or verify captcha prompt on source page",
+                "resume_supported": True,
+            }
+        },
+        event_type="crawl.manual_action_required",
+    )
+
+    snapshot = build_crawl_task_snapshot(
+        _crawl_job(source_site="jobsdb", status="manual_action_required"),
+        manual_action_event,
+        now=NOW,
+        events=[manual_action_event],
+    )
+
+    assert snapshot["issue_class"] == expected_issue_class
+    assert snapshot["ip_blocked"] is expected_ip_blocked
+    if not expected_ip_blocked:
+        assert snapshot["ip_blocked_message"] is None
+

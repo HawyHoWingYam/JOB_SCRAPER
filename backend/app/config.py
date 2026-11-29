@@ -78,6 +78,22 @@ class Settings(BaseSettings):
     ctgoodjobs_proxy_require_https_capable: bool = False
     ctgoodjobs_proxy_provider_auth_header: Optional[str] = None
 
+    # Generalized Source-Aware Proxy Policy (Stage 2)
+    # Modes: direct | sticky_session | rotating_request | direct_or_static_only
+    proxy_residential_gateway_url: Optional[str] = None
+    proxy_sticky_ttl_minutes: int = 20
+    proxy_quarantine_minutes_challenge: int = 15
+    proxy_quarantine_minutes_network: int = 10
+    jobsdb_proxy_mode: str = "direct"
+    jobsdb_proxy_url: Optional[str] = None
+    jobstreet_sg_proxy_mode: str = "direct"
+    jobstreet_sg_proxy_url: Optional[str] = None
+    ctgoodjobs_proxy_mode: str = "rotating_request"
+    linkedin_proxy_mode: str = "rotating_request"
+    linkedin_proxy_url: Optional[str] = None
+    offertoday_proxy_mode: str = "direct_or_static_only"
+    offertoday_static_proxy_url: Optional[str] = None
+
     # Scheduler worker runtime
     scheduler_heartbeat_interval_seconds: int = 15
     scheduler_reconcile_interval_seconds: int = 30
@@ -118,6 +134,11 @@ class Settings(BaseSettings):
         "ctgoodjobs_proxy_pool_api_base_url",
         "ctgoodjobs_proxy_pool_delete_path",
         "ctgoodjobs_proxy_provider_auth_header",
+        "proxy_residential_gateway_url",
+        "jobsdb_proxy_url",
+        "jobstreet_sg_proxy_url",
+        "linkedin_proxy_url",
+        "offertoday_static_proxy_url",
         mode="before",
     )
     @classmethod

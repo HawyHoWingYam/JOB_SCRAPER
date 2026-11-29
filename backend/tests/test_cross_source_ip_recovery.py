@@ -17,8 +17,8 @@ from app.scraper.manual_action import (
     normalize_manual_action_payload,
 )
 from app.scraper.offertoday_browser_runtime import OfferTodayBrowserRuntime
-from app.services.crawl_job_runtime import ListingBatchPersistResult
 from app.services.crawl_job_dispatch_service import resolve_resume_detail_statuses
+from app.services.crawl_job_runtime import ListingBatchPersistResult
 from app.sources.offertoday.listing_contract import (
     production_offertoday_listing_request_policy,
 )
@@ -79,7 +79,7 @@ class _RedirectingOfferTodayPage:
 
     async def evaluate(self, script, _argument=None):
         if "document.cookie" in script:
-            return None
+            return
         self.fetch_calls += 1
         self.url = self.final_url
         raise RuntimeError("Page.evaluate: TypeError: Failed to fetch")
@@ -90,7 +90,7 @@ class _ProgrammingErrorOfferTodayPage:
 
     async def evaluate(self, script, _argument=None):
         if "document.cookie" in script:
-            return None
+            return
         raise RuntimeError("Execution context was destroyed")
 
 
@@ -102,7 +102,7 @@ class _DelayedRedirectingOfferTodayPage:
 
     async def evaluate(self, script, _argument=None):
         if "document.cookie" in script:
-            return None
+            return
         self.fetch_calls += 1
 
         async def finish_redirect() -> None:
@@ -528,15 +528,33 @@ def test_ip_manual_action_normalization_is_source_aware(source_site: str) -> Non
         assert payload.get("code") is None
 
 
-@pytest.mark.parametrize("status_code", [403, 429])
-def test_public_403_and_429_are_positive_ip_evidence(status_code: int) -> None:
-    evidence = classify_public_access_evidence(
-        status_code=status_code,
+def test_public_429_is_ip_blocked_and_bare_403_is_access_denied() -> None:
+    rate_limit = classify_public_access_evidence(
+        status_code=429,
         final_url="https://hk.jobsdb.com/jobs",
     )
-    assert evidence is not None
-    assert evidence.classification == "ip_blocked"
-    assert evidence.status_code == status_code
+    assert rate_limit is not None
+    assert rate_limit.classification == "ip_blocked"
+    assert rate_limit.reason == "http_status_429"
+    assert rate_limit.status_code == 429
+
+    bare_403 = classify_public_access_evidence(
+        status_code=403,
+        final_url="https://hk.jobsdb.com/jobs",
+    )
+    assert bare_403 is not None
+    assert bare_403.classification == "access_denied"
+    assert bare_403.reason == "http_status_403"
+    assert bare_403.status_code == 403
+
+    text_denied = classify_public_access_evidence(
+        status_code=200,
+        final_url="https://hk.jobsdb.com/jobs",
+        text="Access denied",
+    )
+    assert text_denied is not None
+    assert text_denied.classification == "access_denied"
+    assert text_denied.reason == "access_denied"
 
 
 def test_generic_cloudflare_challenge_is_not_relabelled_as_ip_block() -> None:
@@ -565,6 +583,118 @@ def test_cloudflare_mitigated_challenge_overrides_403_ip_classification() -> Non
     assert evidence.classification == "waf_challenge"
     assert evidence.reason == "cloudflare_mitigated_challenge"
     assert evidence.status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("status_code", "title", "text", "expected_reason"),
+    [
+        (
+            403,
+            "Attention Required! | Cloudflare",
+            "Sorry, you have been blocked. You are unable to access jobsdb.com",
+            "cloudflare_blocked_page",
+        ),
+        (
+            403,
+            None,
+            "You are unable to access jobsdb.com",
+            "jobsdb_access_blocked",
+        ),
+        (
+            403,
+            None,
+            "You are unable to access this resource right now",
+            "source_access_blocked",
+        ),
+        (
+            403,
+            "Attention Required! | Cloudflare",
+            "Please enable cookies.",
+            "cloudflare_attention_required",
+        ),
+    ],
+)
+def test_source_blocked_markers_classify_as_source_blocked(
+    status_code: int,
+    title: str | None,
+    text: str,
+    expected_reason: str,
+) -> None:
+    evidence = classify_public_access_evidence(
+        status_code=status_code,
+        final_url="https://hk.jobsdb.com/jobs",
+        title=title,
+        text=text,
+    )
+    assert evidence is not None
+    assert evidence.classification == "source_blocked"
+    assert evidence.reason == expected_reason
+    assert evidence.status_code == status_code
+
+
+def test_access_block_classification_strict_precedence() -> None:
+    # 1. cf-mitigated: challenge beats source_blocked + 403
+    mitigated = classify_public_access_evidence(
+        status_code=403,
+        headers={"cf-mitigated": "challenge"},
+        text="Sorry, you have been blocked",
+    )
+    assert mitigated is not None
+    assert mitigated.classification == "waf_challenge"
+    assert mitigated.reason == "cloudflare_mitigated_challenge"
+
+    # 2. WAF body markers beat source_blocked + 403 + 429
+    waf_over_source = classify_public_access_evidence(
+        status_code=403,
+        text="Just a moment... Sorry, you have been blocked",
+    )
+    assert waf_over_source is not None
+    assert waf_over_source.classification == "waf_challenge"
+
+    # 3. source_blocked beats IP markers and 429
+    source_over_ip = classify_public_access_evidence(
+        status_code=429,
+        text="You are unable to access jobsdb.com (too many requests)",
+    )
+    assert source_over_ip is not None
+    assert source_over_ip.classification == "source_blocked"
+
+    # 4. IP markers beat generic "access denied" and 403
+    ip_over_denied = classify_public_access_evidence(
+        status_code=403,
+        text="Access denied: your IP address has been blocked",
+    )
+    assert ip_over_denied is not None
+    assert ip_over_denied.classification == "ip_blocked"
+
+
+@pytest.mark.parametrize("classification", ["source_blocked", "access_denied"])
+def test_source_blocked_and_access_denied_are_resumable_manual_actions(
+    classification: str,
+) -> None:
+    error = build_session_recovery_manual_action(
+        source_site="jobsdb",
+        stage="category_page",
+        blocked_url="https://hk.jobsdb.com/jobs",
+        classification=classification,
+        evidence={"status_code": 403},
+    )
+    payload = normalize_manual_action_payload(
+        error.to_payload(
+            crawl_mode="headless",
+            browser_channel="msedge",
+            browser_profile_path="C:/profiles/jobsdb",
+        ),
+        source_site="jobsdb",
+        request_payload={"crawl_phase": "listing"},
+    )
+
+    assert payload["classification"] == classification
+    assert payload["action_type"] == "session_recovery"
+    assert payload["resume_supported"] is True
+    assert "JobsDB" in payload["message"]
+    assert payload["instructions"]
+    assert payload["resume_context"]["classification"] == classification
 
 
 def test_content_anomaly_is_resumable_without_ip_guidance() -> None:
@@ -657,7 +787,23 @@ async def test_jobsdb_listing_and_detail_classify_ip_and_waf() -> None:
     async with httpx.AsyncClient(transport=httpx.MockTransport(status_403)) as client:
         with pytest.raises(ManualActionRequiredError) as detail_error:
             await JobDetailScraper().fetch_job_detail("123456", client=client)
-    assert detail_error.value.classification == "ip_blocked"
+    assert detail_error.value.classification == "access_denied"
+
+    async def status_source_blocked(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            403,
+            text="Sorry, you have been blocked. You are unable to access jobsdb.com",
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(status_source_blocked)
+    ) as client:
+        with pytest.raises(ManualActionRequiredError) as listing_source_error:
+            await CategoryListScraper().fetch_page(1200, client=client)
+        with pytest.raises(ManualActionRequiredError) as detail_source_error:
+            await JobDetailScraper().fetch_job_detail("123456", client=client)
+    assert listing_source_error.value.classification == "source_blocked"
+    assert detail_source_error.value.classification == "source_blocked"
 
     async def status_cf_challenge(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(

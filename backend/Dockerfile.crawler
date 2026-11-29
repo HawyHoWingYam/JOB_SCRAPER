@@ -10,7 +10,7 @@ ENV UV_LINK_MODE=copy \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH"
 
-# Browser-based crawl workers strictly isolate Playwright dependencies here
+# Browser-based crawl workers strictly isolate standard Playwright dependencies here
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-install-project --no-cache --group crawler --no-dev
 

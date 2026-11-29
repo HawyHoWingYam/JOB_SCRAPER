@@ -6,10 +6,10 @@ Phase 1 of the two-phase scraping approach.
 """
 
 import asyncio
-from collections.abc import Awaitable, Callable
 import logging
 import random
-from typing import Any, Dict, List, Optional
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 import httpx
 
@@ -19,6 +19,7 @@ from app.scraper.categories import JOBSDB_CATEGORIES, get_category_by_id, get_ca
 from app.scraper.log_events import build_scrape_log_event
 from app.scraper.manual_action import build_session_recovery_manual_action
 from app.sources.jobsdb.request import build_jobsdb_search_params
+from app.utils.anti_detection import get_stealth_headers
 from app.utils.time import utc_now
 
 logger = logging.getLogger(__name__)
@@ -58,13 +59,15 @@ class CategoryListScraper:
     PAGE_SIZE = 32  # Max allowed by API
 
     def __init__(self, *, before_request=None, sleep=None):
-        self.headers = {
-            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
-            "Accept": "application/json",
-            "Accept-Language": "en-HK,en;q=0.9",
-        }
-        self.min_delay = getattr(settings, 'scrape_min_delay', 2.0)
-        self.max_delay = getattr(settings, 'scrape_max_delay', 5.0)
+        jobsdb_origin = settings.jobsdb_base_url.rstrip("/")
+        self.headers = get_stealth_headers(
+            origin=jobsdb_origin,
+            referer=f"{jobsdb_origin}/",
+            accept="application/json, text/plain, */*",
+            content_type=None,
+        )
+        self.min_delay = getattr(settings, "scraper_min_delay", 2.0)
+        self.max_delay = getattr(settings, "scraper_max_delay", 5.0)
         self.before_request = before_request
         self.sleep = sleep or asyncio.sleep
         self.reuse_first_page = False
@@ -73,8 +76,8 @@ class CategoryListScraper:
         self,
         classification_id: int,
         page: int = 1,
-        client: Optional[httpx.AsyncClient] = None
-    ) -> Dict[str, Any]:
+        client: httpx.AsyncClient | None = None,
+    ) -> dict[str, Any]:
         """Fetch a single page of job listings for a category."""
         params = build_jobsdb_search_params(
             classification_id,
@@ -185,11 +188,11 @@ class CategoryListScraper:
     async def scrape_category(
         self,
         classification_id: int,
-        max_pages: Optional[int] = None,
-        on_progress: Optional[Callable[[int, int, int], None]] = None,
+        max_pages: int | None = None,
+        on_progress: Callable[[int, int, int], None] | None = None,
         page_sink: ListingPageSink | None = None,
         on_page_start: ListingPageStartSink | None = None,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """
         Scrape all job IDs from a category.
 
@@ -201,7 +204,7 @@ class CategoryListScraper:
         Returns:
             Dict with job_ids, total_count, pages_scraped, category info
         """
-        job_ids: List[str] = []
+        job_ids: list[str] = []
         page = 1
         total_count = 0
         pages_scraped = 0
@@ -353,7 +356,7 @@ class CategoryListScraper:
             "scraped_at": utc_now().isoformat(),
         }
 
-    async def get_category_stats(self, classification_id: int) -> Dict[str, Any]:
+    async def get_category_stats(self, classification_id: int) -> dict[str, Any]:
         """Get job count for a category without full scraping."""
         result = await self.fetch_page(classification_id, page=1)
         return {
@@ -362,10 +365,10 @@ class CategoryListScraper:
             "total_count": result.get("totalCount", 0),
         }
 
-    async def get_all_category_stats(self) -> List[Dict[str, Any]]:
+    async def get_all_category_stats(self) -> list[dict[str, Any]]:
         """Get job counts for all categories."""
         stats = []
-        for cat_id in JOBSDB_CATEGORIES.keys():
+        for cat_id in JOBSDB_CATEGORIES:
             stat = await self.get_category_stats(cat_id)
             stats.append(stat)
             await asyncio.sleep(0.5)  # Brief delay between requests

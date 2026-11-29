@@ -4,8 +4,31 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
 
+AccessBlockClassification = Literal[
+    "ip_blocked",
+    "waf_challenge",
+    "source_blocked",
+    "access_denied",
+]
 
-AccessBlockClassification = Literal["ip_blocked", "waf_challenge"]
+_WAF_CHALLENGE_MARKERS: tuple[tuple[str, str], ...] = (
+    ("just a moment", "cloudflare_just_a_moment"),
+    ("cf-challenge", "cloudflare_challenge"),
+    ("challenges.cloudflare.com", "cloudflare_host"),
+    ("/cdn-cgi/challenge-platform", "cloudflare_platform"),
+    ("challenge-platform", "challenge_platform"),
+    ("__cf_chl_", "cloudflare_state"),
+    ("verify you are human", "human_verification"),
+    ("confirm you are human", "human_confirmation"),
+    ("complete the security check", "security_check"),
+)
+
+_SOURCE_BLOCKED_MARKERS: tuple[tuple[str, str], ...] = (
+    ("sorry, you have been blocked", "cloudflare_blocked_page"),
+    ("you are unable to access jobsdb.com", "jobsdb_access_blocked"),
+    ("you are unable to access", "source_access_blocked"),
+    ("attention required! | cloudflare", "cloudflare_attention_required"),
+)
 
 _IP_BLOCK_MARKERS: tuple[tuple[str, str], ...] = (
     ("ip address has been blocked", "ip_address_blocked"),
@@ -19,23 +42,14 @@ _IP_BLOCK_MARKERS: tuple[tuple[str, str], ...] = (
     ("you have exceeded the rate limit", "rate_limit_exceeded"),
     ("abnormal access behavior", "abnormal_access_behavior"),
     ("unusual traffic from your computer network", "unusual_network_traffic"),
-    ("access denied", "access_denied"),
     ("当前ip", "current_ip_zh"),
     ("ip存在异常", "abnormal_ip_zh"),
     ("访问过于频繁", "rate_limit_zh"),
     ("请求过于频繁", "too_many_requests_zh"),
 )
 
-_WAF_CHALLENGE_MARKERS: tuple[tuple[str, str], ...] = (
-    ("just a moment", "cloudflare_just_a_moment"),
-    ("cf-challenge", "cloudflare_challenge"),
-    ("challenges.cloudflare.com", "cloudflare_host"),
-    ("/cdn-cgi/challenge-platform", "cloudflare_platform"),
-    ("challenge-platform", "challenge_platform"),
-    ("__cf_chl_", "cloudflare_state"),
-    ("verify you are human", "human_verification"),
-    ("confirm you are human", "human_confirmation"),
-    ("complete the security check", "security_check"),
+_ACCESS_DENIED_MARKERS: tuple[tuple[str, str], ...] = (
+    ("access denied", "access_denied"),
 )
 
 
@@ -66,12 +80,18 @@ def classify_public_access_evidence(
     text: str | None = None,
     headers: Mapping[str, Any] | None = None,
 ) -> PublicAccessEvidence | None:
-    """Classify only positive public-page IP or WAF evidence.
+    """Classify positive public-page access-block or challenge evidence.
 
     Network exceptions, DNS failures, timeouts, parser failures, and auth state
-    are deliberately absent from this boundary and therefore remain non-IP.
-    Cloudflare's explicit ``cf-mitigated: challenge`` response header is strong
-    WAF evidence and takes precedence over a generic 403 status.
+    are deliberately absent from this boundary and therefore return ``None``.
+
+    Strict precedence order:
+    1. ``cf-mitigated: challenge`` header -> ``waf_challenge``
+    2. ``_WAF_CHALLENGE_MARKERS`` -> ``waf_challenge``
+    3. ``_SOURCE_BLOCKED_MARKERS`` -> ``source_blocked``
+    4. ``_IP_BLOCK_MARKERS`` or HTTP 429 -> ``ip_blocked``
+    5. HTTP 403 or ``"access denied"`` marker -> ``access_denied``
+
     The returned reason is a compact marker identifier; response bodies are
     never retained.
     """
@@ -94,13 +114,6 @@ def classify_public_access_evidence(
             final_url=normalized_url,
             reason="cloudflare_mitigated_challenge",
         )
-    if normalized_status in {403, 429}:
-        return PublicAccessEvidence(
-            classification="ip_blocked",
-            status_code=normalized_status,
-            final_url=normalized_url,
-            reason=f"http_status_{normalized_status}",
-        )
 
     searchable = "\n".join(
         value.lower()
@@ -111,14 +124,6 @@ def classify_public_access_evidence(
         )
         if value
     )
-    for marker, reason in _IP_BLOCK_MARKERS:
-        if marker in searchable:
-            return PublicAccessEvidence(
-                classification="ip_blocked",
-                status_code=normalized_status,
-                final_url=normalized_url,
-                reason=reason,
-            )
 
     for marker, reason in _WAF_CHALLENGE_MARKERS:
         if marker in searchable:
@@ -128,4 +133,48 @@ def classify_public_access_evidence(
                 final_url=normalized_url,
                 reason=reason,
             )
+
+    for marker, reason in _SOURCE_BLOCKED_MARKERS:
+        if marker in searchable:
+            return PublicAccessEvidence(
+                classification="source_blocked",
+                status_code=normalized_status,
+                final_url=normalized_url,
+                reason=reason,
+            )
+
+    for marker, reason in _IP_BLOCK_MARKERS:
+        if marker in searchable:
+            return PublicAccessEvidence(
+                classification="ip_blocked",
+                status_code=normalized_status,
+                final_url=normalized_url,
+                reason=reason,
+            )
+
+    if normalized_status == 429:
+        return PublicAccessEvidence(
+            classification="ip_blocked",
+            status_code=normalized_status,
+            final_url=normalized_url,
+            reason="http_status_429",
+        )
+
+    if normalized_status == 403:
+        return PublicAccessEvidence(
+            classification="access_denied",
+            status_code=normalized_status,
+            final_url=normalized_url,
+            reason="http_status_403",
+        )
+
+    for marker, reason in _ACCESS_DENIED_MARKERS:
+        if marker in searchable:
+            return PublicAccessEvidence(
+                classification="access_denied",
+                status_code=normalized_status,
+                final_url=normalized_url,
+                reason=reason,
+            )
+
     return None

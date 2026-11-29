@@ -2,11 +2,11 @@ from __future__ import annotations
 
 import socket
 from dataclasses import dataclass, field
-from typing import Any, Literal, TypeAlias
+from typing import Any, Literal
 
 RESUME_STRATEGY_FRESH_PROFILE = "fresh_profile"
 RESUME_STRATEGY_REUSE_OPEN_BROWSER = "reuse_open_browser"
-ResumeStrategy: TypeAlias = Literal["fresh_profile", "reuse_open_browser"]
+type ResumeStrategy = Literal["fresh_profile", "reuse_open_browser"]
 SUPPORTED_RESUME_STRATEGIES: tuple[ResumeStrategy, ...] = (
     RESUME_STRATEGY_FRESH_PROFILE,
     RESUME_STRATEGY_REUSE_OPEN_BROWSER,
@@ -19,9 +19,11 @@ PREFERRED_MANUAL_ACTION_RESUME_STRATEGY: ResumeStrategy = RESUME_STRATEGY_REUSE_
 
 RESUMABLE_SESSION_CLASSIFICATIONS = frozenset(
     {
+        "access_denied",
         "auth_expired",
         "content_anomaly",
         "ip_blocked",
+        "source_blocked",
         "waf_challenge",
     }
 )
@@ -85,6 +87,19 @@ def default_session_recovery_message(
             f"{source_name} requires browser verification. Complete the challenge "
             "in the verification browser, then resume this same crawl."
         )
+    if normalized_classification == "source_blocked":
+        return (
+            f"{source_name} explicitly blocked access to this page. Open "
+            f"{source_name} in the verification browser or switch to an allowed "
+            f"network, confirm {source_name} loads normally, then resume this "
+            "same crawl. Completed progress is preserved."
+        )
+    if normalized_classification == "access_denied":
+        return (
+            f"{source_name} denied access to the requested page (HTTP 403). Open "
+            f"{source_name} in the verification browser to confirm access or wait "
+            "before retrying, then resume this same crawl. Completed progress is preserved."
+        )
     if normalized_classification == "content_anomaly":
         return (
             f"{source_name} returned the same invalid page structure for consecutive "
@@ -117,6 +132,28 @@ def default_session_recovery_instructions(
         return [
             f"Complete the {source_name} verification challenge in the browser.",
             f"Return to {source_name}, then resume this same crawl.",
+        ]
+    if normalized_classification == "source_blocked":
+        return [
+            (
+                f"Open {source_name} in the verification browser or switch to an "
+                "allowed network to confirm the source block has cleared."
+            ),
+            (
+                f"Confirm {source_name} loads normally, then resume this same "
+                "crawl; completed progress is preserved."
+            ),
+        ]
+    if normalized_classification == "access_denied":
+        return [
+            (
+                f"Open {source_name} in the verification browser to confirm the "
+                "page is accessible without an access-denied response."
+            ),
+            (
+                f"Confirm {source_name} loads normally, then resume this same "
+                "crawl; completed progress is preserved."
+            ),
         ]
     if normalized_classification == "content_anomaly":
         return [
@@ -357,8 +394,8 @@ def build_session_recovery_manual_action(
     normalized_classification = str(classification or "").strip().lower()
     if normalized_classification not in RESUMABLE_SESSION_CLASSIFICATIONS:
         raise ValueError(
-            "session recovery classification must be auth_expired, "
-            "content_anomaly, ip_blocked, or waf_challenge"
+            "session recovery classification must be access_denied, auth_expired, "
+            "content_anomaly, ip_blocked, source_blocked, or waf_challenge"
         )
     resolved_code = (
         code
