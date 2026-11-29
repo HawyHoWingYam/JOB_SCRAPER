@@ -18,7 +18,7 @@ from uuid import UUID
 import meilisearch
 import requests
 from meilisearch.errors import MeilisearchApiError, MeilisearchError
-from sqlalchemy import event, inspect, select
+from sqlalchemy import column, event, inspect, select, table
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, undefer
 
@@ -59,6 +59,11 @@ from app.search.semantic_query import (
     extract_semantic_query_text,
 )
 from app.utils.location_normalizer import normalize_location
+from app.utils.salary_currency import (
+    COUNTRY_DEFAULT_CURRENCY,
+    SOURCE_DEFAULT_COUNTRY,
+    resolve_effective_salary_and_monthly,
+)
 from app.utils.time import as_utc
 
 logger = logging.getLogger(__name__)
@@ -79,12 +84,21 @@ MEILISEARCH_FILTERABLE_ATTRIBUTES: list[str] = [
     "source_site",
     "country_code",
     "company_id",
+    "canonical_employer_id",
+    "employer_kind",
+    "company_industry_code",
+    "company_industry_codes",
     "governed_skill_codes",
     "source_classification_ids",
     "employment_type_codes",
     "salary_currency",
+    "salary_period",
+    "effective_salary_currency",
+    "currency_inferred",
     "salary_min",
     "salary_max",
+    "normalized_monthly_salary_min",
+    "normalized_monthly_salary_max",
     "experience_min_years",
     "experience_max_years",
     "experience_level",
@@ -101,6 +115,8 @@ MEILISEARCH_SORTABLE_ATTRIBUTES: list[str] = [
     "posted_date_ts",
     "salary_max",
     "salary_min",
+    "normalized_monthly_salary_max",
+    "normalized_monthly_salary_min",
     "created_at_ts",
 ]
 
@@ -117,6 +133,11 @@ MEILISEARCH_TYPO_TOLERANCE: dict[str, Any] = {
 _SOURCE_FACET_FIELDS = frozenset({"source_site"})
 _EMPLOYMENT_TYPE_FACET_FIELDS = frozenset({"employment_type", "employment_type_codes"})
 _CLASSIFICATION_FACET_FIELDS = frozenset({"source_classification_ids"})
+_COUNTRY_FACET_FIELDS = frozenset({"country_code"})
+_COMPANY_INDUSTRY_FACET_FIELDS = frozenset(
+    {"company_industry_code", "company_industry_codes"}
+)
+_EMPLOYER_KIND_FACET_FIELDS = frozenset({"employer_kind", "direct_employers_only"})
 
 _UNAVAILABLE_RETRY_SECONDS = 15.0
 _POST_COMMIT_HOOK_INSTALLED_KEY = "_meilisearch_post_commit_hook_installed"
@@ -171,16 +192,104 @@ def _clean_description_html(value: str | None) -> str:
     return " ".join(html.unescape(without_tags).split()).strip()
 
 
+def _safe_orm_attr(obj: Any, name: str, default: Any = None) -> Any:
+    if obj is None:
+        return default
+    state = getattr(obj, "_sa_instance_state", None)
+    if state is not None and name in getattr(state, "unloaded", ()):
+        return default
+    try:
+        return getattr(obj, name, default)
+    except Exception:
+        return default
+
+
 def _extract_country_code(job: Job) -> str:
-    explicit = getattr(job, "country_code", None)
+    source_site = str(_safe_orm_attr(job, "source_site", None) or "jobsdb").strip().lower()
+    source_default = SOURCE_DEFAULT_COUNTRY.get(source_site)
+    explicit = _safe_orm_attr(job, "country_code", None)
+    raw_data = _safe_orm_attr(job, "raw_data", None)
+    raw_country = None
+    if isinstance(raw_data, dict):
+        candidate = raw_data.get("country_code") or raw_data.get("country")
+        if isinstance(candidate, str) and len(candidate.strip()) == 2:
+            raw_country = candidate.strip().upper()
+    if isinstance(explicit, str) and len(explicit.strip()) == 2:
+        normalized_explicit = explicit.strip().upper()
+        # Guard against legacy column default 'HK' overriding an SG source/payload.
+        if normalized_explicit == "HK" and source_default and source_default != "HK":
+            return raw_country or source_default
+        return normalized_explicit
+    if raw_country:
+        return raw_country
+    return source_default or "HK"
+
+
+def resolve_effective_salary_currency_filter(
+    filters: JobSearchFiltersSchema,
+) -> str | None:
+    """Resolve the explicit or default same-currency scope for numeric salary filters.
+
+    Zero FX conversion is ever performed.
+    """
+    explicit = getattr(filters, "effective_salary_currency", None)
     if explicit:
         return str(explicit).strip().upper()
-    raw_data = getattr(job, "raw_data", None)
-    if isinstance(raw_data, dict):
-        raw_country = raw_data.get("country_code") or raw_data.get("country")
-        if isinstance(raw_country, str) and len(raw_country.strip()) == 2:
-            return raw_country.strip().upper()
-    return "HK"
+    if filters.salary_min is not None or filters.salary_max is not None:
+        country = getattr(filters, "country_code", None)
+        if country and str(country).strip().upper() in COUNTRY_DEFAULT_CURRENCY:
+            return COUNTRY_DEFAULT_CURRENCY[str(country).strip().upper()]
+        if filters.source_site == "jobstreet_sg":
+            return "SGD"
+        return "HKD"
+    return None
+
+
+def expand_company_industry_codes(
+    db: Session | None,
+    codes: Sequence[str] | None,
+) -> tuple[str, ...]:
+    """Expand L1 Company Industry codes to include themselves and their L2 children."""
+    normalized = _normalize_code_list(codes)
+    if not normalized:
+        return ()
+    expanded = list(normalized)
+
+    try:
+        from app.data.company_industries import get_industry_code_with_descendants
+
+        for code in normalized:
+            for member in get_industry_code_with_descendants(code):
+                if member and member not in expanded:
+                    expanded.append(member)
+    except ImportError:
+        pass
+
+    if db is not None:
+        try:
+            bind = db.get_bind()
+            table_names = (
+                set(inspect(bind).get_table_names()) if bind is not None else set()
+            )
+            if "company_industries" in table_names:
+                industries_tbl = table(
+                    "company_industries",
+                    column("code"),
+                    column("parent_code"),
+                )
+                child_codes = db.scalars(
+                    select(industries_tbl.c.code).where(
+                        industries_tbl.c.parent_code.in_(normalized)
+                    )
+                ).all()
+                for child in child_codes:
+                    child_str = str(child or "").strip()
+                    if child_str and child_str not in expanded:
+                        expanded.append(child_str)
+        except SQLAlchemyError:
+            pass
+
+    return tuple(expanded)
 
 
 def _datetime_to_unix_ts(value: datetime | None) -> int | None:
@@ -450,6 +559,8 @@ def build_job_document(
     job: Job,
     *,
     company: Company | None = None,
+    canonical_employer: Any | None = None,
+    company_industry_parent_code: str | None = None,
     governed_skills: Sequence[str] = (),
     governed_skill_codes: Sequence[str] = (),
     source_classification_ids: Sequence[str] = (),
@@ -457,16 +568,122 @@ def build_job_document(
     vector: Sequence[float] | None = None,
 ) -> dict[str, Any]:
     """Serialize one PostgreSQL Job row and its governed attributes into a Meilisearch doc."""
-    source_site = str(getattr(job, "source_site", None) or "jobsdb")
+    source_site = str(_safe_orm_attr(job, "source_site", None) or "jobsdb").strip().lower()
     job_origin = "manual_entry" if source_site == "manual" else source_site
-    location_raw = getattr(job, "location", None) or ""
-    normalized_loc = normalize_location(location_raw)
+    country_code = _extract_country_code(job)
+    location_raw = _safe_orm_attr(job, "location", None) or ""
+    normalized_loc = normalize_location(
+        location_raw,
+        country_code=country_code,
+        source_site=source_site,
+    )
     company_name = (
         company.name
         if company is not None
-        else (getattr(job, "company_name", None) or "")
+        else (_safe_orm_attr(job, "company_name", None) or "")
     )
-    description_clean = _clean_description_html(getattr(job, "description", None))
+    description_clean = _clean_description_html(_safe_orm_attr(job, "description", None))
+
+    resolved_canonical = (
+        canonical_employer
+        if canonical_employer is not None
+        else _safe_orm_attr(company, "canonical_employer", None)
+    )
+    raw_canonical_id = _safe_orm_attr(resolved_canonical, "id", None) or _safe_orm_attr(
+        company, "canonical_employer_id", None
+    )
+    canonical_employer_id = str(raw_canonical_id) if raw_canonical_id is not None else None
+
+    raw_employer_kind = (
+        _safe_orm_attr(resolved_canonical, "employer_kind", None)
+        or _safe_orm_attr(company, "employer_kind", None)
+        or "direct"
+    )
+    employer_kind = (
+        "agency"
+        if str(raw_employer_kind).strip().lower() == "agency"
+        else "direct"
+    )
+
+    # CRITICAL ADR-0012 RULE:
+    # Recruitment agency staffing industry MUST NEVER propagate onto client-vacancy facets.
+    if employer_kind == "agency":
+        company_industry_code: str | None = None
+        company_industry_codes: list[str] = []
+    else:
+        raw_industry_code = _safe_orm_attr(
+            resolved_canonical, "primary_industry_code", None
+        ) or _safe_orm_attr(company, "primary_industry_code", None)
+        company_industry_code = (
+            str(raw_industry_code).strip()
+            if raw_industry_code is not None and str(raw_industry_code).strip()
+            else None
+        )
+        codes_list: list[str] = []
+        if company_industry_code:
+            codes_list.append(company_industry_code)
+            resolved_parent = company_industry_parent_code
+            if not resolved_parent:
+                try:
+                    from app.data.company_industries import get_industry_seed
+
+                    seed = get_industry_seed(company_industry_code)
+                    if seed is not None and seed.parent_code:
+                        resolved_parent = seed.parent_code
+                except ImportError:
+                    pass
+            if resolved_parent:
+                parent_clean = str(resolved_parent).strip()
+                if parent_clean and parent_clean not in codes_list:
+                    codes_list.append(parent_clean)
+            elif "." in company_industry_code:
+                parent_prefix = company_industry_code.split(".", 1)[0].strip()
+                if parent_prefix and parent_prefix not in codes_list:
+                    codes_list.append(parent_prefix)
+            elif ":" in company_industry_code:
+                parent_prefix = company_industry_code.split(":", 1)[0].strip()
+                if parent_prefix and parent_prefix not in codes_list:
+                    codes_list.append(parent_prefix)
+        company_industry_codes = codes_list
+
+    salary_range = _safe_orm_attr(job, "salary_range", None)
+    salary_min = _safe_orm_attr(job, "salary_min", None)
+    salary_max = _safe_orm_attr(job, "salary_max", None)
+    salary_currency = _safe_orm_attr(job, "salary_currency", None)
+    persisted_period = _safe_orm_attr(job, "salary_period", None)
+    persisted_eff_currency = _safe_orm_attr(job, "effective_salary_currency", None)
+    persisted_inferred = _safe_orm_attr(job, "currency_inferred", None)
+    persisted_norm_min = _safe_orm_attr(job, "normalized_monthly_salary_min", None)
+    persisted_norm_max = _safe_orm_attr(job, "normalized_monthly_salary_max", None)
+
+    computed_projection = resolve_effective_salary_and_monthly(
+        salary_label=salary_range if isinstance(salary_range, str) else None,
+        salary_min=salary_min,
+        salary_max=salary_max,
+        salary_currency=salary_currency,
+        salary_period=persisted_period,
+        country_code=country_code,
+        source_site=source_site,
+    )
+
+    salary_period = persisted_period or computed_projection.salary_period
+    effective_salary_currency = (
+        str(persisted_eff_currency).strip().upper()
+        if isinstance(persisted_eff_currency, str) and persisted_eff_currency.strip()
+        else computed_projection.effective_salary_currency
+    )
+    currency_inferred = (
+        bool(persisted_inferred)
+        if persisted_eff_currency is not None and persisted_inferred is not None
+        else computed_projection.currency_inferred
+    )
+    if persisted_norm_min is not None or persisted_norm_max is not None:
+        normalized_monthly_salary_min = persisted_norm_min
+        normalized_monthly_salary_max = persisted_norm_max
+    else:
+        normalized_monthly_salary_min = computed_projection.normalized_monthly_salary_min
+        normalized_monthly_salary_max = computed_projection.normalized_monthly_salary_max
+
     doc: dict[str, Any] = {
         "id": encode_meilisearch_doc_id(job.job_id),
         "db_id": str(job.id),
@@ -474,11 +691,15 @@ def build_job_document(
         "title": job.title or "",
         "company_id": str(job.company_id),
         "company_name": company_name,
+        "canonical_employer_id": canonical_employer_id,
+        "employer_kind": employer_kind,
+        "company_industry_code": company_industry_code,
+        "company_industry_codes": company_industry_codes,
         "description": description_clean,
         "location": location_raw,
         "region": normalized_loc.region,
         "district": normalized_loc.district,
-        "country_code": _extract_country_code(job),
+        "country_code": country_code,
         "source_site": source_site,
         "job_origin": job_origin,
         "governed_skills": list(dict.fromkeys(str(s) for s in governed_skills if s)),
@@ -491,15 +712,21 @@ def build_job_document(
         "employment_type_codes": list(
             dict.fromkeys(str(c) for c in employment_type_codes if c)
         ),
-        "salary_currency": job.salary_currency,
-        "salary_min": job.salary_min,
-        "salary_max": job.salary_max,
+        "salary_currency": salary_currency,
+        "salary_period": salary_period,
+        "effective_salary_currency": effective_salary_currency,
+        "currency_inferred": currency_inferred,
+        "salary_min": salary_min,
+        "salary_max": salary_max,
+        "normalized_monthly_salary_min": normalized_monthly_salary_min,
+        "normalized_monthly_salary_max": normalized_monthly_salary_max,
         "experience_min_years": job.experience_min_years,
         "experience_max_years": job.experience_max_years,
         "experience_level": job.experience_level,
-        "posted_date_ts": _datetime_to_unix_ts(getattr(job, "posted_date", None)),
-        "created_at_ts": _datetime_to_unix_ts(getattr(job, "created_at", None)) or 0,
-        "is_ai_enriched": bool(getattr(job, "ai_enriched_at", None) is not None),
+        "posted_date_ts": _datetime_to_unix_ts(_safe_orm_attr(job, "posted_date", None)),
+        "created_at_ts": _datetime_to_unix_ts(_safe_orm_attr(job, "created_at", None))
+        or 0,
+        "is_ai_enriched": bool(_safe_orm_attr(job, "ai_enriched_at", None) is not None),
     }
     if vector is not None:
         doc["_vectors"] = {
@@ -532,14 +759,11 @@ def _experience_filter_expression(
     )
     clauses = [f"({has_explicit_bounds} OR {unspecified_entry})"]
     if experience_years_from is not None:
+        min_exp = int(experience_years_from)
         clauses.append(
             f"(({has_explicit_bounds} AND "
-            f"(experience_max_years IS NULL OR experience_max_years >= {int(experience_years_from)}))"
-            + (
-                f" OR {unspecified_entry}"
-                if experience_years_from <= 1
-                else ""
-            )
+            f"(experience_max_years IS NULL OR experience_max_years >= {min_exp}))"
+            + (f" OR {unspecified_entry}" if experience_years_from <= 1 else "")
             + ")"
         )
     if experience_years_to is not None:
@@ -614,6 +838,25 @@ def build_meilisearch_filter(
             clauses.append(
                 f"source_site = {_escape_filter_string(filters.source_site)}"
             )
+        if filters.country_code:
+            clauses.append(
+                f"country_code = {_escape_filter_string(filters.country_code)}"
+            )
+        if filters.employer_kind:
+            clauses.append(
+                f"employer_kind = {_escape_filter_string(filters.employer_kind)}"
+            )
+        requested_industries = _normalize_code_list(
+            ([filters.company_industry_code] if filters.company_industry_code else [])
+            + list(filters.company_industry_codes or [])
+        )
+        if requested_industries:
+            expanded_industries = expand_company_industry_codes(db, requested_industries)
+            clauses.append(
+                f"({_build_in_filter('company_industry_code', expanded_industries)} OR "
+                f"{_build_in_filter('company_industry_codes', expanded_industries)})"
+            )
+            clauses.append('employer_kind != "agency"')
         if filters.source_classification_ids:
             clauses.append(
                 _build_in_filter(
@@ -688,12 +931,19 @@ def build_meilisearch_filter(
                 return None, True
             clauses.append(_build_in_filter("db_id", matching_ids))
 
-        if filters.salary_min is not None or filters.salary_max is not None:
-            clauses.append('salary_currency = "HKD"')
+        target_currency = resolve_effective_salary_currency_filter(filters)
+        if target_currency is not None:
+            clauses.append(
+                f"effective_salary_currency = {_escape_filter_string(target_currency)}"
+            )
         if filters.salary_min is not None:
-            clauses.append(f"salary_max >= {int(filters.salary_min)}")
+            clauses.append(
+                f"normalized_monthly_salary_max >= {int(filters.salary_min)}"
+            )
         if filters.salary_max is not None:
-            clauses.append(f"salary_min <= {int(filters.salary_max)}")
+            clauses.append(
+                f"normalized_monthly_salary_min <= {int(filters.salary_max)}"
+            )
 
     return (" AND ".join(clauses) if clauses else None), False
 
@@ -954,6 +1204,81 @@ class MeilisearchSyncService:
 
         return skill_names, skill_codes, classification_ids, employment_codes
 
+    def _load_batch_employer_maps(
+        self,
+        db: Session,
+        rows: Sequence[tuple[Job, Company | None]],
+    ) -> tuple[dict[str, Any], dict[str, str]]:
+        canonical_by_id: dict[str, Any] = {}
+        industry_parent_by_code: dict[str, str] = {}
+        try:
+            bind = db.get_bind()
+            table_names = (
+                set(inspect(bind).get_table_names()) if bind is not None else set()
+            )
+        except SQLAlchemyError:
+            return canonical_by_id, industry_parent_by_code
+
+        canonical_ids = list(
+            dict.fromkeys(
+                cid
+                for _job, company in rows
+                if (cid := _safe_orm_attr(company, "canonical_employer_id", None))
+                is not None
+            )
+        )
+        industry_codes: set[str] = set()
+        if canonical_ids and "canonical_employers" in table_names:
+            ce_tbl = table(
+                "canonical_employers",
+                column("id"),
+                column("employer_kind"),
+                column("primary_industry_code"),
+            )
+            for row in db.execute(
+                select(
+                    ce_tbl.c.id,
+                    ce_tbl.c.employer_kind,
+                    ce_tbl.c.primary_industry_code,
+                ).where(ce_tbl.c.id.in_(canonical_ids))
+            ).all():
+                canonical_by_id[str(row[0])] = type(
+                    "_CanonicalEmployerSnapshot",
+                    (),
+                    {
+                        "id": row[0],
+                        "employer_kind": row[1],
+                        "primary_industry_code": row[2],
+                    },
+                )()
+                if row[2]:
+                    industry_codes.add(str(row[2]).strip())
+
+        for _job, company in rows:
+            inline_code = _safe_orm_attr(
+                _safe_orm_attr(company, "canonical_employer", None),
+                "primary_industry_code",
+                None,
+            ) or _safe_orm_attr(company, "primary_industry_code", None)
+            if inline_code:
+                industry_codes.add(str(inline_code).strip())
+
+        if industry_codes and "company_industries" in table_names:
+            ind_tbl = table(
+                "company_industries",
+                column("code"),
+                column("parent_code"),
+            )
+            for code, parent_code in db.execute(
+                select(ind_tbl.c.code, ind_tbl.c.parent_code).where(
+                    ind_tbl.c.code.in_(sorted(industry_codes))
+                )
+            ).all():
+                if code and parent_code:
+                    industry_parent_by_code[str(code).strip()] = str(parent_code).strip()
+
+        return canonical_by_id, industry_parent_by_code
+
     def build_documents_for_rows(
         self,
         db: Session,
@@ -970,19 +1295,39 @@ class MeilisearchSyncService:
             cls_ids_map,
             emp_codes_map,
         ) = self._load_batch_enrichment_maps(db, job_ids)
+        canonical_by_id, industry_parent_by_code = self._load_batch_employer_maps(
+            db, rows
+        )
 
-        docs = [
-            build_job_document(
-                job,
-                company=company,
-                governed_skills=skill_names_map.get(job.id, ()),
-                governed_skill_codes=skill_codes_map.get(job.id, ()),
-                source_classification_ids=cls_ids_map.get(job.id, ()),
-                employment_type_codes=emp_codes_map.get(job.id, ()),
-                vector=(vectors[idx] if vectors is not None else None),
+        docs = []
+        for idx, (job, company) in enumerate(rows):
+            canonical_id = _safe_orm_attr(company, "canonical_employer_id", None)
+            canonical_employer = (
+                canonical_by_id.get(str(canonical_id))
+                if canonical_id is not None
+                else None
+            ) or _safe_orm_attr(company, "canonical_employer", None)
+            raw_ind_code = _safe_orm_attr(
+                canonical_employer, "primary_industry_code", None
+            ) or _safe_orm_attr(company, "primary_industry_code", None)
+            parent_code = (
+                industry_parent_by_code.get(str(raw_ind_code).strip())
+                if raw_ind_code
+                else None
             )
-            for idx, (job, company) in enumerate(rows)
-        ]
+            docs.append(
+                build_job_document(
+                    job,
+                    company=company,
+                    canonical_employer=canonical_employer,
+                    company_industry_parent_code=parent_code,
+                    governed_skills=skill_names_map.get(job.id, ()),
+                    governed_skill_codes=skill_codes_map.get(job.id, ()),
+                    source_classification_ids=cls_ids_map.get(job.id, ()),
+                    employment_type_codes=emp_codes_map.get(job.id, ()),
+                    vector=(vectors[idx] if vectors is not None else None),
+                )
+            )
 
         if vectors is None and self.uses_user_provided_embedder:
             provider = self.get_vector_provider()
@@ -1526,6 +1871,13 @@ class MeilisearchSyncService:
                 _CLASSIFICATION_FACET_FIELDS,
                 "source_classification_ids",
             ),
+            ("countries", _COUNTRY_FACET_FIELDS, "country_code"),
+            (
+                "company_industries",
+                _COMPANY_INDUSTRY_FACET_FIELDS,
+                "company_industry_code",
+            ),
+            ("employer_kinds", _EMPLOYER_KIND_FACET_FIELDS, "employer_kind"),
         )
         queries: list[dict[str, Any]] = []
         active_dimensions: list[tuple[str, str]] = []
@@ -1533,6 +1885,9 @@ class MeilisearchSyncService:
             "sources": {},
             "employment_types": {},
             "source_classifications": {},
+            "countries": {},
+            "company_industries": {},
+            "employer_kinds": {},
         }
 
         for dim_name, exclude_fields, facet_attr in dimensions:
@@ -1564,14 +1919,26 @@ class MeilisearchSyncService:
                     str(key): int(val) for key, val in dist.items()
                 }
 
-        return self._assemble_facet_schema(db, counts_by_dimension)
+        selected_sources = {
+            layer.structured_filters.source_site
+            for layer in scope.layers
+            if layer.structured_filters.source_site
+        }
+        return self._assemble_facet_schema(
+            db,
+            counts_by_dimension,
+            selected_sources=selected_sources,
+        )
 
     def _assemble_facet_schema(
         self,
         db: Session,
         counts: dict[str, dict[str, int]],
+        *,
+        selected_sources: set[str] | frozenset[str] = frozenset(),
     ) -> JobSearchFacetsSchema:
         from app.schemas.job_search import (
+            ALWAYS_VISIBLE_FACET_SOURCES,
             JOB_ORIGIN_LABELS,
             JobSearchFacetOptionSchema,
             JobSearchFacetsSchema,
@@ -1587,6 +1954,11 @@ class MeilisearchSyncService:
             )
             for order, (source_site, label) in enumerate(
                 JOB_ORIGIN_LABELS.items(), start=1
+            )
+            if (
+                source_site in ALWAYS_VISIBLE_FACET_SOURCES
+                or source_counts.get(source_site, 0) > 0
+                or source_site in selected_sources
             )
         ]
 
@@ -1640,10 +2012,93 @@ class MeilisearchSyncService:
                     )
                 )
 
+        country_labels = {"HK": "Hong Kong", "SG": "Singapore"}
+        country_counts = counts.get("countries") or {}
+        countries = [
+            JobSearchFacetOptionSchema(
+                id=code,
+                label=country_labels.get(code, code),
+                count=count,
+                order=idx,
+            )
+            for idx, (code, count) in enumerate(
+                sorted(country_counts.items()), start=1
+            )
+            if count > 0
+        ]
+
+        industry_counts = counts.get("company_industries") or {}
+        company_industries: list[JobSearchFacetOptionSchema] = []
+        if "company_industries" in table_names:
+            ind_tbl = table(
+                "company_industries",
+                column("code"),
+                column("parent_code"),
+                column("name_en"),
+                column("level"),
+                column("sort_order"),
+            )
+            try:
+                ind_rows = db.execute(
+                    select(
+                        ind_tbl.c.code,
+                        ind_tbl.c.parent_code,
+                        ind_tbl.c.name_en,
+                        ind_tbl.c.level,
+                    ).order_by(ind_tbl.c.level, ind_tbl.c.sort_order, ind_tbl.c.code)
+                ).all()
+                for idx, (code, parent_code, name_en, level) in enumerate(
+                    ind_rows, start=1
+                ):
+                    code_str = str(code)
+                    company_industries.append(
+                        JobSearchFacetOptionSchema(
+                            id=code_str,
+                            label=str(name_en or code_str),
+                            count=industry_counts.get(code_str, 0),
+                            order=idx,
+                            parent_id=str(parent_code) if parent_code else None,
+                            level=str(level) if level is not None else None,
+                        )
+                    )
+            except SQLAlchemyError:
+                company_industries = []
+        if not company_industries and industry_counts:
+            company_industries = [
+                JobSearchFacetOptionSchema(
+                    id=code,
+                    label=code,
+                    count=count,
+                    order=idx,
+                )
+                for idx, (code, count) in enumerate(
+                    sorted(industry_counts.items()), start=1
+                )
+                if count > 0
+            ]
+
+        employer_kind_labels = {
+            "direct": "Direct Employers",
+            "agency": "Recruitment Agencies",
+        }
+        employer_kind_counts = counts.get("employer_kinds") or {}
+        employer_kinds = [
+            JobSearchFacetOptionSchema(
+                id=kind,
+                label=label,
+                count=employer_kind_counts.get(kind, 0),
+                order=idx,
+            )
+            for idx, (kind, label) in enumerate(employer_kind_labels.items(), start=1)
+        ]
+
         return JobSearchFacetsSchema(
             sources=sources,
             employment_types=employment_types,
             source_classifications=source_classifications,
+            countries=countries,
+            company_industries=company_industries,
+            employer_kinds=employer_kinds,
         )
 
     def get_similar_jobs(

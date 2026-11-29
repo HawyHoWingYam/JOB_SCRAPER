@@ -1,6 +1,6 @@
 const filterFields = {
   status: ['status', ['queued', 'dispatching', 'running', 'cancelling', 'manual_action_required', 'completed', 'failed', 'cancelled']],
-  sourceSite: ['source', ['jobsdb', 'ctgoodjobs', 'offertoday']],
+  sourceSite: ['source', ['jobsdb', 'jobstreet_sg', 'ctgoodjobs', 'offertoday', 'linkedin']],
   crawlMode: ['mode', ['headless', 'headed']],
   timeRange: ['range', ['24h', '7d', '30d']],
 };

@@ -44,29 +44,30 @@ const JOB_1_SUMMARY: JobListItem = {
   company_id: 'aaaa1111-1111-4111-8111-111111111111',
   company_name: 'FinCore Labs',
   location: 'Singapore',
-  country: 'SG',
+  country_code: 'SG',
   source_site: 'jobsdb',
   employer_kind: 'direct',
-  company_industry_l1: 'Financial Services',
-  company_industry_l2: 'FinTech',
-  effective_currency: 'SGD',
+  company_industry_code: 'fintech_payments',
+  effective_salary_currency: 'SGD',
   currency_inferred: true,
   normalized_monthly_salary_min: 11000,
   normalized_monthly_salary_max: 14000,
   salary_min: 11000,
   salary_max: 14000,
-  salary_currency: 'SGD',
-  salary_range: 'SGD 11,000 - 14,000',
+  salary_currency: null,
+  salary_range: '$11,000 - $14,000 per month',
   posted_date: '2026-06-15T00:00:00Z',
   ai_summary: 'Leads Python distributed trading data pipelines across SG and HK.',
   skills: ['Python', 'PostgreSQL'],
-  suspected_duplicates: [
+  alternate_sources: [
     {
       id: 'dup-1',
       job_id: 'jobstreet_sg:9901',
       source_site: 'jobstreet_sg',
+      country_code: 'SG',
       title: 'Staff Python Platform Engineer',
       original_job_url: 'https://sg.jobstreet.com/job/9901',
+      similarity: 0.94,
     },
   ],
 };
@@ -78,11 +79,11 @@ const JOB_2_SOCIAL_SUMMARY: JobListItem = {
   company_id: 'bbbb2222-2222-4222-8222-222222222222',
   company_name: 'Harbour AI',
   location: 'Central, Hong Kong',
-  country: 'HK',
+  country_code: 'HK',
   source_site: 'linkedin',
   job_origin: 'social_post',
   employer_kind: 'direct',
-  effective_currency: 'HKD',
+  effective_salary_currency: 'HKD',
   currency_inferred: false,
   normalized_monthly_salary_min: 70000,
   normalized_monthly_salary_max: 90000,
@@ -105,10 +106,12 @@ const JOB_3_MANUAL_SUMMARY: JobListItem = {
   company_id: 'cccc3333-3333-4333-8333-333333333333',
   company_name: 'Apex Clearing',
   location: 'Hong Kong',
-  country: 'HK',
+  country_code: 'HK',
   origin: 'manual',
   source_site: 'manual',
   manual_editable: true,
+  effective_salary_currency: 'HKD',
+  currency_inferred: false,
   salary_currency: 'HKD',
   salary_min: 85000,
   salary_max: 105000,
@@ -192,6 +195,7 @@ function makeJsonResponse(
 
 interface MockApiController {
   searchCalls: RecordedSearchCall[];
+  industriesCalls: number;
   enrichCalls: RecordedSearchCall[];
   manualCalls: RecordedSearchCall[];
   exportCalls: RecordedSearchCall[];
@@ -201,6 +205,7 @@ interface MockApiController {
 function installMockApi(overrides?: { failFirstSearch?: boolean }): MockApiController {
   const controller: MockApiController = {
     searchCalls: [],
+    industriesCalls: 0,
     enrichCalls: [],
     manualCalls: [],
     exportCalls: [],
@@ -271,7 +276,18 @@ function installMockApi(overrides?: { failFirstSearch?: boolean }): MockApiContr
             facets: {
               sources: [
                 { id: 'jobsdb', label: 'JobsDB', count: 12, is_selectable: true, order: 1 },
-                { id: 'linkedin', label: 'LinkedIn', count: 5, is_selectable: true, order: 2 },
+                { id: 'jobstreet_sg', label: 'JobStreet SG', count: 9, is_selectable: true, order: 2 },
+                { id: 'ctgoodjobs', label: 'CTGoodJobs', count: 6, is_selectable: true, order: 3 },
+                { id: 'offertoday', label: 'OfferToday', count: 4, is_selectable: true, order: 4 },
+                { id: 'linkedin', label: 'LinkedIn', count: 5, is_selectable: true, order: 5 },
+              ],
+              countries: [
+                { id: 'HK', label: 'HK', count: 18, is_selectable: true, order: 1 },
+                { id: 'SG', label: 'SG', count: 9, is_selectable: true, order: 2 },
+              ],
+              employer_kinds: [
+                { id: 'direct', label: 'Direct Employers', count: 21, is_selectable: true, order: 1 },
+                { id: 'agency', label: 'Recruitment Agencies', count: 6, is_selectable: true, order: 2 },
               ],
               source_classifications: [
                 {
@@ -284,8 +300,33 @@ function installMockApi(overrides?: { failFirstSearch?: boolean }): MockApiContr
                 },
               ],
               company_industries: [
-                { l1: 'Financial Services', l2: 'FinTech', count: 8 },
-                { l1: 'Technology', l2: 'AI & Data', count: 6 },
+                {
+                  id: 'fintech_financial_services',
+                  label: 'FinTech & Financial Services',
+                  parent_id: null,
+                  level: '1',
+                  count: 8,
+                  is_selectable: true,
+                  order: 1,
+                },
+                {
+                  id: 'fintech_payments',
+                  label: 'Digital Payments & Wallets',
+                  parent_id: 'fintech_financial_services',
+                  level: '2',
+                  count: 5,
+                  is_selectable: true,
+                  order: 2,
+                },
+                {
+                  id: 'ai_data_cloud',
+                  label: 'AI, Data & Cloud',
+                  parent_id: null,
+                  level: '1',
+                  count: 6,
+                  is_selectable: true,
+                  order: 3,
+                },
               ],
               skills: [
                 { id: 'python', label: 'Python', count: 10, is_selectable: true, order: 1 },
@@ -295,6 +336,52 @@ function installMockApi(overrides?: { failFirstSearch?: boolean }): MockApiContr
           },
           { requestId: 'req-search-ok-101' },
         );
+      }
+
+      if (url.includes('/api/companies/industries') && method === 'GET') {
+        controller.industriesCalls += 1;
+        return makeJsonResponse({
+          industries: [
+            {
+              code: 'fintech_financial_services',
+              parent_code: null,
+              level: 1,
+              name_en: 'FinTech & Financial Services',
+              name_zh_hk: '金融科技與金融服務',
+              sort_order: 300,
+              children: [
+                {
+                  code: 'fintech_payments',
+                  parent_code: 'fintech_financial_services',
+                  level: 2,
+                  name_en: 'Digital Payments & Wallets',
+                  name_zh_hk: '電子支付與錢包',
+                  sort_order: 301,
+                  children: [],
+                },
+              ],
+            },
+            {
+              code: 'ai_data_cloud',
+              parent_code: null,
+              level: 1,
+              name_en: 'AI, Data & Cloud',
+              name_zh_hk: '人工智能、數據與雲端',
+              sort_order: 200,
+              children: [
+                {
+                  code: 'ai_generative_ml',
+                  parent_code: 'ai_data_cloud',
+                  level: 2,
+                  name_en: 'Artificial Intelligence & Machine Learning',
+                  name_zh_hk: '人工智能與機器學習',
+                  sort_order: 201,
+                  children: [],
+                },
+              ],
+            },
+          ],
+        });
       }
 
       if (url.includes('/api/jobs/filters') && method === 'GET') {
@@ -314,7 +401,7 @@ function installMockApi(overrides?: { failFirstSearch?: boolean }): MockApiContr
               source: 'jobsdb',
             },
           ],
-          industries: ['Financial Services > FinTech', 'Technology > AI & Data'],
+          industries: [],
         });
       }
 
@@ -488,9 +575,9 @@ afterEach(() => {
 });
 
 describe('JobsWorkspace', () => {
-  it('renders Quiet Health Master-Detail explorer with folded duplicate badge, inferred currency, sanitized HTML, and collapsed Technical Details', async () => {
+  it('renders Quiet Health Master-Detail explorer with folded duplicate badge, inferred currency tooltip, sanitized HTML, and collapsed Technical Details', async () => {
     const user = userEvent.setup();
-    installMockApi();
+    const api = installMockApi();
 
     renderJobsWorkspace();
 
@@ -498,15 +585,22 @@ describe('JobsWorkspace', () => {
     expect(
       within(listbox).getByText('Staff Python Platform Engineer'),
     ).toBeInTheDocument();
-    expect(within(listbox).getByText('+1 alt source')).toBeInTheDocument();
-    expect(within(listbox).getByText('~SGD/mo')).toBeInTheDocument();
+    expect(within(listbox).getByText('+1 source')).toBeInTheDocument();
+    const inferredBadge = within(listbox).getByText('~SGD');
+    expect(inferredBadge).toBeInTheDocument();
+    expect(inferredBadge).toHaveAttribute('title', expect.stringMatching(/inferred/i));
+
+    // Fetches curated 2-level taxonomy from GET /api/companies/industries
+    await waitFor(() => {
+      expect(api.industriesCalls).toBeGreaterThanOrEqual(1);
+    });
 
     // Quiet Health assertions: zero healthy status banners or review lockouts
     expect(screen.queryByText(/Operational overview/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/Console Ready/i)).not.toBeInTheDocument();
     expect(screen.queryByText(/I have reviewed current runs/i)).not.toBeInTheDocument();
 
-    // Detail pane renders first job automatically with sanitized description & Alternate Sources
+    // Detail pane renders first job automatically with sanitized description, resolved 2-level industry & Alternate Sources
     const detailPane = screen.getByRole('region', { name: 'Job detail preview' });
     expect(
       await within(detailPane).findByRole('heading', {
@@ -514,10 +608,29 @@ describe('JobsWorkspace', () => {
       }),
     ).toBeInTheDocument();
     expect(
+      within(detailPane).getByText(
+        'FinTech & Financial Services › Digital Payments & Wallets',
+      ),
+    ).toBeInTheDocument();
+    expect(
       within(detailPane).getByText(/Build resilient/i),
     ).toBeInTheDocument();
     expect(detailPane.querySelector('script')).toBeNull();
-    expect(within(detailPane).getByText(/Alternate Sources \(1\)/i)).toBeInTheDocument();
+
+    // Alternate Sources section shows JobStreet SG alternate URL and toggles cleanly
+    const altToggle = within(detailPane).getByRole('button', {
+      name: /Alternate Sources \(1\)/i,
+    });
+    expect(altToggle).toHaveAttribute('aria-expanded', 'true');
+    const altLink = within(detailPane).getByRole('link', { name: /Open/i });
+    expect(altLink).toHaveAttribute('href', 'https://sg.jobstreet.com/job/9901');
+    expect(within(detailPane).getByText('JobStreet SG')).toBeInTheDocument();
+
+    await user.click(altToggle);
+    expect(altToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(within(detailPane).queryByRole('link', { name: /Open/i })).not.toBeInTheDocument();
+    await user.click(altToggle);
+    expect(within(detailPane).getByRole('link', { name: /Open/i })).toBeInTheDocument();
 
     // Technical Details collapsed by default: job_id & Diagnostic ID hidden until expanded
     expect(within(detailPane).queryByText('jobsdb:8001')).not.toBeInTheDocument();
@@ -530,14 +643,17 @@ describe('JobsWorkspace', () => {
     expect(within(detailPane).getByText('req-detail-111111')).toBeInTheDocument();
   });
 
-  it('applies instant debounced search and Facet Rail filters (Country, Direct Only, 2-level Industry, Currency + Monthly Salary, Skill, and 1-click Saved Search)', async () => {
+  it('applies exact Stage 3 Facet Rail filters (jobstreet_sg, Country SG, Direct Employers Only, Fold Duplicates, 2-level Industry from /api/companies/industries, SGD + Monthly Salary, Skill, and Saved Search)', async () => {
     const user = userEvent.setup();
     const api = installMockApi();
 
     renderJobsWorkspace();
     await screen.findByRole('listbox', { name: 'Job postings' });
 
-    // 1. Instant debounced search (no separate top-of-page New search click)
+    // Initial request defaults to fold_duplicates: true
+    expect(api.searchCalls[0].body.fold_duplicates).toBe(true);
+
+    // 1. Instant debounced search
     const searchInput = screen.getByRole('textbox', { name: 'Search jobs' });
     await user.type(searchInput, 'Python');
 
@@ -550,31 +666,43 @@ describe('JobsWorkspace', () => {
 
     // 2. Country = SG pill
     const countryGroup = screen.getByRole('group', { name: 'Country' });
-    await user.click(within(countryGroup).getByRole('button', { name: 'SG' }));
+    await user.click(within(countryGroup).getByRole('button', { name: /^SG/ }));
 
     // 3. Direct Employers Only switch
     await user.click(
       screen.getByRole('switch', { name: 'Direct Employers Only' }),
     );
 
-    // 4. 2-level Company Industry Command combobox
-    await user.click(screen.getByRole('combobox', { name: 'Company Industry' }));
-    await user.click(await screen.findByText('FinTech'));
+    // 4. Fold Duplicate Sources switch toggled off -> fold_duplicates: false
+    await user.click(
+      screen.getByRole('switch', { name: 'Fold Duplicate Sources' }),
+    );
 
-    // 5. Effective Currency = SGD + Normalized Monthly Salary min
+    // 5. Source = JobStreet SG badge
+    const sourcesGroup = screen.getByRole('group', { name: 'Job sources' });
+    await user.click(
+      within(sourcesGroup).getByRole('button', { name: /JobStreet SG/i }),
+    );
+
+    // 6. 2-level Company Industry Command combobox (populated from GET /api/companies/industries)
+    await user.click(screen.getByRole('combobox', { name: 'Company Industry' }));
+    await user.click(await screen.findByText('Digital Payments & Wallets'));
+
+    // 7. Effective Currency = SGD + Normalized Monthly Salary min
     await user.selectOptions(
       screen.getByLabelText('Effective Currency'),
       'SGD',
     );
     await user.type(screen.getByLabelText('Minimum monthly salary'), '10000');
 
-    // 6. Skill Command combobox
+    // 8. Skill Command combobox
     await user.click(screen.getByRole('combobox', { name: 'Filter by skill' }));
     await user.click(await screen.findByText('Rust'));
     await user.keyboard('{Escape}');
 
     await waitFor(() => {
       const latest = api.searchCalls.at(-1)?.body as {
+        fold_duplicates?: boolean;
         scope?: {
           layers?: Array<{
             text_expression?: string;
@@ -582,19 +710,22 @@ describe('JobsWorkspace', () => {
           }>;
         };
       };
+      expect(latest?.fold_duplicates).toBe(false);
       const filters = latest?.scope?.layers?.[0]?.structured_filters;
       expect(filters).toMatchObject({
-        country: 'SG',
+        country_code: 'SG',
+        source_site: 'jobstreet_sg',
+        direct_employers_only: true,
         employer_kind: 'direct',
-        company_industry_l1: 'Financial Services',
-        company_industry_l2: 'FinTech',
-        effective_currency: 'SGD',
-        normalized_monthly_salary_min: 10000,
+        company_industry_code: 'fintech_payments',
+        company_industry_codes: ['fintech_payments'],
+        effective_salary_currency: 'SGD',
+        salary_min: 10000,
         skill_ids: ['rust'],
       });
     });
 
-    // 7. Save search & verify 1-click immediate execution after resetting filters
+    // 9. Save search & verify 1-click immediate execution after resetting filters
     await user.type(screen.getByLabelText('Saved search name'), 'SG Direct FinTech');
     await user.click(screen.getByRole('button', { name: 'Save' }));
 
@@ -603,9 +734,11 @@ describe('JobsWorkspace', () => {
 
     await waitFor(() => {
       const latest = api.searchCalls.at(-1)?.body as {
+        fold_duplicates?: boolean;
         scope?: { layers?: unknown[] };
       };
       expect(latest?.scope?.layers).toEqual([]);
+      expect(latest?.fold_duplicates).toBe(true);
     });
 
     const callsBeforeSavedClick = api.searchCalls.length;
@@ -614,16 +747,95 @@ describe('JobsWorkspace', () => {
     await waitFor(() => {
       expect(api.searchCalls.length).toBeGreaterThan(callsBeforeSavedClick);
       const latest = api.searchCalls.at(-1)?.body as {
+        fold_duplicates?: boolean;
         scope?: {
           layers?: Array<{ structured_filters?: Record<string, unknown> }>;
         };
       };
+      expect(latest?.fold_duplicates).toBe(false);
       expect(latest?.scope?.layers?.[0]?.structured_filters).toMatchObject({
-        country: 'SG',
+        country_code: 'SG',
+        source_site: 'jobstreet_sg',
+        direct_employers_only: true,
         employer_kind: 'direct',
-        company_industry_l2: 'FinTech',
+        company_industry_code: 'fintech_payments',
+        company_industry_codes: ['fintech_payments'],
+        effective_salary_currency: 'SGD',
+        salary_min: 10000,
       });
     });
+  }, 15_000);
+
+  it('displays JobStreet SG postings with SG country badge and explicit SGD monthly salary without inferred badge when currency_inferred is false', async () => {
+    installMockApi();
+    const originalFetch = globalThis.fetch;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.includes('/api/jobs/search') && method === 'POST') {
+          return makeJsonResponse({
+            jobs: [
+              {
+                id: '55555555-5555-4555-8555-555555555555',
+                job_id: 'jobstreet_sg:770123',
+                title: 'Senior Rust Systems Engineer',
+                company_id: 'eeee5555-5555-4555-8555-555555555555',
+                company_name: 'Merlion Cloud',
+                location: 'Jurong East, West',
+                country_code: 'SG',
+                source_site: 'jobstreet_sg',
+                employer_kind: 'direct',
+                company_industry_code: 'ai_cloud_infrastructure',
+                effective_salary_currency: 'SGD',
+                currency_inferred: false,
+                normalized_monthly_salary_min: 6000,
+                normalized_monthly_salary_max: 7000,
+                salary_currency: 'SGD',
+                salary_min: 72000,
+                salary_max: 84000,
+                salary_period: 'year',
+                salary_range: 'SGD 72,000 - 84,000 per annum',
+                posted_date: '2026-06-20T00:00:00Z',
+                alternate_sources: [],
+              },
+            ],
+            total: 1,
+            page: 1,
+            page_size: 25,
+            total_pages: 1,
+            result_kind: 'exhaustive',
+            export_max_rows: 10000,
+            facets: {
+              sources: [
+                {
+                  id: 'jobstreet_sg',
+                  label: 'JobStreet SG',
+                  count: 1,
+                  is_selectable: true,
+                  order: 1,
+                },
+              ],
+              countries: [
+                { id: 'SG', label: 'SG', count: 1, is_selectable: true, order: 1 },
+              ],
+            },
+          });
+        }
+        return originalFetch(input, init);
+      }),
+    );
+
+    renderJobsWorkspace();
+    const listbox = await screen.findByRole('listbox', { name: 'Job postings' });
+    expect(
+      within(listbox).getByText('Senior Rust Systems Engineer'),
+    ).toBeInTheDocument();
+    expect(within(listbox).getByText('JobStreet SG')).toBeInTheDocument();
+    expect(within(listbox).getByText('SG')).toBeInTheDocument();
+    expect(within(listbox).getByText('SGD 6k–7k/mo')).toBeInTheDocument();
+    expect(within(listbox).queryByText('~SGD')).not.toBeInTheDocument();
   });
 
   it('supports J/K keyboard stepping, Hiring Contact Evidence card on social_post jobs, clickable Skill chips, and 1-click Enrich This Job', async () => {

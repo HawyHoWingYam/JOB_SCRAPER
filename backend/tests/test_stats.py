@@ -17,6 +17,7 @@ from app.api.stats import (
     router,
 )
 from app.database import Base, get_db
+from app.models.canonical_employer import CanonicalEmployer, CompanyIndustry
 from app.models.company import Company
 from app.models.current_taxonomy import (
     CurrentJobSkillAssignment,
@@ -49,6 +50,8 @@ def stats_db():
         cursor.close()
 
     tables = (
+        CompanyIndustry.__table__,
+        CanonicalEmployer.__table__,
         Company.__table__,
         Job.__table__,
         ManualJobEvidence.__table__,

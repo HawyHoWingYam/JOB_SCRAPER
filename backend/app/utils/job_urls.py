@@ -8,7 +8,18 @@ _SOURCE_JOB_BASE_URLS = {
     "jobsdb": "https://hk.jobsdb.com/job",
     "ctgoodjobs": "https://jobs.ctgoodjobs.hk/job",
     "offertoday": "https://www.offertoday.com/hk/job",
+    "jobstreet_sg": "https://sg.jobstreet.com/job",
+    "linkedin": "https://www.linkedin.com/jobs/view",
 }
+
+
+def build_job_url(source_site: str | None, job_id: str | None) -> str | None:
+    """Build a canonical source job URL from ``source_site`` and compat/raw ``job_id``."""
+    return resolve_original_job_url(
+        job_id=job_id,
+        source_site=source_site,
+        raw_data=None,
+    )
 
 
 def resolve_original_job_url(
@@ -34,7 +45,7 @@ def resolve_original_job_url(
     prefix = f"{source}:"
     identity = (
         job_id[len(prefix) :]
-        if source != "jobsdb" and job_id.startswith(prefix)
+        if source != "jobsdb" and job_id.lower().startswith(prefix)
         else job_id
     )
     return f"{_SOURCE_JOB_BASE_URLS.get(source, _SOURCE_JOB_BASE_URLS['jobsdb'])}/{identity}"

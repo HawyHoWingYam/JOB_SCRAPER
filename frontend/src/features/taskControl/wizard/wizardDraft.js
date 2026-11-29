@@ -1,4 +1,4 @@
-const SOURCES = new Set(['jobsdb', 'ctgoodjobs', 'offertoday']);
+const SOURCES = new Set(['jobsdb', 'jobstreet_sg', 'ctgoodjobs', 'offertoday', 'linkedin']);
 const STEPS = new Set(['intent', 'scope', 'execution', 'review']);
 const INTENTS = new Set(['listing', 'detail']);
 

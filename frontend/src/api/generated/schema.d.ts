@@ -450,7 +450,7 @@ export interface paths {
         };
         /**
          * List Companies
-         * @description List all companies with pagination.
+         * @description List all companies with pagination and Canonical Employer / Industry / Country filters.
          */
         get: operations["list_companies_api_companies_get"];
         put?: never;
@@ -585,6 +585,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/companies/industries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Company Industries
+         * @description Return the full curated 2-level bilingual Company Industry Taxonomy tree.
+         */
+        get: operations["list_company_industries_api_companies_industries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/companies/{company_id}": {
         parameters: {
             query?: never;
@@ -603,6 +623,26 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/companies/{company_id}/classification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Company Classification
+         * @description Apply an immediate operator override for employer_kind and/or primary_industry_code.
+         */
+        patch: operations["update_company_classification_api_companies__company_id__classification_patch"];
         trace?: never;
     };
     "/api/companies/{company_id}/enrich-description": {
@@ -1588,6 +1628,25 @@ export interface components {
             /** Zhipu Api Key */
             zhipu_api_key?: string | null;
         };
+        /** AlternateJobSourceSchema */
+        AlternateJobSourceSchema: {
+            /** Country Code */
+            country_code?: string | null;
+            /** Id */
+            id?: string | null;
+            /** Job Id */
+            job_id: string;
+            /** Original Job Url */
+            original_job_url?: string | null;
+            /** Posted Date */
+            posted_date?: string | null;
+            /** Similarity */
+            similarity?: number | null;
+            /** Source Site */
+            source_site: string;
+            /** Title */
+            title?: string | null;
+        };
         /** AuthoredCrawlScopeV1 */
         AuthoredCrawlScopeV1: {
             /** Classification Ids */
@@ -1601,7 +1660,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
         };
         /** AutomationConfigurationV1 */
         "AutomationConfigurationV1-Input": {
@@ -1818,7 +1877,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
             /**
              * Updated At
              * Format: date-time
@@ -1925,7 +1984,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
             /** Summary */
             summary: string;
             /** Title */
@@ -1941,7 +2000,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
             /**
              * State
              * @enum {string}
@@ -1980,6 +2039,16 @@ export interface components {
             companies: components["schemas"]["CompanyEnrichmentResult"][];
             /** Processed Count */
             processed_count: number;
+        };
+        /**
+         * CompanyClassificationUpdateSchema
+         * @description Immediate operator override payload for Canonical Employer classification.
+         */
+        CompanyClassificationUpdateSchema: {
+            /** Employer Kind */
+            employer_kind?: ("direct" | "agency") | null;
+            /** Primary Industry Code */
+            primary_industry_code?: string | null;
         };
         /**
          * CompanyCreateSchema
@@ -2038,6 +2107,34 @@ export interface components {
             web_search_enabled: boolean;
         };
         /**
+         * CompanyIndustryNodeSchema
+         * @description One node in the curated 2-level bilingual Company Industry Taxonomy.
+         */
+        CompanyIndustryNodeSchema: {
+            /** Children */
+            children?: components["schemas"]["CompanyIndustryNodeSchema"][];
+            /** Code */
+            code: string;
+            /** Level */
+            level: number;
+            /** Name En */
+            name_en: string;
+            /** Name Zh Hk */
+            name_zh_hk: string;
+            /** Parent Code */
+            parent_code?: string | null;
+            /** Sort Order */
+            sort_order: number;
+        };
+        /**
+         * CompanyIndustryTreeResponse
+         * @description Full curated 2-level bilingual Company Industry Taxonomy tree.
+         */
+        CompanyIndustryTreeResponse: {
+            /** Industries */
+            industries: components["schemas"]["CompanyIndustryNodeSchema"][];
+        };
+        /**
          * CompanyListResponse
          * @description Default Company listing, including saved detail evidence.
          */
@@ -2086,20 +2183,39 @@ export interface components {
         };
         /**
          * CompanyProductSchema
-         * @description Company response without the removed Company Industry projection.
+         * @description Company response enriched with Canonical Employer and 2-level Company Industry metadata.
          */
         CompanyProductSchema: {
             /** Ai Description */
             ai_description?: string | null;
             /** Ai Description Updated At */
             ai_description_updated_at?: string | null;
+            /** Canonical Employer Id */
+            canonical_employer_id?: string | null;
+            /** Canonical Employer Name */
+            canonical_employer_name?: string | null;
             /** Company Id */
             company_id?: string | null;
+            /** Countries */
+            countries?: string[];
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Employer Kind
+             * @default direct
+             * @enum {string}
+             */
+            employer_kind: "direct" | "agency";
+            /**
+             * Employer Kind Override By Operator
+             * @default false
+             */
+            employer_kind_override_by_operator: boolean;
+            /** Grouped Sources */
+            grouped_sources?: string[];
             /**
              * Id
              * Format: uuid
@@ -2107,10 +2223,28 @@ export interface components {
             id: string;
             /** Industry */
             industry?: string | null;
+            /**
+             * Industry Override By Operator
+             * @default false
+             */
+            industry_override_by_operator: boolean;
+            /**
+             * Job Count
+             * @default 0
+             */
+            job_count: number;
             /** Location */
             location?: string | null;
             /** Name */
             name: string;
+            /** Primary Industry Code */
+            primary_industry_code?: string | null;
+            /** Primary Industry Label */
+            primary_industry_label?: string | null;
+            /** Primary Industry Label Zh Hk */
+            primary_industry_label_zh_hk?: string | null;
+            /** Source Site */
+            source_site?: string | null;
             /**
              * Updated At
              * Format: date-time
@@ -2187,7 +2321,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
             /** Started At */
             started_at?: string | null;
             /** Status */
@@ -2696,7 +2830,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
             /**
              * Trigger Kind
              * @enum {string}
@@ -2813,7 +2947,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
             /** Status Metadata */
             status_metadata?: {
                 [key: string]: string | number | boolean | null;
@@ -2960,6 +3094,10 @@ export interface components {
             ai_enriched_at?: string | null;
             /** Ai Summary */
             ai_summary?: string | null;
+            /** Alternate Sources */
+            alternate_sources?: components["schemas"]["AlternateJobSourceSchema"][];
+            /** Canonical Employer Id */
+            canonical_employer_id?: string | null;
             /** Company Ai Description */
             company_ai_description?: string | null;
             /**
@@ -2967,17 +3105,30 @@ export interface components {
              * Format: uuid
              */
             company_id: string;
+            /** Company Industry Code */
+            company_industry_code?: string | null;
             /** Company Name */
             company_name?: string | null;
             /** Company Website */
             company_website?: string | null;
+            /** Country Code */
+            country_code?: string | null;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Currency Inferred
+             * @default false
+             */
+            currency_inferred: boolean;
             /** Description */
             description?: string | null;
+            /** Effective Salary Currency */
+            effective_salary_currency?: string | null;
+            /** Employer Kind */
+            employer_kind?: ("direct" | "agency") | null;
             /** Employment Type */
             employment_type?: string | null;
             /** Employment Types */
@@ -3023,6 +3174,10 @@ export interface components {
              * @default false
              */
             manual_editable: boolean;
+            /** Normalized Monthly Salary Max */
+            normalized_monthly_salary_max?: number | null;
+            /** Normalized Monthly Salary Min */
+            normalized_monthly_salary_min?: number | null;
             /**
              * Origin
              * @default source
@@ -3038,6 +3193,8 @@ export interface components {
             salary_max?: number | null;
             /** Salary Min */
             salary_min?: number | null;
+            /** Salary Period */
+            salary_period?: string | null;
             /** Salary Range */
             salary_range?: string | null;
             skill_state?: components["schemas"]["CurrentJobSkillStateSchema"] | null;
@@ -3144,18 +3301,35 @@ export interface components {
         JobSchema: {
             /** Ai Summary */
             ai_summary?: string | null;
+            /** Alternate Sources */
+            alternate_sources?: components["schemas"]["AlternateJobSourceSchema"][];
+            /** Canonical Employer Id */
+            canonical_employer_id?: string | null;
             /**
              * Company Id
              * Format: uuid
              */
             company_id: string;
+            /** Company Industry Code */
+            company_industry_code?: string | null;
+            /** Country Code */
+            country_code?: string | null;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
+            /**
+             * Currency Inferred
+             * @default false
+             */
+            currency_inferred: boolean;
             /** Description */
             description?: string | null;
+            /** Effective Salary Currency */
+            effective_salary_currency?: string | null;
+            /** Employer Kind */
+            employer_kind?: ("direct" | "agency") | null;
             /** Employment Type */
             employment_type?: string | null;
             /** Employment Types */
@@ -3169,6 +3343,10 @@ export interface components {
             job_id: string;
             /** Location */
             location?: string | null;
+            /** Normalized Monthly Salary Max */
+            normalized_monthly_salary_max?: number | null;
+            /** Normalized Monthly Salary Min */
+            normalized_monthly_salary_min?: number | null;
             /** Posted Date */
             posted_date?: string | null;
             /** Salary Currency */
@@ -3177,6 +3355,8 @@ export interface components {
             salary_max?: number | null;
             /** Salary Min */
             salary_min?: number | null;
+            /** Salary Period */
+            salary_period?: string | null;
             /** Salary Range */
             salary_range?: string | null;
             /** Source Classification Id */
@@ -3236,6 +3416,12 @@ export interface components {
         };
         /** JobSearchFacetsSchema */
         JobSearchFacetsSchema: {
+            /** Company Industries */
+            company_industries?: components["schemas"]["JobSearchFacetOptionSchema"][];
+            /** Countries */
+            countries?: components["schemas"]["JobSearchFacetOptionSchema"][];
+            /** Employer Kinds */
+            employer_kinds?: components["schemas"]["JobSearchFacetOptionSchema"][];
             /** Employment Types */
             employment_types?: components["schemas"]["JobSearchFacetOptionSchema"][];
             /** Source Classifications */
@@ -3245,8 +3431,38 @@ export interface components {
         };
         /** JobSearchFiltersSchema */
         JobSearchFiltersSchema: {
+            /**
+             * Company Industry Code
+             * @description Company Industry code (L1 matches L2 children; agencies excluded)
+             */
+            company_industry_code?: string | null;
+            /**
+             * Company Industry Codes
+             * @description Company Industry codes (L1 matches L2 children; agencies excluded)
+             */
+            company_industry_codes?: string[] | null;
+            /**
+             * Country Code
+             * @description Two-letter ISO country code (e.g. HK, SG)
+             */
+            country_code?: string | null;
+            /**
+             * Direct Employers Only
+             * @description Convenience toggle equivalent to employer_kind='direct'
+             */
+            direct_employers_only?: boolean | null;
             /** District */
             district?: string | null;
+            /**
+             * Effective Salary Currency
+             * @description Effective salary currency (HKD, SGD, USD) for same-currency filtering
+             */
+            effective_salary_currency?: string | null;
+            /**
+             * Employer Kind
+             * @description Canonical employer kind ('direct' or 'agency')
+             */
+            employer_kind?: ("direct" | "agency") | null;
             /** Employment Type */
             employment_type?: string | null;
             /** Employment Type Codes */
@@ -3265,12 +3481,12 @@ export interface components {
             region?: string | null;
             /**
              * Salary Max
-             * @description Maximum salary (HKD); foreign/unknown currencies excluded
+             * @description Maximum normalized monthly salary within currency (no FX conversion)
              */
             salary_max?: number | null;
             /**
              * Salary Min
-             * @description Minimum salary (HKD); foreign/unknown currencies excluded
+             * @description Minimum normalized monthly salary within currency (no FX conversion)
              */
             salary_min?: number | null;
             /** Skill Category Ids */
@@ -3282,7 +3498,7 @@ export interface components {
             /** Source Classification Ids */
             source_classification_ids?: string[] | null;
             /** Source Site */
-            source_site?: ("jobsdb" | "ctgoodjobs" | "offertoday" | "manual") | null;
+            source_site?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "manual") | null;
             /** Technology Ids */
             technology_ids?: string[] | null;
         };
@@ -3306,6 +3522,11 @@ export interface components {
         };
         /** JobSearchRequestSchema */
         JobSearchRequestSchema: {
+            /**
+             * Fold Duplicates
+             * @default true
+             */
+            fold_duplicates: boolean;
             /**
              * Include Facets
              * @default true
@@ -3379,10 +3600,27 @@ export interface components {
          * @description Governed Job Browser card contract.
          */
         JobWithCompanySchema: {
+            /** Alternate Sources */
+            alternate_sources?: components["schemas"]["AlternateJobSourceSchema"][];
+            /** Canonical Employer Id */
+            canonical_employer_id?: string | null;
+            /** Company Industry Code */
+            company_industry_code?: string | null;
             /** Company Name */
             company_name?: string | null;
+            /** Country Code */
+            country_code?: string | null;
+            /**
+             * Currency Inferred
+             * @default false
+             */
+            currency_inferred: boolean;
             /** Description */
             description?: string | null;
+            /** Effective Salary Currency */
+            effective_salary_currency?: string | null;
+            /** Employer Kind */
+            employer_kind?: ("direct" | "agency") | null;
             /** Employment Type */
             employment_type?: string | null;
             /** Employment Types */
@@ -3406,6 +3644,10 @@ export interface components {
             job_intelligence_freshness?: ("not_enriched" | "current" | "stale") | null;
             /** Location */
             location?: string | null;
+            /** Normalized Monthly Salary Max */
+            normalized_monthly_salary_max?: number | null;
+            /** Normalized Monthly Salary Min */
+            normalized_monthly_salary_min?: number | null;
             /** Posted Date */
             posted_date?: string | null;
             /** Salary Currency */
@@ -3414,10 +3656,14 @@ export interface components {
             salary_max?: number | null;
             /** Salary Min */
             salary_min?: number | null;
+            /** Salary Period */
+            salary_period?: string | null;
             /** Salary Range */
             salary_range?: string | null;
             /** Source Classification Paths */
             source_classification_paths?: components["schemas"]["SourceClassificationPathSchema"][];
+            /** Source Site */
+            source_site?: string | null;
             /** Title */
             title: string;
         };
@@ -3543,7 +3789,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
             /** Stage */
             stage?: string | null;
             /** Worker Ready */
@@ -3912,7 +4158,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
             /** Warnings */
             warnings?: components["schemas"]["CrawlScopeWarningV1"][];
         };
@@ -3925,9 +4171,10 @@ export interface components {
         };
         /** ResumeCrawlJobRequest */
         ResumeCrawlJobRequest: {
-            /** Strategy */
-            strategy?: ("fresh_profile" | "reuse_open_browser") | null;
+            strategy?: components["schemas"]["ResumeStrategy"] | null;
         };
+        /** @enum {string} */
+        ResumeStrategy: "fresh_profile" | "reuse_open_browser";
         /** RunAuthorityProjectionV1 */
         RunAuthorityProjectionV1: {
             authored_scope: components["schemas"]["AuthoredCrawlScopeV1"];
@@ -4123,7 +4370,7 @@ export interface components {
              * Selected Source
              * @enum {string}
              */
-            selected_source: "jobsdb" | "ctgoodjobs" | "offertoday";
+            selected_source: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
             /** Source Summaries */
             source_summaries: components["schemas"]["BoardSourceSummaryV2"][];
             /** Upcoming */
@@ -4986,6 +5233,9 @@ export interface operations {
             query?: {
                 q?: string | null;
                 status?: string;
+                employer_kind?: ("direct" | "agency") | null;
+                industry_code?: string | null;
+                country_code?: string | null;
                 page?: number;
                 page_size?: number;
                 projection?: "full" | "lookup";
@@ -5230,6 +5480,26 @@ export interface operations {
             };
         };
     };
+    list_company_industries_api_companies_industries_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyIndustryTreeResponse"];
+                };
+            };
+        };
+    };
     get_company_api_companies__company_id__get: {
         parameters: {
             query?: never;
@@ -5240,6 +5510,41 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyProductSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_company_classification_api_companies__company_id__classification_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyClassificationUpdateSchema"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -6162,7 +6467,17 @@ export interface operations {
                 /** @description Full-text search query */
                 q?: string | null;
                 /** @description Filter by job source site */
-                source_site?: ("jobsdb" | "ctgoodjobs" | "offertoday" | "manual" | "") | null;
+                source_site?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "manual" | "") | null;
+                /** @description Filter by two-letter country code (e.g. HK, SG) */
+                country_code?: string | null;
+                /** @description Filter by employer kind (direct or agency) */
+                employer_kind?: ("direct" | "agency" | "") | null;
+                /** @description Exclude recruitment agencies (Direct Employers Only) */
+                direct_employers_only?: boolean | null;
+                /** @description Filter by Company Industry taxonomy code (L1 or L2) */
+                company_industry_code?: string | null;
+                /** @description Filter by Company Industry taxonomy codes (L1 or L2) */
+                company_industry_codes?: string[] | null;
                 /** @description Filter by location */
                 location?: string | null;
                 /** @description Filter by normalized region */
@@ -6191,10 +6506,14 @@ export interface operations {
                 technology_ids?: string[] | null;
                 /** @description Filter by skill category IDs (L1) */
                 skill_category_ids?: string[] | null;
-                /** @description Minimum salary (HKD) */
+                /** @description Effective salary currency for numeric salary bounds (e.g. HKD, SGD) */
+                effective_salary_currency?: string | null;
+                /** @description Minimum normalized monthly salary */
                 salary_min?: number | null;
-                /** @description Maximum salary (HKD) */
+                /** @description Maximum normalized monthly salary */
                 salary_max?: number | null;
+                /** @description Fold suspected cross-source duplicate listings */
+                fold_duplicates?: boolean;
                 /** @description Page number */
                 page?: number;
                 /** @description Items per page */

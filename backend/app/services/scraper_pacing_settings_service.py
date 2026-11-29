@@ -9,10 +9,14 @@ from sqlalchemy.orm import Session
 from app.crawl_modes import normalize_source_site
 from app.models.scraper_pacing_settings import ScraperPacingSettings
 from app.schemas.scraper_pacing import DetailPacingConfig
+from app.services.source_sites import (
+    ACTIVE_CRAWL_SOURCE_SITES,
+    SUPPORTED_SOURCE_SITES,
+)
 
 logger = logging.getLogger(__name__)
 
-SUPPORTED_PACING_SOURCES = ("jobsdb", "ctgoodjobs", "offertoday")
+SUPPORTED_PACING_SOURCES = ACTIVE_CRAWL_SOURCE_SITES
 DEFAULT_DETAIL_PACING = DetailPacingConfig(
     interval_min_seconds=1.0,
     interval_max_seconds=3.0,
@@ -49,7 +53,7 @@ class ScraperPacingSettingsService:
     @staticmethod
     def normalize_supported_source(source_site: str) -> str:
         normalized = normalize_source_site(source_site)
-        if normalized not in SUPPORTED_PACING_SOURCES:
+        if normalized not in SUPPORTED_SOURCE_SITES:
             raise ValueError(f"Unsupported scraper pacing source: {source_site}")
         return normalized
 

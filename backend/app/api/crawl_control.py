@@ -48,14 +48,13 @@ from app.schemas.crawl_control import (
     DispatchPlanDispatchResponseV1,
 )
 from app.services.crawl_job_dispatch_service import CrawlJobDispatchService
+from app.services.source_sites import SUPPORTED_SOURCE_SITES
 
 
 router = APIRouter(tags=["crawl-control"])
 AUTOMATION_API_ACTOR = "local-operator"
 crawl_job_dispatch_service = CrawlJobDispatchService()
-SUPPORTED_CONTROL_SOURCE_SITES = frozenset(
-    {"jobsdb", "ctgoodjobs", "offertoday"}
-)
+SUPPORTED_CONTROL_SOURCE_SITES = frozenset(SUPPORTED_SOURCE_SITES)
 
 
 _CRAWL_CONTROL_ERROR_STATUS = {

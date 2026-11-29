@@ -1,6 +1,12 @@
 import type { JobsRouteSearch } from '@/router';
+import {
+  DEFAULT_INDUSTRY_CATALOG,
+  findIndustryByCode,
+} from '@/workspaces/companies/industryCatalog';
+import type { CompanyIndustryGroup } from '@/workspaces/companies/types';
 import type {
   AlternateSourceItem,
+  BackendSourceSite,
   CountryCode,
   EffectiveCurrency,
   ExtendedFilterOptionsResponse,
@@ -11,7 +17,6 @@ import type {
   JobListItem,
   JobSearchFacetOption,
   JobsFilterState,
-  LegacySingleSourceSite,
   RecentSearchEntry,
   RequestErrorInfo,
   RetrievalMode,
@@ -66,10 +71,12 @@ const SOURCE_LABEL_MAP: Record<string, string> = {
 };
 
 const VALID_SOURCE_KEYS = new Set<string>(SOURCE_OPTIONS.map((item) => item.id));
-const LEGACY_SINGLE_SOURCES = new Set<LegacySingleSourceSite>([
+const BACKEND_SOURCE_SITES = new Set<BackendSourceSite>([
   'jobsdb',
+  'jobstreet_sg',
   'ctgoodjobs',
   'offertoday',
+  'linkedin',
   'manual',
 ]);
 
@@ -78,6 +85,7 @@ export const DEFAULT_JOBS_FILTERS: JobsFilterState = {
   retrievalMode: 'hybrid',
   country: 'ALL',
   directOnly: false,
+  foldDuplicates: true,
   industryL1: '',
   industryL2: '',
   sources: [],
@@ -127,14 +135,20 @@ export function filtersFromRouteSearch(search: JobsRouteSearch): JobsFilterState
   const sources = splitCsvParam(search.source_site).filter((value): value is SourceSiteKey =>
     VALID_SOURCE_KEYS.has(value.toLowerCase()),
   );
+  const rawIndustry = search.industry?.trim() ?? '';
+  const rawSubIndustry = search.sub_industry?.trim() ?? '';
+  const resolved =
+    !rawSubIndustry && rawIndustry
+      ? findIndustryByCode(DEFAULT_INDUSTRY_CATALOG, rawIndustry)
+      : null;
 
   return {
     ...DEFAULT_JOBS_FILTERS,
     q: search.q?.trim() ?? '',
     country: normalizeCountry(search.country),
     directOnly: Boolean(search.direct_only),
-    industryL1: search.industry?.trim() ?? '',
-    industryL2: search.sub_industry?.trim() ?? '',
+    industryL1: resolved ? resolved.l1Code : rawIndustry,
+    industryL2: resolved?.l2Code ?? rawSubIndustry,
     sources: sources.map((item) => item.toLowerCase() as SourceSiteKey),
     skillIds: splitCsvParam(search.skill_ids),
     companyId: search.company_id?.trim() ?? '',
@@ -198,6 +212,7 @@ export interface JobSearchRequestPayload {
   page: number;
   page_size: number;
   include_facets: boolean;
+  fold_duplicates: boolean;
 }
 
 export function buildJobSearchRequest(
@@ -208,27 +223,29 @@ export function buildJobSearchRequest(
   const structuredFilters: Record<string, unknown> = {};
 
   if (filters.country !== 'ALL') {
-    structuredFilters.country = filters.country;
+    structuredFilters.country_code = filters.country;
   }
   if (filters.directOnly) {
+    structuredFilters.direct_employers_only = true;
     structuredFilters.employer_kind = 'direct';
   }
-  if (filters.industryL1) {
-    structuredFilters.company_industry_l1 = filters.industryL1;
-  }
-  if (filters.industryL2) {
-    structuredFilters.company_industry_l2 = filters.industryL2;
+  const selectedIndustryCode = (
+    filters.industryL2 || filters.industryL1
+  ).trim();
+  if (selectedIndustryCode) {
+    structuredFilters.company_industry_code = selectedIndustryCode;
+    structuredFilters.company_industry_codes = [selectedIndustryCode];
   }
   if (filters.sources.length > 0) {
-    structuredFilters.source_sites = filters.sources;
     if (
       filters.sources.length === 1 &&
-      LEGACY_SINGLE_SOURCES.has(filters.sources[0] as LegacySingleSourceSite)
+      BACKEND_SOURCE_SITES.has(filters.sources[0] as BackendSourceSite)
     ) {
       structuredFilters.source_site = filters.sources[0];
-    }
-    if (filters.sources.length === 1 && filters.sources[0] === 'social_post') {
+    } else if (filters.sources.length === 1 && filters.sources[0] === 'social_post') {
       structuredFilters.job_origin = 'social_post';
+    } else {
+      structuredFilters.source_sites = filters.sources;
     }
   }
   if (filters.skillIds.length > 0) {
@@ -241,17 +258,15 @@ export function buildJobSearchRequest(
     structuredFilters.source_classification_ids = filters.categoryIds;
   }
   if (filters.currency) {
-    structuredFilters.effective_currency = filters.currency;
+    structuredFilters.effective_salary_currency = filters.currency;
   }
 
   const salaryMin = parseOptionalNonNegativeInt(filters.salaryMin);
   const salaryMax = parseOptionalNonNegativeInt(filters.salaryMax);
   if (salaryMin !== null) {
-    structuredFilters.normalized_monthly_salary_min = salaryMin;
     structuredFilters.salary_min = salaryMin;
   }
   if (salaryMax !== null) {
-    structuredFilters.normalized_monthly_salary_max = salaryMax;
     structuredFilters.salary_max = salaryMax;
   }
 
@@ -291,6 +306,7 @@ export function buildJobSearchRequest(
     page,
     page_size: pageSize,
     include_facets: true,
+    fold_duplicates: filters.foldDuplicates,
   };
 }
 
@@ -299,6 +315,7 @@ export function hasActiveFilters(filters: JobsFilterState): boolean {
     Boolean(filters.q.trim()) ||
     filters.country !== 'ALL' ||
     filters.directOnly ||
+    !filters.foldDuplicates ||
     Boolean(filters.industryL1) ||
     Boolean(filters.industryL2) ||
     filters.sources.length > 0 ||
@@ -319,6 +336,7 @@ export function countActiveFacetFilters(filters: JobsFilterState): number {
   let count = 0;
   if (filters.country !== 'ALL') count += 1;
   if (filters.directOnly) count += 1;
+  if (!filters.foldDuplicates) count += 1;
   if (filters.industryL1 || filters.industryL2) count += 1;
   count += filters.sources.length;
   count += filters.skillIds.length;
@@ -352,7 +370,8 @@ export function resolveJobSourceKey(job: JobListItem | JobDetailRecord): string 
 }
 
 export function resolveJobCountry(job: JobListItem | JobDetailRecord): string | null {
-  if (job.country) return job.country.toUpperCase();
+  if (job.country_code) return job.country_code.trim().toUpperCase();
+  if (job.country) return job.country.trim().toUpperCase();
   const source = resolveJobSourceKey(job);
   if (source === 'jobstreet_sg') return 'SG';
   const loc = (job.location ?? '').toLowerCase();
@@ -381,7 +400,14 @@ export function formatJobSalary(
   job: JobListItem | JobDetailRecord,
 ): FormattedSalary | null {
   const currency =
-    (job.effective_currency ?? job.salary_currency ?? '').trim().toUpperCase() || null;
+    (
+      job.effective_salary_currency ??
+      job.effective_currency ??
+      job.salary_currency ??
+      ''
+    )
+      .trim()
+      .toUpperCase() || null;
   const inferred = Boolean(job.currency_inferred);
 
   const normMin =
@@ -411,7 +437,7 @@ export function formatJobSalary(
       text: `${prefix}${rangeText}${suffix}`,
       currency,
       inferred,
-      inferredBadge: inferred && currency ? `~${currency}/mo` : inferred ? '~inferred' : null,
+      inferredBadge: inferred && currency ? `~${currency}` : inferred ? '~inferred' : null,
     };
   }
 
@@ -420,7 +446,7 @@ export function formatJobSalary(
       text: job.salary_range.trim(),
       currency,
       inferred,
-      inferredBadge: inferred && currency ? `~${currency}/mo` : inferred ? '~inferred' : null,
+      inferredBadge: inferred && currency ? `~${currency}` : inferred ? '~inferred' : null,
     };
   }
 
@@ -540,76 +566,190 @@ export function stripHtmlToSnippet(raw?: string | null): string {
     .trim();
 }
 
+export function resolveIndustryFilterLabel(
+  industryL1: string,
+  industryL2: string,
+  catalog: readonly CompanyIndustryGroup[] = DEFAULT_INDUSTRY_CATALOG,
+): string | null {
+  const code = (industryL2 || industryL1).trim();
+  if (!code) return null;
+  const resolved = findIndustryByCode(catalog, code);
+  if (resolved) {
+    return resolved.l2Label
+      ? `${resolved.l1Label} › ${resolved.l2Label}`
+      : resolved.l1Label;
+  }
+  if (industryL2 && industryL1) return `${industryL1} › ${industryL2}`;
+  return industryL2 || industryL1;
+}
+
+export function resolveJobIndustryLabel(
+  job: Pick<
+    JobListItem,
+    'company_industry_code' | 'company_industry_l1' | 'company_industry_l2'
+  >,
+  catalog: readonly CompanyIndustryGroup[] = DEFAULT_INDUSTRY_CATALOG,
+): string | null {
+  if (job.company_industry_code) {
+    const resolved = findIndustryByCode(catalog, job.company_industry_code);
+    if (resolved) {
+      return resolved.l2Label
+        ? `${resolved.l1Label} › ${resolved.l2Label}`
+        : resolved.l1Label;
+    }
+  }
+  if (job.company_industry_l1) {
+    return job.company_industry_l2
+      ? `${job.company_industry_l1} › ${job.company_industry_l2}`
+      : job.company_industry_l1;
+  }
+  return job.company_industry_code ?? null;
+}
+
 export function buildIndustryOptions(
+  industryCatalog: readonly CompanyIndustryGroup[] = DEFAULT_INDUSTRY_CATALOG,
   facets?: ExtendedJobSearchFacets | null,
   filterMeta?: ExtendedFilterOptionsResponse | null,
 ): IndustryOption[] {
+  const facetCountsByCode = new Map<string, number>();
+  const extraFacets: Array<JobSearchFacetOption | IndustryFacetEntry | string> = [];
+
+  for (const item of facets?.company_industries ?? []) {
+    if (typeof item === 'string') {
+      extraFacets.push(item);
+      continue;
+    }
+    const facetLike = item as JobSearchFacetOption & IndustryFacetEntry;
+    if (facetLike.id && typeof facetLike.count === 'number') {
+      facetCountsByCode.set(facetLike.id.trim(), facetLike.count);
+    }
+    extraFacets.push(item);
+  }
+
   const byKey = new Map<string, IndustryOption>();
+  const knownCodes = new Set<string>();
 
-  const register = (l1Raw: string, l2Raw: string | null, count?: number) => {
-    const l1 = l1Raw.trim();
-    const l2 = l2Raw ? l2Raw.trim() : null;
-    if (!l1) return;
-    const key = l2 ? `${l1}::${l2}` : `${l1}::`;
-    const existing = byKey.get(key);
-    byKey.set(key, {
-      key,
-      l1,
-      l2,
-      label: l2 ? `${l1} › ${l2}` : l1,
-      count: count ?? existing?.count,
+  for (const group of industryCatalog) {
+    knownCodes.add(group.code);
+    const l1Count = facetCountsByCode.get(group.code);
+    const l1Key = `${group.code}::`;
+    byKey.set(l1Key, {
+      key: l1Key,
+      code: group.code,
+      parentCode: null,
+      level: 1,
+      l1: group.code,
+      l1Label: group.label,
+      l2: null,
+      l2Label: null,
+      label: group.label,
+      labelZh: group.labelZh,
+      count: l1Count,
     });
-  };
 
-  const ingest = (
+    for (const sub of group.subSectors) {
+      knownCodes.add(sub.code);
+      const subKey = `${group.code}::${sub.code}`;
+      byKey.set(subKey, {
+        key: subKey,
+        code: sub.code,
+        parentCode: group.code,
+        level: 2,
+        l1: group.code,
+        l1Label: group.label,
+        l2: sub.code,
+        l2Label: sub.label,
+        label: `${group.label} › ${sub.label}`,
+        labelZh: sub.labelZh,
+        count: facetCountsByCode.get(sub.code),
+      });
+    }
+  }
+
+  // Merge any facet/filter entries whose codes are not in the catalog
+  const ingestExtra = (
     items?: Array<JobSearchFacetOption | IndustryFacetEntry | string> | null,
   ) => {
     for (const item of items ?? []) {
       if (typeof item === 'string') {
         const parts = item.split(/\s*(?:>|›|\/)\s*/).filter(Boolean);
-        if (parts.length >= 2) {
-          register(parts[0], parts.slice(1).join(' / '));
-        } else if (parts.length === 1) {
-          register(parts[0], null);
+        if (parts.length === 0) continue;
+        const l1 = parts[0].trim();
+        const l2 = parts.length >= 2 ? parts.slice(1).join(' / ').trim() : null;
+        if (knownCodes.has(l2 ?? l1)) continue;
+        const key = l2 ? `${l1}::${l2}` : `${l1}::`;
+        if (!byKey.has(key)) {
+          byKey.set(key, {
+            key,
+            code: l2 ?? l1,
+            parentCode: l2 ? l1 : null,
+            level: l2 ? 2 : 1,
+            l1,
+            l1Label: l1,
+            l2,
+            l2Label: l2,
+            label: l2 ? `${l1} › ${l2}` : l1,
+          });
         }
         continue;
       }
 
       const facetLike = item as JobSearchFacetOption & IndustryFacetEntry;
+      if (facetLike.id && knownCodes.has(facetLike.id.trim())) {
+        continue;
+      }
+      if (facetLike.id && facetLike.label) {
+        const code = facetLike.id.trim();
+        const parentCode = facetLike.parent_id?.trim() || null;
+        const parentResolved = parentCode
+          ? findIndustryByCode(industryCatalog, parentCode)
+          : null;
+        const l1 = parentCode ?? code;
+        const l1Label = parentResolved?.l1Label ?? parentCode ?? facetLike.label;
+        const l2 = parentCode ? code : null;
+        const l2Label = parentCode ? facetLike.label : null;
+        const key = l2 ? `${l1}::${l2}` : `${l1}::`;
+        byKey.set(key, {
+          key,
+          code,
+          parentCode,
+          level: parentCode ? 2 : 1,
+          l1,
+          l1Label,
+          l2,
+          l2Label,
+          label: l2Label ? `${l1Label} › ${l2Label}` : l1Label,
+          count: facetLike.count,
+        });
+        continue;
+      }
       if (facetLike.l1) {
-        register(facetLike.l1, facetLike.l2 ?? null, facetLike.count);
-        continue;
-      }
-      if (facetLike.path) {
-        const parts = facetLike.path.split(/\s*(?:>|›|\/)\s*/).filter(Boolean);
-        if (parts.length >= 2) {
-          register(parts[0], parts.slice(1).join(' / '), facetLike.count);
-        } else if (parts.length === 1) {
-          register(parts[0], null, facetLike.count);
+        const l1 = facetLike.l1.trim();
+        const l2 = facetLike.l2?.trim() || null;
+        const key = l2 ? `${l1}::${l2}` : `${l1}::`;
+        if (!byKey.has(key)) {
+          byKey.set(key, {
+            key,
+            code: l2 ?? l1,
+            parentCode: l2 ? l1 : null,
+            level: l2 ? 2 : 1,
+            l1,
+            l1Label: l1,
+            l2,
+            l2Label: l2,
+            label: l2 ? `${l1} › ${l2}` : l1,
+            count: facetLike.count,
+          });
         }
-        continue;
-      }
-      if (facetLike.parent_label && facetLike.label) {
-        register(facetLike.parent_label, facetLike.label, facetLike.count);
-        continue;
-      }
-      if (facetLike.label) {
-        register(facetLike.label, null, facetLike.count);
       }
     }
   };
 
-  ingest(filterMeta?.company_industries);
-  ingest(filterMeta?.industries);
-  ingest(facets?.company_industries);
-  ingest(facets?.industries);
+  ingestExtra(extraFacets);
+  ingestExtra(facets?.industries);
+  ingestExtra(filterMeta?.company_industries);
 
-  return Array.from(byKey.values()).sort((a, b) => {
-    if (a.l1 !== b.l1) return a.l1.localeCompare(b.l1);
-    if (!a.l2 && b.l2) return -1;
-    if (a.l2 && !b.l2) return 1;
-    return (a.l2 ?? '').localeCompare(b.l2 ?? '');
-  });
+  return Array.from(byKey.values());
 }
 
 export function mergeSkillOptions(
@@ -662,10 +802,13 @@ export function summarizeFilterState(filters: JobsFilterState): string {
   if (filters.q.trim()) parts.push(`“${filters.q.trim()}”`);
   if (filters.country !== 'ALL') parts.push(filters.country);
   if (filters.directOnly) parts.push('Direct only');
-  if (filters.industryL2) {
-    parts.push(`${filters.industryL1} › ${filters.industryL2}`);
-  } else if (filters.industryL1) {
-    parts.push(filters.industryL1);
+  if (!filters.foldDuplicates) parts.push('Unfolded');
+  const industryLabel = resolveIndustryFilterLabel(
+    filters.industryL1,
+    filters.industryL2,
+  );
+  if (industryLabel) {
+    parts.push(industryLabel);
   }
   if (filters.sources.length > 0) {
     parts.push(filters.sources.map(formatSourceLabel).join(', '));

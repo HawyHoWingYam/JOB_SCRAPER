@@ -10,20 +10,55 @@ from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
-from app.utils.salary_currency import salary_currency_evidence
+from app.utils.salary_currency import (
+    resolve_default_country_code,
+    resolve_effective_salary_and_monthly,
+    salary_currency_evidence,
+)
+from app.utils.source_identity import (
+    build_compat_company_id,
+    build_compat_job_id,
+    normalize_source_site,
+    strip_source_prefix,
+)
 
 logger = logging.getLogger(__name__)
 
 
-def _namespace_ctgoodjobs_id(raw_value: Any) -> Any:
+def _namespace_source_id(source_site: str, raw_value: Any) -> Any:
     if not isinstance(raw_value, str):
         return raw_value
     normalized = raw_value.strip()
     if not normalized:
         return normalized
-    if normalized.startswith("ctgoodjobs:"):
+    normalized_source = normalize_source_site(source_site)
+    if normalized_source == "jobsdb":
+        return strip_source_prefix(normalized, normalized_source)
+    compat = build_compat_job_id(normalized_source, normalized)
+    if compat.startswith(f"{normalized_source}:"):
+        return compat
+    raw_id = strip_source_prefix(normalized, normalized_source)
+    return f"{normalized_source}:{raw_id}"
+
+
+def _namespace_company_id(source_site: str, raw_value: Any) -> Any:
+    if not isinstance(raw_value, str):
+        return raw_value
+    normalized = raw_value.strip()
+    if not normalized:
         return normalized
-    return f"ctgoodjobs:{normalized}"
+    normalized_source = normalize_source_site(source_site)
+    if normalized_source == "jobsdb":
+        return strip_source_prefix(normalized, normalized_source)
+    compat = build_compat_company_id(normalized_source, normalized)
+    if compat.startswith(f"{normalized_source}:"):
+        return compat
+    raw_id = strip_source_prefix(normalized, normalized_source)
+    return f"{normalized_source}:{raw_id}"
+
+
+def _namespace_ctgoodjobs_id(raw_value: Any) -> Any:
+    return _namespace_source_id("ctgoodjobs", raw_value)
 
 
 def parse_listing_date(date_string: Optional[str]) -> Optional[datetime]:
@@ -106,15 +141,20 @@ def join_work_types(work_types: Optional[List[str]]) -> Optional[str]:
         return None
 
 
-def parse_salary_range(salary_label: Optional[str]) -> Tuple[Optional[int], Optional[int], Optional[str]]:
+def parse_salary_range(
+    salary_label: Optional[str],
+) -> Tuple[Optional[int], Optional[int], Optional[str]]:
     """
     Parse salary label string into min, max, and currency.
 
     Handles formats:
     - "HK$30,000 - HK$40,000"
+    - "S$5,000 - S$7,000 per month"
+    - "SGD 4,000 - 6,000"
+    - "SGD 72,000 - 84,000 per annum"
+    - "$5,000 - $7,000 per month" (bare '$' -> salary_currency=None)
     - "HK$30K - HK$40K"
     - "HK$25.5K - HK$30K"
-    - "HK$30,000 - HK$40,000 per month"
     - "Negotiable"
     - None or empty
 
@@ -141,25 +181,68 @@ def parse_salary_range(salary_label: Optional[str]) -> Tuple[Optional[int], Opti
     if salary_str.lower() in ['negotiable', 'competitive', 'not specified', '']:
         return None, None, currency
 
-    # Consume complete monetary tokens; never accept 25 as the prefix of 25.5K.
-    matches = list(re.finditer(r'\$\s*([+-]?[\d.,]+)(?:\s*([Kk]))?(?![A-Za-z\d_.,])', salary_str))
-    if not 1 <= len(matches) <= 2 or len(matches) != salary_str.count('$'):
-        return None, None, currency
-    values = [_parse_salary_value(match[1], match[2]) for match in matches]
-    if any(value is None for value in values):
-        return None, None, currency
-    if len(matches) == 2:
-        separator = salary_str[matches[0].end():matches[1].start()]
-        if not re.fullmatch(r'\s*(?:[-–—]|to|至)\s*(?:[A-Za-z]{1,4}\s*)?', separator, re.IGNORECASE):
+    if '$' in salary_str:
+        # Consume complete monetary tokens; never accept 25 as the prefix of 25.5K.
+        matches = list(
+            re.finditer(
+                r'\$\s*([+-]?[\d.,]+)(?:\s*([Kk]))?(?![A-Za-z\d_.,])',
+                salary_str,
+            )
+        )
+        if not 1 <= len(matches) <= 2 or len(matches) != salary_str.count('$'):
             return None, None, currency
-        if values[0] > values[1]:
+        values = [_parse_salary_value(match[1], match[2]) for match in matches]
+        if any(value is None for value in values):
             return None, None, currency
-        return values[0], values[1], currency
-    # An unsupported second range endpoint is not evidence of an exact salary.
-    if re.match(r'\s*(?:[-–—]|to\b|至)',
-                salary_str[matches[0].end():], re.IGNORECASE):
-        return None, None, currency
-    return values[0], values[0], currency
+        if len(matches) == 2:
+            separator = salary_str[matches[0].end():matches[1].start()]
+            if not re.fullmatch(
+                r'\s*(?:[-–—]|to|至)\s*(?:[A-Za-z]{1,4}\s*)?',
+                separator,
+                re.IGNORECASE,
+            ):
+                return None, None, currency
+            if values[0] > values[1]:
+                return None, None, currency
+            return values[0], values[1], currency
+        # An unsupported second range endpoint is not evidence of an exact salary.
+        if re.match(r'\s*(?:[-–—]|to\b|至)',
+                    salary_str[matches[0].end():], re.IGNORECASE):
+            return None, None, currency
+        return values[0], values[0], currency
+
+    if currency is not None:
+        iso_token = re.escape(currency)
+        iso_match = re.search(
+            rf'(?<![A-Za-z]){iso_token}\s*'
+            r'([+-]?[\d.,]+)(?:\s*([Kk]))?(?![A-Za-z\d_.,])'
+            r'(?:\s*(?:[-–—]|to\b|至)\s*'
+            rf'(?:{iso_token}\s*)?'
+            r'([+-]?[\d.,]+)(?:\s*([Kk]))?(?![A-Za-z\d_.,]))?',
+            salary_str,
+            re.IGNORECASE,
+        )
+        if not iso_match:
+            return None, None, currency
+        trailing = salary_str[iso_match.end():]
+        # Reject extra currency mentions (e.g. "+ SGD 1,000 bonus") or extra numeric add-ons.
+        if re.search(rf'(?<![A-Za-z]){iso_token}(?![A-Za-z])', trailing, re.IGNORECASE):
+            return None, None, currency
+        if re.match(r'\s*(?:\+|plus\b)\s*[\d.,]+', trailing, re.IGNORECASE):
+            return None, None, currency
+        first_val = _parse_salary_value(iso_match.group(1), iso_match.group(2))
+        if first_val is None:
+            return None, None, currency
+        if iso_match.group(3) is not None:
+            second_val = _parse_salary_value(iso_match.group(3), iso_match.group(4))
+            if second_val is None or first_val > second_val:
+                return None, None, currency
+            return first_val, second_val, currency
+        if re.match(r'\s*(?:[-–—]|to\b|至)', trailing, re.IGNORECASE):
+            return None, None, currency
+        return first_val, first_val, currency
+
+    return None, None, currency
 
 
 def _parse_salary_value(amount_str: str, suffix: Optional[str]) -> Optional[int]:
@@ -178,24 +261,35 @@ def _parse_salary_value(amount_str: str, suffix: Optional[str]) -> Optional[int]
         return None
 
 
-def map_scraped_company_to_db(scraped_job: Dict[str, Any]) -> Dict[str, Any]:
+def map_scraped_company_to_db(
+    scraped_job: Dict[str, Any],
+    *,
+    source_site: Optional[str] = None,
+) -> Dict[str, Any]:
     """
     Extract company data from scraped job and map to Company schema.
 
-    Handles both list API format and detail scraper format.
-
-    Args:
-        scraped_job: Transformed job data from REST API or detail scraper
-
-    Returns:
-        Company data dict with keys: company_id, name, industry, location
+    Handles both list API format and detail scraper format across SEEK sites.
     """
     try:
-        # Handle both list API and detail scraper formats
+        resolved_source = normalize_source_site(
+            source_site or scraped_job.get("source_site") or "jobsdb"
+        )
+        raw_company_id = scraped_job.get("advertiser_id") or scraped_job.get("company_id")
+        source_company_id = (
+            strip_source_prefix(raw_company_id, resolved_source)
+            if isinstance(raw_company_id, str) and raw_company_id.strip()
+            else raw_company_id
+        )
+        compat_company_id = (
+            _namespace_company_id(resolved_source, str(source_company_id))
+            if source_company_id is not None and str(source_company_id).strip()
+            else source_company_id
+        )
         company_data = {
-            "source_site": "jobsdb",
-            "source_company_id": scraped_job.get("advertiser_id") or scraped_job.get("company_id"),
-            "company_id": scraped_job.get("advertiser_id") or scraped_job.get("company_id"),
+            "source_site": resolved_source,
+            "source_company_id": source_company_id,
+            "company_id": compat_company_id,
             "name": (
                 scraped_job.get("company_name") or
                 scraped_job.get("advertiser_name") or
@@ -211,21 +305,28 @@ def map_scraped_company_to_db(scraped_job: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def map_scraped_job_to_db(
-    scraped_job: Dict[str, Any], company_id: str
+    scraped_job: Dict[str, Any],
+    company_id: str,
+    *,
+    source_site: Optional[str] = None,
+    country_code: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Transform scraped job data to Job database schema.
 
-    Handles both list API format and detail scraper format.
-
-    Args:
-        scraped_job: Transformed job data from REST API or detail scraper
-        company_id: UUID of the company (from database)
-
-    Returns:
-        Job data dict ready for database insertion
+    Handles both list API format and detail scraper format across SEEK sites.
+    Preserves raw salary_min/max/period/currency while projecting effective
+    currency and normalized monthly salary bounds.
     """
     try:
+        resolved_source = normalize_source_site(
+            source_site or scraped_job.get("source_site") or "jobsdb"
+        )
+        resolved_country = resolve_default_country_code(
+            country_code=country_code or scraped_job.get("country_code"),
+            source_site=resolved_source,
+        ) or "HK"
+
         # Handle work_type (detail scraper) vs work_types (list API)
         work_type = scraped_job.get("work_type")
         if not work_type:
@@ -240,20 +341,53 @@ def map_scraped_job_to_db(
 
         # Parse salary range
         salary_label = scraped_job.get("salary_label") or scraped_job.get("salary")
-        salary_min, salary_max, salary_currency = parse_salary_range(salary_label)
+        salary_min, salary_max, salary_currency = parse_salary_range(
+            salary_label if isinstance(salary_label, str) else None
+        )
+        projection = resolve_effective_salary_and_monthly(
+            salary_label=salary_label if isinstance(salary_label, str) else None,
+            salary_min=salary_min,
+            salary_max=salary_max,
+            salary_currency=salary_currency,
+            salary_period=scraped_job.get("salary_period"),
+            country_code=resolved_country,
+            source_site=resolved_source,
+        )
+
+        raw_job_id = (
+            scraped_job.get("external_id")
+            or scraped_job.get("source_job_id")
+            or scraped_job.get("jobsdb_id")
+        )
+        source_job_id = (
+            strip_source_prefix(raw_job_id, resolved_source)
+            if isinstance(raw_job_id, str) and raw_job_id.strip()
+            else raw_job_id
+        )
+        compat_job_id = (
+            _namespace_source_id(resolved_source, str(source_job_id))
+            if source_job_id is not None and str(source_job_id).strip()
+            else source_job_id
+        )
 
         job_data = {
             # job_id: detail scraper uses jobsdb_id, list API uses external_id
-            "job_id": scraped_job.get("external_id") or scraped_job.get("jobsdb_id"),
-            "source_site": "jobsdb",
-            "source_job_id": scraped_job.get("external_id") or scraped_job.get("jobsdb_id"),
+            "job_id": compat_job_id,
+            "source_site": resolved_source,
+            "source_job_id": source_job_id,
             "company_id": company_id,
             "title": scraped_job.get("title"),
             "description": description,
-            "salary_range": scraped_job.get("salary_label") or scraped_job.get("salary"),
+            "salary_range": salary_label,
             "salary_min": salary_min,
             "salary_max": salary_max,
             "salary_currency": salary_currency,
+            "salary_period": projection.salary_period,
+            "effective_salary_currency": projection.effective_salary_currency,
+            "currency_inferred": projection.currency_inferred,
+            "normalized_monthly_salary_min": projection.normalized_monthly_salary_min,
+            "normalized_monthly_salary_max": projection.normalized_monthly_salary_max,
+            "country_code": resolved_country,
             "location": scraped_job.get("location"),
             "employment_type": work_type,
             "source_classification_id": scraped_job.get("classification_id"),
@@ -276,8 +410,8 @@ def map_source_scraped_company_to_db(scraped_job: Dict[str, Any]) -> Dict[str, A
 
     Source job classifications are never Company Industry evidence.
     """
-    company_data = map_scraped_company_to_db(scraped_job)
     source_site = scraped_job.get("source_site")
+    company_data = map_scraped_company_to_db(scraped_job, source_site=source_site)
     if source_site == "ctgoodjobs":
         company_data["source_site"] = "ctgoodjobs"
         company_data["source_company_id"] = str(scraped_job.get("company_id") or "").strip() or None
@@ -302,8 +436,18 @@ def _parse_optional_iso_datetime(value: Any) -> Optional[datetime]:
     return None
 
 
-def map_ctgoodjobs_scraped_job_to_db(scraped_job: Dict[str, Any], company_id: str) -> Dict[str, Any]:
+def map_ctgoodjobs_scraped_job_to_db(
+    scraped_job: Dict[str, Any],
+    company_id: str,
+    *,
+    country_code: Optional[str] = None,
+) -> Dict[str, Any]:
     """Map a CTgoodjobs merged payload into the Job DB schema."""
+    resolved_source = scraped_job.get("source_site") or "ctgoodjobs"
+    resolved_country = resolve_default_country_code(
+        country_code=country_code or scraped_job.get("country_code"),
+        source_site=resolved_source,
+    ) or "HK"
     salary_label = scraped_job.get("salary_range") or scraped_job.get("salary")
     parsed_salary_min, parsed_salary_max, parsed_salary_currency = parse_salary_range(
         salary_label if isinstance(salary_label, str) else None
@@ -323,6 +467,16 @@ def map_ctgoodjobs_scraped_job_to_db(scraped_job: Dict[str, Any], company_id: st
     else:
         salary_currency = salary_currency.strip().upper()
 
+    projection = resolve_effective_salary_and_monthly(
+        salary_label=salary_label if isinstance(salary_label, str) else None,
+        salary_min=salary_min,
+        salary_max=salary_max,
+        salary_currency=salary_currency,
+        salary_period=scraped_job.get("salary_period"),
+        country_code=resolved_country,
+        source_site=resolved_source,
+    )
+
     description = (
         scraped_job.get("description_html")
         or scraped_job.get("description_text")
@@ -331,7 +485,7 @@ def map_ctgoodjobs_scraped_job_to_db(scraped_job: Dict[str, Any], company_id: st
 
     return {
         "job_id": scraped_job.get("job_id"),
-        "source_site": scraped_job.get("source_site") or "ctgoodjobs",
+        "source_site": resolved_source,
         "source_job_id": str(scraped_job.get("job_id") or "").removeprefix("ctgoodjobs:"),
         "company_id": company_id,
         "title": scraped_job.get("title"),
@@ -340,6 +494,12 @@ def map_ctgoodjobs_scraped_job_to_db(scraped_job: Dict[str, Any], company_id: st
         "salary_min": salary_min,
         "salary_max": salary_max,
         "salary_currency": salary_currency,
+        "salary_period": projection.salary_period,
+        "effective_salary_currency": projection.effective_salary_currency,
+        "currency_inferred": projection.currency_inferred,
+        "normalized_monthly_salary_min": projection.normalized_monthly_salary_min,
+        "normalized_monthly_salary_max": projection.normalized_monthly_salary_max,
+        "country_code": resolved_country,
         "experience_min_years": scraped_job.get("experience_min_years"),
         "experience_max_years": scraped_job.get("experience_max_years"),
         "location": scraped_job.get("location"),

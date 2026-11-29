@@ -119,12 +119,6 @@ export function EmployerDetailSheet({
       await onSaveClassification(employer, {
         employer_kind: employerKind,
         primary_industry_code: primaryCode,
-        industry_l1_code: industryL1 || null,
-        industry_l2_code: industryL2 || null,
-        industry_override_by_operator: true,
-        ...(employer.canonicalEmployerId
-          ? { canonical_employer_id: employer.canonicalEmployerId }
-          : {}),
       });
       setSavedConfirmed(true);
     } catch {
@@ -175,7 +169,8 @@ export function EmployerDetailSheet({
                     ? 'Recruitment Agency'
                     : 'Direct Employer'}
                 </Badge>
-                {employer.industryOverrideByOperator && (
+                {(employer.industryOverrideByOperator ||
+                  employer.employerKindOverrideByOperator) && (
                   <Badge variant="secondary">
                     <UserCheck className="h-3 w-3" aria-hidden="true" />
                     Operator override
@@ -392,7 +387,9 @@ export function EmployerDetailSheet({
                       <option value="">Unclassified</option>
                       {industryCatalog.map((group) => (
                         <option key={group.code} value={group.code}>
-                          {group.label}
+                          {group.labelZh
+                            ? `${group.label} · ${group.labelZh}`
+                            : group.label}
                         </option>
                       ))}
                     </NativeSelect>
@@ -418,7 +415,9 @@ export function EmployerDetailSheet({
                       </option>
                       {activeL1Group?.subSectors.map((sub) => (
                         <option key={sub.code} value={sub.code}>
-                          {sub.label}
+                          {sub.labelZh
+                            ? `${sub.label} · ${sub.labelZh}`
+                            : sub.label}
                         </option>
                       ))}
                     </NativeSelect>

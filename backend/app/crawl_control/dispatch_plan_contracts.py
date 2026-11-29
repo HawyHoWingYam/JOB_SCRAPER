@@ -15,6 +15,7 @@ from app.crawl_control.contracts import (
     ListingSettingsV1,
     ResolvedRunScopeV1,
     SHA256_PATTERN,
+    SourceSite,
 )
 from app.source_classifications.domain import payload_fingerprint
 
@@ -95,7 +96,7 @@ class DispatchPlanReadinessV1(FrozenContract):
 
 
 class DispatchPlanContentV1(FrozenContract):
-    source_site: Literal["jobsdb", "ctgoodjobs", "offertoday"]
+    source_site: SourceSite
     crawl_phase: Literal["listing", "detail"]
     trigger_kind: DispatchTriggerKind
     automation_id: UUID | None = None
@@ -149,7 +150,7 @@ class DispatchPlanTargetRowV1(FrozenContract):
 
 
 class DispatchPlanTargetV1(FrozenContract):
-    source_site: Literal["jobsdb", "ctgoodjobs", "offertoday"]
+    source_site: SourceSite
     source_job_id: str = Field(min_length=1, max_length=255)
     selection_order: int = Field(ge=0)
     eligibility_fingerprint: str = Field(pattern=SHA256_PATTERN)

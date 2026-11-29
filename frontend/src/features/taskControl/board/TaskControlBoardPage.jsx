@@ -20,7 +20,13 @@ import BoardSourceTabs from './BoardSourceTabs';
 import { buildCrawlTaskRoute } from './boardRoute';
 import './TaskControlBoardPage.css';
 
-const SOURCE_LABELS = { jobsdb: 'JobsDB', ctgoodjobs: 'CTgoodjobs', offertoday: 'OfferToday' };
+const SOURCE_LABELS = {
+  jobsdb: 'JobsDB',
+  jobstreet_sg: 'JobStreet SG',
+  ctgoodjobs: 'CTgoodjobs',
+  offertoday: 'OfferToday',
+  linkedin: 'LinkedIn',
+};
 
 function actionLabel(action) {
   return {

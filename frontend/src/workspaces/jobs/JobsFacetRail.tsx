@@ -25,12 +25,14 @@ import {
   Switch,
 } from '@/components/ui';
 import { cn } from '@/lib/utils';
+import type { CompanyIndustryGroup } from '@/workspaces/companies/types';
 import {
   COUNTRY_OPTIONS,
   CURRENCY_OPTIONS,
   SOURCE_OPTIONS,
   hasActiveFilters,
   normalizeCurrency,
+  resolveIndustryFilterLabel,
 } from './jobsModel';
 import { useCompanyLookupQuery } from './useJobsSearch';
 import type {
@@ -49,6 +51,7 @@ export interface JobsFacetRailProps {
   filters: JobsFilterState;
   facets?: ExtendedJobSearchFacets | null;
   filterMeta?: ExtendedFilterOptionsResponse | null;
+  industryCatalog?: readonly CompanyIndustryGroup[];
   industryOptions: IndustryOption[];
   skillOptions: SkillOption[];
   savedSearches: SavedSearchEntry[];
@@ -65,6 +68,7 @@ export function JobsFacetRail({
   filters,
   facets,
   filterMeta,
+  industryCatalog,
   industryOptions,
   skillOptions,
   savedSearches,
@@ -92,12 +96,23 @@ export function JobsFacetRail({
     return map;
   }, [facets?.sources]);
 
+  const countryCounts = React.useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of facets?.countries ?? []) {
+      map.set(item.id.toUpperCase(), item.count);
+    }
+    return map;
+  }, [facets?.countries]);
+
   const industryGroups = React.useMemo(() => {
-    const groups = new Map<string, IndustryOption[]>();
+    const groups = new Map<string, { label: string; items: IndustryOption[] }>();
     for (const option of industryOptions) {
-      const list = groups.get(option.l1) ?? [];
-      list.push(option);
-      groups.set(option.l1, list);
+      const existing = groups.get(option.l1);
+      if (existing) {
+        existing.items.push(option);
+      } else {
+        groups.set(option.l1, { label: option.l1Label, items: [option] });
+      }
     }
     return Array.from(groups.entries());
   }, [industryOptions]);
@@ -181,9 +196,12 @@ export function JobsFacetRail({
     setSavedSearchName('');
   };
 
-  const industryDisplayLabel = filters.industryL2
-    ? `${filters.industryL1} › ${filters.industryL2}`
-    : filters.industryL1 || 'All industries';
+  const industryDisplayLabel =
+    resolveIndustryFilterLabel(
+      filters.industryL1,
+      filters.industryL2,
+      industryCatalog,
+    ) ?? 'All industries';
 
   const companyDisplayLabel =
     filters.companyName || filters.companyId || 'All companies';
@@ -220,6 +238,8 @@ export function JobsFacetRail({
         >
           {COUNTRY_OPTIONS.map((option) => {
             const active = filters.country === option.value;
+            const count =
+              option.value !== 'ALL' ? countryCounts.get(option.value) : undefined;
             return (
               <button
                 key={option.value}
@@ -227,13 +247,16 @@ export function JobsFacetRail({
                 aria-pressed={active}
                 onClick={() => onChangeImmediate({ country: option.value })}
                 className={cn(
-                  'h-7 min-h-7 rounded border-0 px-2 py-0 text-xs font-semibold transition-colors',
+                  'inline-flex h-7 min-h-7 items-center justify-center gap-1 rounded border-0 px-2 py-0 text-xs font-semibold transition-colors',
                   active
                     ? 'bg-brand text-surface-0'
                     : 'bg-transparent text-ink-secondary hover:bg-surface-2 hover:text-ink-primary',
                 )}
               >
-                {option.label}
+                <span>{option.label}</span>
+                {typeof count === 'number' && (
+                  <span className="text-[10px] opacity-75">{count}</span>
+                )}
               </button>
             );
           })}
@@ -253,6 +276,24 @@ export function JobsFacetRail({
           aria-label="Direct Employers Only"
           checked={filters.directOnly}
           onCheckedChange={(checked) => onChangeImmediate({ directOnly: checked })}
+        />
+      </div>
+
+      {/* Cross-source duplicate folding switch */}
+      <div className="flex items-center justify-between gap-2 rounded-md border border-border-subtle bg-surface-0/60 px-2.5 py-2">
+        <label
+          htmlFor="jobs-fold-duplicates-switch"
+          className="cursor-pointer text-xs font-medium text-ink-primary"
+        >
+          Fold Duplicate Sources
+        </label>
+        <Switch
+          id="jobs-fold-duplicates-switch"
+          aria-label="Fold Duplicate Sources"
+          checked={filters.foldDuplicates}
+          onCheckedChange={(checked) =>
+            onChangeImmediate({ foldDuplicates: checked })
+          }
         />
       </div>
 
@@ -301,38 +342,38 @@ export function JobsFacetRail({
                     </CommandItem>
                   </CommandGroup>
                 )}
-                {industryGroups.map(([l1, items]) => {
-                  const hasL1Root = items.some((item) => !item.l2);
+                {industryGroups.map(([l1Code, group]) => {
+                  const hasL1Root = group.items.some((item) => !item.l2);
                   return (
-                    <CommandGroup key={l1} heading={l1}>
+                    <CommandGroup key={l1Code} heading={group.label}>
                       {!hasL1Root && (
                         <CommandItem
-                          value={`${l1} all`}
+                          value={`${group.label} ${l1Code} all`}
                           onSelect={() => {
-                            onChangeImmediate({ industryL1: l1, industryL2: '' });
+                            onChangeImmediate({ industryL1: l1Code, industryL2: '' });
                             setIndustryOpen(false);
                           }}
                         >
                           <Check
                             className={cn(
                               'h-3.5 w-3.5 text-brand',
-                              filters.industryL1 === l1 && !filters.industryL2
+                              filters.industryL1 === l1Code && !filters.industryL2
                                 ? 'opacity-100'
                                 : 'opacity-0',
                             )}
                             aria-hidden="true"
                           />
-                          <span className="truncate">All {l1}</span>
+                          <span className="truncate">All {group.label}</span>
                         </CommandItem>
                       )}
-                      {items.map((item) => {
+                      {group.items.map((item) => {
                         const selected =
                           filters.industryL1 === item.l1 &&
                           filters.industryL2 === (item.l2 ?? '');
                         return (
                           <CommandItem
                             key={item.key}
-                            value={item.l2 ? `${item.l1} ${item.l2}` : `${item.l1} all`}
+                            value={`${item.l1Label} ${item.l2Label ?? 'all'} ${item.code} ${item.labelZh ?? ''}`}
                             onSelect={() => {
                               onChangeImmediate({
                                 industryL1: item.l1,
@@ -349,7 +390,7 @@ export function JobsFacetRail({
                               aria-hidden="true"
                             />
                             <span className="truncate">
-                              {item.l2 ? item.l2 : `All ${item.l1}`}
+                              {item.l2Label ? item.l2Label : `All ${item.l1Label}`}
                             </span>
                             {typeof item.count === 'number' && (
                               <span className="ml-auto text-xs text-ink-muted">

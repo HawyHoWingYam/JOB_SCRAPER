@@ -11,8 +11,16 @@ export function formatScraperSourceLabel(sourceSite) {
         return 'JobsDB';
     }
 
+    if (sourceSite === 'jobstreet_sg') {
+        return 'JobStreet SG';
+    }
+
     if (sourceSite === 'offertoday') {
         return 'OfferToday';
+    }
+
+    if (sourceSite === 'linkedin') {
+        return 'LinkedIn';
     }
 
     return sourceSite || 'Unknown source';

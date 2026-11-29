@@ -8,18 +8,36 @@ from app.api.query_limits import page_offset
 from app.job_intelligence.source_attributes import EMPLOYMENT_TYPE_SEEDS
 from app.search.csv_export import JOB_SEARCH_EXPORT_MAX_ROWS
 from app.schemas.job import (
+    AlternateJobSourceSchema,
     EmploymentTypeCode,
     EmploymentTypeSchema,
     SourceClassificationPathSchema,
 )
+from app.utils.salary_currency import SUPPORTED_SALARY_CURRENCIES
 
-SourceSiteFilter = Literal["jobsdb", "ctgoodjobs", "offertoday", "manual"]
+SourceSiteFilter = Literal[
+    "jobsdb",
+    "jobstreet_sg",
+    "ctgoodjobs",
+    "offertoday",
+    "linkedin",
+    "manual",
+]
+EmployerKindFilter = Literal["direct", "agency"]
 JOB_ORIGIN_LABELS = {
     "jobsdb": "JobsDB",
+    "jobstreet_sg": "JobStreet SG",
     "ctgoodjobs": "CTGoodJobs",
     "offertoday": "OfferToday",
+    "linkedin": "LinkedIn",
     "manual": "Manual Entry",
 }
+ALWAYS_VISIBLE_FACET_SOURCES = frozenset(
+    {"jobsdb", "ctgoodjobs", "offertoday", "manual"}
+)
+_SUPPORTED_CLASSIFICATION_PREFIXES = frozenset(
+    {"jobsdb", "jobstreet_sg", "ctgoodjobs", "offertoday", "linkedin"}
+)
 _EMPLOYMENT_TYPE_CODE_BY_LABEL = {
     label.casefold(): code for code, label, _sort_order in EMPLOYMENT_TYPE_SEEDS
 }
@@ -59,6 +77,26 @@ class FilterOptionsResponse(BaseModel):
 
 class JobSearchFiltersSchema(BaseModel):
     source_site: Optional[SourceSiteFilter] = None
+    country_code: Optional[str] = Field(
+        default=None,
+        description="Two-letter ISO country code (e.g. HK, SG)",
+    )
+    employer_kind: Optional[EmployerKindFilter] = Field(
+        default=None,
+        description="Canonical employer kind ('direct' or 'agency')",
+    )
+    direct_employers_only: Optional[bool] = Field(
+        default=None,
+        description="Convenience toggle equivalent to employer_kind='direct'",
+    )
+    company_industry_code: Optional[str] = Field(
+        default=None,
+        description="Company Industry code (L1 matches L2 children; agencies excluded)",
+    )
+    company_industry_codes: Optional[List[str]] = Field(
+        default=None,
+        description="Company Industry codes (L1 matches L2 children; agencies excluded)",
+    )
     location: Optional[str] = None
     region: Optional[str] = None
     district: Optional[str] = None
@@ -73,10 +111,26 @@ class JobSearchFiltersSchema(BaseModel):
     skill_ids: Optional[List[str]] = None
     technology_ids: Optional[List[str]] = None
     skill_category_ids: Optional[List[str]] = None
-    salary_min: Optional[int] = Field(default=None, ge=0, description="Minimum salary (HKD); foreign/unknown currencies excluded")
-    salary_max: Optional[int] = Field(default=None, ge=0, description="Maximum salary (HKD); foreign/unknown currencies excluded")
+    effective_salary_currency: Optional[str] = Field(
+        default=None,
+        description="Effective salary currency (HKD, SGD, USD) for same-currency filtering",
+    )
+    salary_min: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="Minimum normalized monthly salary within currency (no FX conversion)",
+    )
+    salary_max: Optional[int] = Field(
+        default=None,
+        ge=0,
+        description="Maximum normalized monthly salary within currency (no FX conversion)",
+    )
 
     @field_validator(
+        "country_code",
+        "employer_kind",
+        "company_industry_code",
+        "effective_salary_currency",
         "posted_date_from",
         "posted_date_to",
         "experience_years_from",
@@ -101,6 +155,70 @@ class JobSearchFiltersSchema(BaseModel):
             return normalized or None
         return value
 
+    @field_validator("country_code", mode="before")
+    @classmethod
+    def _normalize_country_code(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            normalized = value.strip().upper()
+            if not normalized:
+                return None
+            if len(normalized) != 2 or not normalized.isalpha():
+                raise ValueError("country_code must be a 2-letter ISO code")
+            return normalized
+        return value
+
+    @field_validator("effective_salary_currency", mode="before")
+    @classmethod
+    def _normalize_effective_salary_currency(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            normalized = value.strip().upper()
+            if not normalized:
+                return None
+            if normalized not in SUPPORTED_SALARY_CURRENCIES:
+                raise ValueError(
+                    f"Unsupported effective_salary_currency: {normalized}"
+                )
+            return normalized
+        return value
+
+    @field_validator("employer_kind", mode="before")
+    @classmethod
+    def _normalize_employer_kind(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            return normalized or None
+        return value
+
+    @field_validator("company_industry_code", mode="before")
+    @classmethod
+    def _normalize_company_industry_code(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            normalized = value.strip()
+            return normalized or None
+        return value
+
+    @field_validator("company_industry_codes", mode="before")
+    @classmethod
+    def _normalize_company_industry_codes(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, list):
+            raise ValueError("company_industry_codes must be an array")
+        normalized: list[str] = []
+        for raw_value in value:
+            code = str(raw_value or "").strip()
+            if code and code not in normalized:
+                normalized.append(code)
+        return normalized or None
+
     @field_validator("source_classification_ids", mode="before")
     @classmethod
     def _validate_source_classification_ids(cls, value):
@@ -114,7 +232,7 @@ class JobSearchFiltersSchema(BaseModel):
             prefix, separator, token = classification_id.partition(":")
             if (
                 separator != ":"
-                or prefix not in {"jobsdb", "ctgoodjobs", "offertoday"}
+                or prefix not in _SUPPORTED_CLASSIFICATION_PREFIXES
                 or not token
                 or not token[0].isalnum()
                 or any(
@@ -128,6 +246,12 @@ class JobSearchFiltersSchema(BaseModel):
             if classification_id not in normalized:
                 normalized.append(classification_id)
         return normalized or None
+
+    @model_validator(mode="after")
+    def _translate_direct_employers_only(self):
+        if self.direct_employers_only is True and self.employer_kind is None:
+            self.employer_kind = "direct"
+        return self
 
     @model_validator(mode="after")
     def _translate_legacy_employment_type(self):
@@ -197,6 +321,7 @@ class JobSearchRequestSchema(BaseModel):
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=20, ge=1, le=100)
     include_facets: bool = True
+    fold_duplicates: bool = True
 
     @model_validator(mode="after")
     def _validate_page_offset(self):
@@ -232,6 +357,9 @@ class JobSearchFacetsSchema(BaseModel):
     source_classifications: List[JobSearchFacetOptionSchema] = Field(
         default_factory=list
     )
+    countries: List[JobSearchFacetOptionSchema] = Field(default_factory=list)
+    company_industries: List[JobSearchFacetOptionSchema] = Field(default_factory=list)
+    employer_kinds: List[JobSearchFacetOptionSchema] = Field(default_factory=list)
 
 
 class JobSearchErrorSchema(BaseModel):
@@ -248,6 +376,8 @@ class JobWithCompanySchema(BaseModel):
 
     id: UUID
     job_id: str
+    source_site: Optional[str] = None
+    country_code: Optional[str] = None
     title: str
     description: Optional[str] = None
     location: Optional[str] = None
@@ -255,8 +385,17 @@ class JobWithCompanySchema(BaseModel):
     salary_min: Optional[int] = None
     salary_max: Optional[int] = None
     salary_currency: Optional[str] = None
+    salary_period: Optional[str] = None
+    effective_salary_currency: Optional[str] = None
+    currency_inferred: bool = False
+    normalized_monthly_salary_min: Optional[int] = None
+    normalized_monthly_salary_max: Optional[int] = None
     employment_type: Optional[str] = None
     company_name: Optional[str] = None
+    canonical_employer_id: Optional[UUID] = None
+    employer_kind: Optional[EmployerKindFilter] = None
+    company_industry_code: Optional[str] = None
+    alternate_sources: List[AlternateJobSourceSchema] = Field(default_factory=list)
     posted_date: Optional[str] = None
     job_intelligence_freshness: Literal["not_enriched", "current", "stale"] | None = None
     experience_level: Optional[str] = None

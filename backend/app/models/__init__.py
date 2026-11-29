@@ -1,3 +1,4 @@
+from app.models.canonical_employer import CanonicalEmployer, CompanyIndustry
 from app.models.company import Company
 from app.models.crawl_job import CrawlJob, CrawlJobEvent
 from app.models.crawl_job_execution import CrawlJobExecution
@@ -56,7 +57,9 @@ from app.models.source_job_attributes import (
 )
 
 __all__ = [
+    "CanonicalEmployer",
     "Company",
+    "CompanyIndustry",
     "CrawlJob",
     "CrawlJobEvent",
     "CrawlJobExecution",

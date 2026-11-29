@@ -15,7 +15,9 @@ from app.source_classifications.domain import (
 
 SHA256_PATTERN = r"^[0-9a-f]{64}$"
 LISTING_TECHNICAL_RUN_PAGE_CAP = 1_000_000_000
-SourceSite: TypeAlias = Literal["jobsdb", "ctgoodjobs", "offertoday"]
+SourceSite: TypeAlias = Literal[
+    "jobsdb", "ctgoodjobs", "offertoday", "jobstreet_sg", "linkedin"
+]
 JsonScalar: TypeAlias = str | int | float | bool | None
 ScopeImpactReasonCode: TypeAlias = Literal[
     "SCOPE_BASELINE_INVALID",
@@ -179,6 +181,8 @@ class QueryTargetSnapshotV1(FrozenContract):
     def validate_fingerprint(self) -> QueryTargetSnapshotV1:
         expected_parameter_type = {
             "jobsdb.classification": JobsDBQueryTargetParametersV1,
+            "jobstreet_sg.classification": JobsDBQueryTargetParametersV1,
+            "seek.classification": JobsDBQueryTargetParametersV1,
             "ctgoodjobs.category": CTgoodjobsQueryTargetParametersV1,
             "offertoday.category": (
                 OfferTodayQueryTargetParametersV1,

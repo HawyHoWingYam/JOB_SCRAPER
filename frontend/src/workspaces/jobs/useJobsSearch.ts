@@ -11,6 +11,7 @@ import {
   apiFetchJson,
   apiFetchJsonResponse,
 } from '@/api/client';
+import { useCompanyIndustriesQuery } from '@/workspaces/companies/useCompanies';
 import { buildJobSearchRequest } from './jobsModel';
 import type {
   CompanyOption,
@@ -24,6 +25,8 @@ import type {
   ManualJobCreatePayload,
   SkillOption,
 } from './types';
+
+export { useCompanyIndustriesQuery };
 
 interface TaxonomyTreeNode {
   code?: string;

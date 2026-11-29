@@ -1,20 +1,62 @@
+from __future__ import annotations
+
 from dataclasses import dataclass
 from typing import Optional
 
+from app.utils.salary_currency import resolve_default_country_code
 
+# Hong Kong regions
 REGION_HONG_KONG_WIDE = "Hong Kong-wide"
 REGION_HONG_KONG_ISLAND = "Hong Kong Island"
 REGION_KOWLOON = "Kowloon"
 REGION_NEW_TERRITORIES = "New Territories"
+
+# Singapore planning regions
+REGION_SG_ISLANDWIDE = "Islandwide"
+REGION_SG_CENTRAL = "Central"
+REGION_SG_EAST = "East"
+REGION_SG_NORTH = "North"
+REGION_SG_NORTH_EAST = "North-East"
+REGION_SG_WEST = "West"
+
 REGION_OTHER = "Other"
 
-REGION_ORDER = [
+HK_REGION_ORDER = [
     REGION_HONG_KONG_WIDE,
     REGION_HONG_KONG_ISLAND,
     REGION_KOWLOON,
     REGION_NEW_TERRITORIES,
     REGION_OTHER,
 ]
+
+SG_REGION_ORDER = [
+    REGION_SG_ISLANDWIDE,
+    REGION_SG_CENTRAL,
+    REGION_SG_EAST,
+    REGION_SG_NORTH,
+    REGION_SG_NORTH_EAST,
+    REGION_SG_WEST,
+    REGION_OTHER,
+]
+
+REGION_ORDER = [
+    REGION_HONG_KONG_WIDE,
+    REGION_HONG_KONG_ISLAND,
+    REGION_KOWLOON,
+    REGION_NEW_TERRITORIES,
+    REGION_SG_ISLANDWIDE,
+    REGION_SG_CENTRAL,
+    REGION_SG_EAST,
+    REGION_SG_NORTH,
+    REGION_SG_NORTH_EAST,
+    REGION_SG_WEST,
+    REGION_OTHER,
+]
+
+REGION_ORDER_BY_COUNTRY = {
+    "HK": HK_REGION_ORDER,
+    "SG": SG_REGION_ORDER,
+}
 
 DISTRICT_TO_REGION = {
     "Central and Western District": REGION_HONG_KONG_ISLAND,
@@ -47,21 +89,223 @@ SPECIAL_REGION_VALUES = {
     REGION_OTHER: REGION_OTHER,
 }
 
+# Singapore area/town -> planning region mapping
+SG_DISTRICT_TO_REGION = {
+    # West
+    "Jurong East": REGION_SG_WEST,
+    "Jurong West": REGION_SG_WEST,
+    "Jurong": REGION_SG_WEST,
+    "Tuas": REGION_SG_WEST,
+    "Clementi": REGION_SG_WEST,
+    "Bukit Batok": REGION_SG_WEST,
+    "Boon Lay": REGION_SG_WEST,
+    "Bukit Panjang": REGION_SG_WEST,
+    "Choa Chu Kang": REGION_SG_WEST,
+    "Pioneer": REGION_SG_WEST,
+    # Central
+    "Orchard": REGION_SG_CENTRAL,
+    "Raffles Place": REGION_SG_CENTRAL,
+    "Marina Bay": REGION_SG_CENTRAL,
+    "Tanjong Pagar": REGION_SG_CENTRAL,
+    "Novena": REGION_SG_CENTRAL,
+    "Bishan": REGION_SG_CENTRAL,
+    "Toa Payoh": REGION_SG_CENTRAL,
+    "Queenstown": REGION_SG_CENTRAL,
+    "One-North": REGION_SG_CENTRAL,
+    "HarbourFront": REGION_SG_CENTRAL,
+    "Bugis": REGION_SG_CENTRAL,
+    "City Hall": REGION_SG_CENTRAL,
+    "Clarke Quay": REGION_SG_CENTRAL,
+    "Outram": REGION_SG_CENTRAL,
+    "Shenton Way": REGION_SG_CENTRAL,
+    "Downtown Core": REGION_SG_CENTRAL,
+    "Kallang": REGION_SG_CENTRAL,
+    "Bukit Merah": REGION_SG_CENTRAL,
+    "Bukit Timah": REGION_SG_CENTRAL,
+    "Newton": REGION_SG_CENTRAL,
+    "River Valley": REGION_SG_CENTRAL,
+    "Dhoby Ghaut": REGION_SG_CENTRAL,
+    "Rochor": REGION_SG_CENTRAL,
+    "Geylang": REGION_SG_CENTRAL,
+    "Marine Parade": REGION_SG_CENTRAL,
+    # East
+    "Changi": REGION_SG_EAST,
+    "Changi Business Park": REGION_SG_EAST,
+    "Tampines": REGION_SG_EAST,
+    "Bedok": REGION_SG_EAST,
+    "Pasir Ris": REGION_SG_EAST,
+    "Paya Lebar": REGION_SG_EAST,
+    "Eunos": REGION_SG_EAST,
+    "Ubi": REGION_SG_EAST,
+    "Kaki Bukit": REGION_SG_EAST,
+    # North
+    "Woodlands": REGION_SG_NORTH,
+    "Yishun": REGION_SG_NORTH,
+    "Sembawang": REGION_SG_NORTH,
+    "Admiralty": REGION_SG_NORTH,
+    "Mandai": REGION_SG_NORTH,
+    "Sungei Kadut": REGION_SG_NORTH,
+    # North-East
+    "Punggol": REGION_SG_NORTH_EAST,
+    "Sengkang": REGION_SG_NORTH_EAST,
+    "Hougang": REGION_SG_NORTH_EAST,
+    "Serangoon": REGION_SG_NORTH_EAST,
+    "Ang Mo Kio": REGION_SG_NORTH_EAST,
+    "Seletar": REGION_SG_NORTH_EAST,
+}
+
+SG_SPECIAL_REGION_VALUES = {
+    "Singapore": REGION_SG_ISLANDWIDE,
+    "Singapore-wide": REGION_SG_ISLANDWIDE,
+    "All Singapore": REGION_SG_ISLANDWIDE,
+    "Republic of Singapore": REGION_SG_ISLANDWIDE,
+    REGION_SG_ISLANDWIDE: REGION_SG_ISLANDWIDE,
+    REGION_SG_CENTRAL: REGION_SG_CENTRAL,
+    "Central Region": REGION_SG_CENTRAL,
+    REGION_SG_EAST: REGION_SG_EAST,
+    "East Region": REGION_SG_EAST,
+    REGION_SG_NORTH: REGION_SG_NORTH,
+    "North Region": REGION_SG_NORTH,
+    REGION_SG_NORTH_EAST: REGION_SG_NORTH_EAST,
+    "North East": REGION_SG_NORTH_EAST,
+    "Northeast": REGION_SG_NORTH_EAST,
+    "North-East Region": REGION_SG_NORTH_EAST,
+    "North East Region": REGION_SG_NORTH_EAST,
+    REGION_SG_WEST: REGION_SG_WEST,
+    "West Region": REGION_SG_WEST,
+    "Others": REGION_OTHER,
+    REGION_OTHER: REGION_OTHER,
+}
+
+_SG_DISTRICT_LOOKUP: dict[str, tuple[str, str]] = {
+    district.casefold(): (district, region)
+    for district, region in SG_DISTRICT_TO_REGION.items()
+}
+
+_SG_SPECIAL_LOOKUP: dict[str, str] = {
+    label.casefold(): region for label, region in SG_SPECIAL_REGION_VALUES.items()
+}
+
+# Unambiguous Singapore markers that identify SG even when country_code is omitted.
+_UNAMBIGUOUS_SG_MARKERS = frozenset(
+    {
+        *(district.casefold() for district in SG_DISTRICT_TO_REGION),
+        "singapore",
+        "singapore-wide",
+        "all singapore",
+        "republic of singapore",
+        "islandwide",
+        "north-east",
+        "north east",
+        "northeast",
+        "central region",
+        "east region",
+        "north region",
+        "north-east region",
+        "west region",
+    }
+)
+
 
 @dataclass(frozen=True)
 class NormalizedLocation:
     region: str
     district: Optional[str]
     raw: str
+    country_code: str = "HK"
 
 
-def normalize_location(raw: Optional[str]) -> NormalizedLocation:
+def _looks_like_singapore_location(value: str) -> bool:
+    if not value:
+        return False
+    lowered = value.casefold()
+    if lowered in _UNAMBIGUOUS_SG_MARKERS:
+        return True
+    parts = [part.strip().casefold() for part in value.split(",") if part.strip()]
+    return any(part in _UNAMBIGUOUS_SG_MARKERS for part in parts)
+
+
+def _normalize_sg_location(value: str) -> NormalizedLocation:
+    if not value:
+        return NormalizedLocation(
+            region=REGION_OTHER,
+            district=None,
+            raw=value,
+            country_code="SG",
+        )
+
+    lowered = value.casefold()
+    if lowered in _SG_DISTRICT_LOOKUP:
+        district, region = _SG_DISTRICT_LOOKUP[lowered]
+        return NormalizedLocation(
+            region=region,
+            district=district,
+            raw=value,
+            country_code="SG",
+        )
+    if lowered in _SG_SPECIAL_LOOKUP:
+        return NormalizedLocation(
+            region=_SG_SPECIAL_LOOKUP[lowered],
+            district=None,
+            raw=value,
+            country_code="SG",
+        )
+
+    parts = [part.strip() for part in value.split(",") if part.strip()]
+    matched_district: str | None = None
+    matched_region: str | None = None
+    for part in parts:
+        part_key = part.casefold()
+        if matched_district is None and part_key in _SG_DISTRICT_LOOKUP:
+            matched_district, district_region = _SG_DISTRICT_LOOKUP[part_key]
+            matched_region = district_region
+        elif part_key in _SG_SPECIAL_LOOKUP:
+            special_region = _SG_SPECIAL_LOOKUP[part_key]
+            if matched_region is None or (
+                matched_region == REGION_SG_ISLANDWIDE
+                and special_region != REGION_SG_ISLANDWIDE
+            ):
+                matched_region = special_region
+
+    if matched_region is not None:
+        return NormalizedLocation(
+            region=matched_region,
+            district=matched_district,
+            raw=value,
+            country_code="SG",
+        )
+
+    return NormalizedLocation(
+        region=REGION_OTHER,
+        district=None,
+        raw=value,
+        country_code="SG",
+    )
+
+
+def normalize_location(
+    raw: Optional[str],
+    *,
+    country_code: Optional[str] = None,
+    source_site: Optional[str] = None,
+) -> NormalizedLocation:
     value = (raw or "").strip()
+    resolved_country = resolve_default_country_code(
+        country_code=country_code,
+        source_site=source_site,
+    )
+    if resolved_country is None:
+        resolved_country = "SG" if _looks_like_singapore_location(value) else "HK"
+
+    if resolved_country == "SG":
+        return _normalize_sg_location(value)
+
     if value in SPECIAL_REGION_VALUES:
         return NormalizedLocation(
             region=SPECIAL_REGION_VALUES[value],
             district=None,
             raw=value,
+            country_code=resolved_country,
         )
 
     district = _extract_district(value)
@@ -70,9 +314,25 @@ def normalize_location(raw: Optional[str]) -> NormalizedLocation:
             region=DISTRICT_TO_REGION[district],
             district=district,
             raw=value,
+            country_code=resolved_country,
         )
 
-    return NormalizedLocation(region=REGION_OTHER, district=None, raw=value)
+    if "," in value:
+        parts = [part.strip() for part in value.split(",") if part.strip()]
+        if parts and parts[-1] in SPECIAL_REGION_VALUES:
+            return NormalizedLocation(
+                region=SPECIAL_REGION_VALUES[parts[-1]],
+                district=None,
+                raw=value,
+                country_code=resolved_country,
+            )
+
+    return NormalizedLocation(
+        region=REGION_OTHER,
+        district=None,
+        raw=value,
+        country_code=resolved_country,
+    )
 
 
 def _extract_district(value: str) -> Optional[str]:
@@ -87,3 +347,28 @@ def _extract_district(value: str) -> Optional[str]:
         return candidate
 
     return None
+
+
+__all__ = [
+    "DISTRICT_TO_REGION",
+    "HK_REGION_ORDER",
+    "NormalizedLocation",
+    "REGION_HONG_KONG_ISLAND",
+    "REGION_HONG_KONG_WIDE",
+    "REGION_KOWLOON",
+    "REGION_NEW_TERRITORIES",
+    "REGION_ORDER",
+    "REGION_ORDER_BY_COUNTRY",
+    "REGION_OTHER",
+    "REGION_SG_CENTRAL",
+    "REGION_SG_EAST",
+    "REGION_SG_ISLANDWIDE",
+    "REGION_SG_NORTH",
+    "REGION_SG_NORTH_EAST",
+    "REGION_SG_WEST",
+    "SG_DISTRICT_TO_REGION",
+    "SG_REGION_ORDER",
+    "SG_SPECIAL_REGION_VALUES",
+    "SPECIAL_REGION_VALUES",
+    "normalize_location",
+]

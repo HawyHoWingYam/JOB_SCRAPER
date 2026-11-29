@@ -6,13 +6,14 @@ import redis
 from app.config import settings
 from app.messaging.topics import STREAM_CRAWL_COMMANDS_HEADED
 from app.services.crawl_job_execution_launcher import DIRECT_LAUNCH_SCRIPT_MAP
+from app.services.source_sites import ACTIVE_CRAWL_SOURCE_SITES
 from app.utils.redis_client import RedisClient
 from app.utils.time import utc_now
 
 HEADED_CRAWL_GROUP_NAME = "crawl-headed-workers"
 HEADED_CRAWL_DEFAULT_CONSUMER = "crawl-headed-worker"
 HEADED_CRAWL_START_COMMAND = "python3 backend/scripts/prepare_headed_crawl_worker_host.py"
-DIRECT_LAUNCH_HEADED_SOURCES = frozenset({"offertoday", "jobsdb", "ctgoodjobs"})
+DIRECT_LAUNCH_HEADED_SOURCES = frozenset(ACTIVE_CRAWL_SOURCE_SITES)
 
 
 class HeadedCrawlWorkerUnavailableError(RuntimeError):

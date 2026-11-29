@@ -55,6 +55,7 @@ const STATUS_OPTIONS = [
 const SOURCE_OPTIONS = [
   { value: "all", label: "All sources" },
   { value: "jobsdb", label: "JobsDB" },
+  { value: "jobstreet_sg", label: "JobStreet SG" },
   { value: "ctgoodjobs", label: "CTgoodjobs" },
   { value: "offertoday", label: "OfferToday" },
 ];

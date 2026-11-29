@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
 from app.database import Base
+from app.services.source_sites import SOURCE_SITE_CHECK_SQL
 from app.utils.time import utc_now
 
 
@@ -32,7 +33,7 @@ class SourceClassification(Base):
             name="uq_source_classification_source_identity",
         ),
         CheckConstraint(
-            "source_site IN ('jobsdb', 'ctgoodjobs', 'offertoday')",
+            SOURCE_SITE_CHECK_SQL,
             name="ck_source_classification_source",
         ),
         CheckConstraint("depth >= 0", name="ck_source_classification_depth"),

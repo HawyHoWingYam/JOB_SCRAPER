@@ -137,8 +137,10 @@ def build_listing_runtime_plan(
     )
     expected_adapter = {
         "jobsdb": "jobsdb.classification",
+        "jobstreet_sg": "jobstreet_sg.classification",
         "ctgoodjobs": "ctgoodjobs.category",
         "offertoday": "offertoday.category",
+        "linkedin": "linkedin.classification",
     }[content.source_site]
     if any(
         target.adapter != expected_adapter

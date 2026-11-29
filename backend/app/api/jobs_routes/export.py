@@ -61,14 +61,19 @@ JOB_SEARCH_EXPORT_FIELDNAMES = [
 
 
 def _build_original_job_url(job) -> str:
-    return (
-        resolve_original_job_url(
-            job_id=job.job_id,
-            source_site=getattr(job, "source_site", None),
-            raw_data=getattr(job, "raw_data", None),
-        )
-        or ""
+    source_site = str(getattr(job, "source_site", None) or "").strip().lower() or None
+    resolved = resolve_original_job_url(
+        job_id=job.job_id,
+        source_site=source_site,
+        raw_data=getattr(job, "raw_data", None),
     )
+    if source_site == "jobstreet_sg" and (
+        not resolved or "hk.jobsdb.com" in resolved
+    ):
+        from app.sources.seek.config import JOBSTREET_SG_CONFIG
+
+        return JOBSTREET_SG_CONFIG.job_detail_url(job.job_id)
+    return resolved or ""
 
 
 def _strip_html_text(value: Optional[str]) -> str:

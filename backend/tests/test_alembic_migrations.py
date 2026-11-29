@@ -34,7 +34,7 @@ from scripts.migrate_db import (
 )
 from tests.db_test_helpers import bootstrap_database, ensure_schema_indexes
 
-HEAD_REVISION = "0003_retire_job_embeddings"
+HEAD_REVISION = "0004_multi_region_employer"
 
 RETIRED_UPGRADE_INDEX_NAMES = (
     "ix_enrichment_runs_terminal_completed",
@@ -81,8 +81,10 @@ def test_alembic_config_and_initial_revision_are_valid() -> None:
     assert initial is not None
     assert initial.revision == INITIAL_REVISION
     assert initial.down_revision is None
-    assert len(Base.metadata.tables) == 43
+    assert len(Base.metadata.tables) == 45
     assert "job_embeddings" not in Base.metadata.tables
+    assert "canonical_employers" in Base.metadata.tables
+    assert "company_industries" in Base.metadata.tables
 
 
 def test_initial_migration_offline_sql_covers_all_44_tables_extensions_and_indexes() -> None:
@@ -106,7 +108,7 @@ def test_initial_migration_offline_sql_covers_all_44_tables_extensions_and_index
         database_url="postgresql://admin:dev_password@localhost:5432/jobsdb",
         output_buffer=downgrade_buffer,
     )
-    command.downgrade(downgrade_cfg, f"{INITIAL_REVISION}:base", sql=True)
+    command.downgrade(downgrade_cfg, f"{HEAD_REVISION}:base", sql=True)
     downgrade_sql = downgrade_buffer.getvalue()
     for table_name in Base.metadata.tables:
         assert f"DROP TABLE {table_name}" in downgrade_sql

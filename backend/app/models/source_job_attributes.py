@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
 from app.database import Base
+from app.services.source_sites import SOURCE_SITE_CHECK_SQL
 from app.utils.time import utc_now
 
 
@@ -27,7 +28,7 @@ class JobSourceAttributeProjection(Base):
     __tablename__ = "job_source_attribute_projections"
     __table_args__ = (
         CheckConstraint(
-            "source_site IN ('jobsdb', 'ctgoodjobs', 'offertoday')",
+            SOURCE_SITE_CHECK_SQL,
             name="ck_job_source_attribute_projection_source",
         ),
         CheckConstraint(
@@ -81,7 +82,7 @@ class JobSourceClassificationPath(Base):
             name="uq_job_source_classification_path_order",
         ),
         CheckConstraint(
-            "source_site IN ('jobsdb', 'ctgoodjobs', 'offertoday')",
+            SOURCE_SITE_CHECK_SQL,
             name="ck_job_source_classification_path_source",
         ),
         CheckConstraint(
@@ -201,7 +202,7 @@ class JobSourceEmploymentLabel(Base):
             name="ck_job_source_employment_label_evidence",
         ),
         CheckConstraint(
-            "source_site IN ('jobsdb', 'ctgoodjobs', 'offertoday')",
+            SOURCE_SITE_CHECK_SQL,
             name="ck_job_source_employment_label_source",
         ),
         CheckConstraint(

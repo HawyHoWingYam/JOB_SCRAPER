@@ -370,7 +370,7 @@ export function JobsVirtualList({
                       {salary?.inferredBadge && (
                         <Badge
                           variant="warning"
-                          title="Currency inferred from posting country"
+                          title="Currency inferred from posting country (bare $ without explicit currency symbol)"
                           className="px-1.5 py-0 text-[10px]"
                         >
                           {salary.inferredBadge}
@@ -379,10 +379,13 @@ export function JobsVirtualList({
                       {alternates.length > 0 && (
                         <Badge
                           variant="default"
+                          title={`Also posted on ${alternates
+                            .map((alt) => formatSourceLabel(alt.source_site))
+                            .join(', ')}`}
                           className="px-1.5 py-0 text-[11px]"
                         >
                           <Layers className="h-3 w-3" aria-hidden="true" />
-                          +{alternates.length} alt source
+                          +{alternates.length} source
                           {alternates.length === 1 ? '' : 's'}
                         </Badge>
                       )}

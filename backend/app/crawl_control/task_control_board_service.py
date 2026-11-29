@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from app.config import settings
 from app.crawl_control.contracts import (
@@ -56,13 +56,16 @@ from app.scraper.browser_profile_recovery import (
     is_fixed_profile,
     is_task_owned_profile,
 )
+from app.services.source_sites import (
+    ACTIVE_CRAWL_SOURCE_SITES,
+    SUPPORTED_SOURCE_SITES,
+)
 from app.utils.time import utc_now
 
 
-SUPPORTED_BOARD_SOURCES: tuple[SourceSite, ...] = (
-    "jobsdb",
-    "ctgoodjobs",
-    "offertoday",
+SUPPORTED_BOARD_SOURCES: tuple[SourceSite, ...] = cast(
+    tuple[SourceSite, ...],
+    ACTIVE_CRAWL_SOURCE_SITES,
 )
 ACTIVE_BOARD_RUN_STATUSES = frozenset({*CANCELLABLE_CRAWL_JOB_STATUSES, "cancelling"})
 _PRESET_SCHEDULES = {
@@ -400,7 +403,7 @@ def _manual_action_guidance(
         .strip()
         .lower()
     )
-    if source_site not in SUPPORTED_BOARD_SOURCES:
+    if source_site not in SUPPORTED_SOURCE_SITES:
         return None
     instructions_value = raw.get("instructions")
     if isinstance(instructions_value, str):
@@ -427,6 +430,7 @@ def _manual_action_guidance(
     profile_stage = str(raw.get("stage") or "").strip().lower()
     is_resettable_profile_lock = source_site in {
         "jobsdb",
+        "jobstreet_sg",
         "ctgoodjobs",
     } and profile_stage in {
         "browser_profile_in_use",
@@ -585,7 +589,7 @@ def _listing_recovery(
             listing_partial
             and capped_ids
             and ids_are_source_qualified
-            and source_site in {"offertoday", "jobsdb", "ctgoodjobs"}
+            and source_site in SUPPORTED_SOURCE_SITES
         ),
     )
 
@@ -917,16 +921,16 @@ class TaskControlBoardProjectionService:
             )
             for source in SUPPORTED_BOARD_SOURCES
         )
-        selected_attention = tuple(attention_by_source[selected_source])
-        selected_active = tuple(active_runs_by_source[selected_source])
-        selected_upcoming = tuple(upcoming_by_source[selected_source])
+        selected_attention = tuple(attention_by_source.get(selected_source, ()))
+        selected_active = tuple(active_runs_by_source.get(selected_source, ()))
+        selected_upcoming = tuple(upcoming_by_source.get(selected_source, ()))
         return TaskControlBoardProjectionV2(
             selected_source=selected_source,
             source_summaries=source_summaries,
             needs_attention=selected_attention,
             active_runs=selected_active,
             upcoming=selected_upcoming,
-            archived_automations=tuple(archived_by_source[selected_source]),
+            archived_automations=tuple(archived_by_source.get(selected_source, ())),
             all_clear=not (selected_attention or selected_active or selected_upcoming),
             refreshed_at=now,
         )

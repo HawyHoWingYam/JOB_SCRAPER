@@ -210,15 +210,38 @@ class JobIntelligenceAvailabilitySchema(BaseModel):
     )
 
 
+class AlternateJobSourceSchema(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: Optional[UUID] = None
+    job_id: str
+    source_site: str
+    title: Optional[str] = None
+    country_code: Optional[str] = None
+    original_job_url: Optional[str] = None
+    posted_date: Optional[str] = None
+    similarity: Optional[float] = None
+
+
 class JobSchema(JobCreateSchema):
     """Schema for job response."""
 
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    country_code: Optional[str] = None
     salary_min: Optional[int] = None
     salary_max: Optional[int] = None
     salary_currency: Optional[str] = None
+    salary_period: Optional[str] = None
+    effective_salary_currency: Optional[str] = None
+    currency_inferred: bool = False
+    normalized_monthly_salary_min: Optional[int] = None
+    normalized_monthly_salary_max: Optional[int] = None
+    canonical_employer_id: Optional[UUID] = None
+    employer_kind: Optional[Literal["direct", "agency"]] = None
+    company_industry_code: Optional[str] = None
+    alternate_sources: list[AlternateJobSourceSchema] = Field(default_factory=list)
     created_at: datetime
     updated_at: datetime
     source_classification_paths: list[SourceClassificationPathSchema] = Field(

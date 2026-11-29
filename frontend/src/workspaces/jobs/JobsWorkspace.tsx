@@ -28,11 +28,13 @@ import {
   readRecentSearches,
   readSavedSearches,
   recordRecentSearch,
+  resolveIndustryFilterLabel,
   routeSearchFromFilters,
   writeSavedSearches,
 } from './jobsModel';
 import {
   exportJobsCsv,
+  useCompanyIndustriesQuery,
   useJobFiltersMetaQuery,
   useJobsSearchQuery,
   useSkillTreeQuery,
@@ -244,6 +246,8 @@ export function JobsWorkspace() {
   const searchQuery = useJobsSearchQuery(appliedFilters, page, PAGE_SIZE);
   const filterMetaQuery = useJobFiltersMetaQuery();
   const skillTreeQuery = useSkillTreeQuery();
+  const companyIndustriesQuery = useCompanyIndustriesQuery();
+  const industryCatalog = companyIndustriesQuery.data;
 
   const searchData = searchQuery.data?.data ?? null;
   const searchRequestId = searchQuery.data?.requestId ?? null;
@@ -253,8 +257,8 @@ export function JobsWorkspace() {
   const facets = searchData?.facets ?? null;
 
   const industryOptions = React.useMemo(
-    () => buildIndustryOptions(facets, filterMetaQuery.data),
-    [facets, filterMetaQuery.data],
+    () => buildIndustryOptions(industryCatalog, facets, filterMetaQuery.data),
+    [facets, filterMetaQuery.data, industryCatalog],
   );
   const skillOptions = React.useMemo(
     () =>
@@ -467,12 +471,22 @@ export function JobsWorkspace() {
         onRemove: () => updateImmediate({ directOnly: false }),
       });
     }
-    if (draftFilters.industryL1) {
+    if (!draftFilters.foldDuplicates) {
+      chips.push({
+        key: 'fold-duplicates',
+        label: 'Duplicates: Unfolded',
+        onRemove: () => updateImmediate({ foldDuplicates: true }),
+      });
+    }
+    if (draftFilters.industryL1 || draftFilters.industryL2) {
+      const industryLabel = resolveIndustryFilterLabel(
+        draftFilters.industryL1,
+        draftFilters.industryL2,
+        industryCatalog,
+      );
       chips.push({
         key: 'industry',
-        label: draftFilters.industryL2
-          ? `Industry: ${draftFilters.industryL1} › ${draftFilters.industryL2}`
-          : `Industry: ${draftFilters.industryL1}`,
+        label: `Industry: ${industryLabel}`,
         onRemove: () => updateImmediate({ industryL1: '', industryL2: '' }),
       });
     }
@@ -548,6 +562,7 @@ export function JobsWorkspace() {
   }, [
     draftFilters,
     handleToggleSkillFilter,
+    industryCatalog,
     skillNameMap,
     updateImmediate,
   ]);
@@ -712,6 +727,7 @@ export function JobsWorkspace() {
             filters={draftFilters}
             facets={facets}
             filterMeta={filterMetaQuery.data}
+            industryCatalog={industryCatalog}
             industryOptions={industryOptions}
             skillOptions={skillOptions}
             savedSearches={savedSearches}
@@ -745,6 +761,7 @@ export function JobsWorkspace() {
           selectedJobId={effectiveSelectedJobId}
           selectedSummary={selectedSummary}
           activeSkillIds={draftFilters.skillIds}
+          industryCatalog={industryCatalog}
           searchRequestId={searchRequestId}
           onFilterByCompany={handleFilterByCompany}
           onNavigateToCompany={handleNavigateToCompany}

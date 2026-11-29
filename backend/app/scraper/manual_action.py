@@ -4,6 +4,8 @@ import socket
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from app.services.source_sites import SOURCE_LABELS
+
 RESUME_STRATEGY_FRESH_PROFILE = "fresh_profile"
 RESUME_STRATEGY_REUSE_OPEN_BROWSER = "reuse_open_browser"
 type ResumeStrategy = Literal["fresh_profile", "reuse_open_browser"]
@@ -31,13 +33,14 @@ RESUMABLE_SESSION_CLASSIFICATIONS = frozenset(
 _DEFAULT_BLOCKED_URLS = {
     "ctgoodjobs": "https://jobs.ctgoodjobs.hk/jobs",
     "jobsdb": "https://hk.jobsdb.com/jobs",
+    "jobstreet_sg": "https://sg.jobstreet.com/jobs",
     "offertoday": "https://www.offertoday.com/hk/search",
+    "linkedin": "https://www.linkedin.com/jobs/search",
 }
 
 _SOURCE_DISPLAY_NAMES = {
+    **SOURCE_LABELS,
     "ctgoodjobs": "CTGoodJobs",
-    "jobsdb": "JobsDB",
-    "offertoday": "OfferToday",
 }
 
 _CLASSIFICATION_CODES: dict[tuple[str, str], int] = {

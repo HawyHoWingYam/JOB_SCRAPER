@@ -10,6 +10,7 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 
 from app.database import Base
+from app.models.canonical_employer import CanonicalEmployer, CompanyIndustry
 from app.models.company import Company
 from app.models.crawl_dispatch_plan import (
     CRAWL_DISPATCH_PLAN_TABLES,
@@ -43,6 +44,8 @@ def cleanup_db():
         dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
     tables = (
+        CompanyIndustry.__table__,
+        CanonicalEmployer.__table__,
         Company.__table__,
         Job.__table__,
         ScrapeSchedule.__table__,

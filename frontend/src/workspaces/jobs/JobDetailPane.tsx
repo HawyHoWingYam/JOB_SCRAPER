@@ -5,6 +5,8 @@ import {
   ArrowUpRight,
   Building2,
   Calendar,
+  ChevronDown,
+  ChevronRight,
   ExternalLink,
   Layers,
   MapPin,
@@ -15,6 +17,7 @@ import {
 } from 'lucide-react';
 import { Badge, Button, TechnicalDetails } from '@/components/ui';
 import { cn } from '@/lib/utils';
+import type { CompanyIndustryGroup } from '@/workspaces/companies/types';
 import {
   extractRequestError,
   formatExperienceRange,
@@ -27,6 +30,7 @@ import {
   isManualEditableJob,
   isSocialPostJob,
   resolveJobCountry,
+  resolveJobIndustryLabel,
   resolveJobSourceKey,
 } from './jobsModel';
 import {
@@ -40,6 +44,7 @@ export interface JobDetailPaneProps {
   selectedJobId: string | null;
   selectedSummary: JobListItem | null;
   activeSkillIds: string[];
+  industryCatalog?: readonly CompanyIndustryGroup[];
   searchRequestId: string | null;
   onFilterByCompany: (companyId: string, companyName: string) => void;
   onNavigateToCompany: (companyName: string, companyId?: string | null) => void;
@@ -64,6 +69,7 @@ export function JobDetailPane({
   selectedJobId,
   selectedSummary,
   activeSkillIds,
+  industryCatalog,
   searchRequestId,
   onFilterByCompany,
   onNavigateToCompany,
@@ -75,6 +81,7 @@ export function JobDetailPane({
   const similarQuery = useSimilarJobsQuery(selectedJobId);
   const enrichMutation = useEnrichJobMutation();
 
+  const [alternatesExpanded, setAlternatesExpanded] = React.useState(true);
   const [enrichFeedback, setEnrichFeedback] = React.useState<{
     jobId: string;
     tone: 'success' | 'error';
@@ -201,6 +208,7 @@ export function JobDetailPane({
   const companyId = job.company_id ?? null;
   const country = resolveJobCountry(job);
   const sourceKey = resolveJobSourceKey(job);
+  const industryLabel = resolveJobIndustryLabel(job, industryCatalog);
   const salary = formatJobSalary(job);
   const experience = formatExperienceRange(
     job.experience_min_years,
@@ -333,13 +341,7 @@ export function JobDetailPane({
           {job.employer_kind === 'agency' && (
             <Badge variant="warning">Agency</Badge>
           )}
-          {job.company_industry_l1 && (
-            <Badge variant="secondary">
-              {job.company_industry_l2
-                ? `${job.company_industry_l1} › ${job.company_industry_l2}`
-                : job.company_industry_l1}
-            </Badge>
-          )}
+          {industryLabel && <Badge variant="secondary">{industryLabel}</Badge>}
           {salary && (
             <span className="font-semibold text-status-success">
               {salary.text}
@@ -348,7 +350,7 @@ export function JobDetailPane({
           {salary?.inferredBadge && (
             <Badge
               variant="warning"
-              title="Currency inferred from posting country"
+              title="Currency inferred from posting country (bare $ without explicit currency symbol)"
             >
               {salary.inferredBadge}
             </Badge>
@@ -450,48 +452,67 @@ export function JobDetailPane({
           aria-label="Alternate sources"
           className="flex flex-col gap-2 rounded-md border border-border-subtle bg-surface-0/70 p-3.5"
         >
-          <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink-muted">
-            <Layers className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
-            <span>Alternate Sources ({alternates.length})</span>
-          </div>
-          <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-            {alternates.map((alt, index) => {
-              const altUrl = getSafeHttpUrl(alt.original_job_url ?? alt.url);
-              const altLabel = formatSourceLabel(alt.source_site);
-              return (
-                <li
-                  key={alt.id || alt.job_id || `${altLabel}-${index}`}
-                  className="flex items-center justify-between gap-2 rounded border border-border-subtle bg-surface-1 px-2.5 py-1.5 text-xs"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Badge variant="secondary">{altLabel}</Badge>
-                    <span className="truncate text-ink-primary">
-                      {alt.title || job.title}
-                    </span>
-                  </div>
-                  {altUrl ? (
-                    <a
-                      href={altUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex shrink-0 items-center gap-1 text-brand hover:text-brand-hover"
-                    >
-                      Open
-                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                    </a>
-                  ) : alt.id ? (
-                    <button
-                      type="button"
-                      onClick={() => onSelectJobById(alt.id as string)}
-                      className="min-h-6 shrink-0 border-0 bg-transparent px-1.5 py-0 text-xs text-brand hover:underline"
-                    >
-                      Preview
-                    </button>
-                  ) : null}
-                </li>
-              );
-            })}
-          </ul>
+          <button
+            type="button"
+            aria-expanded={alternatesExpanded}
+            onClick={() => setAlternatesExpanded((prev) => !prev)}
+            className="flex w-full items-center justify-between gap-2 border-0 bg-transparent p-0 text-left text-xs font-semibold uppercase tracking-wider text-ink-muted hover:text-ink-primary"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <Layers className="h-3.5 w-3.5 text-brand" aria-hidden="true" />
+              <span>Alternate Sources ({alternates.length})</span>
+            </span>
+            {alternatesExpanded ? (
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            )}
+          </button>
+          {alternatesExpanded && (
+            <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
+              {alternates.map((alt, index) => {
+                const altUrl = getSafeHttpUrl(alt.original_job_url ?? alt.url);
+                const altLabel = formatSourceLabel(alt.source_site);
+                return (
+                  <li
+                    key={alt.id || alt.job_id || `${altLabel}-${index}`}
+                    className="flex items-center justify-between gap-2 rounded border border-border-subtle bg-surface-1 px-2.5 py-1.5 text-xs"
+                  >
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Badge variant="secondary">{altLabel}</Badge>
+                      {alt.country_code && (
+                        <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                          {alt.country_code.toUpperCase()}
+                        </Badge>
+                      )}
+                      <span className="truncate text-ink-primary">
+                        {alt.title || job.title}
+                      </span>
+                    </div>
+                    {altUrl ? (
+                      <a
+                        href={altUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex shrink-0 items-center gap-1 text-brand hover:text-brand-hover"
+                      >
+                        Open
+                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      </a>
+                    ) : alt.id ? (
+                      <button
+                        type="button"
+                        onClick={() => onSelectJobById(alt.id as string)}
+                        className="min-h-6 shrink-0 border-0 bg-transparent px-1.5 py-0 text-xs text-brand hover:underline"
+                      >
+                        Preview
+                      </button>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </section>
       )}
 

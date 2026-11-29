@@ -26,6 +26,7 @@ _WAF_CHALLENGE_MARKERS: tuple[tuple[str, str], ...] = (
 _SOURCE_BLOCKED_MARKERS: tuple[tuple[str, str], ...] = (
     ("sorry, you have been blocked", "cloudflare_blocked_page"),
     ("you are unable to access jobsdb.com", "jobsdb_access_blocked"),
+    ("you are unable to access jobstreet.com", "jobstreet_access_blocked"),
     ("you are unable to access", "source_access_blocked"),
     ("attention required! | cloudflare", "cloudflare_attention_required"),
 )

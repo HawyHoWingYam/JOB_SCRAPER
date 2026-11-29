@@ -96,7 +96,24 @@ class Job(Base):
     salary_range = Column(String(255), nullable=True)
     salary_min = Column(Integer, nullable=True, index=True)
     salary_max = Column(Integer, nullable=True, index=True)
-    salary_currency = Column(String(10), default="HKD", nullable=True)
+    salary_currency = Column(String(10), default=None, nullable=True)
+    effective_salary_currency = Column(String(10), nullable=True, index=True)
+    currency_inferred = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    normalized_monthly_salary_min = Column(Integer, nullable=True, index=True)
+    normalized_monthly_salary_max = Column(Integer, nullable=True, index=True)
+    salary_period = Column(String(24), nullable=True)
+    country_code = Column(
+        String(8),
+        nullable=False,
+        default="HK",
+        server_default=text("'HK'"),
+        index=True,
+    )
     location = Column(Text, nullable=True)
     employment_type = Column(String(100), nullable=True)
     raw_data = Column(JSON, nullable=True)

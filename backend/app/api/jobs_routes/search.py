@@ -1,13 +1,26 @@
 from __future__ import annotations
 
+import contextvars
 import re
 from datetime import date
-from typing import List, Literal, Optional
+from typing import Any, List, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
-from sqlalchemy import and_, false, func, not_, or_, select
+from sqlalchemy import (
+    and_,
+    column,
+    false,
+    func,
+    inspect as sa_inspect,
+    not_,
+    or_,
+    select,
+    table,
+    true,
+)
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.job_search_parser import (
@@ -32,8 +45,10 @@ from app.models.source_job_attributes import (
     JobSourceClassificationPath,
 )
 from app.schemas import JobSchema
+from app.schemas.job import AlternateJobSourceSchema
 from app.schemas.job_search import (
     JOB_ORIGIN_LABELS,
+    EmployerKindFilter,
     EmploymentTypeOption,
     FilterOptionsResponse,
     JobSearchFacetsRequestSchema,
@@ -52,6 +67,11 @@ from app.schemas.job_search import (
 from app.search.browser_page_query import prepare_browser_page_query
 from app.search.classification_catalog import source_classification_catalog_query
 from app.search.deterministic_order import apply_deterministic_lexical_order
+from app.search.meilisearch_service import (
+    _safe_orm_attr,
+    expand_company_industry_codes,
+    resolve_effective_salary_currency_filter,
+)
 from app.search.posted_date_filters import apply_posted_date_filters
 from app.services.job_search_facets import JobSearchFacets
 from app.services.retrieval_client import (
@@ -66,12 +86,22 @@ from app.utils.location_normalizer import (
     DISTRICT_TO_REGION,
     REGION_ORDER,
     REGION_OTHER,
+    SG_DISTRICT_TO_REGION,
+    SG_SPECIAL_REGION_VALUES,
     SPECIAL_REGION_VALUES,
     normalize_location,
+)
+from app.utils.salary_currency import (
+    SOURCE_DEFAULT_COUNTRY,
+    resolve_effective_salary_and_monthly,
 )
 
 router = APIRouter()
 SOURCE_SITE_LABELS = JOB_ORIGIN_LABELS
+_CURRENT_FOLD_DUPLICATES: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "_current_fold_duplicates",
+    default=True,
+)
 
 
 def _source_attribute_load_options(*, include_labels: bool = False):
@@ -117,58 +147,82 @@ def _build_location_hierarchy(raw_locations: List[str]) -> List[LocationHierarch
     ]
 
 
-def _location_matches_district(column, district: str):
+def _location_matches_district(column_expr, district: str):
     return or_(
-        column == district,
-        column.ilike(f"%, {district}"),
+        column_expr.ilike(district),
+        column_expr.ilike(f"%, {district}"),
+        column_expr.ilike(f"{district},%"),
+        column_expr.ilike(f"%, {district},%"),
     )
 
 
-def _recognized_non_other_location(column):
+def _all_special_region_values() -> dict[str, str]:
+    merged = dict(SPECIAL_REGION_VALUES)
+    for key, value in SG_SPECIAL_REGION_VALUES.items():
+        merged.setdefault(key, value)
+    return merged
+
+
+def _all_district_to_region() -> dict[str, str]:
+    merged = dict(DISTRICT_TO_REGION)
+    merged.update(SG_DISTRICT_TO_REGION)
+    return merged
+
+
+def _recognized_non_other_location(column_expr):
+    special_values = _all_special_region_values()
     exact_values = [
         raw_value
-        for raw_value, normalized_value in SPECIAL_REGION_VALUES.items()
+        for raw_value, normalized_value in special_values.items()
         if normalized_value != REGION_OTHER
     ]
     clauses = []
     if exact_values:
-        clauses.append(column.in_(exact_values))
+        clauses.append(column_expr.in_(exact_values))
+        for raw_value in exact_values:
+            clauses.append(column_expr.ilike(f"%, {raw_value}"))
     clauses.extend(
-        _location_matches_district(column, district) for district in DISTRICT_TO_REGION
+        _location_matches_district(column_expr, district)
+        for district in _all_district_to_region()
     )
     return or_(*clauses) if clauses else false()
 
 
-def _location_matches_region(column, region: str):
+def _location_matches_region(column_expr, region: str):
+    special_values = _all_special_region_values()
+    district_map = _all_district_to_region()
     if region == REGION_OTHER:
         other_exact_values = [
             raw_value
-            for raw_value, normalized_value in SPECIAL_REGION_VALUES.items()
+            for raw_value, normalized_value in special_values.items()
             if normalized_value == REGION_OTHER
         ]
         return or_(
-            column.is_(None),
-            column == "",
-            column.in_(other_exact_values),
+            column_expr.is_(None),
+            column_expr == "",
+            column_expr.in_(other_exact_values),
             and_(
-                column.is_not(None),
-                column != "",
-                not_(_recognized_non_other_location(column)),
-                not_(column.in_(other_exact_values)),
+                column_expr.is_not(None),
+                column_expr != "",
+                not_(_recognized_non_other_location(column_expr)),
+                not_(column_expr.in_(other_exact_values)),
             ),
         )
 
     exact_values = [
         raw_value
-        for raw_value, normalized_value in SPECIAL_REGION_VALUES.items()
+        for raw_value, normalized_value in special_values.items()
         if normalized_value == region
     ]
     clauses = []
     if exact_values:
-        clauses.append(column.in_(exact_values))
+        clauses.append(column_expr.in_(exact_values))
+        for raw_value in exact_values:
+            clauses.append(column_expr.ilike(f"%, {raw_value}"))
+            clauses.append(column_expr.ilike(f"%, {raw_value},%"))
     clauses.extend(
-        _location_matches_district(column, district)
-        for district, district_region in DISTRICT_TO_REGION.items()
+        _location_matches_district(column_expr, district)
+        for district, district_region in district_map.items()
         if district_region == region
     )
     return or_(*clauses) if clauses else false()
@@ -269,9 +323,95 @@ def _normalize_code_list(values: Optional[List[str]]) -> tuple[str, ...]:
     return tuple(normalized)
 
 
+def _session_table_names(db: Session | None) -> set[str]:
+    if db is None:
+        return set()
+    try:
+        bind = db.get_bind()
+        if bind is None:
+            return set()
+        return set(sa_inspect(bind).get_table_names())
+    except SQLAlchemyError:
+        return set()
+
+
 def _apply_structured_filters(query, filters: JobSearchFiltersSchema):
     if filters.source_site:
         query = query.filter(Job.source_site == filters.source_site)
+
+    if filters.country_code:
+        country_col = getattr(Job, "country_code", None)
+        if country_col is not None:
+            query = query.filter(country_col == filters.country_code)
+        elif filters.country_code == "SG":
+            query = query.filter(Job.source_site == "jobstreet_sg")
+        elif filters.country_code == "HK":
+            query = query.filter(
+                Job.source_site.in_(("jobsdb", "ctgoodjobs", "offertoday", "manual"))
+            )
+        else:
+            query = query.filter(false())
+
+    canonical_id_col = getattr(Company, "canonical_employer_id", None)
+    table_names = (
+        _session_table_names(query.session)
+        if (
+            filters.employer_kind
+            or filters.company_industry_code
+            or filters.company_industry_codes
+        )
+        else set()
+    )
+    if filters.employer_kind:
+        if canonical_id_col is not None and "canonical_employers" in table_names:
+            ce_tbl = table(
+                "canonical_employers",
+                column("id"),
+                column("employer_kind"),
+            )
+            agency_ids = select(ce_tbl.c.id).where(ce_tbl.c.employer_kind == "agency")
+            if filters.employer_kind == "agency":
+                query = query.filter(
+                    Job.company.has(canonical_id_col.in_(agency_ids))
+                )
+            else:
+                query = query.filter(
+                    Job.company.has(
+                        or_(
+                            canonical_id_col.is_(None),
+                            not_(canonical_id_col.in_(agency_ids)),
+                        )
+                    )
+                )
+        elif filters.employer_kind == "agency":
+            query = query.filter(false())
+
+    requested_industries = _normalize_code_list(
+        ([filters.company_industry_code] if filters.company_industry_code else [])
+        + list(filters.company_industry_codes or [])
+    )
+    if requested_industries:
+        if canonical_id_col is not None and "canonical_employers" in table_names:
+            expanded_industries = expand_company_industry_codes(
+                query.session, requested_industries
+            )
+            ce_tbl = table(
+                "canonical_employers",
+                column("id"),
+                column("employer_kind"),
+                column("primary_industry_code"),
+            )
+            # ADR-0012: agency staffing industry NEVER matches client-vacancy filters.
+            matching_employer_ids = select(ce_tbl.c.id).where(
+                ce_tbl.c.primary_industry_code.in_(expanded_industries),
+                func.coalesce(ce_tbl.c.employer_kind, "direct") != "agency",
+            )
+            query = query.filter(
+                Job.company.has(canonical_id_col.in_(matching_employer_ids))
+            )
+        else:
+            query = query.filter(false())
+
     if filters.location and not filters.region and not filters.district:
         query = query.filter(Job.location.ilike(f"%{filters.location}%"))
     query = SourceJobAttributes(query.session).build_filters(
@@ -332,13 +472,63 @@ def _apply_structured_filters(query, filters: JobSearchFiltersSchema):
         query = query.filter(_location_matches_district(Job.location, filters.district))
     if filters.region:
         query = query.filter(_location_matches_region(Job.location, filters.region))
-    if filters.salary_min is not None or filters.salary_max is not None:
-        # These public windows are HKD, not exchange-rate comparisons.
-        query = query.filter(Job.salary_currency == "HKD")
+
+    target_currency = resolve_effective_salary_currency_filter(filters)
+    eff_currency_col = getattr(Job, "effective_salary_currency", None)
+    norm_min_col = getattr(Job, "normalized_monthly_salary_min", None)
+    norm_max_col = getattr(Job, "normalized_monthly_salary_max", None)
+    period_col = getattr(Job, "salary_period", None)
+
+    if target_currency is not None:
+        # Same-currency filter only (ADR-0007, ADR-0013); zero FX conversion.
+        if eff_currency_col is not None:
+            query = query.filter(
+                func.coalesce(eff_currency_col, Job.salary_currency) == target_currency
+            )
+        else:
+            query = query.filter(Job.salary_currency == target_currency)
+
     if filters.salary_min is not None:
-        query = query.filter(Job.salary_max >= filters.salary_min)
+        if norm_max_col is not None and norm_min_col is not None:
+            fallback_period_ok = (
+                or_(period_col.is_(None), period_col == "monthly")
+                if period_col is not None
+                else true()
+            )
+            query = query.filter(
+                or_(
+                    norm_max_col >= filters.salary_min,
+                    and_(
+                        norm_min_col.is_(None),
+                        norm_max_col.is_(None),
+                        fallback_period_ok,
+                        Job.salary_max >= filters.salary_min,
+                    ),
+                )
+            )
+        else:
+            query = query.filter(Job.salary_max >= filters.salary_min)
+
     if filters.salary_max is not None:
-        query = query.filter(Job.salary_min <= filters.salary_max)
+        if norm_min_col is not None and norm_max_col is not None:
+            fallback_period_ok = (
+                or_(period_col.is_(None), period_col == "monthly")
+                if period_col is not None
+                else true()
+            )
+            query = query.filter(
+                or_(
+                    norm_min_col <= filters.salary_max,
+                    and_(
+                        norm_min_col.is_(None),
+                        norm_max_col.is_(None),
+                        fallback_period_ok,
+                        Job.salary_min <= filters.salary_max,
+                    ),
+                )
+            )
+        else:
+            query = query.filter(Job.salary_min <= filters.salary_max)
 
     return query
 
@@ -358,6 +548,20 @@ def _summarize_layer(layer: JobSearchLayerSchema) -> JobSearchLayerSummarySchema
         parts.append(
             f"Source: {SOURCE_SITE_LABELS.get(filters.source_site, filters.source_site)}"
         )
+    if filters.country_code:
+        parts.append(f"Country: {filters.country_code}")
+    if filters.employer_kind:
+        parts.append(
+            "Employer: Direct Only"
+            if filters.employer_kind == "direct"
+            else "Employer: Agency"
+        )
+    if filters.company_industry_code:
+        parts.append(f"Industry: {filters.company_industry_code}")
+    elif filters.company_industry_codes:
+        parts.append("Industry: " + ", ".join(filters.company_industry_codes))
+    if filters.effective_salary_currency:
+        parts.append(f"Currency: {filters.effective_salary_currency}")
     if filters.employment_type_codes:
         parts.append("Employment Types: " + ", ".join(filters.employment_type_codes))
 
@@ -414,6 +618,11 @@ def _build_legacy_scope(
     *,
     q: Optional[str],
     source_site: Optional[SourceSiteFilter | str],
+    country_code: Optional[str] = None,
+    employer_kind: Optional[EmployerKindFilter | str] = None,
+    direct_employers_only: Optional[bool] = None,
+    company_industry_code: Optional[str] = None,
+    company_industry_codes: Optional[List[str]] = None,
     location: Optional[str],
     region: Optional[str],
     district: Optional[str],
@@ -428,6 +637,7 @@ def _build_legacy_scope(
     skill_ids: Optional[List[str]],
     technology_ids: Optional[List[str]],
     skill_category_ids: Optional[List[str]],
+    effective_salary_currency: Optional[str] = None,
     salary_min: Optional[int],
     salary_max: Optional[int],
 ):
@@ -438,6 +648,11 @@ def _build_legacy_scope(
                 text_expression=q or "",
                 structured_filters=JobSearchFiltersSchema(
                     source_site=source_site,
+                    country_code=country_code,
+                    employer_kind=employer_kind,
+                    direct_employers_only=direct_employers_only,
+                    company_industry_code=company_industry_code,
+                    company_industry_codes=company_industry_codes,
                     location=location,
                     region=region,
                     district=district,
@@ -452,12 +667,192 @@ def _build_legacy_scope(
                     skill_ids=skill_ids,
                     technology_ids=technology_ids,
                     skill_category_ids=skill_category_ids,
+                    effective_salary_currency=effective_salary_currency,
                     salary_min=salary_min,
                     salary_max=salary_max,
                 ),
             )
         ]
     )
+
+
+def _apply_duplicate_folding(
+    results: list[tuple[Job, Company]],
+    *,
+    job_meta_map: dict[Any, dict[str, Any]] | None = None,
+    company_meta_map: dict[Any, dict[str, Any]] | None = None,
+) -> tuple[list[tuple[Job, Company]], dict[Any, list[AlternateJobSourceSchema]]]:
+    """Fold suspected cross-source duplicates via canonical_employer_service when available."""
+    if len(results) < 2:
+        return results, {}
+    try:
+        from app.services import canonical_employer_service
+    except ImportError:
+        return results, {}
+    folder = getattr(
+        canonical_employer_service,
+        "fold_suspected_cross_source_duplicates",
+        None,
+    )
+    if not callable(folder):
+        return results, {}
+
+    job_meta_map = job_meta_map or {}
+    company_meta_map = company_meta_map or {}
+    company_by_job_id: dict[Any, Company] = {}
+    candidates: list[dict[str, Any]] = []
+    for job, company in results:
+        company_by_job_id[job.id] = company
+        j_meta = job_meta_map.get(job.id, {})
+        c_meta = (
+            company_meta_map.get(company.id, {})
+            if company is not None and getattr(company, "id", None) is not None
+            else {}
+        )
+        source_site = (
+            j_meta.get("source_site")
+            or _safe_orm_attr(job, "source_site", None)
+            or "jobsdb"
+        )
+        country_code = (
+            j_meta.get("country_code")
+            or _safe_orm_attr(job, "country_code", None)
+            or SOURCE_DEFAULT_COUNTRY.get(str(source_site).strip().lower(), "HK")
+        )
+        canonical_employer_id = (
+            c_meta.get("canonical_employer_id")
+            or _safe_orm_attr(company, "canonical_employer_id", None)
+        )
+        candidates.append(
+            {
+                "job": job,
+                "id": job.id,
+                "job_id": job.job_id,
+                "source_site": source_site,
+                "title": job.title,
+                "country_code": country_code,
+                "company_name": company.name if company else None,
+                "canonical_employer_id": canonical_employer_id,
+            }
+        )
+
+    try:
+        folded_output = folder(candidates)
+    except Exception:
+        return results, {}
+
+    if not isinstance(folded_output, list):
+        return results, {}
+
+    folded_rows: list[tuple[Job, Company]] = []
+    alternates_map: dict[Any, list[AlternateJobSourceSchema]] = {}
+    for entry in folded_output:
+        if isinstance(entry, dict) and "job" in entry:
+            job_obj = entry["job"]
+            comp_obj = company_by_job_id.get(job_obj.id)
+            folded_rows.append((job_obj, comp_obj))
+            raw_alts = entry.get("alternate_sources") or []
+            if raw_alts:
+                alternates_map[job_obj.id] = [
+                    item
+                    if isinstance(item, AlternateJobSourceSchema)
+                    else AlternateJobSourceSchema.model_validate(item)
+                    for item in raw_alts
+                ]
+    if folded_rows:
+        return folded_rows, alternates_map
+    return results, {}
+
+
+def _load_card_stage3_metadata(
+    db: Session | None,
+    results: list[tuple[Job, Company]],
+) -> tuple[dict[Any, dict[str, Any]], dict[Any, dict[str, Any]]]:
+    """Batch-load Stage 3 job/company fields that may be unloaded under browser raiseload."""
+    job_meta: dict[Any, dict[str, Any]] = {}
+    company_meta: dict[Any, dict[str, Any]] = {}
+    if db is None or not results:
+        return job_meta, company_meta
+
+    job_ids = [job.id for job, _company in results if getattr(job, "id", None) is not None]
+    optional_job_cols = [
+        name
+        for name in (
+            "source_site",
+            "country_code",
+            "salary_period",
+            "effective_salary_currency",
+            "currency_inferred",
+            "normalized_monthly_salary_min",
+            "normalized_monthly_salary_max",
+        )
+        if hasattr(Job, name)
+    ]
+    needs_job_fetch = bool(job_ids and optional_job_cols) and any(
+        (state := getattr(job, "_sa_instance_state", None)) is not None
+        and any(col in getattr(state, "unloaded", ()) for col in optional_job_cols)
+        for job, _company in results
+    )
+    if needs_job_fetch:
+        try:
+            select_cols = [Job.id] + [getattr(Job, col) for col in optional_job_cols]
+            rows = db.execute(select(*select_cols).where(Job.id.in_(job_ids))).all()
+            for row in rows:
+                job_meta[row[0]] = {
+                    col: row[idx + 1] for idx, col in enumerate(optional_job_cols)
+                }
+        except SQLAlchemyError:
+            pass
+
+    table_names = _session_table_names(db)
+    canonical_id_col = getattr(Company, "canonical_employer_id", None)
+    company_ids = list(
+        dict.fromkeys(
+            company.id
+            for _job, company in results
+            if company is not None and getattr(company, "id", None) is not None
+        )
+    )
+    if (
+        company_ids
+        and canonical_id_col is not None
+        and "canonical_employers" in table_names
+    ):
+        try:
+            ce_tbl = table(
+                "canonical_employers",
+                column("id"),
+                column("employer_kind"),
+                column("primary_industry_code"),
+            )
+            ce_rows = db.execute(
+                select(
+                    Company.id,
+                    canonical_id_col,
+                    ce_tbl.c.employer_kind,
+                    ce_tbl.c.primary_industry_code,
+                )
+                .outerjoin(ce_tbl, ce_tbl.c.id == canonical_id_col)
+                .where(Company.id.in_(company_ids))
+            ).all()
+            for comp_id, canonical_id, emp_kind, ind_code in ce_rows:
+                normalized_kind = (
+                    "agency"
+                    if str(emp_kind or "").strip().lower() == "agency"
+                    else "direct"
+                )
+                company_meta[comp_id] = {
+                    "canonical_employer_id": canonical_id,
+                    "employer_kind": normalized_kind,
+                    # ADR-0012: agency staffing sector is never exposed as vacancy industry.
+                    "company_industry_code": (
+                        None if normalized_kind == "agency" else ind_code
+                    ),
+                }
+        except SQLAlchemyError:
+            pass
+
+    return job_meta, company_meta
 
 
 def _build_search_response(
@@ -471,6 +866,7 @@ def _build_search_response(
     include_facets: bool = False,
     facet_scope: Optional[JobSearchScopeSchema] = None,
     facets_override: Optional[JobSearchFacetsSchema] = None,
+    fold_duplicates: bool | None = None,
 ):
     results, total = execute_search_page(
         query,
@@ -494,6 +890,7 @@ def _build_search_response(
         layer_summaries=layer_summaries,
         facets=facets,
         db=query.session,
+        fold_duplicates=fold_duplicates,
     )
 
 
@@ -537,19 +934,135 @@ def _build_search_response_from_results(
     result_kind: Literal["exhaustive", "ranked"] = "exhaustive",
     result_limit: int | None = None,
     ranked_candidate_count: int | None = None,
+    fold_duplicates: bool | None = None,
 ):
     results = list(results)
+    job_meta_map, company_meta_map = _load_card_stage3_metadata(db, results)
+    should_fold = (
+        _CURRENT_FOLD_DUPLICATES.get()
+        if fold_duplicates is None
+        else bool(fold_duplicates)
+    )
+    alternates_by_job_id: dict[Any, list[AlternateJobSourceSchema]] = {}
+    if should_fold and results:
+        results, alternates_by_job_id = _apply_duplicate_folding(
+            results,
+            job_meta_map=job_meta_map,
+            company_meta_map=company_meta_map,
+        )
+
     intelligence_states = (
         read_job_intelligence_states(db, (job.id for job, _company in results))
         if db is not None
         else {}
     )
+
     jobs = []
     for job, company in results:
+        j_meta = job_meta_map.get(job.id, {})
+        c_meta = (
+            company_meta_map.get(company.id, {})
+            if company is not None and getattr(company, "id", None) is not None
+            else {}
+        )
+        source_site = (
+            j_meta.get("source_site")
+            or _safe_orm_attr(job, "source_site", None)
+            or "jobsdb"
+        )
+        country_code = (
+            j_meta.get("country_code")
+            or _safe_orm_attr(job, "country_code", None)
+            or SOURCE_DEFAULT_COUNTRY.get(str(source_site).strip().lower(), "HK")
+        )
+        persisted_period = (
+            j_meta.get("salary_period")
+            if "salary_period" in j_meta
+            else _safe_orm_attr(job, "salary_period", None)
+        )
+        persisted_eff_curr = (
+            j_meta.get("effective_salary_currency")
+            if "effective_salary_currency" in j_meta
+            else _safe_orm_attr(job, "effective_salary_currency", None)
+        )
+        persisted_inferred = (
+            j_meta.get("currency_inferred")
+            if "currency_inferred" in j_meta
+            else _safe_orm_attr(job, "currency_inferred", None)
+        )
+        persisted_norm_min = (
+            j_meta.get("normalized_monthly_salary_min")
+            if "normalized_monthly_salary_min" in j_meta
+            else _safe_orm_attr(job, "normalized_monthly_salary_min", None)
+        )
+        persisted_norm_max = (
+            j_meta.get("normalized_monthly_salary_max")
+            if "normalized_monthly_salary_max" in j_meta
+            else _safe_orm_attr(job, "normalized_monthly_salary_max", None)
+        )
+        projection = resolve_effective_salary_and_monthly(
+            salary_label=job.salary_range,
+            salary_min=job.salary_min,
+            salary_max=job.salary_max,
+            salary_currency=job.salary_currency,
+            salary_period=persisted_period,
+            country_code=country_code,
+            source_site=source_site,
+        )
+        effective_salary_currency = (
+            persisted_eff_curr
+            if persisted_eff_curr is not None
+            else projection.effective_salary_currency
+        )
+        currency_inferred = (
+            bool(persisted_inferred)
+            if persisted_eff_curr is not None and persisted_inferred is not None
+            else projection.currency_inferred
+        )
+        normalized_monthly_min = (
+            persisted_norm_min
+            if (persisted_norm_min is not None or persisted_norm_max is not None)
+            else projection.normalized_monthly_salary_min
+        )
+        normalized_monthly_max = (
+            persisted_norm_max
+            if (persisted_norm_min is not None or persisted_norm_max is not None)
+            else projection.normalized_monthly_salary_max
+        )
+        salary_period = persisted_period or projection.salary_period
+
+        inline_canonical = _safe_orm_attr(company, "canonical_employer", None)
+        canonical_employer_id = (
+            c_meta.get("canonical_employer_id")
+            or _safe_orm_attr(inline_canonical, "id", None)
+            or _safe_orm_attr(company, "canonical_employer_id", None)
+        )
+        raw_kind = (
+            c_meta.get("employer_kind")
+            or _safe_orm_attr(inline_canonical, "employer_kind", None)
+            or _safe_orm_attr(company, "employer_kind", None)
+        )
+        employer_kind: EmployerKindFilter | None = (
+            "agency"
+            if str(raw_kind or "").strip().lower() == "agency"
+            else ("direct" if raw_kind is not None else None)
+        )
+        raw_industry = (
+            c_meta.get("company_industry_code")
+            if "company_industry_code" in c_meta
+            else (
+                _safe_orm_attr(inline_canonical, "primary_industry_code", None)
+                or _safe_orm_attr(company, "primary_industry_code", None)
+            )
+        )
+        company_industry_code = None if employer_kind == "agency" else raw_industry
+
         jobs.append(
             JobWithCompanySchema(
                 id=job.id,
                 job_id=job.job_id,
+                source_site=source_site,
+                country_code=country_code,
                 title=job.title,
                 description=job.description[:200] + "..."
                 if job.description and len(job.description) > 200
@@ -559,8 +1072,17 @@ def _build_search_response_from_results(
                 salary_min=job.salary_min,
                 salary_max=job.salary_max,
                 salary_currency=job.salary_currency,
+                salary_period=salary_period,
+                effective_salary_currency=effective_salary_currency,
+                currency_inferred=currency_inferred,
+                normalized_monthly_salary_min=normalized_monthly_min,
+                normalized_monthly_salary_max=normalized_monthly_max,
                 employment_type=job.employment_type,
                 company_name=company.name if company else None,
+                canonical_employer_id=canonical_employer_id,
+                employer_kind=employer_kind,
+                company_industry_code=company_industry_code,
+                alternate_sources=alternates_by_job_id.get(job.id, []),
                 posted_date=job.posted_date.isoformat() if job.posted_date else None,
                 experience_level=job.experience_level,
                 experience_min_years=job.experience_min_years,
@@ -646,10 +1168,33 @@ def list_jobs(
 def search_jobs(
     q: Optional[str] = Query(None, description="Full-text search query"),
     source_site: Optional[
-        Literal["jobsdb", "ctgoodjobs", "offertoday", "manual", ""]
+        Literal[
+            "jobsdb",
+            "jobstreet_sg",
+            "ctgoodjobs",
+            "offertoday",
+            "linkedin",
+            "manual",
+            "",
+        ]
     ] = Query(
         None,
         description="Filter by job source site",
+    ),
+    country_code: Optional[str] = Query(
+        None, description="Filter by two-letter country code (e.g. HK, SG)"
+    ),
+    employer_kind: Optional[Literal["direct", "agency", ""]] = Query(
+        None, description="Filter by employer kind (direct or agency)"
+    ),
+    direct_employers_only: Optional[bool] = Query(
+        None, description="Exclude recruitment agencies (Direct Employers Only)"
+    ),
+    company_industry_code: Optional[str] = Query(
+        None, description="Filter by Company Industry taxonomy code (L1 or L2)"
+    ),
+    company_industry_codes: Optional[List[str]] = Query(
+        None, description="Filter by Company Industry taxonomy codes (L1 or L2)"
     ),
     location: Optional[str] = Query(None, description="Filter by location"),
     region: Optional[str] = Query(None, description="Filter by normalized region"),
@@ -687,8 +1232,18 @@ def search_jobs(
     skill_category_ids: Optional[List[str]] = Query(
         None, description="Filter by skill category IDs (L1)"
     ),
-    salary_min: Optional[int] = Query(None, ge=0, description="Minimum salary (HKD)"),
-    salary_max: Optional[int] = Query(None, ge=0, description="Maximum salary (HKD)"),
+    effective_salary_currency: Optional[str] = Query(
+        None, description="Effective salary currency for numeric salary bounds (e.g. HKD, SGD)"
+    ),
+    salary_min: Optional[int] = Query(
+        None, ge=0, description="Minimum normalized monthly salary"
+    ),
+    salary_max: Optional[int] = Query(
+        None, ge=0, description="Maximum normalized monthly salary"
+    ),
+    fold_duplicates: bool = Query(
+        True, description="Fold suspected cross-source duplicate listings"
+    ),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     db: Session = Depends(get_db),
@@ -699,6 +1254,11 @@ def search_jobs(
         scope = _build_legacy_scope(
             q=q,
             source_site=source_site,
+            country_code=country_code,
+            employer_kind=employer_kind,
+            direct_employers_only=direct_employers_only,
+            company_industry_code=company_industry_code,
+            company_industry_codes=company_industry_codes,
             location=location,
             region=region,
             district=district,
@@ -713,6 +1273,7 @@ def search_jobs(
             skill_ids=skill_ids,
             technology_ids=technology_ids,
             skill_category_ids=skill_category_ids,
+            effective_salary_currency=effective_salary_currency,
             salary_min=salary_min,
             salary_max=salary_max,
         )
@@ -726,9 +1287,14 @@ def search_jobs(
         page=page,
         page_size=page_size,
         include_facets=False,
+        fold_duplicates=fold_duplicates,
     )
     _validate_scope_expressions(search_request)
-    return jobs_api.RetrievalService(db).search(search_request)
+    token = _CURRENT_FOLD_DUPLICATES.set(fold_duplicates)
+    try:
+        return jobs_api.RetrievalService(db).search(search_request)
+    finally:
+        _CURRENT_FOLD_DUPLICATES.reset(token)
 
 
 @router.post("/search", response_model=JobSearchResponse)
@@ -750,12 +1316,18 @@ async def search_jobs_post(
             layer_summaries=layer_summaries,
         )
 
+    def _run_search():
+        token = _CURRENT_FOLD_DUPLICATES.set(request.fold_duplicates)
+        try:
+            return jobs_api.RetrievalService(db).search(
+                request,
+                layer_summaries=layer_summaries,
+            )
+        finally:
+            _CURRENT_FOLD_DUPLICATES.reset(token)
+
     try:
-        return await run_sync_step(
-            jobs_api.RetrievalService(db).search,
-            request,
-            layer_summaries=layer_summaries,
-        )
+        return await run_sync_step(_run_search)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

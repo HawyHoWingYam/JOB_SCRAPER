@@ -1,4 +1,11 @@
-const SUPPORTED_SOURCE_SITES = new Set(['jobsdb', 'ctgoodjobs', 'offertoday', 'manual']);
+const SUPPORTED_SOURCE_SITES = new Set([
+  'jobsdb',
+  'jobstreet_sg',
+  'ctgoodjobs',
+  'offertoday',
+  'linkedin',
+  'manual',
+]);
 
 export function normalizeSourceSite(value) {
   const normalized = typeof value === 'string' ? value.trim().toLowerCase() : '';

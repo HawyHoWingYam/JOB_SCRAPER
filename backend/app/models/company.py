@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Column, DateTime, Index, String, Text, UUID, UniqueConstraint, text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, String, Text, UUID, UniqueConstraint, text
 from sqlalchemy.orm import deferred, relationship
 from datetime import datetime
 from app.database import Base
@@ -70,11 +70,22 @@ class Company(Base):
     location = Column(String(255), nullable=True)
     ai_description = Column(Text, nullable=True)
     ai_description_updated_at = Column(DateTime(timezone=True), nullable=True)
+    canonical_employer_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey(
+            "canonical_employers.id",
+            name="fk_companies_canonical_employer_id",
+            ondelete="SET NULL",
+        ),
+        nullable=True,
+        index=True,
+    )
     is_deleted = Column(Boolean, default=False, index=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     # Relationships
+    canonical_employer = relationship("CanonicalEmployer", back_populates="companies")
     jobs = relationship("Job", back_populates="company", cascade="all, delete-orphan")
 
     def __repr__(self):

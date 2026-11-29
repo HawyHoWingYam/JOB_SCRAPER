@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import tuple_
@@ -11,14 +12,39 @@ from sqlalchemy.orm import Session, undefer
 
 from app.job_intelligence.foundation import Provenance, normalized_content_hash
 from app.job_intelligence.source_attributes.adapters import (
-    JobsDBSourceEvidenceAdapter,
+    CTGoodJobsSourceEvidenceAdapter,
     OfferTodaySourceEvidenceAdapter,
+    SeekSourceEvidenceAdapter,
 )
 from app.job_intelligence.source_attributes.contracts import (
     SourceJobAttributeEvidence,
 )
 from app.models.job import Job
 from app.models.crawl_job_listing import CrawlJobListing
+
+_RAW_ATTRIBUTE_FIELDS_BY_SOURCE: dict[str, frozenset[str]] = {
+    "jobsdb": frozenset({"classifications", "workTypes", "workArrangements"}),
+    "jobstreet_sg": frozenset({"classifications", "workTypes", "workArrangements"}),
+    "ctgoodjobs": frozenset(),
+    "offertoday": frozenset(
+        {
+            "jobFunctions",
+            "job_functions",
+            "jobType",
+            "jobTypeDesc",
+            "employType",
+            "workingModels",
+            "workingDays",
+        }
+    ),
+}
+
+_RAW_EVIDENCE_ADAPTERS_BY_SOURCE: dict[str, Callable[[], Any]] = {
+    "jobsdb": lambda: SeekSourceEvidenceAdapter("jobsdb"),
+    "jobstreet_sg": lambda: SeekSourceEvidenceAdapter("jobstreet_sg"),
+    "ctgoodjobs": CTGoodJobsSourceEvidenceAdapter,
+    "offertoday": OfferTodaySourceEvidenceAdapter,
+}
 
 
 @dataclass(frozen=True)
@@ -460,27 +486,13 @@ class SourceJobAttributeRebuildInspector:
     ) -> SourceJobAttributeEvidence | None:
         if not isinstance(container, Mapping):
             return None
+        if source_site not in _RAW_EVIDENCE_ADAPTERS_BY_SOURCE:
+            raise KeyError(
+                f"Unsupported source_site for raw evidence recovery: {source_site!r}"
+            )
         nested_raw = container.get("raw_data")
         raw_payload = nested_raw if isinstance(nested_raw, Mapping) else container
-        attribute_fields = (
-            {
-                "classifications",
-                "workTypes",
-                "workArrangements",
-            }
-            if source_site == "jobsdb"
-            else {
-                "jobFunctions",
-                "job_functions",
-                "jobType",
-                "jobTypeDesc",
-                "employType",
-                "workingModels",
-                "workingDays",
-            }
-            if source_site == "offertoday"
-            else set()
-        )
+        attribute_fields = _RAW_ATTRIBUTE_FIELDS_BY_SOURCE[source_site]
         if not attribute_fields.intersection(raw_payload):
             return None
         observed_at = captured_at or datetime(1970, 1, 1, tzinfo=timezone.utc)
@@ -492,12 +504,8 @@ class SourceJobAttributeRebuildInspector:
             evidence_refs=(dict(evidence_ref),),
             captured_at=observed_at,
         )
-        if source_site == "jobsdb":
-            return JobsDBSourceEvidenceAdapter().extract(
-                raw_payload,
-                provenance=provenance,
-            )
-        return OfferTodaySourceEvidenceAdapter().extract(
+        adapter = _RAW_EVIDENCE_ADAPTERS_BY_SOURCE[source_site]()
+        return adapter.extract(
             raw_payload,
             provenance=provenance,
         )

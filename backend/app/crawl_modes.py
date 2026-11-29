@@ -3,16 +3,14 @@ from __future__ import annotations
 from typing import Optional
 
 
+from app.services.source_sites import SUPPORTED_SOURCE_SITES
+
 SUPPORTED_CRAWL_MODES = {"headless", "headed"}
 DEFAULT_CRAWL_MODE_BY_SOURCE = {
-    "jobsdb": "headless",
-    "ctgoodjobs": "headless",
-    "offertoday": "headless",
+    source_site: "headless" for source_site in SUPPORTED_SOURCE_SITES
 }
 SUPPORTED_CRAWL_MODES_BY_SOURCE = {
-    "jobsdb": ("headless", "headed"),
-    "ctgoodjobs": ("headless", "headed"),
-    "offertoday": ("headless", "headed"),
+    source_site: ("headless", "headed") for source_site in SUPPORTED_SOURCE_SITES
 }
 LEGACY_CRAWL_MODE_UPGRADES: dict[tuple[str, str], str] = {}
 

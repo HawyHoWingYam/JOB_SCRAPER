@@ -12,6 +12,7 @@ from app.source_classifications.adapters import (
     CTgoodjobsSourceClassificationAdapter,
     JobsDBSourceClassificationAdapter,
     OfferTodaySourceClassificationAdapter,
+    SeekSourceClassificationAdapter,
     SourceClassificationAdapter,
 )
 from app.source_classifications.domain import (
@@ -20,7 +21,12 @@ from app.source_classifications.domain import (
     is_source_qualified_classification_id,
     validate_executable_catalog,
 )
+from app.sources.seek.config import JOBSTREET_SG_CONFIG, SEEK_SITES
 from app.utils.time import utc_now
+
+_REGISTRY_SUPPORTED_SOURCE_SITES = (
+    frozenset(SUPPORTED_SOURCE_SITES) | frozenset(SEEK_SITES) | {"linkedin"}
+)
 
 
 @dataclass(frozen=True)
@@ -243,7 +249,7 @@ class SourceClassificationRegistry:
         source_site: str,
         observations: Sequence[ObservedSourceClassification],
     ) -> None:
-        if source_site not in SUPPORTED_SOURCE_SITES:
+        if source_site not in _REGISTRY_SUPPORTED_SOURCE_SITES:
             raise ValueError(f"Unsupported Source {source_site}")
         identities = {item.classification_id for item in observations}
         if len(identities) != len(observations):
@@ -265,10 +271,11 @@ class SourceClassificationRegistry:
 
 
 def build_source_classification_adapters() -> dict[str, SourceClassificationAdapter]:
-    """Build the three discovery/query adapters used by the ordinary registry."""
+    """Build the discovery/query adapters used by the ordinary registry."""
 
     adapters = (
         JobsDBSourceClassificationAdapter(),
+        SeekSourceClassificationAdapter(JOBSTREET_SG_CONFIG),
         CTgoodjobsSourceClassificationAdapter(),
         OfferTodaySourceClassificationAdapter(live_discovery=True),
     )

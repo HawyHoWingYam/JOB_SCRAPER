@@ -168,6 +168,22 @@ export function CompaniesWorkspace({
     }
   }, [routeSearch.company_id]);
 
+  // Sync ?industry=... once async taxonomy loads (e.g. deep-linked L2 code)
+  const syncedRouteIndustryRef = React.useRef<string | undefined>(
+    resolvedRouteIndustry ? routeSearch.industry : undefined,
+  );
+  React.useEffect(() => {
+    if (
+      routeSearch.industry &&
+      resolvedRouteIndustry &&
+      syncedRouteIndustryRef.current !== routeSearch.industry
+    ) {
+      syncedRouteIndustryRef.current = routeSearch.industry;
+      setIndustryL1(resolvedRouteIndustry.l1Code);
+      setIndustryL2(resolvedRouteIndustry.l2Code ?? '');
+    }
+  }, [routeSearch.industry, resolvedRouteIndustry]);
+
   // Debounce search query and sync to URL without ever locking input
   React.useEffect(() => {
     const trimmed = searchInput.trim();
@@ -707,7 +723,9 @@ export function CompaniesWorkspace({
               <option value="">All Industries</option>
               {industryCatalog.map((group) => (
                 <option key={group.code} value={group.code}>
-                  {group.label}
+                  {group.labelZh
+                    ? `${group.label} · ${group.labelZh}`
+                    : group.label}
                 </option>
               ))}
             </NativeSelect>
@@ -734,7 +752,7 @@ export function CompaniesWorkspace({
               </option>
               {activeL1Group?.subSectors.map((sub) => (
                 <option key={sub.code} value={sub.code}>
-                  {sub.label}
+                  {sub.labelZh ? `${sub.label} · ${sub.labelZh}` : sub.label}
                 </option>
               ))}
             </NativeSelect>
@@ -909,7 +927,8 @@ export function CompaniesWorkspace({
                         </span>
                       )}
 
-                      {employer.industryOverrideByOperator && (
+                      {(employer.industryOverrideByOperator ||
+                        employer.employerKindOverrideByOperator) && (
                         <Badge variant="success">
                           <UserCheck className="h-3 w-3" aria-hidden="true" />
                           Operator override

@@ -43,7 +43,13 @@ import {
 import SourceScopeTree from './SourceScopeTree';
 import './TaskControlWizard.css';
 
-const SOURCE_LABELS = { jobsdb: 'JobsDB', ctgoodjobs: 'CTgoodjobs', offertoday: 'OfferToday' };
+const SOURCE_LABELS = {
+  jobsdb: 'JobsDB',
+  jobstreet_sg: 'JobStreet SG',
+  ctgoodjobs: 'CTgoodjobs',
+  offertoday: 'OfferToday',
+  linkedin: 'LinkedIn',
+};
 const TERMINAL_RUN_STATUSES = new Set(['cancelled', 'completed', 'failed']);
 
 function stepTitle(step) {

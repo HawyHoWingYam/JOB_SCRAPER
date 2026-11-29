@@ -26,7 +26,7 @@ def db():
         engine.dispose()
 
 
-def test_defaults_create_exactly_three_independent_sources(db):
+def test_defaults_create_independent_active_crawl_sources(db):
     service = ScraperPacingSettingsService(db)
     rows = service.list_settings()
 
@@ -34,6 +34,7 @@ def test_defaults_create_exactly_three_independent_sources(db):
         "jobsdb",
         "ctgoodjobs",
         "offertoday",
+        "jobstreet_sg",
     ]
     assert all(
         row.interval_min_seconds == DEFAULT_DETAIL_PACING.interval_min_seconds

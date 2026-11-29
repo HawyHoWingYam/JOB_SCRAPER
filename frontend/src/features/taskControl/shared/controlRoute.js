@@ -21,7 +21,7 @@ export function parseControlRoute(hash = window.location.hash) {
   if (parts.length === 1) {
     return {
       kind: 'board',
-      sourceSite: ['jobsdb', 'ctgoodjobs', 'offertoday'].includes(boardSource) ? boardSource : 'jobsdb',
+      sourceSite: ['jobsdb', 'jobstreet_sg', 'ctgoodjobs', 'offertoday', 'linkedin'].includes(boardSource) ? boardSource : 'jobsdb',
     };
   }
   const draftId = safeId(params.get('draft'));

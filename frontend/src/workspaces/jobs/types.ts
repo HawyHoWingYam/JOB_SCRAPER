@@ -13,10 +13,12 @@ export type SourceSiteKey =
   | 'manual'
   | 'social_post';
 
-export type LegacySingleSourceSite =
+export type BackendSourceSite =
   | 'jobsdb'
+  | 'jobstreet_sg'
   | 'ctgoodjobs'
   | 'offertoday'
+  | 'linkedin'
   | 'manual';
 
 export type EffectiveCurrency = '' | 'HKD' | 'SGD' | 'USD';
@@ -38,11 +40,17 @@ export interface HiringContactEvidence {
   application_cta?: string | null;
 }
 
+export type AlternateJobSourceDto =
+  components['schemas']['AlternateJobSourceSchema'];
+
 export interface AlternateSourceItem {
   id?: string | null;
   job_id?: string | null;
   source_site?: string | null;
+  country_code?: string | null;
   title?: string | null;
+  posted_date?: string | null;
+  similarity?: number | null;
   company_name?: string | null;
   original_job_url?: string | null;
   url?: string | null;
@@ -50,6 +58,8 @@ export interface AlternateSourceItem {
 
 export type BaseJobWithCompany = components['schemas']['JobWithCompanySchema'];
 export type BaseJobDetail = components['schemas']['JobDetailSchema'];
+export type BaseJobSearchRequest = components['schemas']['JobSearchRequestSchema'];
+export type BaseJobSearchFilters = components['schemas']['JobSearchFiltersSchema'];
 export type BaseJobSearchResponse = components['schemas']['JobSearchResponse'];
 export type BaseJobSearchFacets = components['schemas']['JobSearchFacetsSchema'];
 export type BaseFilterOptionsResponse =
@@ -69,7 +79,6 @@ export type JobSearchFacetOption =
 
 export interface JobStageExtensions {
   company_id?: string | null;
-  canonical_employer_id?: string | null;
   source_site?: string | null;
   origin?: string | null;
   job_origin?: string | null;
@@ -78,10 +87,6 @@ export interface JobStageExtensions {
   skills?: string[] | null;
   skill_state?: components['schemas']['CurrentJobSkillStateSchema'] | null;
   effective_currency?: string | null;
-  currency_inferred?: boolean | null;
-  normalized_monthly_salary_min?: number | null;
-  normalized_monthly_salary_max?: number | null;
-  employer_kind?: 'direct' | 'agency' | string | null;
   company_industry_l1?: string | null;
   company_industry_l2?: string | null;
   suspected_duplicates?: AlternateSourceItem[] | null;
@@ -91,9 +96,14 @@ export interface JobStageExtensions {
   original_job_url?: string | null;
 }
 
-export type JobListItem = BaseJobWithCompany & JobStageExtensions;
+export type JobListItem = Omit<BaseJobWithCompany, 'alternate_sources'> &
+  JobStageExtensions;
 
-export type JobDetailRecord = Omit<BaseJobDetail, 'skills'> & JobStageExtensions;
+export type JobDetailRecord = Omit<
+  BaseJobDetail,
+  'skills' | 'alternate_sources'
+> &
+  JobStageExtensions;
 
 export interface IndustryFacetEntry {
   l1?: string | null;
@@ -104,10 +114,10 @@ export interface IndustryFacetEntry {
   count?: number;
 }
 
-export interface ExtendedJobSearchFacets extends BaseJobSearchFacets {
+export interface ExtendedJobSearchFacets
+  extends Omit<BaseJobSearchFacets, 'company_industries'> {
   skills?: JobSearchFacetOption[];
   companies?: JobSearchFacetOption[];
-  countries?: JobSearchFacetOption[];
   company_industries?: Array<JobSearchFacetOption | IndustryFacetEntry | string>;
   industries?: Array<JobSearchFacetOption | IndustryFacetEntry | string>;
 }
@@ -128,6 +138,7 @@ export interface JobsFilterState {
   retrievalMode: RetrievalMode;
   country: CountryCode;
   directOnly: boolean;
+  foldDuplicates: boolean;
   industryL1: string;
   industryL2: string;
   sources: SourceSiteKey[];
@@ -146,9 +157,15 @@ export interface JobsFilterState {
 
 export interface IndustryOption {
   key: string;
+  code: string;
+  parentCode: string | null;
+  level: 1 | 2;
   l1: string;
+  l1Label: string;
   l2: string | null;
+  l2Label: string | null;
   label: string;
+  labelZh?: string;
   count?: number;
 }
 

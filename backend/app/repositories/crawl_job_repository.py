@@ -11,7 +11,14 @@ from sqlalchemy.orm import Session
 from app.models.crawl_job import CrawlJob, CrawlJobEvent
 from app.models.schedule import ScheduleExecution
 from app.crawl_cancellation import runtime_transition_allowed
+from app.services.source_sites import SUPPORTED_SOURCE_SITES
 from app.utils.time import utc_now
+
+_HEADLESS_DEFAULT_CRAWL_SOURCES = tuple(
+    source_site
+    for source_site in SUPPORTED_SOURCE_SITES
+    if source_site not in {"jobsdb", "ctgoodjobs"}
+)
 
 _UNSET = object()
 
@@ -516,13 +523,16 @@ class CrawlJobRepository:
                     CrawlJob.source_site == "ctgoodjobs",
                     or_(payload_mode == "headed", payload_mode == "headless", payload_mode.is_(None)),
                 ),
-                and_(CrawlJob.source_site == "offertoday", payload_mode == "headed"),
+                and_(
+                    CrawlJob.source_site.in_(_HEADLESS_DEFAULT_CRAWL_SOURCES),
+                    payload_mode == "headed",
+                ),
             )
 
         return or_(
             and_(CrawlJob.source_site == "jobsdb", payload_mode == "headless"),
             and_(
-                CrawlJob.source_site == "offertoday",
+                CrawlJob.source_site.in_(_HEADLESS_DEFAULT_CRAWL_SOURCES),
                 or_(payload_mode == "headless", payload_mode.is_(None)),
             ),
         )

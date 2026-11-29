@@ -107,10 +107,15 @@ function makeGroupedSampleCompanies() {
       canonical_employer_name: 'Acme Cloud',
       employer_kind: 'direct',
       source_site: 'jobsdb',
-      country_code: 'HK',
+      grouped_sources: ['jobsdb', 'jobstreet_sg'],
+      countries: ['HK', 'SG'],
       location: 'Central, Hong Kong',
       website: 'https://acmecloud.example.com',
-      primary_industry_code: 'tech.cloud_saas',
+      primary_industry_code: 'tech_enterprise_saas',
+      primary_industry_label: 'Enterprise Software & SaaS',
+      primary_industry_label_zh_hk: '企業軟件與 SaaS',
+      industry_override_by_operator: false,
+      employer_kind_override_by_operator: false,
       job_count: 14,
       ai_description: 'Enterprise cloud infrastructure and SaaS platform.',
       ai_description_updated_at: '2026-11-28T10:00:00Z',
@@ -125,10 +130,15 @@ function makeGroupedSampleCompanies() {
       canonical_employer_name: 'Acme Cloud',
       employer_kind: 'direct',
       source_site: 'jobstreet_sg',
-      country_code: 'SG',
+      grouped_sources: ['jobsdb', 'jobstreet_sg'],
+      countries: ['HK', 'SG'],
       location: 'Raffles Place, Singapore',
       website: 'https://acmecloud.example.com',
-      primary_industry_code: 'tech.cloud_saas',
+      primary_industry_code: 'tech_enterprise_saas',
+      primary_industry_label: 'Enterprise Software & SaaS',
+      primary_industry_label_zh_hk: '企業軟件與 SaaS',
+      industry_override_by_operator: false,
+      employer_kind_override_by_operator: false,
       job_count: 8,
       ai_description: null,
       ai_description_updated_at: null,
@@ -142,10 +152,15 @@ function makeGroupedSampleCompanies() {
       canonical_employer_id: 'ce-michael-page',
       canonical_employer_name: 'Michael Page',
       employer_kind: 'agency',
-      source_sites: ['ctgoodjobs', 'linkedin'],
-      country_codes: ['HK', 'SG'],
+      source_site: 'ctgoodjobs',
+      grouped_sources: ['ctgoodjobs', 'linkedin'],
+      countries: ['HK', 'SG'],
       location: 'Admiralty, Hong Kong',
-      primary_industry_code: 'staffing.executive_search',
+      primary_industry_code: 'recruit_executive_search',
+      primary_industry_label: 'Executive Search & Headhunting',
+      primary_industry_label_zh_hk: '高管獵頭與人才搜尋',
+      industry_override_by_operator: false,
+      employer_kind_override_by_operator: false,
       job_count: 31,
       ai_description: null,
       ai_description_updated_at: null,
@@ -320,7 +335,9 @@ describe('CompaniesWorkspace', () => {
     expect(within(acmeCard).getByText('JobsDB')).toBeInTheDocument();
     expect(within(acmeCard).getByText('JobStreet SG')).toBeInTheDocument();
     expect(
-      within(acmeCard).getByText('Technology & Software › Cloud & SaaS'),
+      within(acmeCard).getByText(
+        'Technology & Software › Enterprise Software & SaaS',
+      ),
     ).toBeInTheDocument();
     // Summed job count across HK (14) + SG (8) = 22
     expect(within(acmeCard).getByText('22 jobs')).toBeInTheDocument();
@@ -335,7 +352,7 @@ describe('CompaniesWorkspace', () => {
     expect(within(agencyCard).getByText('LinkedIn')).toBeInTheDocument();
     expect(
       within(agencyCard).getByText(
-        'Staffing & Recruiting › Executive Search & Headhunting',
+        'Recruitment & Staffing › Executive Search & Headhunting',
       ),
     ).toBeInTheDocument();
     expect(within(agencyCard).getByText('31 jobs')).toBeInTheDocument();
@@ -358,10 +375,11 @@ describe('CompaniesWorkspace', () => {
     });
   });
 
-  it('allows immediate operator override of 2-level Company Industry and employer_kind via PATCH without review queue', async () => {
+  it('fetches 2-level bilingual tree from GET /api/companies/industries and applies immediate PATCH /api/companies/{id}/classification with exact Stage 3 schema', async () => {
     const user = userEvent.setup();
     const companies = makeGroupedSampleCompanies();
     const patchCalls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let industriesFetchCount = 0;
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
       const url = new URL(
@@ -371,21 +389,45 @@ describe('CompaniesWorkspace', () => {
       const method = (init?.method ?? 'GET').toUpperCase();
 
       if (url.pathname === '/api/companies/industries') {
+        industriesFetchCount += 1;
         return jsonResponse({
-          items: [
+          industries: [
             {
-              code: 'tech',
-              label: 'Technology & Software',
-              sub_sectors: [
-                { code: 'tech.cloud_saas', label: 'Cloud & SaaS' },
-                { code: 'tech.ai_data', label: 'AI, Data & Analytics' },
+              code: 'technology_software',
+              parent_code: null,
+              level: 1,
+              name_en: 'Technology & Software',
+              name_zh_hk: '科技與軟件',
+              sort_order: 100,
+              children: [
+                {
+                  code: 'tech_enterprise_saas',
+                  parent_code: 'technology_software',
+                  level: 2,
+                  name_en: 'Enterprise Software & SaaS',
+                  name_zh_hk: '企業軟件與 SaaS',
+                  sort_order: 101,
+                  children: [],
+                },
               ],
             },
             {
-              code: 'finance',
-              label: 'Financial Services & Banking',
-              sub_sectors: [
-                { code: 'finance.fintech', label: 'FinTech & Payments' },
+              code: 'fintech_financial_services',
+              parent_code: null,
+              level: 1,
+              name_en: 'FinTech & Financial Services',
+              name_zh_hk: '金融科技與金融服務',
+              sort_order: 300,
+              children: [
+                {
+                  code: 'fintech_payments',
+                  parent_code: 'fintech_financial_services',
+                  level: 2,
+                  name_en: 'Digital Payments & Wallets',
+                  name_zh_hk: '電子支付與錢包',
+                  sort_order: 301,
+                  children: [],
+                },
               ],
             },
           ],
@@ -417,13 +459,13 @@ describe('CompaniesWorkspace', () => {
         >;
         patchCalls.push({ url: url.pathname, body });
         return jsonResponse({
-          id: '11111111-1111-4111-8111-111111111111',
-          canonical_employer_id: 'ce-acme-cloud',
+          ...companies[0],
           employer_kind: body.employer_kind,
           primary_industry_code: body.primary_industry_code,
-          industry_l1_code: body.industry_l1_code,
-          industry_l2_code: body.industry_l2_code,
+          primary_industry_label: 'Digital Payments & Wallets',
+          primary_industry_label_zh_hk: '電子支付與錢包',
           industry_override_by_operator: true,
+          employer_kind_override_by_operator: true,
         });
       }
 
@@ -435,6 +477,10 @@ describe('CompaniesWorkspace', () => {
     const acmeButton = await screen.findByRole('button', {
       name: 'Acme Cloud',
     });
+    await waitFor(() => {
+      expect(industriesFetchCount).toBeGreaterThanOrEqual(1);
+    });
+
     const acmeCard = acmeButton.closest('article')!;
     await user.click(
       within(acmeCard).getByRole('button', { name: /Edit Classification/i }),
@@ -445,6 +491,13 @@ describe('CompaniesWorkspace', () => {
     expect(within(dialog).getByText('Acme Cloud HK')).toBeInTheDocument();
     expect(within(dialog).getByText('Acme Cloud SG')).toBeInTheDocument();
 
+    // Bilingual options loaded from GET /api/companies/industries
+    expect(
+      within(dialog).getByRole('option', {
+        name: /FinTech & Financial Services · 金融科技與金融服務/,
+      }),
+    ).toBeInTheDocument();
+
     // Technical Details is collapsed by default, revealing raw IDs only when expanded
     expect(within(dialog).queryByText('ce-acme-cloud')).not.toBeInTheDocument();
     await user.click(
@@ -452,25 +505,25 @@ describe('CompaniesWorkspace', () => {
     );
     expect(within(dialog).getByText('ce-acme-cloud')).toBeInTheDocument();
 
-    // Immediately override employer_kind to agency & 2-level industry to Financial Services > FinTech
+    // Immediately override employer_kind to agency & 2-level industry to FinTech > Digital Payments & Wallets
     await user.selectOptions(
       within(dialog).getByLabelText('Employer Kind'),
       'agency',
     );
     await user.selectOptions(
       within(dialog).getByLabelText('Industry Sector'),
-      'finance',
+      'fintech_financial_services',
     );
     await user.selectOptions(
       within(dialog).getByLabelText('Sub-Industry'),
-      'finance.fintech',
+      'fintech_payments',
     );
 
     await user.click(
       within(dialog).getByRole('button', { name: /Save Classification/i }),
     );
 
-    // Confirm PATCH payload and immediate cache/UI update
+    // Confirm exact CompanyClassificationUpdateSchema PATCH payload (extra="forbid")
     await waitFor(() => {
       expect(patchCalls).toHaveLength(1);
     });
@@ -478,11 +531,7 @@ describe('CompaniesWorkspace', () => {
       url: '/api/companies/11111111-1111-4111-8111-111111111111/classification',
       body: {
         employer_kind: 'agency',
-        primary_industry_code: 'finance.fintech',
-        industry_l1_code: 'finance',
-        industry_l2_code: 'finance.fintech',
-        industry_override_by_operator: true,
-        canonical_employer_id: 'ce-acme-cloud',
+        primary_industry_code: 'fintech_payments',
       },
     });
 
@@ -501,7 +550,7 @@ describe('CompaniesWorkspace', () => {
     ).toBeInTheDocument();
     expect(
       within(updatedCard).getByText(
-        'Financial Services & Banking › FinTech & Payments',
+        'FinTech & Financial Services › Digital Payments & Wallets',
       ),
     ).toBeInTheDocument();
     expect(
@@ -776,9 +825,10 @@ describe('CompaniesWorkspace', () => {
     ]);
   });
 
-  it('triggers Enrich Missing Companies with expected payload and supports 2-level Company Industry and Country filtering', async () => {
+  it('triggers Enrich Missing Companies with expected payload and sends exact Stage 3 industry_code & country_code query params', async () => {
     const user = userEvent.setup();
     const startRunBodies: Array<Record<string, unknown>> = [];
+    const listRequests: URL[] = [];
     const companies = makeGroupedSampleCompanies();
 
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -816,6 +866,7 @@ describe('CompaniesWorkspace', () => {
         });
       }
       if (url.pathname === '/api/companies' && method === 'GET') {
+        listRequests.push(url);
         return jsonResponse({
           items: companies,
           total: companies.length,
@@ -847,22 +898,39 @@ describe('CompaniesWorkspace', () => {
       },
     ]);
 
-    // 2-level Company Industry filter works while run is active
+    // 2-level Company Industry filter sends industry_code while run is active
     const l1Select = screen.getByLabelText('Filter by industry sector');
     const l2Select = screen.getByLabelText('Filter by sub-industry');
     expect(l2Select).toBeDisabled();
 
-    await user.selectOptions(l1Select, 'tech');
+    await user.selectOptions(l1Select, 'technology_software');
     expect(l2Select).toBeEnabled();
-    await user.selectOptions(l2Select, 'tech.cloud_saas');
+    await user.selectOptions(l2Select, 'tech_enterprise_saas');
+
+    await waitFor(() => {
+      expect(
+        listRequests.some(
+          (url) => url.searchParams.get('industry_code') === 'tech_enterprise_saas',
+        ),
+      ).toBe(true);
+    });
 
     expect(screen.getByRole('button', { name: 'Acme Cloud' })).toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'Michael Page' }),
     ).not.toBeInTheDocument();
 
-    // Country filter works cleanly
+    // Country filter sends country_code=SG
     await user.selectOptions(screen.getByLabelText('Filter by country'), 'SG');
+    await waitFor(() => {
+      expect(
+        listRequests.some(
+          (url) =>
+            url.searchParams.get('country_code') === 'SG' &&
+            url.searchParams.get('industry_code') === 'tech_enterprise_saas',
+        ),
+      ).toBe(true);
+    });
     expect(screen.getByRole('button', { name: 'Acme Cloud' })).toBeInTheDocument();
   });
 });

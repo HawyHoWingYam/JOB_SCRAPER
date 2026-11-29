@@ -35,11 +35,16 @@ from app.services.source_classification_registry import (
 )
 from app.services.ingest_message_settlement import IngestMessageSettlement
 from app.utils.data_mapper import parse_listing_date, parse_salary_range
+from app.utils.salary_currency import (
+    resolve_default_country_code,
+    resolve_effective_salary_and_monthly,
+)
 from app.utils.source_identity import (
     build_compat_company_id,
     build_compat_job_id,
     derive_source_company_id_from_raw_data,
     normalize_source_site,
+    strip_source_prefix,
 )
 from app.utils.async_work import run_sync_step
 
@@ -196,6 +201,25 @@ class IngestWorkerService:
             skip_existing=skip_existing,
             auto_commit=False,
         )
+        if job_action == "created":
+            projected_fields = (
+                "country_code",
+                "salary_period",
+                "effective_salary_currency",
+                "currency_inferred",
+                "normalized_monthly_salary_min",
+                "normalized_monthly_salary_max",
+            )
+            applied_projection = False
+            for field_name in projected_fields:
+                if hasattr(job, field_name) and field_name in job_data:
+                    current_val = getattr(job, field_name)
+                    target_val = job_data[field_name]
+                    if current_val != target_val:
+                        setattr(job, field_name, target_val)
+                        applied_projection = True
+            if applied_projection:
+                db.flush()
         self.project_source_attributes(db, job, canonical_job)
         if listing_id is not None:
             self.crawl_job_listing_repository.attach_published_job(
@@ -419,10 +443,18 @@ class IngestWorkerService:
                 company_name=company_name,
             )
 
+        compat_company_id = build_compat_company_id(source_site, source_company_id)
+        if source_site != "jobsdb" and not compat_company_id.startswith(
+            f"{source_site}:"
+        ):
+            compat_company_id = (
+                f"{source_site}:{strip_source_prefix(source_company_id, source_site)}"
+            )
+
         return {
             "source_site": source_site,
             "source_company_id": source_company_id,
-            "company_id": build_compat_company_id(source_site, source_company_id),
+            "company_id": compat_company_id,
             "name": company_name,
             "location": canonical_job.get("location"),
         }
@@ -530,9 +562,36 @@ class IngestWorkerService:
         salary_min, salary_max, salary_currency = parse_salary_range(
             salary_range if isinstance(salary_range, str) else None
         )
+        raw_data = canonical_job.get("raw_data")
+        raw_country = (
+            canonical_job.get("country_code")
+            or (raw_data.get("country_code") if isinstance(raw_data, dict) else None)
+            or (raw_data.get("country") if isinstance(raw_data, dict) else None)
+        )
+        country_code = (
+            resolve_default_country_code(
+                country_code=raw_country,
+                source_site=source_site,
+            )
+            or "HK"
+        )
+        projection = resolve_effective_salary_and_monthly(
+            salary_label=salary_range if isinstance(salary_range, str) else None,
+            salary_min=salary_min,
+            salary_max=salary_max,
+            salary_currency=salary_currency,
+            salary_period=canonical_job.get("salary_period"),
+            country_code=country_code,
+            source_site=source_site,
+        )
+        compat_job_id = build_compat_job_id(source_site, source_job_id)
+        if source_site != "jobsdb" and not compat_job_id.startswith(f"{source_site}:"):
+            compat_job_id = (
+                f"{source_site}:{strip_source_prefix(source_job_id, source_site)}"
+            )
 
         return {
-            "job_id": build_compat_job_id(source_site, source_job_id),
+            "job_id": compat_job_id,
             "source_site": source_site,
             "source_job_id": source_job_id,
             "company_id": company_id,
@@ -542,11 +601,17 @@ class IngestWorkerService:
             "salary_min": salary_min,
             "salary_max": salary_max,
             "salary_currency": salary_currency,
+            "salary_period": projection.salary_period,
+            "effective_salary_currency": projection.effective_salary_currency,
+            "currency_inferred": projection.currency_inferred,
+            "normalized_monthly_salary_min": projection.normalized_monthly_salary_min,
+            "normalized_monthly_salary_max": projection.normalized_monthly_salary_max,
+            "country_code": country_code,
             "location": canonical_job.get("location"),
             "posted_date": self._parse_optional_datetime(
                 canonical_job.get("posted_date")
             ),
-            "raw_data": canonical_job.get("raw_data"),
+            "raw_data": raw_data,
         }
 
     def _normalize_salary_range(self, value: Any) -> str | None:

@@ -101,9 +101,10 @@ def _bounded_employment_text(
     )
 
 
-def _jobsdb_node(
+def _seek_node(
     payload: Any,
     *,
+    source_site: str,
     source_position: int,
     native_depth: int,
 ) -> SourceClassificationNodeEvidence | None:
@@ -116,14 +117,34 @@ def _jobsdb_node(
     return SourceClassificationNodeEvidence(
         source_position=source_position,
         native_depth=native_depth,
-        source_classification_id=f"jobsdb:{native_id}",
+        source_classification_id=f"{source_site}:{native_id}",
         native_id=native_id,
         label=label,
     )
 
 
-class JobsDBSourceEvidenceAdapter:
-    source_site = "jobsdb"
+def _jobsdb_node(
+    payload: Any,
+    *,
+    source_position: int,
+    native_depth: int,
+) -> SourceClassificationNodeEvidence | None:
+    return _seek_node(
+        payload,
+        source_site="jobsdb",
+        source_position=source_position,
+        native_depth=native_depth,
+    )
+
+
+class SeekSourceEvidenceAdapter:
+    """Shared SEEK APAC source-evidence adapter parameterized by source_site."""
+
+    source_site: str = "jobsdb"
+
+    def __init__(self, source_site: str | None = None) -> None:
+        resolved = str(source_site or self.source_site or "jobsdb").strip().lower()
+        self.source_site = resolved or "jobsdb"
 
     def extract(
         self,
@@ -140,13 +161,15 @@ class JobsDBSourceEvidenceAdapter:
                 nodes = [
                     node
                     for node in (
-                        _jobsdb_node(
+                        _seek_node(
                             item.get("classification"),
+                            source_site=self.source_site,
                             source_position=0,
                             native_depth=0,
                         ),
-                        _jobsdb_node(
+                        _seek_node(
                             item.get("subclassification"),
+                            source_site=self.source_site,
                             source_position=1,
                             native_depth=1,
                         ),
@@ -184,7 +207,7 @@ class JobsDBSourceEvidenceAdapter:
                         normalized_lookup_key=lookup_key,
                         mapped_type_code=mapped_type,
                         mapping_id=(
-                            f"jobsdb-label-v1:{lookup_key}"
+                            f"{self.source_site}-label-v1:{lookup_key}"
                             if mapped_type is not None
                             else None
                         ),
@@ -212,6 +235,14 @@ class JobsDBSourceEvidenceAdapter:
             employment_labels=tuple(employment_labels),
             work_arrangements=tuple(work_arrangements),
         )
+
+
+class JobsDBSourceEvidenceAdapter(SeekSourceEvidenceAdapter):
+    source_site = "jobsdb"
+
+
+class JobStreetSGSourceEvidenceAdapter(SeekSourceEvidenceAdapter):
+    source_site = "jobstreet_sg"
 
 
 class CTGoodJobsSourceEvidenceAdapter:

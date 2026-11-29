@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.exc import IntegrityError
 
 from app.models.company import Company
+from app.services.canonical_employer_service import resolve_or_create_canonical_employer
 from app.utils.source_identity import normalize_source_site
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,12 @@ class CompanyRepository:
                     continue
                 if getattr(existing, key) != value:
                     setattr(existing, key, value)
+                    changed = True
+            if existing.canonical_employer_id is None:
+                employer = resolve_or_create_canonical_employer(
+                    db, existing, auto_commit=False
+                )
+                if employer is not None:
                     changed = True
             name_changed = existing.name != previous_name
 
@@ -236,6 +243,8 @@ class CompanyRepository:
                 website=company_data.get("website"),
             )
             db.add(company)
+            db.flush()
+            resolve_or_create_canonical_employer(db, company, auto_commit=False)
             if auto_commit:
                 db.commit()
             else:

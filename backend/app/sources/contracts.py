@@ -13,10 +13,15 @@ from app.sources.offertoday.detail_identity import (
     validate_offertoday_detail_identity,
 )
 from app.utils.data_mapper import parse_listing_date, parse_salary_range
+from app.utils.salary_currency import (
+    resolve_default_country_code,
+    resolve_effective_salary_and_monthly,
+)
 from app.utils.source_identity import (
     build_compat_company_id,
     build_compat_job_id,
     derive_source_company_id_from_raw_data,
+    normalize_source_site,
 )
 
 
@@ -80,14 +85,23 @@ class CanonicalScrapedJob:
         return asdict(self)
 
 
-def build_jobsdb_canonical_job(
+def build_seek_canonical_job(
     parsed_job: dict[str, Any],
     *,
     source_url: str,
+    source_site: str | None = None,
 ) -> CanonicalScrapedJob:
-    source_job_id = str(parsed_job.get("jobsdb_id") or "").strip()
+    resolved_source = normalize_source_site(
+        source_site or parsed_job.get("source_site") or "jobsdb"
+    )
+    source_job_id = str(
+        parsed_job.get("source_job_id")
+        or parsed_job.get("jobsdb_id")
+        or parsed_job.get("external_id")
+        or ""
+    ).strip()
     return CanonicalScrapedJob(
-        source_site="jobsdb",
+        source_site=resolved_source,
         source_job_id=source_job_id,
         source_url=source_url,
         title=parsed_job.get("title") or "",
@@ -106,14 +120,23 @@ def build_jobsdb_canonical_job(
     )
 
 
-def build_jobsdb_listing_canonical_job(
+def build_seek_listing_canonical_job(
     parsed_job: dict[str, Any],
     *,
     source_url: str,
+    source_site: str | None = None,
 ) -> CanonicalScrapedJob:
-    source_job_id = str(parsed_job.get("external_id") or "").strip()
+    resolved_source = normalize_source_site(
+        source_site or parsed_job.get("source_site") or "jobsdb"
+    )
+    source_job_id = str(
+        parsed_job.get("external_id")
+        or parsed_job.get("source_job_id")
+        or parsed_job.get("jobsdb_id")
+        or ""
+    ).strip()
     return CanonicalScrapedJob(
-        source_site="jobsdb",
+        source_site=resolved_source,
         source_job_id=source_job_id,
         source_url=source_url,
         title=parsed_job.get("title") or "",
@@ -132,6 +155,30 @@ def build_jobsdb_listing_canonical_job(
         posted_date=parsed_job.get("listing_date"),
         raw_data=dict(parsed_job),
         source_attribute_evidence=parsed_job.get("source_attribute_evidence"),
+    )
+
+
+def build_jobsdb_canonical_job(
+    parsed_job: dict[str, Any],
+    *,
+    source_url: str,
+) -> CanonicalScrapedJob:
+    return build_seek_canonical_job(
+        parsed_job,
+        source_url=source_url,
+        source_site="jobsdb",
+    )
+
+
+def build_jobsdb_listing_canonical_job(
+    parsed_job: dict[str, Any],
+    *,
+    source_url: str,
+) -> CanonicalScrapedJob:
+    return build_seek_listing_canonical_job(
+        parsed_job,
+        source_url=source_url,
+        source_site="jobsdb",
     )
 
 
@@ -303,6 +350,23 @@ def build_offertoday_job_data(
     salary_min, salary_max, salary_currency = parse_salary_range(
         salary_range if isinstance(salary_range, str) else None
     )
+    resolved_country = (
+        resolve_default_country_code(
+            country_code=canonical_job.raw_data.get("country_code")
+            if isinstance(canonical_job.raw_data, Mapping)
+            else None,
+            source_site=canonical_job.source_site,
+        )
+        or "HK"
+    )
+    projection = resolve_effective_salary_and_monthly(
+        salary_label=salary_range if isinstance(salary_range, str) else None,
+        salary_min=salary_min,
+        salary_max=salary_max,
+        salary_currency=salary_currency,
+        country_code=resolved_country,
+        source_site=canonical_job.source_site,
+    )
     posted_date = _parse_optional_datetime(canonical_job.posted_date)
 
     return {
@@ -318,6 +382,12 @@ def build_offertoday_job_data(
         "salary_min": salary_min,
         "salary_max": salary_max,
         "salary_currency": salary_currency,
+        "salary_period": projection.salary_period,
+        "effective_salary_currency": projection.effective_salary_currency,
+        "currency_inferred": projection.currency_inferred,
+        "normalized_monthly_salary_min": projection.normalized_monthly_salary_min,
+        "normalized_monthly_salary_max": projection.normalized_monthly_salary_max,
+        "country_code": resolved_country,
         "location": canonical_job.location,
         "posted_date": posted_date,
         "raw_data": canonical_job.raw_data,

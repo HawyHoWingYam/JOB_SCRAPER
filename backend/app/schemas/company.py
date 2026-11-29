@@ -1,5 +1,5 @@
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from typing import Optional
+from typing import Literal, Optional
 from datetime import datetime
 from uuid import UUID
 
@@ -54,5 +54,45 @@ class CompanySchema(CompanyCreateSchema):
     updated_at: datetime
 
 
+class CompanyIndustryNodeSchema(BaseModel):
+    """One node in the curated 2-level bilingual Company Industry Taxonomy."""
+
+    code: str
+    parent_code: Optional[str] = None
+    level: int
+    name_en: str
+    name_zh_hk: str
+    sort_order: int
+    children: list["CompanyIndustryNodeSchema"] = Field(default_factory=list)
+
+
+class CompanyIndustryTreeResponse(BaseModel):
+    """Full curated 2-level bilingual Company Industry Taxonomy tree."""
+
+    industries: list[CompanyIndustryNodeSchema]
+
+
+class CompanyClassificationUpdateSchema(BaseModel):
+    """Immediate operator override payload for Canonical Employer classification."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    employer_kind: Optional[Literal["direct", "agency"]] = None
+    primary_industry_code: Optional[str] = Field(default=None, max_length=64)
+
+
 class CompanyProductSchema(CompanySchema):
-    """Company response without the removed Company Industry projection."""
+    """Company response enriched with Canonical Employer and 2-level Company Industry metadata."""
+
+    source_site: Optional[str] = None
+    canonical_employer_id: Optional[UUID] = None
+    canonical_employer_name: Optional[str] = None
+    employer_kind: Literal["direct", "agency"] = "direct"
+    primary_industry_code: Optional[str] = None
+    primary_industry_label: Optional[str] = None
+    primary_industry_label_zh_hk: Optional[str] = None
+    industry_override_by_operator: bool = False
+    employer_kind_override_by_operator: bool = False
+    grouped_sources: list[str] = Field(default_factory=list)
+    countries: list[str] = Field(default_factory=list)
+    job_count: int = 0

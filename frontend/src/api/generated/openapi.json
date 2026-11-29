@@ -290,6 +290,91 @@
         "title": "AISettingsUpdateRequest",
         "type": "object"
       },
+      "AlternateJobSourceSchema": {
+        "properties": {
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "original_job_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Job Url"
+          },
+          "posted_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posted Date"
+          },
+          "similarity": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Similarity"
+          },
+          "source_site": {
+            "title": "Source Site",
+            "type": "string"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "job_id",
+          "source_site"
+        ],
+        "title": "AlternateJobSourceSchema",
+        "type": "object"
+      },
       "AuthoredCrawlScopeV1": {
         "additionalProperties": false,
         "properties": {
@@ -312,7 +397,9 @@
             "enum": [
               "jobsdb",
               "ctgoodjobs",
-              "offertoday"
+              "offertoday",
+              "jobstreet_sg",
+              "linkedin"
             ],
             "title": "Source Site",
             "type": "string"
@@ -1033,7 +1120,9 @@
             "enum": [
               "jobsdb",
               "ctgoodjobs",
-              "offertoday"
+              "offertoday",
+              "jobstreet_sg",
+              "linkedin"
             ],
             "title": "Source Site",
             "type": "string"
@@ -1369,7 +1458,9 @@
             "enum": [
               "jobsdb",
               "ctgoodjobs",
-              "offertoday"
+              "offertoday",
+              "jobstreet_sg",
+              "linkedin"
             ],
             "title": "Source Site",
             "type": "string"
@@ -1419,7 +1510,9 @@
             "enum": [
               "jobsdb",
               "ctgoodjobs",
-              "offertoday"
+              "offertoday",
+              "jobstreet_sg",
+              "linkedin"
             ],
             "title": "Source Site",
             "type": "string"
@@ -1522,6 +1615,41 @@
           "companies"
         ],
         "title": "CompanyBatchEnrichmentResponse",
+        "type": "object"
+      },
+      "CompanyClassificationUpdateSchema": {
+        "additionalProperties": false,
+        "description": "Immediate operator override payload for Canonical Employer classification.",
+        "properties": {
+          "employer_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "direct",
+                  "agency"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employer Kind"
+          },
+          "primary_industry_code": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Industry Code"
+          }
+        },
+        "title": "CompanyClassificationUpdateSchema",
         "type": "object"
       },
       "CompanyCreateSchema": {
@@ -1640,6 +1768,75 @@
         "title": "CompanyEnrichmentRunRequest",
         "type": "object"
       },
+      "CompanyIndustryNodeSchema": {
+        "description": "One node in the curated 2-level bilingual Company Industry Taxonomy.",
+        "properties": {
+          "children": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyIndustryNodeSchema"
+            },
+            "title": "Children",
+            "type": "array"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "level": {
+            "title": "Level",
+            "type": "integer"
+          },
+          "name_en": {
+            "title": "Name En",
+            "type": "string"
+          },
+          "name_zh_hk": {
+            "title": "Name Zh Hk",
+            "type": "string"
+          },
+          "parent_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Code"
+          },
+          "sort_order": {
+            "title": "Sort Order",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "level",
+          "name_en",
+          "name_zh_hk",
+          "sort_order"
+        ],
+        "title": "CompanyIndustryNodeSchema",
+        "type": "object"
+      },
+      "CompanyIndustryTreeResponse": {
+        "description": "Full curated 2-level bilingual Company Industry Taxonomy tree.",
+        "properties": {
+          "industries": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyIndustryNodeSchema"
+            },
+            "title": "Industries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "industries"
+        ],
+        "title": "CompanyIndustryTreeResponse",
+        "type": "object"
+      },
       "CompanyListResponse": {
         "description": "Default Company listing, including saved detail evidence.",
         "properties": {
@@ -1748,7 +1945,7 @@
       },
       "CompanyProductSchema": {
         "additionalProperties": false,
-        "description": "Company response without the removed Company Industry projection.",
+        "description": "Company response enriched with Canonical Employer and 2-level Company Industry metadata.",
         "properties": {
           "ai_description": {
             "anyOf": [
@@ -1773,6 +1970,29 @@
             ],
             "title": "Ai Description Updated At"
           },
+          "canonical_employer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Employer Id"
+          },
+          "canonical_employer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Employer Name"
+          },
           "company_id": {
             "anyOf": [
               {
@@ -1784,10 +2004,38 @@
             ],
             "title": "Company Id"
           },
+          "countries": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Countries",
+            "type": "array"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "employer_kind": {
+            "default": "direct",
+            "enum": [
+              "direct",
+              "agency"
+            ],
+            "title": "Employer Kind",
+            "type": "string"
+          },
+          "employer_kind_override_by_operator": {
+            "default": false,
+            "title": "Employer Kind Override By Operator",
+            "type": "boolean"
+          },
+          "grouped_sources": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Grouped Sources",
+            "type": "array"
           },
           "id": {
             "format": "uuid",
@@ -1806,6 +2054,16 @@
             ],
             "title": "Industry"
           },
+          "industry_override_by_operator": {
+            "default": false,
+            "title": "Industry Override By Operator",
+            "type": "boolean"
+          },
+          "job_count": {
+            "default": 0,
+            "title": "Job Count",
+            "type": "integer"
+          },
           "location": {
             "anyOf": [
               {
@@ -1823,6 +2081,50 @@
             "minLength": 1,
             "title": "Name",
             "type": "string"
+          },
+          "primary_industry_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Industry Code"
+          },
+          "primary_industry_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Industry Label"
+          },
+          "primary_industry_label_zh_hk": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Industry Label Zh Hk"
+          },
+          "source_site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Site"
           },
           "updated_at": {
             "format": "date-time",
@@ -2049,7 +2351,9 @@
             "enum": [
               "jobsdb",
               "ctgoodjobs",
-              "offertoday"
+              "offertoday",
+              "jobstreet_sg",
+              "linkedin"
             ],
             "title": "Source Site",
             "type": "string"
@@ -3668,7 +3972,9 @@
             "enum": [
               "jobsdb",
               "ctgoodjobs",
-              "offertoday"
+              "offertoday",
+              "jobstreet_sg",
+              "linkedin"
             ],
             "title": "Source Site",
             "type": "string"
@@ -4010,7 +4316,9 @@
             "enum": [
               "jobsdb",
               "ctgoodjobs",
-              "offertoday"
+              "offertoday",
+              "jobstreet_sg",
+              "linkedin"
             ],
             "title": "Source Site",
             "type": "string"
@@ -4506,6 +4814,25 @@
             ],
             "title": "Ai Summary"
           },
+          "alternate_sources": {
+            "items": {
+              "$ref": "#/components/schemas/AlternateJobSourceSchema"
+            },
+            "title": "Alternate Sources",
+            "type": "array"
+          },
+          "canonical_employer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Employer Id"
+          },
           "company_ai_description": {
             "anyOf": [
               {
@@ -4521,6 +4848,17 @@
             "format": "uuid",
             "title": "Company Id",
             "type": "string"
+          },
+          "company_industry_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Industry Code"
           },
           "company_name": {
             "anyOf": [
@@ -4544,10 +4882,26 @@
             ],
             "title": "Company Website"
           },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "currency_inferred": {
+            "default": false,
+            "title": "Currency Inferred",
+            "type": "boolean"
           },
           "description": {
             "anyOf": [
@@ -4559,6 +4913,32 @@
               }
             ],
             "title": "Description"
+          },
+          "effective_salary_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Salary Currency"
+          },
+          "employer_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "direct",
+                  "agency"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employer Kind"
           },
           "employment_type": {
             "anyOf": [
@@ -4707,6 +5087,28 @@
             "title": "Manual Editable",
             "type": "boolean"
           },
+          "normalized_monthly_salary_max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normalized Monthly Salary Max"
+          },
+          "normalized_monthly_salary_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normalized Monthly Salary Min"
+          },
           "origin": {
             "default": "source",
             "title": "Origin",
@@ -4767,6 +5169,17 @@
               }
             ],
             "title": "Salary Min"
+          },
+          "salary_period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary Period"
           },
           "salary_range": {
             "anyOf": [
@@ -5101,15 +5514,61 @@
             ],
             "title": "Ai Summary"
           },
+          "alternate_sources": {
+            "items": {
+              "$ref": "#/components/schemas/AlternateJobSourceSchema"
+            },
+            "title": "Alternate Sources",
+            "type": "array"
+          },
+          "canonical_employer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Employer Id"
+          },
           "company_id": {
             "format": "uuid",
             "title": "Company Id",
             "type": "string"
           },
+          "company_industry_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Industry Code"
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
             "type": "string"
+          },
+          "currency_inferred": {
+            "default": false,
+            "title": "Currency Inferred",
+            "type": "boolean"
           },
           "description": {
             "anyOf": [
@@ -5121,6 +5580,32 @@
               }
             ],
             "title": "Description"
+          },
+          "effective_salary_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Salary Currency"
+          },
+          "employer_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "direct",
+                  "agency"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employer Kind"
           },
           "employment_type": {
             "anyOf": [
@@ -5159,6 +5644,28 @@
               }
             ],
             "title": "Location"
+          },
+          "normalized_monthly_salary_max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normalized Monthly Salary Max"
+          },
+          "normalized_monthly_salary_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normalized Monthly Salary Min"
           },
           "posted_date": {
             "anyOf": [
@@ -5204,6 +5711,17 @@
               }
             ],
             "title": "Salary Min"
+          },
+          "salary_period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary Period"
           },
           "salary_range": {
             "anyOf": [
@@ -5390,6 +5908,27 @@
       },
       "JobSearchFacetsSchema": {
         "properties": {
+          "company_industries": {
+            "items": {
+              "$ref": "#/components/schemas/JobSearchFacetOptionSchema"
+            },
+            "title": "Company Industries",
+            "type": "array"
+          },
+          "countries": {
+            "items": {
+              "$ref": "#/components/schemas/JobSearchFacetOptionSchema"
+            },
+            "title": "Countries",
+            "type": "array"
+          },
+          "employer_kinds": {
+            "items": {
+              "$ref": "#/components/schemas/JobSearchFacetOptionSchema"
+            },
+            "title": "Employer Kinds",
+            "type": "array"
+          },
           "employment_types": {
             "items": {
               "$ref": "#/components/schemas/JobSearchFacetOptionSchema"
@@ -5417,6 +5956,57 @@
       },
       "JobSearchFiltersSchema": {
         "properties": {
+          "company_industry_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Company Industry code (L1 matches L2 children; agencies excluded)",
+            "title": "Company Industry Code"
+          },
+          "company_industry_codes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Company Industry codes (L1 matches L2 children; agencies excluded)",
+            "title": "Company Industry Codes"
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Two-letter ISO country code (e.g. HK, SG)",
+            "title": "Country Code"
+          },
+          "direct_employers_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Convenience toggle equivalent to employer_kind='direct'",
+            "title": "Direct Employers Only"
+          },
           "district": {
             "anyOf": [
               {
@@ -5427,6 +6017,34 @@
               }
             ],
             "title": "District"
+          },
+          "effective_salary_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Effective salary currency (HKD, SGD, USD) for same-currency filtering",
+            "title": "Effective Salary Currency"
+          },
+          "employer_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "direct",
+                  "agency"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Canonical employer kind ('direct' or 'agency')",
+            "title": "Employer Kind"
           },
           "employment_type": {
             "anyOf": [
@@ -5542,7 +6160,7 @@
                 "type": "null"
               }
             ],
-            "description": "Maximum salary (HKD); foreign/unknown currencies excluded",
+            "description": "Maximum normalized monthly salary within currency (no FX conversion)",
             "title": "Salary Max"
           },
           "salary_min": {
@@ -5555,7 +6173,7 @@
                 "type": "null"
               }
             ],
-            "description": "Minimum salary (HKD); foreign/unknown currencies excluded",
+            "description": "Minimum normalized monthly salary within currency (no FX conversion)",
             "title": "Salary Min"
           },
           "skill_category_ids": {
@@ -5619,8 +6237,10 @@
               {
                 "enum": [
                   "jobsdb",
+                  "jobstreet_sg",
                   "ctgoodjobs",
                   "offertoday",
+                  "linkedin",
                   "manual"
                 ],
                 "type": "string"
@@ -5690,6 +6310,11 @@
       },
       "JobSearchRequestSchema": {
         "properties": {
+          "fold_duplicates": {
+            "default": true,
+            "title": "Fold Duplicates",
+            "type": "boolean"
+          },
           "include_facets": {
             "default": true,
             "title": "Include Facets",
@@ -5871,6 +6496,36 @@
       "JobWithCompanySchema": {
         "description": "Governed Job Browser card contract.",
         "properties": {
+          "alternate_sources": {
+            "items": {
+              "$ref": "#/components/schemas/AlternateJobSourceSchema"
+            },
+            "title": "Alternate Sources",
+            "type": "array"
+          },
+          "canonical_employer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canonical Employer Id"
+          },
+          "company_industry_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Industry Code"
+          },
           "company_name": {
             "anyOf": [
               {
@@ -5882,6 +6537,22 @@
             ],
             "title": "Company Name"
           },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "currency_inferred": {
+            "default": false,
+            "title": "Currency Inferred",
+            "type": "boolean"
+          },
           "description": {
             "anyOf": [
               {
@@ -5892,6 +6563,32 @@
               }
             ],
             "title": "Description"
+          },
+          "effective_salary_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Salary Currency"
+          },
+          "employer_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "direct",
+                  "agency"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employer Kind"
           },
           "employment_type": {
             "anyOf": [
@@ -5994,6 +6691,28 @@
             ],
             "title": "Location"
           },
+          "normalized_monthly_salary_max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normalized Monthly Salary Max"
+          },
+          "normalized_monthly_salary_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normalized Monthly Salary Min"
+          },
           "posted_date": {
             "anyOf": [
               {
@@ -6038,6 +6757,17 @@
             ],
             "title": "Salary Min"
           },
+          "salary_period": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary Period"
+          },
           "salary_range": {
             "anyOf": [
               {
@@ -6055,6 +6785,17 @@
             },
             "title": "Source Classification Paths",
             "type": "array"
+          },
+          "source_site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Site"
           },
           "title": {
             "title": "Title",
@@ -6399,7 +7140,9 @@
             "enum": [
               "jobsdb",
               "ctgoodjobs",
-              "offertoday"
+              "offertoday",
+              "jobstreet_sg",
+              "linkedin"
             ],
             "title": "Source Site",
             "type": "string"
@@ -7485,7 +8228,9 @@
             "enum": [
               "jobsdb",
               "ctgoodjobs",
-              "offertoday"
+              "offertoday",
+              "jobstreet_sg",
+              "linkedin"
             ],
             "title": "Source Site",
             "type": "string"
@@ -7535,21 +8280,23 @@
           "strategy": {
             "anyOf": [
               {
-                "enum": [
-                  "fresh_profile",
-                  "reuse_open_browser"
-                ],
-                "type": "string"
+                "$ref": "#/components/schemas/ResumeStrategy"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Strategy"
+            ]
           }
         },
         "title": "ResumeCrawlJobRequest",
         "type": "object"
+      },
+      "ResumeStrategy": {
+        "enum": [
+          "fresh_profile",
+          "reuse_open_browser"
+        ],
+        "type": "string"
       },
       "RunAuthorityProjectionV1": {
         "additionalProperties": false,
@@ -8051,7 +8798,9 @@
             "enum": [
               "jobsdb",
               "ctgoodjobs",
-              "offertoday"
+              "offertoday",
+              "jobstreet_sg",
+              "linkedin"
             ],
             "title": "Selected Source",
             "type": "string"
@@ -9385,7 +10134,7 @@
     },
     "/api/companies": {
       "get": {
-        "description": "List all companies with pagination.",
+        "description": "List all companies with pagination and Canonical Employer / Industry / Country filters.",
         "operationId": "list_companies_api_companies_get",
         "parameters": [
           {
@@ -9412,6 +10161,58 @@
               "default": "pending",
               "title": "Status",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "employer_kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "direct",
+                    "agency"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Employer Kind"
+            }
+          },
+          {
+            "in": "query",
+            "name": "industry_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Industry Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "country_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Country Code"
             }
           },
           {
@@ -9781,6 +10582,28 @@
         ]
       }
     },
+    "/api/companies/industries": {
+      "get": {
+        "description": "Return the full curated 2-level bilingual Company Industry Taxonomy tree.",
+        "operationId": "list_company_industries_api_companies_industries_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyIndustryTreeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Company Industries",
+        "tags": [
+          "companies"
+        ]
+      }
+    },
     "/api/companies/{company_id}": {
       "get": {
         "description": "Get a specific company by ID.",
@@ -9820,6 +10643,60 @@
           }
         },
         "summary": "Get Company",
+        "tags": [
+          "companies"
+        ]
+      }
+    },
+    "/api/companies/{company_id}/classification": {
+      "patch": {
+        "description": "Apply an immediate operator override for employer_kind and/or primary_industry_code.",
+        "operationId": "update_company_classification_api_companies__company_id__classification_patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyClassificationUpdateSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyProductSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Company Classification",
         "tags": [
           "companies"
         ]
@@ -11279,8 +12156,10 @@
                 {
                   "enum": [
                     "jobsdb",
+                    "jobstreet_sg",
                     "ctgoodjobs",
                     "offertoday",
+                    "linkedin",
                     "manual",
                     ""
                   ],
@@ -11292,6 +12171,104 @@
               ],
               "description": "Filter by job source site",
               "title": "Source Site"
+            }
+          },
+          {
+            "description": "Filter by two-letter country code (e.g. HK, SG)",
+            "in": "query",
+            "name": "country_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by two-letter country code (e.g. HK, SG)",
+              "title": "Country Code"
+            }
+          },
+          {
+            "description": "Filter by employer kind (direct or agency)",
+            "in": "query",
+            "name": "employer_kind",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "direct",
+                    "agency",
+                    ""
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by employer kind (direct or agency)",
+              "title": "Employer Kind"
+            }
+          },
+          {
+            "description": "Exclude recruitment agencies (Direct Employers Only)",
+            "in": "query",
+            "name": "direct_employers_only",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Exclude recruitment agencies (Direct Employers Only)",
+              "title": "Direct Employers Only"
+            }
+          },
+          {
+            "description": "Filter by Company Industry taxonomy code (L1 or L2)",
+            "in": "query",
+            "name": "company_industry_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by Company Industry taxonomy code (L1 or L2)",
+              "title": "Company Industry Code"
+            }
+          },
+          {
+            "description": "Filter by Company Industry taxonomy codes (L1 or L2)",
+            "in": "query",
+            "name": "company_industry_codes",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by Company Industry taxonomy codes (L1 or L2)",
+              "title": "Company Industry Codes"
             }
           },
           {
@@ -11569,7 +12546,25 @@
             }
           },
           {
-            "description": "Minimum salary (HKD)",
+            "description": "Effective salary currency for numeric salary bounds (e.g. HKD, SGD)",
+            "in": "query",
+            "name": "effective_salary_currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Effective salary currency for numeric salary bounds (e.g. HKD, SGD)",
+              "title": "Effective Salary Currency"
+            }
+          },
+          {
+            "description": "Minimum normalized monthly salary",
             "in": "query",
             "name": "salary_min",
             "required": false,
@@ -11583,12 +12578,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Minimum salary (HKD)",
+              "description": "Minimum normalized monthly salary",
               "title": "Salary Min"
             }
           },
           {
-            "description": "Maximum salary (HKD)",
+            "description": "Maximum normalized monthly salary",
             "in": "query",
             "name": "salary_max",
             "required": false,
@@ -11602,8 +12597,20 @@
                   "type": "null"
                 }
               ],
-              "description": "Maximum salary (HKD)",
+              "description": "Maximum normalized monthly salary",
               "title": "Salary Max"
+            }
+          },
+          {
+            "description": "Fold suspected cross-source duplicate listings",
+            "in": "query",
+            "name": "fold_duplicates",
+            "required": false,
+            "schema": {
+              "default": true,
+              "description": "Fold suspected cross-source duplicate listings",
+              "title": "Fold Duplicates",
+              "type": "boolean"
             }
           },
           {

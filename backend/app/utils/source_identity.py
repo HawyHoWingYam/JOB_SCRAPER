@@ -12,17 +12,19 @@ def strip_source_prefix(value: Any, source_site: Any) -> str:
     raw_value = str(value or "").strip()
     normalized_source = normalize_source_site(source_site)
     prefix = f"{normalized_source}:"
-    if raw_value.startswith(prefix):
-        return raw_value[len(prefix):]
+    if raw_value.lower().startswith(prefix):
+        return raw_value[len(prefix) :]
     return raw_value
 
 
 def build_compat_job_id(source_site: Any, source_job_id: Any) -> str:
     normalized_source = normalize_source_site(source_site)
     raw_source_job_id = strip_source_prefix(source_job_id, normalized_source)
-    if normalized_source == "ctgoodjobs":
-        return f"{normalized_source}:{raw_source_job_id}"
-    return raw_source_job_id
+    if not raw_source_job_id:
+        return ""
+    if normalized_source == "jobsdb":
+        return raw_source_job_id
+    return f"{normalized_source}:{raw_source_job_id}"
 
 
 def derive_source_job_id(source_site: Any, job_id: Any) -> str:
@@ -32,9 +34,11 @@ def derive_source_job_id(source_site: Any, job_id: Any) -> str:
 def build_compat_company_id(source_site: Any, source_company_id: Any) -> str:
     normalized_source = normalize_source_site(source_site)
     raw_source_company_id = strip_source_prefix(source_company_id, normalized_source)
-    if normalized_source == "ctgoodjobs":
-        return f"{normalized_source}:{raw_source_company_id}"
-    return raw_source_company_id
+    if not raw_source_company_id:
+        return ""
+    if normalized_source == "jobsdb":
+        return raw_source_company_id
+    return f"{normalized_source}:{raw_source_company_id}"
 
 
 def derive_source_company_id_from_compat(source_site: Any, company_id: Any) -> str:
@@ -79,4 +83,18 @@ def _derive_source_company_id_from_payload(source_site: str, raw_data: dict[str,
             or raw_data.get("company_id")
         )
 
-    return raw_data.get("advertiser_id") or raw_data.get("company_id")
+    if source_site == "linkedin":
+        return (
+            raw_data.get("company_id")
+            or raw_data.get("companyId")
+            or raw_data.get("organization_id")
+        )
+
+    advertiser = raw_data.get("advertiser")
+    advertiser_nested_id = advertiser.get("id") if isinstance(advertiser, dict) else None
+    return (
+        raw_data.get("advertiser_id")
+        or raw_data.get("advertiserId")
+        or advertiser_nested_id
+        or raw_data.get("company_id")
+    )

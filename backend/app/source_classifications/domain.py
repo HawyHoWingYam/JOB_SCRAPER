@@ -9,7 +9,8 @@ import re
 from typing import Any, Literal, Protocol
 
 
-SUPPORTED_SOURCE_SITES = ("jobsdb", "ctgoodjobs", "offertoday")
+from app.services.source_sites import SUPPORTED_SOURCE_SITES
+
 _SOURCE_CLASSIFICATION_TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 

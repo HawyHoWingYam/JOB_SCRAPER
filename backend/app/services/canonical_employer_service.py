@@ -1,0 +1,793 @@
+"""Canonical Employer grouping, agency detection, operator classification & duplicate folding.
+
+Implements ADR-0008 and ADR-0012:
+- Groups immutable Source-scoped ``Company`` rows across Sources and HK/SG onto one global
+  ``CanonicalEmployer`` without merging raw source company identities.
+- Detects known HK/SG recruitment agencies (``employer_kind = 'agency'``) so agency staffing
+  classifications never propagate onto client vacancies.
+- Applies operator industry and ``employer_kind`` overrides immediately with zero blocking
+  review queue and triggers best-effort Meilisearch resync for all linked source companies.
+- Folds suspected cross-source duplicate job postings non-destructively behind a primary card.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+import unicodedata
+from collections.abc import Mapping, Sequence
+from difflib import SequenceMatcher
+from typing import Any, Literal
+from uuid import UUID
+
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.data.company_industries import (
+    RECRUITMENT_STAFFING_L1_CODE,
+    get_industry_seed,
+    is_valid_industry_code,
+    reconcile_company_industry_taxonomy,
+)
+from app.models.canonical_employer import CanonicalEmployer, CompanyIndustry
+from app.models.company import Company
+from app.utils.time import utc_now
+
+logger = logging.getLogger(__name__)
+
+_UNSET = object()
+
+EmployerKind = Literal["direct", "agency"]
+
+_TRADEMARK_CHARS_RE = re.compile(r"[®™©]")
+_PAREN_QUALIFIERS_RE = re.compile(
+    r"\(\s*(?:"
+    r"hong\s*kong|hk|h\.k\.|singapore|sg|s\.g\.|"
+    r"hong\s*kong\s*(?:&|and)\s*singapore|hk\s*(?:&|and)\s*sg|"
+    r"pte\.?|ltd\.?|limited|inc\.?|corp\.?|"
+    r"香港|新加坡"
+    r")\s*\)",
+    re.IGNORECASE,
+)
+_CJK_SUFFIX_RE = re.compile(
+    r"(?:股份有限公司|有限公司|責任公司|香港|新加坡)\s*$"
+)
+_NON_WORD_RE = re.compile(r"[^\w\u4e00-\u9fff]+", re.UNICODE)
+_WHITESPACE_RE = re.compile(r"\s+")
+
+_TRAILING_LEGAL_SUFFIXES: tuple[str, ...] = (
+    "private limited",
+    "company limited",
+    "pte ltd",
+    "co ltd",
+    "sdn bhd",
+    "limited",
+    "ltd",
+    "incorporated",
+    "inc",
+    "corporation",
+    "corp",
+    "llc",
+    "llp",
+    "plc",
+    "gmbh",
+    "s a",
+    "b v",
+    "n v",
+    "pte",
+)
+
+_TRAILING_REGION_SUFFIXES: tuple[str, ...] = (
+    "hong kong",
+    "singapore",
+    "h k",
+    "s g",
+    "hk",
+    "sg",
+)
+
+_KNOWN_AGENCY_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(rf"(?<!\w){re.escape(brand)}(?!\w)", re.IGNORECASE)
+    for brand in (
+        "robert half",
+        "michael page",
+        "page personnel",
+        "pagegroup",
+        "page group",
+        "hays",
+        "randstad",
+        "adecco",
+        "kelly services",
+        "kellyservices",
+        "persolkelly",
+        "persol",
+        "manpower",
+        "manpowergroup",
+        "korn ferry",
+        "egon zehnder",
+        "spencer stuart",
+        "russell reynolds",
+        "heidrick & struggles",
+        "heidrick and struggles",
+        "robert walters",
+        "walters people",
+        "ambition",
+        "spring professional",
+        "recruit express",
+        "recruitfirst",
+        "recruit first",
+        "searchasia",
+        "search asia",
+        "jac recruitment",
+        "morgan mckinley",
+        "hudson",
+        "boyden",
+        "eames consulting",
+        "phaidon international",
+        "selby jennings",
+        "teksystems",
+        "allegis",
+        "kforce",
+        "charterhouse",
+        "connectedgroup",
+        "connected group",
+        "links international",
+        "bo le associates",
+        "peoplesearch",
+        "people search",
+        "good job creations",
+        "gmp recruitment",
+        "trust recruit",
+        "scientec",
+        "cornerstone global partners",
+        "elliott scott",
+        "taylor root",
+        "frazer jones",
+        "brewer morris",
+        "pure search",
+        "hydrogen group",
+        "nicoll curtin",
+        "aston carter",
+        "aerotek",
+        "akkodis",
+        "lee hecht harrison",
+        "reeracoen",
+        "achieve group",
+    )
+)
+
+_AGENCY_NAME_KEYWORD_RE = re.compile(
+    r"(?:"
+    r"\brecruitment\b|\brecruiting\b|\brecruiter(?:s)?\b|\bstaffing\b|"
+    r"\bexecutive\s+search\b|\bheadhunt(?:ing|er|ers)?\b|"
+    r"\btalent\s+acquisition\s+agency\b|\btalent\s+search\b|"
+    r"\bmanpower\s+services\b|\bpersonnel\s+(?:consultancy|agency)\b|"
+    r"\bemployment\s+agency\b|\bplacement\s+agency\b|"
+    r"\bsearch\s*(?:&|and)\s*selection\b|"
+    r"人力資源顧問|獵頭|招聘顧問|職業介紹所|人事顧問"
+    r")",
+    re.IGNORECASE,
+)
+
+_AGENCY_INDUSTRY_HINT_RE = re.compile(
+    r"(?:"
+    r"\brecruitment\b|\brecruiting\b|\bstaffing\b|\bexecutive\s+search\b|"
+    r"\bemployment\s+agency\b|\bheadhunt(?:ing)?\b|"
+    r"人力資源顧問|招聘顧問|職業介紹所"
+    r")",
+    re.IGNORECASE,
+)
+
+_SOURCE_INDUSTRY_HINT_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bfintech\b|金融科技", re.IGNORECASE), "fintech_financial_services"),
+    (re.compile(r"\binsurance\b|保險", re.IGNORECASE), "fintech_insurance"),
+    (re.compile(r"\binvestment\s+bank|投資銀行", re.IGNORECASE), "banking_investment_ib"),
+    (re.compile(r"\basset\s+management|\bwealth\s+management|資產管理", re.IGNORECASE), "banking_asset_management"),
+    (re.compile(r"\bbank(?:ing)?\b|銀行", re.IGNORECASE), "banking_retail_commercial"),
+    (re.compile(r"\bfinancial\s+services\b|金融服務", re.IGNORECASE), "fintech_financial_services"),
+    (re.compile(r"\bcyber\s*security\b|網絡安全", re.IGNORECASE), "tech_cybersecurity"),
+    (re.compile(r"\bartificial\s+intelligence\b|\bmachine\s+learning\b|人工智能", re.IGNORECASE), "ai_generative_ml"),
+    (re.compile(r"\bcloud\b|\bdata\s+cent(?:re|er)\b|雲端", re.IGNORECASE), "ai_cloud_infrastructure"),
+    (re.compile(r"\bsaas\b|\bsoftware\b|\binformation\s+technology\b|\bit\b|資訊科技|軟件", re.IGNORECASE), "technology_software"),
+    (re.compile(r"\be-?commerce\b|電子商貿|電商", re.IGNORECASE), "ecom_marketplaces"),
+    (re.compile(r"\bretail\b|\bluxury\b|零售", re.IGNORECASE), "ecom_omnichannel_retail"),
+    (re.compile(r"\bfmcg\b|\bconsumer\s+goods\b|快速消費品", re.IGNORECASE), "ecom_fmcg_consumer"),
+    (re.compile(r"\btelecom(?:munication)?s?\b|電訊", re.IGNORECASE), "telecommunications"),
+    (re.compile(r"\baccount(?:ing|ancy)\b|\baudit\b|會計|審計", re.IGNORECASE), "prof_accounting_audit"),
+    (re.compile(r"\blegal\b|\blaw\s+firm\b|法律|律師", re.IGNORECASE), "prof_legal_compliance"),
+    (re.compile(r"\bconsult(?:ing|ancy)\b|顧問", re.IGNORECASE), "consulting_professional_services"),
+    (re.compile(r"\bpharma|\bbiotech|製藥|生物科技", re.IGNORECASE), "health_pharma_biotech"),
+    (re.compile(r"\bhealthcare\b|\bmedical\b|\bhospital\b|醫療", re.IGNORECASE), "healthcare_biotech"),
+    (re.compile(r"\bproperty\b|\breal\s+estate\b|地產|物業", re.IGNORECASE), "property_real_estate"),
+    (re.compile(r"\bconstruction\b|\bengineering\b|建築|工程", re.IGNORECASE), "prop_construction_infra"),
+    (re.compile(r"\blogistics\b|\bsupply\s+chain\b|\bfreight\b|\bshipping\b|物流|航運", re.IGNORECASE), "logistics_supply_chain"),
+    (re.compile(r"\bsemiconductor\b|半導體", re.IGNORECASE), "mfg_semiconductors"),
+    (re.compile(r"\bmanufactur(?:ing|er)\b|\belectronics\b|製造", re.IGNORECASE), "manufacturing_hardware"),
+    (re.compile(r"\bgaming\b|\bvideo\s+game|遊戲", re.IGNORECASE), "media_gaming_esports"),
+    (re.compile(r"\bmedia\b|\bentertainment\b|\badvertising\b|媒體|娛樂", re.IGNORECASE), "media_gaming_entertainment"),
+    (re.compile(r"\bhospitality\b|\bhotel\b|\btravel\b|\btourism\b|\bfood\s*(?:&|and)\s*beverage\b|酒店|餐飲|旅遊", re.IGNORECASE), "hospitality_travel"),
+    (re.compile(r"\beducation\b|\buniversity\b|\bschool\b|\bedtech\b|教育", re.IGNORECASE), "education_edtech"),
+    (re.compile(r"\benergy\b|\butilit(?:y|ies)\b|\brenewable\b|能源|電力", re.IGNORECASE), "energy_sustainability"),
+    (re.compile(r"\bgovernment\b|\bpublic\s+sector\b|\bngo\b|\bnon-?profit\b|\bcharity\b|政府|非牟利", re.IGNORECASE), "public_sector_ngo"),
+)
+
+_TITLE_NOISE_RE = re.compile(
+    r"[\(\[\【]\s*(?:urgent|immediate|immediately\s+available|hk|sg|hong\s*kong|singapore|m/f|f/m|hybrid|remote|5\s*days?)\s*[\)\]\】]",
+    re.IGNORECASE,
+)
+_SENIOR_LEVEL_TOKENS = frozenset(
+    {"senior", "sr", "lead", "principal", "staff", "head", "director", "vp", "chief", "manager"}
+)
+_JUNIOR_LEVEL_TOKENS = frozenset(
+    {"junior", "jr", "intern", "internship", "graduate", "trainee", "entry"}
+)
+
+
+def normalize_employer_name(name: str | None) -> str:
+    """Normalize an employer display name into a stable brand-grouping key.
+
+    Strips legal suffixes (``Ltd``, ``Limited``, ``Pte Ltd``, ``Inc``, ``Corp``,
+    ``有限公司``) and HK/SG regional qualifiers so HK and SG entities of the same
+    multinational share one global ``CanonicalEmployer``.
+    """
+    text = unicodedata.normalize("NFKC", str(name or "")).strip()
+    if not text:
+        return ""
+
+    text = _TRADEMARK_CHARS_RE.sub(" ", text)
+    text = _PAREN_QUALIFIERS_RE.sub(" ", text)
+    text = text.replace("&", " and ")
+
+    # Iteratively strip trailing CJK legal/regional suffixes while keeping a non-empty base.
+    while True:
+        stripped = _CJK_SUFFIX_RE.sub("", text).strip()
+        if stripped and stripped != text:
+            text = stripped
+        else:
+            break
+
+    text = _NON_WORD_RE.sub(" ", text.lower())
+    text = _WHITESPACE_RE.sub(" ", text).strip()
+    if not text:
+        return ""
+
+    # Iteratively peel trailing legal and HK/SG regional tokens without emptying the key.
+    suffixes = _TRAILING_LEGAL_SUFFIXES + _TRAILING_REGION_SUFFIXES
+    changed = True
+    while changed:
+        changed = False
+        for suffix in suffixes:
+            token = f" {suffix}"
+            if text.endswith(token):
+                candidate = text[: -len(token)].strip()
+                if candidate:
+                    text = candidate
+                    changed = True
+                    break
+
+    return text
+
+
+def detect_agency_kind(
+    name: str | None,
+    industry_hint: str | None = None,
+) -> EmployerKind:
+    """Classify an employer as ``agency`` or ``direct`` from known HK/SG agency patterns."""
+    raw_name = unicodedata.normalize("NFKC", str(name or "")).strip()
+    if raw_name:
+        if _AGENCY_NAME_KEYWORD_RE.search(raw_name):
+            return "agency"
+        for pattern in _KNOWN_AGENCY_PATTERNS:
+            if pattern.search(raw_name):
+                return "agency"
+
+    raw_hint = unicodedata.normalize("NFKC", str(industry_hint or "")).strip()
+    if raw_hint and _AGENCY_INDUSTRY_HINT_RE.search(raw_hint):
+        return "agency"
+
+    return "direct"
+
+
+def map_source_industry_label_to_code(
+    industry_hint: str | None,
+    *,
+    employer_kind: EmployerKind = "direct",
+) -> str | None:
+    """Best-effort map a raw Source Industry Label into the 2-level taxonomy."""
+    if employer_kind == "agency":
+        return RECRUITMENT_STAFFING_L1_CODE
+
+    raw_hint = unicodedata.normalize("NFKC", str(industry_hint or "")).strip()
+    if not raw_hint:
+        return None
+    if is_valid_industry_code(raw_hint):
+        return raw_hint
+    for pattern, code in _SOURCE_INDUSTRY_HINT_RULES:
+        if pattern.search(raw_hint):
+            return code
+    return None
+
+
+def effective_job_industry_code(
+    canonical_employer: CanonicalEmployer | None,
+) -> str | None:
+    """Return the Company Industry code allowed to project onto client vacancies (ADR-0012).
+
+    Recruitment agencies NEVER propagate their staffing-sector classification onto client jobs.
+    """
+    if canonical_employer is None:
+        return None
+    if canonical_employer.employer_kind == "agency":
+        return None
+    return canonical_employer.primary_industry_code
+
+
+def _table_exists(db: Session, table_name: str) -> bool:
+    connection = db.connection()
+    return bool(sa_inspect(connection).has_table(table_name))
+
+
+def _resolve_seeded_industry_code(db: Session, code: str | None) -> str | None:
+    if not code or not is_valid_industry_code(code):
+        return None
+    if not _table_exists(db, CompanyIndustry.__tablename__):
+        return None
+    existing = db.get(CompanyIndustry, code)
+    if existing is not None:
+        return code
+    return None
+
+
+def resolve_or_create_canonical_employer(
+    db: Session,
+    company: Company,
+    *,
+    auto_commit: bool = False,
+) -> CanonicalEmployer | None:
+    """Link a Source-scoped ``Company`` row to its global ``CanonicalEmployer`` non-destructively."""
+    if not _table_exists(db, CanonicalEmployer.__tablename__):
+        return None
+
+    if company.canonical_employer_id is not None:
+        existing = db.get(CanonicalEmployer, company.canonical_employer_id)
+        if existing is not None:
+            return existing
+
+    normalized_key = normalize_employer_name(company.name)
+    if not normalized_key:
+        normalized_key = f"company:{company.id or company.company_id}"
+
+    detected_kind = detect_agency_kind(company.name, company.industry)
+    mapped_industry = _resolve_seeded_industry_code(
+        db,
+        map_source_industry_label_to_code(
+            company.industry,
+            employer_kind=detected_kind,
+        ),
+    )
+
+    employer = (
+        db.query(CanonicalEmployer)
+        .filter(CanonicalEmployer.normalized_key == normalized_key)
+        .one_or_none()
+    )
+
+    if employer is None:
+        canonical_name = str(company.name or "").strip() or normalized_key
+        candidate = CanonicalEmployer(
+            canonical_name=canonical_name,
+            normalized_key=normalized_key,
+            employer_kind=detected_kind,
+            primary_industry_code=mapped_industry,
+            industry_override_by_operator=False,
+            employer_kind_override_by_operator=False,
+            ai_description=company.ai_description,
+            ai_description_updated_at=company.ai_description_updated_at,
+        )
+        try:
+            with db.begin_nested():
+                db.add(candidate)
+                db.flush()
+            employer = candidate
+        except IntegrityError:
+            employer = (
+                db.query(CanonicalEmployer)
+                .filter(CanonicalEmployer.normalized_key == normalized_key)
+                .one()
+            )
+    else:
+        if not employer.ai_description and company.ai_description:
+            employer.ai_description = company.ai_description
+            employer.ai_description_updated_at = company.ai_description_updated_at
+        if (
+            not employer.employer_kind_override_by_operator
+            and employer.employer_kind != "agency"
+            and detected_kind == "agency"
+        ):
+            employer.employer_kind = "agency"
+            if (
+                not employer.industry_override_by_operator
+                and employer.primary_industry_code is None
+                and mapped_industry is not None
+            ):
+                employer.primary_industry_code = mapped_industry
+        elif (
+            not employer.industry_override_by_operator
+            and employer.primary_industry_code is None
+            and mapped_industry is not None
+        ):
+            employer.primary_industry_code = mapped_industry
+
+    company.canonical_employer_id = employer.id
+    if auto_commit:
+        db.commit()
+        db.refresh(employer)
+    else:
+        db.flush()
+    return employer
+
+
+def _sync_canonical_employer_jobs_best_effort(
+    db: Session,
+    canonical_employer_id: UUID,
+) -> None:
+    linked_ids = [
+        row[0]
+        for row in db.query(Company.id)
+        .filter(
+            Company.canonical_employer_id == canonical_employer_id,
+            Company.is_deleted.is_(False),
+        )
+        .all()
+    ]
+    if not linked_ids:
+        return
+    try:
+        from app.search.meilisearch_service import sync_company_jobs_best_effort
+    except ImportError:
+        logger.debug("Meilisearch service unavailable during canonical employer sync")
+        return
+
+    for linked_company_id in linked_ids:
+        try:
+            sync_company_jobs_best_effort(db, linked_company_id)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Best-effort Meilisearch resync failed for company %s: %s",
+                linked_company_id,
+                exc,
+            )
+
+
+def update_employer_classification(
+    db: Session,
+    *,
+    company_id_or_canonical_id: UUID,
+    primary_industry_code: Any = _UNSET,
+    employer_kind: Any = _UNSET,
+    operator_override: bool = True,
+    trigger_search_sync: bool = True,
+) -> tuple[CanonicalEmployer, Company | None]:
+    """Update ``employer_kind`` and/or ``primary_industry_code`` immediately (no review queue)."""
+    company = (
+        db.query(Company)
+        .filter(
+            Company.id == company_id_or_canonical_id,
+            Company.is_deleted.is_(False),
+        )
+        .first()
+    )
+    employer: CanonicalEmployer | None = None
+    if company is not None:
+        employer = resolve_or_create_canonical_employer(db, company, auto_commit=False)
+    else:
+        employer = db.get(CanonicalEmployer, company_id_or_canonical_id)
+        if employer is not None:
+            company = (
+                db.query(Company)
+                .filter(
+                    Company.canonical_employer_id == employer.id,
+                    Company.is_deleted.is_(False),
+                )
+                .order_by(Company.created_at.asc(), Company.id.asc())
+                .first()
+            )
+
+    if employer is None:
+        raise LookupError("Company or CanonicalEmployer not found")
+
+    if employer_kind is not _UNSET:
+        normalized_kind = str(employer_kind or "").strip().lower()
+        if normalized_kind not in {"direct", "agency"}:
+            raise ValueError("employer_kind must be 'direct' or 'agency'")
+        employer.employer_kind = normalized_kind
+        if operator_override:
+            employer.employer_kind_override_by_operator = True
+
+    if primary_industry_code is not _UNSET:
+        if primary_industry_code is None or str(primary_industry_code).strip() == "":
+            employer.primary_industry_code = None
+        else:
+            normalized_code = str(primary_industry_code).strip()
+            db_industry = (
+                db.get(CompanyIndustry, normalized_code)
+                if _table_exists(db, CompanyIndustry.__tablename__)
+                else None
+            )
+            if db_industry is None:
+                if is_valid_industry_code(normalized_code):
+                    if _table_exists(db, CompanyIndustry.__tablename__):
+                        reconcile_company_industry_taxonomy(db)
+                        db.flush()
+                else:
+                    raise ValueError(
+                        f"Unknown company industry code: {normalized_code}"
+                    )
+            employer.primary_industry_code = normalized_code
+        if operator_override:
+            employer.industry_override_by_operator = True
+
+    employer.updated_at = utc_now()
+    db.commit()
+    db.refresh(employer)
+    if company is not None:
+        db.refresh(company)
+
+    if trigger_search_sync:
+        _sync_canonical_employer_jobs_best_effort(db, employer.id)
+
+    return employer, company
+
+
+def _extract_attr(item: Any, key: str, default: Any = None) -> Any:
+    if isinstance(item, Mapping):
+        return item.get(key, default)
+    return getattr(item, key, default)
+
+
+def _normalize_job_title(title: str | None) -> str:
+    text = unicodedata.normalize("NFKC", str(title or "")).strip()
+    if not text:
+        return ""
+    text = _TITLE_NOISE_RE.sub(" ", text)
+    text = _NON_WORD_RE.sub(" ", text.lower())
+    return _WHITESPACE_RE.sub(" ", text).strip()
+
+
+def _titles_are_suspected_duplicates(
+    left_norm: str,
+    right_norm: str,
+    *,
+    threshold: float,
+) -> tuple[bool, float]:
+    if not left_norm or not right_norm:
+        return False, 0.0
+    if left_norm == right_norm:
+        return True, 1.0
+
+    left_tokens = set(left_norm.split())
+    right_tokens = set(right_norm.split())
+    if (
+        (left_tokens & _SENIOR_LEVEL_TOKENS and right_tokens & _JUNIOR_LEVEL_TOKENS)
+        or (right_tokens & _SENIOR_LEVEL_TOKENS and left_tokens & _JUNIOR_LEVEL_TOKENS)
+    ):
+        return False, 0.0
+
+    ratio = SequenceMatcher(None, left_norm, right_norm).ratio()
+    union = left_tokens | right_tokens
+    jaccard = len(left_tokens & right_tokens) / len(union) if union else 0.0
+    similarity = max(ratio, jaccard)
+    return similarity >= threshold, round(similarity, 4)
+
+
+def _extract_employer_bucket(item: Any) -> str | None:
+    canonical_id = _extract_attr(item, "canonical_employer_id")
+    company_obj = _extract_attr(item, "company")
+    if canonical_id is None and company_obj is not None:
+        canonical_id = _extract_attr(company_obj, "canonical_employer_id")
+    if canonical_id is not None and str(canonical_id).strip():
+        return f"ce:{canonical_id}"
+
+    company_name = (
+        _extract_attr(item, "canonical_employer_name")
+        or _extract_attr(item, "company_name")
+        or (_extract_attr(company_obj, "name") if company_obj is not None else None)
+    )
+    normalized_company = normalize_employer_name(company_name)
+    if normalized_company:
+        return f"name:{normalized_company}"
+    return None
+
+
+def _build_alternate_source_entry(item: Any, *, similarity: float) -> dict[str, Any]:
+    raw_id = _extract_attr(item, "id")
+    return {
+        "id": str(raw_id) if raw_id is not None else None,
+        "job_id": _extract_attr(item, "job_id"),
+        "source_site": str(_extract_attr(item, "source_site") or "jobsdb").strip().lower(),
+        "title": _extract_attr(item, "title"),
+        "country_code": str(_extract_attr(item, "country_code") or "HK").strip().upper(),
+        "original_job_url": _extract_attr(item, "original_job_url"),
+        "similarity": similarity,
+    }
+
+
+def _serialize_folded_primary(
+    item: Any,
+    *,
+    alternate_sources: list[dict[str, Any]],
+) -> dict[str, Any]:
+    if isinstance(item, Mapping):
+        payload = dict(item)
+        payload["alternate_sources"] = list(alternate_sources)
+        payload["suspected_duplicates"] = list(alternate_sources)
+        return payload
+
+    raw_id = _extract_attr(item, "id")
+    company_obj = _extract_attr(item, "company")
+    canonical_id = _extract_attr(item, "canonical_employer_id")
+    if canonical_id is None and company_obj is not None:
+        canonical_id = _extract_attr(company_obj, "canonical_employer_id")
+    return {
+        "job": item,
+        "id": str(raw_id) if raw_id is not None else None,
+        "job_id": _extract_attr(item, "job_id"),
+        "source_site": str(_extract_attr(item, "source_site") or "jobsdb").strip().lower(),
+        "title": _extract_attr(item, "title"),
+        "country_code": str(_extract_attr(item, "country_code") or "HK").strip().upper(),
+        "company_name": (
+            _extract_attr(item, "company_name")
+            or (_extract_attr(company_obj, "name") if company_obj is not None else None)
+        ),
+        "canonical_employer_id": str(canonical_id) if canonical_id is not None else None,
+        "original_job_url": _extract_attr(item, "original_job_url"),
+        "alternate_sources": list(alternate_sources),
+        "suspected_duplicates": list(alternate_sources),
+    }
+
+
+def fold_suspected_cross_source_duplicates(
+    jobs: Sequence[Any],
+    *,
+    title_similarity_threshold: float = 0.84,
+) -> list[dict[str, Any]]:
+    """Non-destructively fold suspected cross-source duplicate jobs behind one primary item.
+
+    A job is folded behind an earlier primary job only when ALL of the following hold:
+    - Same ``canonical_employer_id`` (or same normalized company name when unlinked)
+    - Same ``country_code`` (HK and SG postings are never folded together)
+    - Different ``source_site`` (cross-source duplicate association)
+    - Normalized title similarity >= ``title_similarity_threshold``
+    """
+    clusters: list[dict[str, Any]] = []
+
+    for job in jobs:
+        source_site = str(_extract_attr(job, "source_site") or "jobsdb").strip().lower()
+        country_code = str(_extract_attr(job, "country_code") or "HK").strip().upper()
+        employer_bucket = _extract_employer_bucket(job)
+        normalized_title = _normalize_job_title(_extract_attr(job, "title"))
+
+        matched_cluster: dict[str, Any] | None = None
+        matched_similarity = 0.0
+
+        if employer_bucket and normalized_title:
+            for cluster in clusters:
+                if (
+                    cluster["employer_bucket"] != employer_bucket
+                    or cluster["country_code"] != country_code
+                    or source_site in cluster["source_sites"]
+                ):
+                    continue
+                is_dup, similarity = _titles_are_suspected_duplicates(
+                    cluster["normalized_title"],
+                    normalized_title,
+                    threshold=title_similarity_threshold,
+                )
+                if is_dup and similarity > matched_similarity:
+                    matched_cluster = cluster
+                    matched_similarity = similarity
+
+        if matched_cluster is not None:
+            matched_cluster["source_sites"].add(source_site)
+            matched_cluster["alternates"].append(
+                _build_alternate_source_entry(job, similarity=matched_similarity)
+            )
+        else:
+            clusters.append(
+                {
+                    "primary": job,
+                    "employer_bucket": employer_bucket,
+                    "country_code": country_code,
+                    "normalized_title": normalized_title,
+                    "source_sites": {source_site},
+                    "alternates": [],
+                }
+            )
+
+    return [
+        _serialize_folded_primary(
+            cluster["primary"],
+            alternate_sources=cluster["alternates"],
+        )
+        for cluster in clusters
+    ]
+
+
+class CanonicalEmployerService:
+    """Service facade for Canonical Employer resolution, overrides, and duplicate folding."""
+
+    def __init__(self, db: Session):
+        self.db = db
+
+    def resolve_or_create(
+        self,
+        company: Company,
+        *,
+        auto_commit: bool = False,
+    ) -> CanonicalEmployer | None:
+        return resolve_or_create_canonical_employer(
+            self.db,
+            company,
+            auto_commit=auto_commit,
+        )
+
+    def update_classification(
+        self,
+        *,
+        company_id_or_canonical_id: UUID,
+        primary_industry_code: Any = _UNSET,
+        employer_kind: Any = _UNSET,
+        operator_override: bool = True,
+        trigger_search_sync: bool = True,
+    ) -> tuple[CanonicalEmployer, Company | None]:
+        return update_employer_classification(
+            self.db,
+            company_id_or_canonical_id=company_id_or_canonical_id,
+            primary_industry_code=primary_industry_code,
+            employer_kind=employer_kind,
+            operator_override=operator_override,
+            trigger_search_sync=trigger_search_sync,
+        )
+
+    @staticmethod
+    def normalize_name(name: str | None) -> str:
+        return normalize_employer_name(name)
+
+    @staticmethod
+    def detect_kind(
+        name: str | None,
+        industry_hint: str | None = None,
+    ) -> EmployerKind:
+        return detect_agency_kind(name, industry_hint=industry_hint)
+
+    @staticmethod
+    def fold_duplicates(
+        jobs: Sequence[Any],
+        *,
+        title_similarity_threshold: float = 0.84,
+    ) -> list[dict[str, Any]]:
+        return fold_suspected_cross_source_duplicates(
+            jobs,
+            title_similarity_threshold=title_similarity_threshold,
+        )
+
+    @staticmethod
+    def get_industry_labels(code: str | None) -> tuple[str | None, str | None]:
+        seed = get_industry_seed(code)
+        if seed is None:
+            return None, None
+        return seed.name_en, seed.name_zh_hk
+
+
+__all__ = [
+    "CanonicalEmployerService",
+    "EmployerKind",
+    "detect_agency_kind",
+    "effective_job_industry_code",
+    "fold_suspected_cross_source_duplicates",
+    "map_source_industry_label_to_code",
+    "normalize_employer_name",
+    "resolve_or_create_canonical_employer",
+    "update_employer_classification",
+]

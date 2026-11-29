@@ -72,11 +72,11 @@ async function fetchCompaniesList(
     searchParams.set('employer_kind', params.employerKind);
   }
   if (params.country !== 'all') {
-    searchParams.set('country', params.country);
+    searchParams.set('country_code', params.country);
   }
   const industryFilter = params.industryL2 || params.industryL1;
   if (industryFilter) {
-    searchParams.set('industry', industryFilter);
+    searchParams.set('industry_code', industryFilter);
   }
 
   const data = (await apiFetchJson(
@@ -333,11 +333,10 @@ export function useUpdateCompanyClassificationMutation(
       employer: CanonicalEmployerView;
       payload: CompanyClassificationPayload;
     }): Promise<CompanyClassificationResponse | null> => {
+      // Matches CompanyClassificationUpdateSchema (extra="forbid") strictly.
       const requestBody: CompanyClassificationPayload = {
-        ...payload,
-        ...(employer.canonicalEmployerId
-          ? { canonical_employer_id: employer.canonicalEmployerId }
-          : {}),
+        employer_kind: payload.employer_kind,
+        primary_industry_code: payload.primary_industry_code,
       };
       return (await apiFetchJson(
         apiPath(
@@ -357,18 +356,10 @@ export function useUpdateCompanyClassificationMutation(
         serverResponse?.primary_industry_code !== undefined
           ? serverResponse.primary_industry_code
           : payload.primary_industry_code;
-      const effectiveL1Code =
-        serverResponse?.industry_l1_code !== undefined
-          ? serverResponse.industry_l1_code
-          : payload.industry_l1_code;
-      const effectiveL2Code =
-        serverResponse?.industry_l2_code !== undefined
-          ? serverResponse.industry_l2_code
-          : payload.industry_l2_code;
       const resolved = resolveIndustry(catalog, {
         primaryCode: effectivePrimaryCode,
-        l1Code: effectiveL1Code,
-        l2Code: effectiveL2Code,
+        l1Code: serverResponse?.industry_l1_code,
+        l2Code: serverResponse?.industry_l2_code,
         l1Label: serverResponse?.industry_l1_label,
         l2Label: serverResponse?.industry_l2_label,
         primaryLabel: serverResponse?.primary_industry_label,
@@ -392,7 +383,14 @@ export function useUpdateCompanyClassificationMutation(
           employer_kind: effectiveKind,
           primary_industry_code: resolved.primaryIndustryCode,
           primary_industry_label:
-            resolved.l2Label ?? resolved.l1Label ?? serverResponse?.primary_industry_label ?? null,
+            resolved.l2Label ??
+            resolved.l1Label ??
+            serverResponse?.primary_industry_label ??
+            null,
+          primary_industry_label_zh_hk:
+            serverResponse?.primary_industry_label_zh_hk ??
+            record.primary_industry_label_zh_hk ??
+            null,
           industry_l1_code: resolved.l1Code,
           industry_l1_label: resolved.l1Label,
           industry_l2_code: resolved.l2Code,
@@ -402,7 +400,16 @@ export function useUpdateCompanyClassificationMutation(
               ? `${resolved.l1Label} › ${resolved.l2Label}`
               : resolved.l1Label ?? resolved.l2Label ?? null,
           industry_override_by_operator:
-            serverResponse?.industry_override_by_operator ?? true,
+            serverResponse?.industry_override_by_operator ??
+            Boolean(resolved.primaryIndustryCode),
+          employer_kind_override_by_operator:
+            serverResponse?.employer_kind_override_by_operator ?? true,
+          ...(Array.isArray(serverResponse?.grouped_sources)
+            ? { grouped_sources: serverResponse.grouped_sources }
+            : {}),
+          ...(Array.isArray(serverResponse?.countries)
+            ? { countries: serverResponse.countries }
+            : {}),
           updated_at: serverResponse?.updated_at ?? new Date().toISOString(),
         };
       };

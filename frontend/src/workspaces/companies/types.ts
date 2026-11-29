@@ -1,6 +1,12 @@
 import type { components } from '@/api/generated/schema';
 
 export type CompanyProductDto = components['schemas']['CompanyProductSchema'];
+export type CompanyIndustryNodeDto =
+  components['schemas']['CompanyIndustryNodeSchema'];
+export type CompanyIndustryTreeResponse =
+  components['schemas']['CompanyIndustryTreeResponse'];
+export type CompanyClassificationUpdateRequest =
+  components['schemas']['CompanyClassificationUpdateSchema'];
 
 export type EmployerKind = 'direct' | 'agency';
 export type CompanyStatusFilter = 'all' | 'ready' | 'pending';
@@ -18,11 +24,21 @@ export interface LinkedSourceCompany {
   job_count?: number | null;
 }
 
-export interface RawCompanyRecord extends CompanyProductDto {
+export interface RawCompanyRecord
+  extends Omit<
+    CompanyProductDto,
+    | 'employer_kind'
+    | 'countries'
+    | 'grouped_sources'
+    | 'job_count'
+    | 'industry_override_by_operator'
+    | 'employer_kind_override_by_operator'
+  > {
   canonical_employer_id?: string | null;
   canonical_employer_name?: string | null;
-  employer_kind?: string | null;
+  employer_kind?: EmployerKind | string | null;
   source_site?: string | null;
+  grouped_sources?: string[] | null;
   source_sites?: string[] | null;
   country_code?: string | null;
   country_codes?: string[] | null;
@@ -32,11 +48,13 @@ export interface RawCompanyRecord extends CompanyProductDto {
   active_job_count?: number | null;
   primary_industry_code?: string | null;
   primary_industry_label?: string | null;
+  primary_industry_label_zh_hk?: string | null;
   industry_l1_code?: string | null;
   industry_l1_label?: string | null;
   industry_l2_code?: string | null;
   industry_l2_label?: string | null;
   industry_override_by_operator?: boolean | null;
+  employer_kind_override_by_operator?: boolean | null;
   classification_overridden?: boolean | null;
   operator_override?: boolean | null;
   linked_companies?: LinkedSourceCompany[] | null;
@@ -79,6 +97,7 @@ export interface CanonicalEmployerView {
   primaryIndustryCode: string | null;
   rawIndustryText: string | null;
   industryOverrideByOperator: boolean;
+  employerKindOverrideByOperator: boolean;
   aiDescription: string | null;
   aiDescriptionUpdatedAt: string | null;
   website: string | null;
@@ -138,23 +157,25 @@ export interface CompanyEnrichmentDescriptionResult {
 export interface CompanyClassificationPayload {
   employer_kind: EmployerKind;
   primary_industry_code: string | null;
-  industry_l1_code: string | null;
-  industry_l2_code: string | null;
-  industry_override_by_operator: boolean;
-  canonical_employer_id?: string | null;
 }
 
 export interface CompanyClassificationResponse {
   id?: string;
   canonical_employer_id?: string | null;
-  employer_kind?: string | null;
+  canonical_employer_name?: string | null;
+  employer_kind?: EmployerKind | string | null;
   primary_industry_code?: string | null;
   primary_industry_label?: string | null;
+  primary_industry_label_zh_hk?: string | null;
   industry_l1_code?: string | null;
   industry_l1_label?: string | null;
   industry_l2_code?: string | null;
   industry_l2_label?: string | null;
   industry_override_by_operator?: boolean | null;
+  employer_kind_override_by_operator?: boolean | null;
+  grouped_sources?: string[] | null;
+  countries?: string[] | null;
+  job_count?: number | null;
   updated_at?: string | null;
 }
 

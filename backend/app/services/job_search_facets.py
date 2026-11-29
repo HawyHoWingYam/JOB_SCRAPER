@@ -11,6 +11,7 @@ from app.models.source_job_attributes import (
     JobSourceClassificationPathNode,
 )
 from app.schemas.job_search import (
+    ALWAYS_VISIBLE_FACET_SOURCES,
     JOB_ORIGIN_LABELS,
     JobSearchFacetsSchema,
     JobSearchFacetOptionSchema,
@@ -192,6 +193,11 @@ class JobSearchFacets:
                 .all()
             )
             counts = {source_site: count for source_site, count in count_rows}
+        selected_sources = {
+            layer.structured_filters.source_site
+            for layer in scope.layers
+            if layer.structured_filters.source_site
+        }
         return [
             JobSearchFacetOptionSchema(
                 id=source_site,
@@ -201,6 +207,11 @@ class JobSearchFacets:
             )
             for order, (source_site, label) in enumerate(
                 JOB_ORIGIN_LABELS.items(), start=1
+            )
+            if (
+                source_site in ALWAYS_VISIBLE_FACET_SOURCES
+                or counts.get(source_site, 0) > 0
+                or source_site in selected_sources
             )
         ]
 
