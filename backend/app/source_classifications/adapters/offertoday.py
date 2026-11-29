@@ -406,6 +406,7 @@ class OfferTodaySourceClassificationAdapter:
         http_status = getattr(result, "http_status", None)
         passed = (
             isinstance(response_payload, dict)
+            and response_payload.get("code") == 0
             and (http_status is None or 200 <= int(http_status) < 300)
             and request_payload.get("jobFunctionCodes") == [category_code]
         )

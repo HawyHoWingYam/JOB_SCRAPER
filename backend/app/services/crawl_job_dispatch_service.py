@@ -47,6 +47,7 @@ from app.scraper.manual_action import (
     RESUME_STRATEGY_REUSE_OPEN_BROWSER,
     ResumeStrategy,
     SUPPORTED_RESUME_STRATEGIES,
+    derive_source_browser_profile_path,
     normalize_manual_action_payload,
 )
 from app.utils.time import utc_now
@@ -56,6 +57,26 @@ from app.workflows.prefect_runtime import (
 )
 
 logger = logging.getLogger(__name__)
+
+def _resolve_source_browser_defaults(
+    source_site: str | None,
+) -> tuple[str | None, str | None]:
+    normalized_source = str(source_site or "").strip().lower()
+    if normalized_source == "offertoday":
+        return (
+            settings.offertoday_headed_browser_channel,
+            settings.offertoday_headed_browser_user_data_dir,
+        )
+    if normalized_source in {"jobsdb", "jobstreet_sg", "ctgoodjobs", "linkedin"}:
+        return (
+            settings.jobsdb_headed_browser_channel,
+            derive_source_browser_profile_path(
+                normalized_source,
+                settings.jobsdb_headed_browser_user_data_dir,
+            ),
+        )
+    return None, None
+
 
 class ActiveManualDetailCrawlConflict(RuntimeError):
     pass
@@ -565,6 +586,9 @@ class CrawlJobDispatchService:
             raise RuntimeError("Crawl job is not resumable from its latest event")
 
         latest_event_payload = dict(latest_event.payload or {})
+        default_browser_channel, default_browser_profile_path = (
+            _resolve_source_browser_defaults(crawl_job.source_site)
+        )
         manual_action = normalize_manual_action_payload(
             latest_event_payload.get("manual_action"),
             source_site=crawl_job.source_site,
@@ -573,8 +597,8 @@ class CrawlJobDispatchService:
                 or crawl_job.request_payload
                 or {}
             ),
-            default_browser_channel=settings.jobsdb_headed_browser_channel,
-            default_browser_profile_path=settings.jobsdb_headed_browser_user_data_dir,
+            default_browser_channel=default_browser_channel,
+            default_browser_profile_path=default_browser_profile_path,
         )
         if not manual_action.get("resume_supported"):
             raise RuntimeError("Crawl job manual action does not support resume")

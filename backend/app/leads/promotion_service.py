@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 from uuid import UUID
 
@@ -28,6 +28,7 @@ from app.services.canonical_employer_service import (
     normalize_employer_name,
     resolve_or_create_canonical_employer,
 )
+from app.utils.data_mapper import parse_salary_range
 from app.utils.salary_currency import (
     SUPPORTED_SALARY_CURRENCIES,
     resolve_effective_salary_and_monthly,
@@ -97,12 +98,18 @@ def _strip_tz(value: datetime | None) -> datetime | None:
     if value is None:
         return None
     if value.tzinfo is not None:
-        return value.replace(tzinfo=None)
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
     return value
 
 
 def _normalize_override_value(field_name: str, value: Any) -> Any:
     if value is None:
+        if field_name == "title":
+            raise LeadPromotionError(
+                "TITLE_REQUIRED",
+                "Job title cannot be empty",
+                status_code=422,
+            )
         return None
     if field_name == "country_code":
         cleaned = str(value).strip().upper()
@@ -249,7 +256,84 @@ class LeadPromotionService:
             )
 
         effective_overrides = None if auto_promoted else (overrides or None)
+        if effective_overrides:
+            # Validate FK overrides BEFORE mutating the attached ORM lead object so
+            # SQLAlchemy autoflush never triggers an unhandled FK IntegrityError (500).
+            if "matched_company_id" in effective_overrides:
+                candidate_company_id = _normalize_override_value(
+                    "matched_company_id", effective_overrides["matched_company_id"]
+                )
+                if candidate_company_id is not None:
+                    with self.db.no_autoflush:
+                        company_exists = (
+                            self.db.query(Company.id)
+                            .filter(
+                                Company.id == candidate_company_id,
+                                Company.is_deleted.is_(False),
+                            )
+                            .one_or_none()
+                        )
+                    if company_exists is None:
+                        raise LeadPromotionError(
+                            "MATCHED_COMPANY_NOT_FOUND",
+                            f"Company {candidate_company_id} was not found",
+                            status_code=422,
+                        )
+            if "matched_canonical_employer_id" in effective_overrides:
+                candidate_employer_id = _normalize_override_value(
+                    "matched_canonical_employer_id",
+                    effective_overrides["matched_canonical_employer_id"],
+                )
+                if candidate_employer_id is not None:
+                    with self.db.no_autoflush:
+                        employer_exists = self.db.get(
+                            CanonicalEmployer, candidate_employer_id
+                        )
+                    if employer_exists is None:
+                        raise LeadPromotionError(
+                            "MATCHED_CANONICAL_EMPLOYER_NOT_FOUND",
+                            f"CanonicalEmployer {candidate_employer_id} was not found",
+                            status_code=422,
+                        )
+
         operator_edited_fields = self._apply_overrides(lead, effective_overrides)
+
+        if not str(lead.title or "").strip():
+            raise LeadPromotionError(
+                "TITLE_REQUIRED",
+                "Job title cannot be empty",
+                status_code=422,
+            )
+
+        if effective_overrides:
+            has_company_id_override = "matched_company_id" in effective_overrides
+            has_employer_id_override = (
+                "matched_canonical_employer_id" in effective_overrides
+            )
+            if (
+                "company_name" in effective_overrides
+                and not has_company_id_override
+                and not has_employer_id_override
+            ):
+                lead.matched_company_id = None
+                lead.matched_canonical_employer_id = None
+            elif has_company_id_override and not has_employer_id_override:
+                lead.matched_canonical_employer_id = None
+            elif has_employer_id_override and not has_company_id_override:
+                lead.matched_company_id = None
+
+            if (
+                "salary_range" in effective_overrides
+                and "salary_min" not in effective_overrides
+                and "salary_max" not in effective_overrides
+            ):
+                parsed_min, parsed_max, parsed_currency = parse_salary_range(
+                    lead.salary_range
+                )
+                lead.salary_min = parsed_min
+                lead.salary_max = parsed_max
+                if "salary_currency" not in effective_overrides:
+                    lead.salary_currency = parsed_currency
 
         if (
             lead.salary_min is not None
@@ -274,8 +358,7 @@ class LeadPromotionService:
 
         company = self._resolve_or_create_company(lead)
         lead.matched_company_id = company.id
-        if company.canonical_employer_id is not None:
-            lead.matched_canonical_employer_id = company.canonical_employer_id
+        lead.matched_canonical_employer_id = company.canonical_employer_id
 
         country_code = _infer_country_code(lead.country_code, lead.location)
         lead.country_code = country_code

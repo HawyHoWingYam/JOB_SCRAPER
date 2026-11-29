@@ -36,6 +36,7 @@ from app.scraper.manual_action import (
     RESUME_STRATEGY_REUSE_OPEN_BROWSER,
     ManualActionRequiredError,
     build_session_recovery_manual_action,
+    derive_source_browser_profile_path,
     resolve_manual_action_cdp_connect_host,
 )
 from app.scraper.proxy_rotation import (
@@ -90,7 +91,10 @@ class CTGoodJobsBrowserPageScraper:
         self.page_content_fetcher = page_content_fetcher
         self.sync_page_content_fetcher = sync_page_content_fetcher
         self.browser_channel = browser_channel or settings.jobsdb_headed_browser_channel
-        self.user_data_dir = user_data_dir or settings.jobsdb_headed_browser_user_data_dir
+        self.user_data_dir = user_data_dir or derive_source_browser_profile_path(
+            "ctgoodjobs",
+            settings.jobsdb_headed_browser_user_data_dir,
+        )
         self.executable_path = executable_path or settings.jobsdb_headed_browser_executable_path
         self.navigation_timeout_ms = (
             navigation_timeout_ms
@@ -114,6 +118,7 @@ class CTGoodJobsBrowserPageScraper:
         self._resolved_user_data_dir: Path | None = None
         self._profile_scope = PROFILE_SCOPE_FIXED
         self._stale_profile_retry_attempted = False
+        self._manual_action_raised = False
 
     async def __aenter__(self):
         if self.page_content_fetcher is None and self.sync_page_content_fetcher is None:
@@ -138,13 +143,20 @@ class CTGoodJobsBrowserPageScraper:
             finally:
                 self._executor.shutdown(wait=True)
                 self._executor = None
+                exited_for_manual_action = self._manual_action_raised or (
+                    exc_type is not None
+                    and issubclass(exc_type, ManualActionRequiredError)
+                )
                 if (
                     self._profile_scope in {PROFILE_SCOPE_FRESH, PROFILE_SCOPE_OPERATION}
                     and self._resolved_user_data_dir is not None
+                    and not (
+                        self._profile_scope == PROFILE_SCOPE_FRESH
+                        and exited_for_manual_action
+                    )
                     and (
-                        exc_type is None
+                        not exited_for_manual_action
                         or self.request_payload.get("cleanup_profile_on_manual_action") is True
-                        or not issubclass(exc_type, ManualActionRequiredError)
                     )
                 ):
                     try:
@@ -327,11 +339,13 @@ class CTGoodJobsBrowserPageScraper:
                         lease=self._proxy_lease,
                     )
                 return html
+            except ManualActionRequiredError:
+                self._manual_action_raised = True
+                raise
             except (
                 CTGoodJobsFetchError,
                 CTGoodJobsTerminalUnavailableError,
                 CrawlCancellationRequested,
-                ManualActionRequiredError,
             ):
                 raise
             except Exception as exc:

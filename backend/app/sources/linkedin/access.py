@@ -59,6 +59,7 @@ def classify_linkedin_guest_response(
     html: str | None,
     *,
     kind: Literal["search", "detail"] = "search",
+    start_offset: int = 0,
 ) -> PublicAccessEvidence | None:
     """Classify LinkedIn guest endpoint responses for access blocks, authwalls, or empty-DOM anomalies.
 
@@ -136,6 +137,8 @@ def classify_linkedin_guest_response(
         return generic_evidence
 
     if normalized_status == 200 and not has_guest_dom:
+        if kind == "search" and int(start_offset or 0) > 0:
+            return None
         reason = (
             "linkedin_empty_markup"
             if not html_text.strip()

@@ -4,6 +4,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.crawl_modes import normalize_source_site
@@ -89,7 +90,10 @@ class ScraperPacingSettingsService:
 
     @staticmethod
     def normalize_supported_source(source_site: str) -> str:
-        normalized = normalize_source_site(source_site)
+        raw = str(source_site or "").strip()
+        if not raw:
+            raise ValueError("Unsupported scraper pacing source: source_site cannot be empty")
+        normalized = normalize_source_site(raw)
         if normalized not in SUPPORTED_SOURCE_SITES:
             raise ValueError(f"Unsupported scraper pacing source: {source_site}")
         return normalized
@@ -159,13 +163,22 @@ class ScraperPacingSettingsService:
     ) -> ScraperPacingSettings:
         if row is not None:
             return row
-        row = ScraperPacingSettings(
+        candidate = ScraperPacingSettings(
             source_site=source,
             **DEFAULT_DETAIL_PACING.model_dump(),
         )
-        self.db.add(row)
-        self.db.flush()
-        return row
+        try:
+            with self.db.begin_nested():
+                self.db.add(candidate)
+                self.db.flush()
+            return candidate
+        except IntegrityError:
+            existing = (
+                self.db.query(ScraperPacingSettings)
+                .filter(ScraperPacingSettings.source_site == source)
+                .one()
+            )
+            return existing
 
     @staticmethod
     def _resolved_from_row(row: ScraperPacingSettings) -> ResolvedDetailPacing:

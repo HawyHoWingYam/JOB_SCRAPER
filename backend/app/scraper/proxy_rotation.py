@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from collections import deque
+from collections import OrderedDict, deque
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -91,19 +91,30 @@ def _normalize_proxy_url(value: str | None) -> str:
 
 
 def redact_proxy_url(proxy_url: str | None) -> str:
-    """Redact any embedded userinfo credentials before logging or serializing."""
+    """Redact any embedded userinfo credentials, query, and fragment before logging or serializing."""
 
     raw = str(proxy_url or "").strip()
     if not raw:
         return ""
     has_scheme = "://" in raw
     candidate = raw if has_scheme else f"http://{raw}"
+    scheme, remainder = candidate.split("://", 1)
+    slash_index = remainder.find("/")
+    authority = remainder if slash_index == -1 else remainder[:slash_index]
+    rest = "" if slash_index == -1 else remainder[slash_index:]
+    had_userinfo = "@" in authority
+    if had_userinfo:
+        host_part = authority.rsplit("@", 1)[-1]
+        redacted_authority = f"***@{host_part}"
+    else:
+        redacted_authority = authority
+    sanitized = f"{scheme}://{redacted_authority}{rest}"
     try:
-        parsed = urlsplit(candidate)
+        parsed = urlsplit(sanitized)
     except ValueError:
-        if "@" in raw:
-            host_part = raw.rsplit("@", 1)[-1]
-            return f"http://***@{host_part}"
+        if had_userinfo:
+            safe_authority = redacted_authority.split("?", 1)[0].split("#", 1)[0]
+            return f"{scheme}://{safe_authority}"
         return "***"
 
     netloc = parsed.netloc
@@ -112,9 +123,7 @@ def redact_proxy_url(proxy_url: str | None) -> str:
         redacted_netloc = f"***@{host_part}"
     else:
         redacted_netloc = netloc
-    return urlunsplit(
-        (parsed.scheme, redacted_netloc, parsed.path, parsed.query, parsed.fragment)
-    )
+    return urlunsplit((parsed.scheme, redacted_netloc, parsed.path, "", ""))
 
 
 def _parse_provider_auth_header(value: str | None) -> dict[str, str]:
@@ -359,6 +368,8 @@ class StickySessionProxyProvider:
 
 
 class ProxyPoolApiProvider:
+    MAX_CACHED_RAW_PROXIES = 1024
+
     def __init__(
         self,
         *,
@@ -377,7 +388,7 @@ class ProxyPoolApiProvider:
         self.request_headers = dict(request_headers or {})
         self.provider_name = provider_name
         self.timeout_s = max(float(timeout_s), 1.0)
-        self._raw_proxies_by_lease_id: dict[str, str] = {}
+        self._raw_proxies_by_lease_id: OrderedDict[str, str] = OrderedDict()
 
     async def acquire_lease(self) -> ProxyLease:
         response = await self._request("GET", self.get_path)
@@ -403,6 +414,9 @@ class ProxyPoolApiProvider:
             },
         )
         self._raw_proxies_by_lease_id[lease.lease_id] = raw_proxy
+        self._raw_proxies_by_lease_id.move_to_end(lease.lease_id)
+        while len(self._raw_proxies_by_lease_id) > self.MAX_CACHED_RAW_PROXIES:
+            self._raw_proxies_by_lease_id.popitem(last=False)
         return lease
 
     async def quarantine(self, lease: ProxyLease) -> None:
@@ -526,7 +540,15 @@ class InMemoryProxyHealthService:
         if state is None or state.quarantine_until is None:
             return False
         current_time = now or _utc_now()
-        return current_time < state.quarantine_until
+        if current_time < state.quarantine_until:
+            return True
+        state.quarantine_until = None
+        state.consecutive_challenges = 0
+        state.consecutive_network_failures = 0
+        state.consecutive_http_403_429_failures = 0
+        state.consecutive_block_outcomes = 0
+        state.recent_outcomes.clear()
+        return False
 
     def seconds_since_last_use(self, identity: str | None, *, now: datetime | None = None) -> float | None:
         state = self.get_state(identity)
@@ -699,6 +721,7 @@ class ProxySelectionPolicy:
         *,
         now: datetime | None = None,
     ) -> ProxyLease:
+        deprioritized_fallback: ProxyLease | None = None
         for _ in range(self.max_provider_attempts):
             lease = await provider.acquire_lease()
             if self.require_https_capable and not bool(lease.metadata.get("https_capable", False)):
@@ -716,9 +739,15 @@ class ProxySelectionPolicy:
                 ):
                     continue
             if lease.identity and health_service.should_deprioritize(lease.identity):
+                if deprioritized_fallback is None:
+                    deprioritized_fallback = lease
                 continue
             health_service.mark_lease_used(lease, now=now)
             return lease
+
+        if deprioritized_fallback is not None:
+            health_service.mark_lease_used(deprioritized_fallback, now=now)
+            return deprioritized_fallback
 
         source_label = "CTGoodJobs" if self.source_site == "ctgoodjobs" else self.source_site
         raise ProxyLeaseUnavailableError(
@@ -1049,11 +1078,10 @@ class SourceProxyRuntime:
             return
         try:
             await self.provider.quarantine(lease)
-        except Exception:
-            logger.exception(
-                "Failed to quarantine %s proxy lease: proxy=%s",
-                self.source_site,
-                redact_proxy_url(lease.proxy_url),
+        except Exception as exc:
+            logger.warning(
+                "Proxy quarantine API failed (%s)",
+                type(exc).__name__,
             )
 
 
@@ -1537,9 +1565,7 @@ def get_proxy_policy_summary(
                 ):
                     active_leases = 1
                 else:
-                    active_leases = runtime.health_service.count_active(
-                        now=current_time
-                    )
+                    active_leases = 0
             else:
                 active_leases = runtime.health_service.count_active(now=current_time)
 
@@ -1548,6 +1574,7 @@ def get_proxy_policy_summary(
             "mode": mode,
             "allowed_modes": allowed_modes,
             "configured": configured,
+            "rotating_pool_forbidden": source_site == "offertoday",
             "endpoint": (
                 _redact_proxy_endpoint_for_summary(raw_endpoint)
                 if configured

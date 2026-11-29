@@ -126,6 +126,8 @@ class Settings(BaseSettings):
         "app_secret_key",
         "anthropic_base_url",
         "anthropic_api_key",
+        "gemini_api_key",
+        "zhipu_api_key",
         "custom_api_key",
         "custom_base_url",
         "retrieval_api_url",

@@ -29,6 +29,7 @@ from app.crawl_modes import get_supported_crawl_modes
 from app.models.schedule import AutomationDeleteReview, ScrapeSchedule
 from app.utils.time import utc_now
 from app.workflows.schedule_sync import (
+    compute_next_run_at,
     remove_schedule_deployment,
     sync_schedule_deployment,
     validate_cron_expression,
@@ -68,6 +69,12 @@ class AutomationService:
             updated_at=now,
         )
         self._apply_configuration(automation, configuration)
+        automation.next_run_at = self._resolve_next_run_at(
+            lifecycle_state=automation.lifecycle_state,
+            cron_expression=automation.cron_expression,
+            timezone=automation.timezone,
+            now=now,
+        )
         try:
             self.db.add(automation)
             self.db.flush()
@@ -135,9 +142,15 @@ class AutomationService:
         if automation.lifecycle_state == "scope_review_required":
             automation.lifecycle_state = "paused"
         automation.scope_review_reason = None
-        automation.updated_at = utc_now()
-        automation.next_run_at = None
+        now = utc_now()
+        automation.updated_at = now
         self._apply_configuration(automation, configuration)
+        automation.next_run_at = self._resolve_next_run_at(
+            lifecycle_state=automation.lifecycle_state,
+            cron_expression=automation.cron_expression,
+            timezone=automation.timezone,
+            now=now,
+        )
         snapshot = self._snapshot(automation, configuration)
         return self._commit_current(
             automation,
@@ -356,7 +369,12 @@ class AutomationService:
         automation.lifecycle_state = target_state
         automation.is_active = target_state == "active"
         automation.archived_at = now if target_state == "archived" else None
-        automation.next_run_at = None
+        automation.next_run_at = self._resolve_next_run_at(
+            lifecycle_state=target_state,
+            cron_expression=automation.cron_expression,
+            timezone=automation.timezone,
+            now=now,
+        )
         automation.updated_at = now
         snapshot = self._snapshot(automation, configuration)
         return self._commit_current(
@@ -565,6 +583,20 @@ class AutomationService:
         if value.tzinfo is None or value.utcoffset() is None:
             return value.replace(tzinfo=UTC)
         return value.astimezone(UTC)
+
+    @staticmethod
+    def _resolve_next_run_at(
+        *,
+        lifecycle_state: str,
+        cron_expression: str,
+        timezone: str,
+        now: datetime | None = None,
+    ) -> datetime | None:
+        if lifecycle_state != "active":
+            return None
+        return AutomationService._aware_utc(
+            compute_next_run_at(cron_expression, timezone, now=now)
+        )
 
     @staticmethod
     def _token_hash(review_token: str) -> str:

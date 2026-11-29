@@ -8,7 +8,10 @@ from app.crawl_control.contracts import (
     QueryTargetSnapshotV1,
     SelectedClassificationSnapshotV1,
 )
-from app.crawl_control.dispatch_plan_contracts import ExecutionAuthorityV1
+from app.crawl_control.dispatch_plan_contracts import (
+    ExecutionAuthorityV1,
+    ExecutionResumeContextV1,
+)
 from app.crawl_control.errors import (
     DispatchPlanStaleError,
     ListingRunPageCapExceededError,
@@ -36,6 +39,7 @@ class ListingRuntimePlan:
     page_depth: int
     run_page_cap: int
     targets: tuple[ListingRuntimeTarget, ...]
+    resume_context: ExecutionResumeContextV1 | None = None
 
     def __post_init__(self) -> None:
         if not self.targets:
@@ -113,6 +117,7 @@ def build_listing_runtime_plan(
     authority: ExecutionAuthorityV1,
     *,
     expected_source_site: str,
+    resume_context: ExecutionResumeContextV1 | None = None,
 ) -> ListingRuntimePlan:
     snapshot = authority.dispatch_plan
     content = snapshot.content
@@ -171,4 +176,5 @@ def build_listing_runtime_plan(
         page_depth=content.listing_settings.page_depth,
         run_page_cap=content.listing_settings.run_page_cap,
         targets=targets,
+        resume_context=resume_context,
     )

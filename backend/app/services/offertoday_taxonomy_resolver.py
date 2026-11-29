@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+import logging
 from typing import Literal
 
 from sqlalchemy import select
@@ -17,6 +18,9 @@ from app.source_classifications.domain import (
     validate_executable_catalog,
 )
 from app.utils.time import utc_now
+
+
+logger = logging.getLogger(__name__)
 
 
 class OfferTodayTaxonomyUnavailableError(RuntimeError):
@@ -50,6 +54,7 @@ class OfferTodayTaxonomyResolver:
         self,
         *,
         refresh: bool = True,
+        allow_bundled_seed_fallback: bool = False,
     ) -> ResolvedOfferTodayTaxonomy:
         refresh_error: Exception | None = None
         if refresh:
@@ -57,35 +62,11 @@ class OfferTodayTaxonomyResolver:
                 catalog = self.adapter.discover_live()
                 validate_executable_catalog(catalog, self.adapter)
                 now = utc_now()
-                with self.db.begin_nested():
-                    SourceClassificationRegistry(self.db).synchronize_catalog(
-                        catalog,
-                        complete=True,
-                        compiler=self.adapter,
-                    )
-                    snapshot = self.db.scalar(
-                        select(OfferTodayTaxonomySnapshot).where(
-                            OfferTodayTaxonomySnapshot.fingerprint
-                            == catalog.fingerprint
-                        )
-                    )
-                    payload = {
-                        "normalized": catalog.normalized_payload(),
-                        "source": dict(catalog.source_payload),
-                    }
-                    if snapshot is None:
-                        snapshot = OfferTodayTaxonomySnapshot(
-                            fingerprint=catalog.fingerprint,
-                            catalog_payload=payload,
-                            provenance=dict(catalog.provenance),
-                            verified_at=now,
-                        )
-                        self.db.add(snapshot)
-                    else:
-                        snapshot.catalog_payload = payload
-                        snapshot.provenance = dict(catalog.provenance)
-                        snapshot.verified_at = now
-                    self.db.flush()
+                snapshot = self._persist_snapshot(
+                    catalog=catalog,
+                    provenance=dict(catalog.provenance),
+                    verified_at=now,
+                )
                 return ResolvedOfferTodayTaxonomy(
                     catalog=catalog,
                     fingerprint=catalog.fingerprint,
@@ -94,6 +75,11 @@ class OfferTodayTaxonomyResolver:
                 )
             except Exception as exc:
                 refresh_error = exc
+                logger.warning(
+                    "OfferToday live taxonomy refresh failed (%s): %s",
+                    type(exc).__name__,
+                    exc,
+                )
 
         snapshot = self.db.scalar(
             select(OfferTodayTaxonomySnapshot).order_by(
@@ -102,6 +88,8 @@ class OfferTodayTaxonomyResolver:
             )
         )
         if snapshot is None:
+            if allow_bundled_seed_fallback:
+                return self._seed_bundled_fallback(refresh_error=refresh_error)
             raise OfferTodayTaxonomyUnavailableError(
                 "OfferToday live taxonomy refresh failed and no verified snapshot exists"
             ) from refresh_error
@@ -127,6 +115,88 @@ class OfferTodayTaxonomyResolver:
             warning={
                 "code": "OFFERTODAY_TAXONOMY_STALE",
                 "message": "Live OfferToday taxonomy refresh failed; using the last verified snapshot",
+                "verified_at": verified_at.isoformat(),
+                "snapshot_fingerprint": snapshot.fingerprint,
+                "refresh_error_type": (
+                    type(refresh_error).__name__ if refresh_error is not None else "refresh_skipped"
+                ),
+            },
+        )
+
+    def _persist_snapshot(
+        self,
+        *,
+        catalog: DiscoveredCatalog,
+        provenance: dict[str, object],
+        verified_at: datetime,
+    ) -> OfferTodayTaxonomySnapshot:
+        with self.db.begin_nested():
+            SourceClassificationRegistry(self.db).synchronize_catalog(
+                catalog,
+                complete=True,
+                compiler=self.adapter,
+            )
+            snapshot = self.db.scalar(
+                select(OfferTodayTaxonomySnapshot).where(
+                    OfferTodayTaxonomySnapshot.fingerprint == catalog.fingerprint
+                )
+            )
+            payload = {
+                "normalized": catalog.normalized_payload(),
+                "source": dict(catalog.source_payload),
+            }
+            if snapshot is None:
+                snapshot = OfferTodayTaxonomySnapshot(
+                    fingerprint=catalog.fingerprint,
+                    catalog_payload=payload,
+                    provenance=dict(provenance),
+                    verified_at=verified_at,
+                )
+                self.db.add(snapshot)
+            else:
+                snapshot.catalog_payload = payload
+                snapshot.provenance = dict(provenance)
+                snapshot.verified_at = verified_at
+            self.db.flush()
+        return snapshot
+
+    def _seed_bundled_fallback(
+        self,
+        *,
+        refresh_error: Exception | None,
+    ) -> ResolvedOfferTodayTaxonomy:
+        bundled_adapter = OfferTodaySourceClassificationAdapter(live_discovery=False)
+        raw_catalog = bundled_adapter.discover()
+        validate_executable_catalog(raw_catalog, bundled_adapter)
+        provenance = {
+            **dict(raw_catalog.provenance),
+            "discovery": "bundled_seed_fallback",
+        }
+        catalog = DiscoveredCatalog.from_payloads(
+            normalized_payload=raw_catalog.normalized_payload(),
+            source_payload=dict(raw_catalog.source_payload),
+            provenance=provenance,
+        )
+        now = utc_now()
+        snapshot = self._persist_snapshot(
+            catalog=catalog,
+            provenance=provenance,
+            verified_at=now,
+        )
+        verified_at = self._aware_utc(snapshot.verified_at)
+        logger.warning(
+            "Seeded OfferToday taxonomy snapshot from bundled registry fallback (fingerprint=%s, refresh_error=%s)",
+            snapshot.fingerprint[:12],
+            type(refresh_error).__name__ if refresh_error is not None else "none",
+        )
+        return ResolvedOfferTodayTaxonomy(
+            catalog=catalog,
+            fingerprint=snapshot.fingerprint,
+            verified_at=verified_at,
+            freshness="stale",
+            warning={
+                "code": "OFFERTODAY_TAXONOMY_STALE",
+                "message": "Live OfferToday taxonomy refresh failed; seeded initial snapshot from bundled registry",
                 "verified_at": verified_at.isoformat(),
                 "snapshot_fingerprint": snapshot.fingerprint,
                 "refresh_error_type": (

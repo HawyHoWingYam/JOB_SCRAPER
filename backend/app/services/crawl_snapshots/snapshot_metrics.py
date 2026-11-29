@@ -708,7 +708,7 @@ def extract_snapshot_metrics(
         jobs_saved
         if detail_snapshot_cutoff_at is not None
         else _max_count(jobs_saved, detail_run_completed)
-        if normalized_source_site in {"ctgoodjobs", "jobsdb"}
+        if normalized_source_site in {"ctgoodjobs", "jobsdb", "jobstreet_sg"}
         else jobs_saved
     )
     detail_fetched = detail_fetched_count

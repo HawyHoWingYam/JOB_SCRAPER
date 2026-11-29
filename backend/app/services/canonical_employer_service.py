@@ -16,6 +16,7 @@ import logging
 import re
 import unicodedata
 from collections.abc import Mapping, Sequence
+from datetime import date, datetime
 from difflib import SequenceMatcher
 from typing import Any, Literal
 from uuid import UUID
@@ -32,6 +33,7 @@ from app.data.company_industries import (
 )
 from app.models.canonical_employer import CanonicalEmployer, CompanyIndustry
 from app.models.company import Company
+from app.utils.job_urls import build_job_url
 from app.utils.time import utc_now
 
 logger = logging.getLogger(__name__)
@@ -216,12 +218,47 @@ _TITLE_NOISE_RE = re.compile(
     r"[\(\[\【]\s*(?:urgent|immediate|immediately\s+available|hk|sg|hong\s*kong|singapore|m/f|f/m|hybrid|remote|5\s*days?)\s*[\)\]\】]",
     re.IGNORECASE,
 )
+_TITLE_NON_WORD_RE = re.compile(r"[^\w+#.\u4e00-\u9fff]+", re.UNICODE)
 _SENIOR_LEVEL_TOKENS = frozenset(
     {"senior", "sr", "lead", "principal", "staff", "head", "director", "vp", "chief", "manager"}
 )
 _JUNIOR_LEVEL_TOKENS = frozenset(
     {"junior", "jr", "intern", "internship", "graduate", "trainee", "entry"}
 )
+_SENIORITY_TIER_MAP: dict[str, str] = {
+    "intern": "intern",
+    "internship": "intern",
+    "graduate": "entry",
+    "trainee": "entry",
+    "entry": "entry",
+    "junior": "junior",
+    "jr": "junior",
+    "associate": "associate",
+    "mid": "mid",
+    "intermediate": "mid",
+    "senior": "senior",
+    "sr": "senior",
+    "staff": "staff",
+    "lead": "lead",
+    "principal": "principal",
+    "head": "head",
+    "manager": "manager",
+    "director": "director",
+    "vp": "vp",
+    "chief": "chief",
+}
+_LEVEL_TOKEN_MAP: dict[str, str] = {
+    "i": "1",
+    "ii": "2",
+    "iii": "3",
+    "iv": "4",
+    "v": "5",
+    "1": "1",
+    "2": "2",
+    "3": "3",
+    "4": "4",
+    "5": "5",
+}
 
 
 def normalize_employer_name(name: str | None) -> str:
@@ -551,8 +588,11 @@ def _normalize_job_title(title: str | None) -> str:
     if not text:
         return ""
     text = _TITLE_NOISE_RE.sub(" ", text)
-    text = _NON_WORD_RE.sub(" ", text.lower())
-    return _WHITESPACE_RE.sub(" ", text).strip()
+    # Retain technical symbols ('+', '#', '.') so C++ never collapses into C#
+    # and Node.js / .NET remain distinct.
+    text = _TITLE_NON_WORD_RE.sub(" ", text.lower())
+    tokens = [tok.rstrip(".") for tok in text.split() if tok.rstrip(".")]
+    return " ".join(tokens)
 
 
 def _titles_are_suspected_duplicates(
@@ -572,6 +612,36 @@ def _titles_are_suspected_duplicates(
         (left_tokens & _SENIOR_LEVEL_TOKENS and right_tokens & _JUNIOR_LEVEL_TOKENS)
         or (right_tokens & _SENIOR_LEVEL_TOKENS and left_tokens & _JUNIOR_LEVEL_TOKENS)
     ):
+        return False, 0.0
+
+    # Guard mismatched symbol-bearing technical tokens (e.g. C++ vs C#, F# vs C#).
+    left_symbol_tokens = {tok for tok in left_tokens if "+" in tok or "#" in tok}
+    right_symbol_tokens = {tok for tok in right_tokens if "+" in tok or "#" in tok}
+    if left_symbol_tokens != right_symbol_tokens:
+        return False, 0.0
+    left_dot_tokens = {tok for tok in left_tokens if "." in tok}
+    right_dot_tokens = {tok for tok in right_tokens if "." in tok}
+    if left_dot_tokens and right_dot_tokens and left_dot_tokens != right_dot_tokens:
+        return False, 0.0
+
+    # Guard mismatched seniority/tier tokens (e.g. Senior/Staff/Lead/Principal vs unmarked)
+    # and Roman/numeric level markers (I/II/III/1/2/3).
+    left_tiers = {
+        _SENIORITY_TIER_MAP[tok] for tok in left_tokens if tok in _SENIORITY_TIER_MAP
+    }
+    right_tiers = {
+        _SENIORITY_TIER_MAP[tok] for tok in right_tokens if tok in _SENIORITY_TIER_MAP
+    }
+    if left_tiers != right_tiers:
+        return False, 0.0
+
+    left_levels = {
+        _LEVEL_TOKEN_MAP[tok] for tok in left_tokens if tok in _LEVEL_TOKEN_MAP
+    }
+    right_levels = {
+        _LEVEL_TOKEN_MAP[tok] for tok in right_tokens if tok in _LEVEL_TOKEN_MAP
+    }
+    if left_levels != right_levels:
         return False, 0.0
 
     ratio = SequenceMatcher(None, left_norm, right_norm).ratio()
@@ -600,15 +670,31 @@ def _extract_employer_bucket(item: Any) -> str | None:
     return None
 
 
+def _format_optional_posted_date(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    cleaned = str(value).strip()
+    return cleaned or None
+
+
 def _build_alternate_source_entry(item: Any, *, similarity: float) -> dict[str, Any]:
     raw_id = _extract_attr(item, "id")
+    source_site = str(_extract_attr(item, "source_site") or "jobsdb").strip().lower()
+    job_id = _extract_attr(item, "job_id")
+    original_job_url = _extract_attr(item, "original_job_url") or build_job_url(
+        source_site, job_id
+    )
+    posted_date = _format_optional_posted_date(_extract_attr(item, "posted_date"))
     return {
         "id": str(raw_id) if raw_id is not None else None,
-        "job_id": _extract_attr(item, "job_id"),
-        "source_site": str(_extract_attr(item, "source_site") or "jobsdb").strip().lower(),
+        "job_id": job_id,
+        "source_site": source_site,
         "title": _extract_attr(item, "title"),
         "country_code": str(_extract_attr(item, "country_code") or "HK").strip().upper(),
-        "original_job_url": _extract_attr(item, "original_job_url"),
+        "original_job_url": original_job_url,
+        "posted_date": posted_date,
         "similarity": similarity,
     }
 
@@ -629,11 +715,13 @@ def _serialize_folded_primary(
     canonical_id = _extract_attr(item, "canonical_employer_id")
     if canonical_id is None and company_obj is not None:
         canonical_id = _extract_attr(company_obj, "canonical_employer_id")
+    source_site = str(_extract_attr(item, "source_site") or "jobsdb").strip().lower()
+    job_id = _extract_attr(item, "job_id")
     return {
         "job": item,
         "id": str(raw_id) if raw_id is not None else None,
-        "job_id": _extract_attr(item, "job_id"),
-        "source_site": str(_extract_attr(item, "source_site") or "jobsdb").strip().lower(),
+        "job_id": job_id,
+        "source_site": source_site,
         "title": _extract_attr(item, "title"),
         "country_code": str(_extract_attr(item, "country_code") or "HK").strip().upper(),
         "company_name": (
@@ -641,7 +729,9 @@ def _serialize_folded_primary(
             or (_extract_attr(company_obj, "name") if company_obj is not None else None)
         ),
         "canonical_employer_id": str(canonical_id) if canonical_id is not None else None,
-        "original_job_url": _extract_attr(item, "original_job_url"),
+        "original_job_url": _extract_attr(item, "original_job_url")
+        or build_job_url(source_site, job_id),
+        "posted_date": _format_optional_posted_date(_extract_attr(item, "posted_date")),
         "alternate_sources": list(alternate_sources),
         "suspected_duplicates": list(alternate_sources),
     }

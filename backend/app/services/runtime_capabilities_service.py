@@ -133,12 +133,45 @@ def _runtime_status(scope: str) -> dict[str, Any]:
     return status
 
 
+def _probe_meilisearch_health() -> dict[str, Any]:
+    url = str(getattr(settings, "meilisearch_url", "") or "").strip()
+    if not url:
+        return {
+            "available": False,
+            "configured": False,
+            "vector_support": False,
+            "reason": "meilisearch_not_configured",
+        }
+    try:
+        from app.search.meilisearch_service import MeilisearchSyncService
+
+        service = MeilisearchSyncService(timeout=1)
+        healthy = bool(service.is_available(force_check=True))
+        return {
+            "available": healthy,
+            "configured": True,
+            "url": service.url,
+            "index_name": service.index_name,
+            "embedding_backend": service.embedding_backend,
+            "vector_support": bool(service.has_vector_support),
+            "reason": None if healthy else "meilisearch_unavailable",
+        }
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "available": False,
+            "configured": True,
+            "vector_support": False,
+            "reason": f"meilisearch_unavailable:{type(exc).__name__}",
+        }
+
+
 def _in_process_capability() -> dict[str, Any]:
+    health = _probe_meilisearch_health()
     return {
-        "available": True,
-        "configured": True,
+        "available": bool(health.get("available", False)),
+        "configured": bool(health.get("configured", False)),
         "in_process": True,
-        "reason": None,
+        "reason": health.get("reason"),
     }
 
 
@@ -299,8 +332,15 @@ def _proxy_policy_capability() -> dict[str, Any]:
 
 
 def build_runtime_capabilities() -> dict[str, Any]:
-    retrieval = _in_process_capability()
-    recommendations = _in_process_capability()
+    meilisearch_health = _probe_meilisearch_health()
+    meili_available = bool(meilisearch_health.get("available", False))
+    retrieval = {
+        "available": meili_available,
+        "configured": bool(meilisearch_health.get("configured", False)),
+        "in_process": True,
+        "reason": meilisearch_health.get("reason"),
+    }
+    recommendations = dict(retrieval)
     orchestration = get_prefect_runtime_status()
     scheduler = {
         "engine": "prefect",
@@ -316,12 +356,21 @@ def build_runtime_capabilities() -> dict[str, Any]:
     }
 
     return {
+        "meilisearch": meilisearch_health,
         "search": {
-            "lexical": {"available": True, "reason": None},
+            "lexical": {
+                "available": True,
+                "meilisearch_available": meili_available,
+                "reason": None,
+            },
             "semantic": dict(retrieval),
             "hybrid": dict(retrieval),
             "export": {
-                "lexical": {"available": True, "reason": None},
+                "lexical": {
+                    "available": True,
+                    "meilisearch_available": meili_available,
+                    "reason": None,
+                },
                 "semantic": dict(retrieval),
                 "hybrid": dict(retrieval),
             },

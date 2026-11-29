@@ -1,21 +1,25 @@
 from __future__ import annotations
 
 import base64
+import inspect
 import json
 import logging
 import os
 import re
+import shlex
 import shutil
 import signal
 import sys
+from collections.abc import Sequence
 from pathlib import Path, PureWindowsPath
 import socket
 import subprocess
 import threading
 import time
 from typing import Any, Callable
-from urllib.error import URLError
-from urllib.request import urlopen
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 from uuid import UUID
 
 from fastapi import FastAPI, HTTPException
@@ -102,18 +106,55 @@ def _ensure_non_default_browser_profile(browser_profile_path: str) -> None:
         )
 
 
+def _allowed_host_browser_profile_roots() -> tuple[Path, ...]:
+    roots: list[Path] = []
+    seen: set[Path] = set()
+    for base in (Path.cwd(), Path(__file__).resolve().parents[1]):
+        for marker in (".host_browser_profiles", "runtime"):
+            candidate = (base / marker).resolve(strict=False)
+            if candidate not in seen:
+                seen.add(candidate)
+                roots.append(candidate)
+    for configured in (
+        settings.jobsdb_headed_browser_user_data_dir,
+        settings.offertoday_headed_browser_user_data_dir,
+    ):
+        raw = str(configured or "").strip()
+        if not raw:
+            continue
+        configured_path = Path(raw).expanduser().resolve(strict=False)
+        for root_candidate in (configured_path, configured_path.parent):
+            if root_candidate not in seen:
+                seen.add(root_candidate)
+                roots.append(root_candidate)
+    return tuple(roots)
+
+
+def _is_within_allowed_profile_roots(profile_path: Path) -> bool:
+    if ".." in profile_path.parts:
+        return False
+    resolved = profile_path.expanduser().resolve(strict=False)
+    for allowed_root in _allowed_host_browser_profile_roots():
+        if resolved != allowed_root and resolved.is_relative_to(allowed_root):
+            return True
+    return False
+
+
 def _resolve_host_browser_profile_path(browser_profile_path: str) -> Path:
     """Translate a container bind-mount path to the local host path.
 
     The API worker sees the repository's backend directory as ``/app`` while
-    the macOS helper sees it as ``<repo>/backend``. Keep the API-visible path
+    the host helper sees it as ``<repo>/backend``. Keep the API-visible path
     in the registry, but pass the local path to the browser process.
     """
 
     raw_path = Path(str(browser_profile_path or "").strip()).expanduser()
+    if ".." in raw_path.parts:
+        return raw_path
     if raw_path.exists() or raw_path.parent.exists():
         return raw_path
 
+    fallback_candidate: Path | None = None
     for marker in (".host_browser_profiles", "runtime"):
         try:
             marker_index = raw_path.parts.index(marker)
@@ -121,17 +162,33 @@ def _resolve_host_browser_profile_path(browser_profile_path: str) -> Path:
             continue
 
         suffix = raw_path.parts[marker_index + 1:]
-        if not suffix:
+        if not suffix or ".." in suffix:
             continue
         for root in (Path.cwd(), Path(__file__).resolve().parents[1]):
+            marker_root = (root / marker).resolve(strict=False)
             candidate = root / marker / Path(*suffix)
+            resolved_candidate = candidate.resolve(strict=False)
+            if resolved_candidate == marker_root or not resolved_candidate.is_relative_to(marker_root):
+                continue
             if candidate.exists() or candidate.parent.exists():
                 return candidate
-    return raw_path
+            if fallback_candidate is None and (
+                marker_root.exists() or root == Path(__file__).resolve().parents[1]
+            ):
+                fallback_candidate = candidate
+    return fallback_candidate or raw_path
 
 
 def _require_host_browser_profile_parent(profile_path: Path) -> None:
+    if ".." in profile_path.parts:
+        raise HTTPException(
+            status_code=409,
+            detail="Browser profile path contains invalid traversal segments.",
+        )
     if profile_path.parent.exists():
+        return
+    if _is_within_allowed_profile_roots(profile_path):
+        profile_path.parent.mkdir(parents=True, exist_ok=True)
         return
     raise HTTPException(
         status_code=409,
@@ -297,18 +354,43 @@ def _resolve_browser_executable(
     browser_channel: str,
     *,
     configured_executable_path: str | None = None,
+    platform_name: str | None = None,
 ) -> str | None:
     configured = str(configured_executable_path or "").strip()
     if configured:
         path = Path(configured).expanduser()
         return str(path) if path.is_file() and os.access(path, os.X_OK) else None
 
-    executable_path = _default_browser_executable(browser_channel)
+    resolved_platform = platform_name or sys.platform
+    executable_path = _default_browser_executable(
+        browser_channel,
+        platform_name=resolved_platform,
+    )
     if executable_path:
         return executable_path
     if _normalize_browser_channel(browser_channel) == "chromium":
-        return _playwright_chromium_executable()
+        playwright_executable = _playwright_chromium_executable()
+        if playwright_executable:
+            return playwright_executable
+        if resolved_platform.startswith("win") or (platform_name is None and os.name == "nt"):
+            for fallback_channel in ("msedge", "chrome"):
+                fallback_executable = _default_browser_executable(
+                    fallback_channel,
+                    platform_name=resolved_platform,
+                )
+                if fallback_executable:
+                    return fallback_executable
     return None
+
+
+def _configured_executable_path_for_source(source_site: str | None) -> str | None:
+    normalized_source = str(source_site or "").strip().lower()
+    if normalized_source == "offertoday":
+        return (
+            settings.offertoday_headed_browser_executable_path
+            or settings.jobsdb_headed_browser_executable_path
+        )
+    return settings.jobsdb_headed_browser_executable_path
 
 
 def launch_browser_process(
@@ -316,6 +398,7 @@ def launch_browser_process(
     browser_channel: str,
     browser_profile_path: str,
     blocked_url: str,
+    source_site: str | None = None,
     live_browser_registry: LiveBrowserRegistry | None = None,
     port_reserver: Callable[[], int] = reserve_remote_debugging_port,
     process_launcher: Callable[..., subprocess.Popen] = subprocess.Popen,
@@ -324,7 +407,7 @@ def launch_browser_process(
     _require_host_browser_profile_parent(host_profile_path)
     executable_path = _resolve_browser_executable(
         browser_channel,
-        configured_executable_path=settings.jobsdb_headed_browser_executable_path,
+        configured_executable_path=_configured_executable_path_for_source(source_site),
     )
     if not executable_path:
         raise HTTPException(
@@ -341,6 +424,7 @@ def launch_browser_process(
     logger.info(
         "manual_action_browser_launch",
         extra={
+            "source_site": source_site,
             "browser_channel": browser_channel,
             "browser_profile_path": browser_profile_path,
             "blocked_url": blocked_url,
@@ -354,6 +438,9 @@ def launch_browser_process(
             f"--user-data-dir={host_profile_path}",
             "--remote-debugging-address=127.0.0.1",
             f"--remote-debugging-port={debug_port}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--new-window",
             blocked_url,
         ],
         stdout=subprocess.DEVNULL,
@@ -387,6 +474,7 @@ def capture_manual_action_screenshot(
     browser_channel: str,
     browser_profile_path: str,
     blocked_url: str,
+    source_site: str | None = None,
     crawl_job_id: UUID | None = None,
     resume_strategy: str | None = None,
     live_browser_registry: LiveBrowserRegistry | None = None,
@@ -477,7 +565,7 @@ def capture_manual_action_screenshot(
         _require_host_browser_profile_parent(Path(launch_kwargs["user_data_dir"]))
         if browser_channel:
             launch_kwargs["channel"] = browser_channel
-        executable_path = settings.jobsdb_headed_browser_executable_path
+        executable_path = _configured_executable_path_for_source(source_site)
         if executable_path:
             launch_kwargs["executable_path"] = executable_path
 
@@ -497,44 +585,6 @@ def _list_browser_processes(
     *,
     process_runner: Callable[..., subprocess.CompletedProcess] = subprocess.run,
 ) -> list[dict[str, Any]]:
-    if os.name == "nt":
-        result = process_runner(
-            [
-                "powershell",
-                "-NoProfile",
-                "-Command",
-                (
-                    "Get-CimInstance Win32_Process -Filter "
-                    "\"Name='msedge.exe' OR Name='chrome.exe' OR Name='chromium.exe'\" | "
-                    "Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress"
-                ),
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode != 0 or not result.stdout.strip():
-            return []
-
-        payload = json.loads(result.stdout)
-        if isinstance(payload, dict):
-            payload = [payload]
-
-        return [
-            {
-                "pid": int(row.get("ProcessId")),
-                "name": str(row.get("Name") or ""),
-                "command_line": str(row.get("CommandLine") or ""),
-            }
-            for row in payload
-        ]
-
-    try:
-        import psutil
-    except ImportError:  # pragma: no cover - optional dependency after Stage 4
-        return []
-
-    processes: list[dict[str, Any]] = []
     browser_names = {
         "chrome",
         "google chrome",
@@ -544,22 +594,136 @@ def _list_browser_processes(
         "msedge",
         "microsoft edge",
     }
-    for process in psutil.process_iter(["pid", "name", "cmdline"]):
+    if os.name == "nt":
         try:
-            info = process.info
-        except (psutil.AccessDenied, psutil.NoSuchProcess) as exc:
-            raise RuntimeError("Browser process inspection is incomplete") from exc
-        name = str(info.get("name") or "")
-        if name.lower().removesuffix(".app") not in browser_names:
+            result = process_runner(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    (
+                        "Get-CimInstance Win32_Process -Filter "
+                        "\"Name='msedge.exe' OR Name='chrome.exe' OR Name='chromium.exe'\" | "
+                        "Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress"
+                    ),
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except OSError:
+            logger.warning("Windows browser process listing failed due to OSError")
+            return []
+        if result.returncode != 0 or not (result.stdout or "").strip():
+            return []
+
+        try:
+            payload = json.loads(result.stdout)
+        except (json.JSONDecodeError, ValueError, TypeError):
+            logger.warning("Windows browser process listing returned invalid JSON")
+            return []
+        if isinstance(payload, dict):
+            payload = [payload]
+        if not isinstance(payload, list):
+            return []
+
+        processes: list[dict[str, Any]] = []
+        for row in payload:
+            if not isinstance(row, dict) or row.get("ProcessId") is None:
+                continue
+            try:
+                pid = int(row["ProcessId"])
+            except (TypeError, ValueError):
+                continue
+            processes.append(
+                {
+                    "pid": pid,
+                    "name": str(row.get("Name") or ""),
+                    "command_line": str(row.get("CommandLine") or ""),
+                }
+            )
+        return processes
+
+    try:
+        import psutil
+    except ImportError:
+        psutil = None
+
+    if psutil is not None:
+        processes = []
+        for process in psutil.process_iter(["pid", "name", "cmdline"]):
+            try:
+                info = process.info
+            except (psutil.AccessDenied, psutil.NoSuchProcess) as exc:
+                raise RuntimeError("Browser process inspection is incomplete") from exc
+            name = str(info.get("name") or "")
+            if name.lower().removesuffix(".app") not in browser_names:
+                continue
+            command_line = info.get("cmdline")
+            if not command_line:
+                raise RuntimeError("Browser process command line is unavailable")
+            cmdline_tokens = [str(item) for item in command_line]
+            processes.append(
+                {
+                    "pid": int(info.get("pid")),
+                    "name": name,
+                    "cmdline": cmdline_tokens,
+                    "command_line": shlex.join(cmdline_tokens),
+                }
+            )
+        return processes
+
+    try:
+        result = process_runner(
+            ["ps", "-eo", "pid=,comm=,stat=,args="],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    except OSError:
+        logger.warning("POSIX browser process listing failed due to OSError")
+        return []
+    if result.returncode != 0 or not (result.stdout or "").strip():
+        return []
+
+    processes = []
+    for raw_line in result.stdout.splitlines():
+        line = raw_line.strip()
+        if not line:
             continue
-        command_line = info.get("cmdline")
-        if not command_line:
-            raise RuntimeError("Browser process command line is unavailable")
+        parts = line.split(None, 3)
+        if len(parts) < 3:
+            continue
+        try:
+            pid = int(parts[0])
+        except ValueError:
+            continue
+        comm = Path(parts[1]).name
+        stat = parts[2]
+        if stat.upper().startswith("Z"):
+            continue
+        args_str = parts[3] if len(parts) > 3 else ""
+        try:
+            cmdline_tokens = shlex.split(args_str) if args_str else []
+        except ValueError:
+            cmdline_tokens = args_str.split()
+        exe_name = Path(cmdline_tokens[0]).name if cmdline_tokens else comm
+        matched_name = next(
+            (
+                candidate
+                for candidate in (comm, exe_name)
+                if candidate.lower().removesuffix(".app") in browser_names
+            ),
+            None,
+        )
+        if matched_name is None:
+            continue
         processes.append(
             {
-                "pid": int(info.get("pid")),
-                "name": name,
-                "command_line": " ".join(str(item) for item in command_line),
+                "pid": pid,
+                "name": matched_name,
+                "cmdline": cmdline_tokens,
+                "command_line": args_str,
             }
         )
     return processes
@@ -588,11 +752,38 @@ def _kill_process(
     return True
 
 
-def _extract_user_data_dir_argument(command_line: str) -> str | None:
-    match = re.search(r'--user-data-dir=(?:"([^"]+)"|([^\s"]+))', str(command_line or ""), re.IGNORECASE)
-    if not match:
+def _extract_user_data_dir_argument(command_line: str | Sequence[str]) -> str | None:
+    if isinstance(command_line, (list, tuple)):
+        tokens = [str(item) for item in command_line]
+        for index, token in enumerate(tokens):
+            stripped = token.strip().strip('"').strip("'")
+            if stripped.lower().startswith("--user-data-dir="):
+                raw_value = stripped.split("=", 1)[1].strip().strip('"').strip("'")
+                normalized = normalize_browser_profile_path(raw_value)
+                return normalized or None
+            if stripped.lower() == "--user-data-dir" and index + 1 < len(tokens):
+                raw_value = tokens[index + 1].strip().strip('"').strip("'")
+                normalized = normalize_browser_profile_path(raw_value)
+                return normalized or None
         return None
-    raw_value = match.group(1) or match.group(2)
+
+    raw = str(command_line or "")
+    match = re.search(
+        r'"--user-data-dir=([^"]+)"|\'--user-data-dir=([^\']+)\'|--user-data-dir=(?:"([^"]+)"|\'([^\']+)\'|([^\s"\']+))',
+        raw,
+        re.IGNORECASE,
+    )
+    if match:
+        raw_value = next(group for group in match.groups() if group is not None)
+    else:
+        space_match = re.search(
+            r'--user-data-dir\s+(?:"([^"]+)"|\'([^\']+)\'|([^\s"\']+))',
+            raw,
+            re.IGNORECASE,
+        )
+        if not space_match:
+            return None
+        raw_value = next(group for group in space_match.groups() if group is not None)
     normalized = normalize_browser_profile_path(raw_value)
     return normalized or None
 
@@ -608,6 +799,16 @@ def _matching_profile_process_pids(
     if not normalized_profile:
         raise HTTPException(status_code=409, detail="Manual action is missing browser_profile_path")
 
+    chromium_names = {
+        "chromium",
+        "chromium-browser",
+        "chrome",
+        "google chrome",
+        "google chrome for testing",
+    }
+    if os.name == "nt":
+        chromium_names = chromium_names | {"msedge", "microsoft edge"}
+
     matched_pids: list[int] = []
     for process in processes:
         process_name = str(process.get("name") or "").strip().lower()
@@ -615,17 +816,12 @@ def _matching_profile_process_pids(
         channel_names = {
             "msedge": {"msedge", "microsoft edge"},
             "chrome": {"chrome", "google chrome", "google chrome for testing"},
-            "chromium": {
-                "chromium",
-                "chromium-browser",
-                "chrome",
-                "google chrome",
-                "google chrome for testing",
-            },
+            "chromium": chromium_names,
         }.get(_normalize_browser_channel(normalized_channel))
         if channel_names is not None and process_name not in channel_names:
             continue
-        user_data_dir = _extract_user_data_dir_argument(str(process.get("command_line") or ""))
+        command_input = process.get("cmdline") or str(process.get("command_line") or "")
+        user_data_dir = _extract_user_data_dir_argument(command_input)
         if user_data_dir == normalized_profile:
             matched_pids.append(int(process["pid"]))
     return matched_pids
@@ -693,12 +889,39 @@ def _get_reusable_live_browser_session(
     return None
 
 
+def _open_url_in_live_browser_session(
+    session: Any,
+    blocked_url: str,
+) -> bool:
+    debug_port = getattr(session, "debug_port", None)
+    target_url = str(blocked_url or "").strip()
+    if not debug_port or not target_url:
+        return False
+    encoded_url = quote(target_url, safe=":/?#[]@!$&'()*+,;=%")
+    endpoint = f"http://127.0.0.1:{int(debug_port)}/json/new?{encoded_url}"
+    for method in ("PUT", "GET"):
+        try:
+            request = Request(endpoint, method=method)
+            with urlopen(request, timeout=2.0) as response:
+                response.read()
+            return True
+        except HTTPError as exc:
+            if method == "PUT" and exc.code == 405:
+                continue
+            logger.debug("Unable to open URL in live browser session via %s: HTTP %s", method, exc.code)
+            return False
+        except (OSError, URLError, ValueError, TimeoutError) as exc:
+            logger.debug("Unable to open URL in live browser session via %s: %s", method, type(exc).__name__)
+            return False
+    return False
+
+
 def _wait_for_live_browser_session_ready(
     *,
     registry: LiveBrowserRegistry,
     browser_profile_path: str,
     reachability_probe: Callable[[Any], bool],
-    timeout_seconds: float = 3.0,
+    timeout_seconds: float = 10.0,
     poll_interval_seconds: float = 0.1,
 ):
     deadline = time.time() + max(float(timeout_seconds), 0.0)
@@ -733,6 +956,38 @@ def _register_launch_result(
     return session.to_dict()
 
 
+def _resolve_cors_origins() -> list[str]:
+    origins = [
+        origin.strip()
+        for origin in str(settings.cors_origins or "").split(",")
+        if origin.strip()
+    ]
+    if not origins:
+        origins = [
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:5174",
+            "http://127.0.0.1:5174",
+        ]
+    elif any(origin in {"http://localhost:5173", "http://127.0.0.1:5173"} for origin in origins):
+        for fallback_origin in ("http://localhost:5174", "http://127.0.0.1:5174"):
+            if fallback_origin not in origins:
+                origins.append(fallback_origin)
+    return origins
+
+
+def _callable_accepts_kwarg(func: Callable[..., Any], name: str) -> bool:
+    try:
+        params = inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(
+        param.kind == inspect.Parameter.VAR_KEYWORD for param in params.values()
+    )
+
+
 def build_host_manual_action_helper_app(
     *,
     session_factory: Callable[[], Session] = SessionLocal,
@@ -750,7 +1005,7 @@ def build_host_manual_action_helper_app(
     app = FastAPI(title="Headed Manual Action Helper", docs_url=None, redoc_url=None)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.cors_origins.split(","),
+        allow_origins=_resolve_cors_origins(),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -781,20 +1036,36 @@ def build_host_manual_action_helper_app(
         blocked_url = str(manual_action.get("blocked_url") or "").strip()
         browser_channel = str(manual_action.get("browser_channel") or "").strip()
         browser_profile_path = str(manual_action.get("browser_profile_path") or "").strip()
+        source_site = str(manual_action.get("source_site") or "").strip().lower() or None
         if not blocked_url or not browser_channel or not browser_profile_path:
             raise HTTPException(status_code=409, detail="Manual action is missing browser launch fields")
         _ensure_non_default_browser_profile(browser_profile_path)
-        existing_session = _get_reusable_live_browser_session(
+        existing_session = await run_in_threadpool(
+            _get_reusable_live_browser_session,
             registry=live_browser_registry,
             browser_profile_path=browser_profile_path,
             reachability_probe=session_reachability_probe,
         )
         if existing_session is not None:
+            if str(existing_session.blocked_url or "").strip() != blocked_url:
+                await run_in_threadpool(
+                    _open_url_in_live_browser_session,
+                    existing_session,
+                    blocked_url,
+                )
+                existing_session = live_browser_registry.register(
+                    browser_channel=existing_session.browser_channel or browser_channel,
+                    browser_profile_path=browser_profile_path,
+                    blocked_url=blocked_url,
+                    debug_port=existing_session.debug_port,
+                    status="live",
+                )
             logger.info(
                 "manual_action_registry_reuse_hit",
                 extra={
                     "crawl_job_id": request.crawl_job_id,
                     "strategy": RESUME_STRATEGY_REUSE_OPEN_BROWSER,
+                    "source_site": source_site,
                     "browser_channel": browser_channel,
                     "browser_profile_path": browser_profile_path,
                     "debug_port": existing_session.debug_port,
@@ -802,12 +1073,17 @@ def build_host_manual_action_helper_app(
             )
             return existing_session.to_dict()
 
+        launcher_kwargs: dict[str, Any] = {
+            "browser_channel": browser_channel,
+            "browser_profile_path": browser_profile_path,
+            "blocked_url": blocked_url,
+            "live_browser_registry": live_browser_registry,
+        }
+        if _callable_accepts_kwarg(browser_launcher, "source_site"):
+            launcher_kwargs["source_site"] = source_site
         launch_result = await run_in_threadpool(
             browser_launcher,
-            browser_channel=browser_channel,
-            browser_profile_path=browser_profile_path,
-            blocked_url=blocked_url,
-            live_browser_registry=live_browser_registry,
+            **launcher_kwargs,
         )
         launch_payload = _register_launch_result(
             registry=live_browser_registry,
@@ -816,7 +1092,8 @@ def build_host_manual_action_helper_app(
             blocked_url=blocked_url,
             launch_result=launch_result,
         )
-        ready_session = _wait_for_live_browser_session_ready(
+        ready_session = await run_in_threadpool(
+            _wait_for_live_browser_session_ready,
             registry=live_browser_registry,
             browser_profile_path=browser_profile_path,
             reachability_probe=session_reachability_probe,
@@ -874,7 +1151,8 @@ def build_host_manual_action_helper_app(
         browser_profile_path = str(manual_action.get("browser_profile_path") or "").strip()
         if not browser_channel or not browser_profile_path:
             raise HTTPException(status_code=409, detail="Manual action is missing profile recovery fields")
-        return close_profile_windows(
+        return await run_in_threadpool(
+            close_profile_windows,
             browser_channel=browser_channel,
             browser_profile_path=browser_profile_path,
             live_browser_registry=live_browser_registry,
@@ -897,19 +1175,25 @@ def build_host_manual_action_helper_app(
         blocked_url = str(manual_action.get("blocked_url") or "").strip()
         browser_channel = str(manual_action.get("browser_channel") or "").strip()
         browser_profile_path = str(manual_action.get("browser_profile_path") or "").strip()
+        source_site = str(manual_action.get("source_site") or "").strip().lower() or None
         if not blocked_url or not browser_channel or not browser_profile_path:
             raise HTTPException(status_code=409, detail="Manual action is missing screenshot capture fields")
-        return await run_in_threadpool(
-            screenshot_capturer,
-            browser_channel=browser_channel,
-            browser_profile_path=browser_profile_path,
-            blocked_url=blocked_url,
-            crawl_job_id=request.crawl_job_id,
-            resume_strategy=str(
+        screenshot_kwargs: dict[str, Any] = {
+            "browser_channel": browser_channel,
+            "browser_profile_path": browser_profile_path,
+            "blocked_url": blocked_url,
+            "crawl_job_id": request.crawl_job_id,
+            "resume_strategy": str(
                 manual_action.get("preferred_resume_strategy") or RESUME_STRATEGY_FRESH_PROFILE
             ),
-            live_browser_registry=live_browser_registry,
-            session_reachability_probe=session_reachability_probe,
+            "live_browser_registry": live_browser_registry,
+            "session_reachability_probe": session_reachability_probe,
+        }
+        if _callable_accepts_kwarg(screenshot_capturer, "source_site"):
+            screenshot_kwargs["source_site"] = source_site
+        return await run_in_threadpool(
+            screenshot_capturer,
+            **screenshot_kwargs,
         )
 
     return app

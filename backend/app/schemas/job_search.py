@@ -79,6 +79,19 @@ class FilterOptionsResponse(BaseModel):
 
 class JobSearchFiltersSchema(BaseModel):
     source_site: Optional[SourceSiteFilter] = None
+    source_sites: Optional[List[SourceSiteFilter]] = None
+    job_origin: Optional[SourceSiteFilter] = Field(
+        default=None,
+        description="Alias fallback mapped to source_site when source_site is unset",
+    )
+    company_id: Optional[UUID] = Field(
+        default=None,
+        description="Filter by Company UUID (expands to sibling companies sharing canonical_employer_id)",
+    )
+    canonical_employer_id: Optional[UUID] = Field(
+        default=None,
+        description="Filter by Canonical Employer UUID across all linked source companies",
+    )
     country_code: Optional[str] = Field(
         default=None,
         description="Two-letter ISO country code (e.g. HK, SG)",
@@ -129,6 +142,8 @@ class JobSearchFiltersSchema(BaseModel):
     )
 
     @field_validator(
+        "company_id",
+        "canonical_employer_id",
         "country_code",
         "employer_kind",
         "company_industry_code",
@@ -156,6 +171,36 @@ class JobSearchFiltersSchema(BaseModel):
             normalized = value.strip().lower()
             return normalized or None
         return value
+
+    @field_validator("job_origin", mode="before")
+    @classmethod
+    def _normalize_job_origin(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if not normalized:
+                return None
+            if normalized == "manual_entry":
+                return "manual"
+            return normalized
+        return value
+
+    @field_validator("source_sites", mode="before")
+    @classmethod
+    def _normalize_source_sites(cls, value):
+        if value is None:
+            return None
+        if not isinstance(value, list):
+            raise ValueError("source_sites must be an array")
+        normalized: list[str] = []
+        for raw_value in value:
+            site = str(raw_value or "").strip().lower()
+            if site == "manual_entry":
+                site = "manual"
+            if site and site not in normalized:
+                normalized.append(site)
+        return normalized or None
 
     @field_validator("country_code", mode="before")
     @classmethod
@@ -248,6 +293,12 @@ class JobSearchFiltersSchema(BaseModel):
             if classification_id not in normalized:
                 normalized.append(classification_id)
         return normalized or None
+
+    @model_validator(mode="after")
+    def _translate_job_origin(self):
+        if self.source_site is None and self.job_origin is not None:
+            self.source_site = self.job_origin
+        return self
 
     @model_validator(mode="after")
     def _translate_direct_employers_only(self):

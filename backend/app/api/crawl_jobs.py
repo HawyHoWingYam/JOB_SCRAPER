@@ -23,11 +23,16 @@ from app.crawl_control.task_control_board_service import (
 from app.database import get_db
 from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.repositories.crawl_job_listing_repository import CrawlJobListingRepository
-from app.scraper.manual_action import ResumeStrategy, normalize_manual_action_payload
+from app.scraper.manual_action import (
+    ResumeStrategy,
+    derive_source_browser_profile_path,
+    normalize_manual_action_payload,
+)
 from app.scraper.browser_profile_recovery import (
     PROFILE_SCOPE_FIXED,
     PROFILE_SCOPE_FRESH,
     fresh_profile_path,
+    is_fixed_profile,
     is_task_owned_profile,
     reset_profile,
 )
@@ -53,6 +58,31 @@ crawl_job_repository = CrawlJobRepository()
 crawl_job_listing_repository = CrawlJobListingRepository()
 dispatch_service = CrawlJobDispatchService()
 failed_run_attention_service = FailedRunAttentionService()
+
+
+_RESETTABLE_BROWSER_PROFILE_SOURCES = frozenset(
+    {"jobsdb", "jobstreet_sg", "ctgoodjobs", "offertoday", "linkedin"}
+)
+
+
+def _resolve_source_browser_defaults(
+    source_site: str | None,
+) -> tuple[str | None, str | None]:
+    normalized = str(source_site or "").strip().lower()
+    if normalized == "offertoday":
+        return (
+            settings.offertoday_headed_browser_channel,
+            settings.offertoday_headed_browser_user_data_dir,
+        )
+    if normalized in {"jobsdb", "jobstreet_sg", "ctgoodjobs", "linkedin"}:
+        return (
+            settings.jobsdb_headed_browser_channel,
+            derive_source_browser_profile_path(
+                normalized,
+                settings.jobsdb_headed_browser_user_data_dir,
+            ),
+        )
+    return None, None
 
 
 class ResumeCrawlJobRequest(BaseModel):
@@ -232,7 +262,7 @@ def get_crawl_job(crawl_job_id: UUID, db: Session = Depends(get_db)):
 
 
 @router.post("/{crawl_job_id}/resume", response_model=CrawlJobSchema)
-async def resume_crawl_job(
+def resume_crawl_job(
     crawl_job_id: UUID,
     request: ResumeCrawlJobRequest,
     db: Session = Depends(get_db),
@@ -252,7 +282,7 @@ async def resume_crawl_job(
     "/{crawl_job_id}/dismiss-failed-attention",
     response_model=DismissFailedAttentionResponseV1,
 )
-async def dismiss_failed_attention(
+def dismiss_failed_attention(
     crawl_job_id: UUID,
     request: DismissFailedAttentionRequestV1,
     db: Session = Depends(get_db),
@@ -268,7 +298,7 @@ async def dismiss_failed_attention(
 
 
 @router.post("/{crawl_job_id}/reset-browser-profile")
-async def reset_browser_profile(
+def reset_browser_profile(
     crawl_job_id: UUID,
     db: Session = Depends(get_db),
 ):
@@ -295,42 +325,76 @@ async def reset_browser_profile(
             detail="Crawl task has no manual-action profile to reset",
         )
     latest_payload = dict(latest_event.payload or {})
+    normalized_source = normalize_source_site(crawl_job.source_site)
+    default_browser_channel, default_browser_profile_path = (
+        _resolve_source_browser_defaults(normalized_source)
+    )
     manual_action = normalize_manual_action_payload(
         latest_payload.get("manual_action"),
         source_site=crawl_job.source_site,
         request_payload=(
             latest_payload.get("request_payload") or crawl_job.request_payload or {}
         ),
-        default_browser_channel=settings.jobsdb_headed_browser_channel,
-        default_browser_profile_path=settings.jobsdb_headed_browser_user_data_dir,
+        default_browser_channel=default_browser_channel,
+        default_browser_profile_path=default_browser_profile_path,
     )
     stage = str(manual_action.get("stage") or "").strip().lower()
-    if crawl_job.source_site not in {"jobsdb", "ctgoodjobs"} or stage not in {
-        "browser_profile_in_use",
-        "profile_lock",
-    }:
+    if (
+        normalized_source not in _RESETTABLE_BROWSER_PROFILE_SOURCES
+        or stage not in {"browser_profile_in_use", "profile_lock"}
+    ):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="The latest manual action does not expose a resettable browser profile",
         )
 
+    effective_browser_channel = (
+        str(manual_action.get("browser_channel") or "").strip()
+        or default_browser_channel
+    )
     profile_path = str(manual_action.get("browser_profile_path") or "").strip()
     if not profile_path:
         profile_path = str(
             fresh_profile_path(
                 str(crawl_job_id),
-                configured_path=settings.jobsdb_headed_browser_user_data_dir,
-                browser_channel=settings.jobsdb_headed_browser_channel,
+                configured_path=default_browser_profile_path,
+                browser_channel=effective_browser_channel,
             )
         )
+
+    configured_root = default_browser_profile_path
+    if normalized_source != "offertoday" and settings.jobsdb_headed_browser_user_data_dir:
+        matches_derived = is_task_owned_profile(
+            profile_path,
+            configured_path=default_browser_profile_path,
+            browser_channel=effective_browser_channel,
+        ) or is_fixed_profile(
+            profile_path,
+            configured_path=default_browser_profile_path,
+            browser_channel=effective_browser_channel,
+        )
+        if not matches_derived and (
+            is_task_owned_profile(
+                profile_path,
+                configured_path=settings.jobsdb_headed_browser_user_data_dir,
+                browser_channel=effective_browser_channel,
+            )
+            or is_fixed_profile(
+                profile_path,
+                configured_path=settings.jobsdb_headed_browser_user_data_dir,
+                browser_channel=effective_browser_channel,
+            )
+        ):
+            configured_root = settings.jobsdb_headed_browser_user_data_dir
+
     profile_scope = str(manual_action.get("profile_scope") or "").strip()
     if profile_scope not in {PROFILE_SCOPE_FIXED, PROFILE_SCOPE_FRESH}:
         profile_scope = (
             PROFILE_SCOPE_FRESH
             if is_task_owned_profile(
                 profile_path,
-                configured_path=settings.jobsdb_headed_browser_user_data_dir,
-                browser_channel=settings.jobsdb_headed_browser_channel,
+                configured_path=configured_root,
+                browser_channel=effective_browser_channel,
             )
             else PROFILE_SCOPE_FIXED
         )
@@ -338,11 +402,8 @@ async def reset_browser_profile(
     reset_result = reset_profile(
         profile_path,
         profile_scope=profile_scope,
-        browser_channel=(
-            str(manual_action.get("browser_channel") or "").strip()
-            or settings.jobsdb_headed_browser_channel
-        ),
-        configured_path=settings.jobsdb_headed_browser_user_data_dir,
+        browser_channel=effective_browser_channel,
+        configured_path=configured_root,
     )
     if not reset_result.available:
         raise HTTPException(
@@ -382,7 +443,7 @@ async def reset_browser_profile(
 
 
 @router.post("/{crawl_job_id}/cancel", response_model=CrawlJobSchema)
-async def cancel_crawl_job(crawl_job_id: UUID, db: Session = Depends(get_db)):
+def cancel_crawl_job(crawl_job_id: UUID, db: Session = Depends(get_db)):
     try:
         return dispatch_service.cancel_crawl_job(
             db,

@@ -40,6 +40,9 @@ from app.scraper.manual_action import (  # noqa: E402
 )
 from app.config import settings  # noqa: E402
 from app.scraper.log_events import build_scrape_log_event  # noqa: E402
+from app.services.crawl_job_cancellation_service import (  # noqa: E402
+    CrawlJobCancellationService,
+)
 from app.services.crawl_job_runtime import (  # noqa: E402
     CrawlJobRuntime,
     OfferTodayListingIdentityConflictError,
@@ -386,6 +389,18 @@ def _apply_listing_runtime_plan(
     args.headed = runtime_plan.crawl_mode == "headed"
     args.crawl_phase = "listing"
     args.skip_existing = True
+    resume_context = getattr(runtime_plan, "resume_context", None)
+    args.is_resume = resume_context is not None
+    args.manual_action_browser_channel = ""
+    args.manual_action_browser_profile_path = ""
+    if resume_context is not None:
+        args.resume_strategy = resume_context.resume_strategy
+        args.manual_action_browser_channel = (
+            resume_context.browser_channel or ""
+        )
+        args.manual_action_browser_profile_path = (
+            resume_context.browser_profile_path or ""
+        )
 
 
 def _apply_detail_runtime_plan(
@@ -407,7 +422,8 @@ def _apply_detail_runtime_plan(
     args.detail_limit = runtime_plan.complete_run_cap
     args.detail_statuses = ",".join(runtime_plan.resume_statuses)
     args.skip_existing = True
-    args.detail_pacing = None
+    args.is_resume = runtime_plan.resume_context is not None
+    args.detail_pacing = getattr(runtime_plan, "detail_pacing", None)
     args.manual_action_browser_channel = ""
     args.manual_action_browser_profile_path = ""
     if runtime_plan.resume_context is not None:
@@ -485,11 +501,14 @@ def _build_runtime_request_payload(
         None,
     )
     if crawl_phase == "detail" and detail_runtime_plan is not None:
-        return {
+        detail_payload: dict[str, Any] = {
             "crawl_phase": "detail",
             "crawl_mode": detail_runtime_plan.crawl_mode,
             **detail_runtime_plan.audit_payload(),
         }
+        if isinstance(getattr(args, "detail_pacing", None), dict):
+            detail_payload["detail_pacing"] = dict(args.detail_pacing)
+        return detail_payload
     category_ids = _parse_catalog_classification_ids(args.category_ids)
     detail_statuses = _normalize_detail_statuses(args.detail_statuses)
     payload: dict[str, Any] = {
@@ -537,10 +556,19 @@ def _build_manual_action_payload(
     source_listing_crawl_job_id: str | None,
     detail_scope: str | None = None,
 ) -> dict[str, Any]:
+    exc_resume_context = dict(exc.resume_context or {})
     payload = exc.to_payload(
         crawl_mode="headed" if args.headed else "headless",
-        browser_channel=settings.jobsdb_headed_browser_channel,
-        browser_profile_path=settings.jobsdb_headed_browser_user_data_dir,
+        browser_channel=(
+            exc_resume_context.get("browser_channel")
+            or getattr(args, "manual_action_browser_channel", "")
+            or settings.offertoday_headed_browser_channel
+        ),
+        browser_profile_path=(
+            exc_resume_context.get("browser_profile_path")
+            or getattr(args, "manual_action_browser_profile_path", "")
+            or settings.offertoday_headed_browser_user_data_dir
+        ),
     )
     runtime_plan = getattr(args, "listing_runtime_plan", None)
     if crawl_phase == "listing" and runtime_plan is not None:
@@ -587,8 +615,8 @@ def _build_manual_action_payload(
         payload,
         source_site="offertoday",
         request_payload=payload["resume_context"],
-        default_browser_channel=settings.jobsdb_headed_browser_channel,
-        default_browser_profile_path=settings.jobsdb_headed_browser_user_data_dir,
+        default_browser_channel=settings.offertoday_headed_browser_channel,
+        default_browser_profile_path=settings.offertoday_headed_browser_user_data_dir,
     )
 
 
@@ -643,8 +671,8 @@ def _build_result_manual_action_payload(
         payload,
         source_site="offertoday",
         request_payload=request_payload,
-        default_browser_channel=settings.jobsdb_headed_browser_channel,
-        default_browser_profile_path=settings.jobsdb_headed_browser_user_data_dir,
+        default_browser_channel=settings.offertoday_headed_browser_channel,
+        default_browser_profile_path=settings.offertoday_headed_browser_user_data_dir,
     )
 
 
@@ -2629,9 +2657,27 @@ def _persist_listing_checkpoint(
     return listing_batch_result
 
 
-async def main() -> None:
+def _acknowledge_cancelled_best_effort(args) -> None:
+    crawl_job_id = str(getattr(args, "crawl_job_id", "") or "").strip()
+    if not crawl_job_id:
+        return
+    try:
+        CrawlJobCancellationService().acknowledge_cancelled(
+            crawl_job_id=crawl_job_id,
+            execution_generation=getattr(args, "execution_generation", None) or None,
+            emitted_by="offertoday-crawl",
+        )
+    except Exception:
+        logger.warning(
+            "Unable to acknowledge cancellation for OfferToday crawl_job_id=%s",
+            crawl_job_id,
+            exc_info=True,
+        )
+
+
+async def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_argument_parser()
-    args = parser.parse_args()
+    args = parser.parse_args(list(argv) if argv is not None else None)
     startup = _load_runtime_input(args.crawl_job_id)
     _apply_request_payload_defaults(args, startup.request_payload)
     _apply_listing_runtime_plan(args, startup.listing_runtime_plan)
@@ -2680,7 +2726,11 @@ async def main() -> None:
             )
         ]
         if runtime_plan is not None
-        else _resolve_listing_category_ids(args.category_ids)
+        else (
+            _resolve_listing_category_ids(args.category_ids)
+            if (crawl_phase != "detail" or args.check or args.smoke_test)
+            else []
+        )
     )
     keywords = normalize_offertoday_keywords(args.keywords)
     if args.check or args.smoke_test:
@@ -2692,9 +2742,7 @@ async def main() -> None:
             keywords=keywords,
             smoke_test=args.smoke_test,
         )
-        if exit_code != 0:
-            raise SystemExit(exit_code)
-        return
+        return int(exit_code)
 
     page_limit_per_query = (
         runtime_plan.page_depth
@@ -2741,6 +2789,7 @@ async def main() -> None:
         try:
             args.cancellation_token.raise_if_cancelled()
         except CrawlCancellationRequested:
+            _acknowledge_cancelled_best_effort(args)
             logger.info(
                 build_scrape_log_event(
                     "SCRAPE_EXECUTOR_CANCELLED",
@@ -2751,7 +2800,7 @@ async def main() -> None:
                 )
             )
             db.close()
-            return
+            return 0
         cj_id = args.crawl_job_id
         cj = db.query(CrawlJob).filter(CrawlJob.id == cj_id).first()
         if cj:
@@ -2899,7 +2948,7 @@ async def main() -> None:
                             listings_staged=listing_count,
                         )
                     )
-                    return
+                    return 1
 
             detail_load_result = (
                 listing_execution.detail_load_result
@@ -2980,7 +3029,7 @@ async def main() -> None:
                             stop_reason=detail_phase_result.stop_reason,
                         )
                     )
-                    return
+                    return 1
 
         if args.crawl_job_id and crawl_phase == "listing":
             crawl_runtime.mark_completed(
@@ -3059,6 +3108,7 @@ async def main() -> None:
             logger.info("Crawl job %s: completed", cj_id)
 
     except CrawlCancellationRequested:
+        _acknowledge_cancelled_best_effort(args)
         logger.info(
             build_scrape_log_event(
                 "SCRAPE_EXECUTOR_CANCELLED",
@@ -3068,6 +3118,7 @@ async def main() -> None:
                 crawl_mode="headed" if args.headed else "headless",
             )
         )
+        return 0
     except OfferTodayListingIdentityConflictError as exc:
         logger.warning("Crawl paused for listing identity audit: %s", exc)
         if args.crawl_job_id:
@@ -3103,6 +3154,7 @@ async def main() -> None:
                 payload=manual_payload,
                 error_message=str(manual_payload["message"]),
             )
+        return 1
     except ManualActionRequiredError as exc:
         logger.warning("Crawl paused for manual action: %s", exc.message)
         if args.crawl_job_id:
@@ -3139,6 +3191,7 @@ async def main() -> None:
                 ),
                 error_message=exc.message,
             )
+        return 1
     except Exception as exc:
         logger.exception(
             build_scrape_log_event(
@@ -3157,6 +3210,7 @@ async def main() -> None:
                 error_message=str(exc),
                 payload={"phase": 2 if crawl_phase == "detail" else 1},
             )
+        return 1
     finally:
         db.close()
 
@@ -3167,7 +3221,8 @@ async def main() -> None:
         detail_ok,
         detail_fail,
     )
+    return 0
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    raise SystemExit(asyncio.run(main()))

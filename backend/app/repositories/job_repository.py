@@ -16,6 +16,10 @@ from uuid import UUID
 from app.models.job import Job
 from app.services.embedding_document_builder import EmbeddingDocumentBuilder
 from app.services.job_description_projection import JobDescriptionProjection
+from app.utils.salary_currency import (
+    resolve_default_country_code,
+    resolve_effective_salary_and_monthly,
+)
 from app.utils.source_identity import normalize_source_site
 
 logger = logging.getLogger(__name__)
@@ -240,6 +244,45 @@ class JobRepository:
         """
         source_site = normalize_source_site(job_data.get("source_site"))
         source_job_id = str(job_data.get("source_job_id") or "").strip()
+        resolved_country = (
+            resolve_default_country_code(
+                country_code=job_data.get("country_code"),
+                source_site=source_site,
+            )
+            or "HK"
+        )
+        raw_salary_currency = job_data.get("salary_currency")
+        if (
+            "effective_salary_currency" not in job_data
+            and "normalized_monthly_salary_min" not in job_data
+            and "normalized_monthly_salary_max" not in job_data
+            and (
+                job_data.get("salary_min") is not None
+                or job_data.get("salary_max") is not None
+                or raw_salary_currency is not None
+                or job_data.get("salary_range") is not None
+            )
+        ):
+            projection = resolve_effective_salary_and_monthly(
+                salary_label=job_data.get("salary_range"),
+                salary_min=job_data.get("salary_min"),
+                salary_max=job_data.get("salary_max"),
+                salary_currency=raw_salary_currency,
+                salary_period=job_data.get("salary_period"),
+                country_code=resolved_country,
+                source_site=source_site,
+            )
+            salary_period = job_data.get("salary_period") or projection.salary_period
+            effective_salary_currency = projection.effective_salary_currency
+            currency_inferred = projection.currency_inferred
+            normalized_monthly_salary_min = projection.normalized_monthly_salary_min
+            normalized_monthly_salary_max = projection.normalized_monthly_salary_max
+        else:
+            salary_period = job_data.get("salary_period")
+            effective_salary_currency = job_data.get("effective_salary_currency")
+            currency_inferred = bool(job_data.get("currency_inferred", False))
+            normalized_monthly_salary_min = job_data.get("normalized_monthly_salary_min")
+            normalized_monthly_salary_max = job_data.get("normalized_monthly_salary_max")
         try:
             job = Job(
                 job_id=job_data.get("job_id"),
@@ -255,8 +298,15 @@ class JobRepository:
                 salary_max=job_data.get("salary_max"),
                 # Explicit SQL NULL defeats the legacy Column default for
                 # Source records whose currency evidence is unknown.
-                salary_currency=(job_data.get("salary_currency")
-                                 if job_data.get("salary_currency") is not None else null()),
+                salary_currency=(
+                    raw_salary_currency if raw_salary_currency is not None else null()
+                ),
+                country_code=resolved_country,
+                salary_period=salary_period,
+                effective_salary_currency=effective_salary_currency,
+                currency_inferred=currency_inferred,
+                normalized_monthly_salary_min=normalized_monthly_salary_min,
+                normalized_monthly_salary_max=normalized_monthly_salary_max,
                 location=job_data.get("location"),
                 ai_summary=job_data.get("ai_summary"),
                 posted_date=job_data.get("posted_date"),

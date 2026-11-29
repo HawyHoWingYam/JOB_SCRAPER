@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from sqlalchemy import select
+from sqlalchemy import inspect as sa_inspect, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.crawl_control.contracts import (
@@ -17,8 +18,13 @@ from app.crawl_control.contracts import (
     SelectedClassificationSnapshotV1,
 )
 from app.crawl_control.errors import ScopeRuleInvalidError, WorkloadCapExceededError
-from app.crawl_control.ordinary_scope import OrdinaryCrawlScopeResolver
+from app.crawl_control.ordinary_scope import (
+    OrdinaryCrawlScopeResolver,
+    source_classification_node,
+)
 from app.crawl_modes import get_supported_crawl_modes
+from app.models.linkedin_coverage import LinkedInKeywordEntry
+from app.services.linkedin_keyword_catalog import LinkedInKeywordCatalog
 from app.services.source_classification_registry import (
     SourceClassificationRegistry,
     build_source_classification_adapters,
@@ -215,6 +221,8 @@ class CrawlScopeService:
                 authored_scope,
                 refresh_taxonomy=refresh_offertoday_taxonomy,
             )
+        if authored_scope.source_site == "linkedin" and listing_settings is not None:
+            return self._resolve_linkedin_listing(authored_scope)
         try:
             ordinary = self.resolver.resolve(authored_scope)
         except ValueError as exc:
@@ -415,4 +423,129 @@ class CrawlScopeService:
             query_targets=query_targets,
             query_target_count=len(query_targets),
             warnings=warnings,
+        )
+
+    def _resolve_linkedin_listing(
+        self,
+        authored_scope: AuthoredCrawlScopeV1,
+    ) -> ResolvedRunScopeV1:
+        adapter = self.adapters.get("linkedin")
+        if adapter is None:
+            raise ScopeRuleInvalidError(
+                "Unsupported Source linkedin",
+                context={"source_site": "linkedin"},
+            )
+        active_roots = {
+            row.classification_id: row
+            for row in self.registry.list_top_level("linkedin")
+        }
+        selected_ids = (
+            tuple(active_roots)
+            if authored_scope.mode == "all"
+            else authored_scope.classification_ids
+        )
+        missing = [value for value in selected_ids if value not in active_roots]
+        if missing or not selected_ids:
+            raise ScopeRuleInvalidError(
+                "Selected Source classification is unknown, inactive, or not top-level",
+                context={"source_site": "linkedin"},
+            )
+
+        has_keyword_table = False
+        try:
+            has_keyword_table = bool(
+                sa_inspect(self.db.connection()).has_table(
+                    LinkedInKeywordEntry.__tablename__
+                )
+            )
+        except (SQLAlchemyError, AttributeError):
+            has_keyword_table = False
+
+        catalog = LinkedInKeywordCatalog(self.db) if has_keyword_table else None
+        catalog_fingerprint = catalog.catalog_fingerprint() if catalog is not None else None
+
+        compiled_targets: list[SourceQueryTarget] = []
+        for classification_id in selected_ids:
+            row = active_roots[classification_id]
+            node = source_classification_node(row)
+            metadata = dict(node.source_metadata or {})
+            raw_countries = metadata.get("country_codes") or getattr(
+                adapter, "country_codes", None
+            )
+            if isinstance(raw_countries, (list, tuple)) and raw_countries:
+                country_codes = tuple(
+                    dict.fromkeys(
+                        str(code).strip().upper()
+                        for code in raw_countries
+                        if str(code or "").strip()
+                    )
+                )
+            else:
+                default_country = str(
+                    metadata.get("country_code")
+                    or getattr(adapter, "_country_code", "HK")
+                    or "HK"
+                ).strip().upper()
+                country_codes = (default_country,)
+
+            entries = (
+                catalog.enabled_entries_for_classification(classification_id)
+                if catalog is not None
+                else ()
+            )
+            keywords = [entry.keyword for entry in entries]
+            compile_sweep = getattr(adapter, "compile_keyword_sweep", None)
+            for country_code in country_codes:
+                if callable(compile_sweep):
+                    compiled_targets.extend(
+                        compile_sweep(
+                            node,
+                            keywords=keywords,
+                            country_code=country_code,
+                            keyword_catalog_fingerprint=catalog_fingerprint,
+                        )
+                    )
+                else:
+                    compiled_targets.extend(adapter.compile(node))
+
+        if not compiled_targets:
+            raise ScopeRuleInvalidError(
+                "Crawl scope resolved to no query targets",
+                context={"source_site": "linkedin"},
+            )
+
+        selected = tuple(
+            SelectedClassificationSnapshotV1.from_registry_row(
+                active_roots[classification_id]
+            )
+            for classification_id in selected_ids
+        )
+        query_targets = tuple(
+            QueryTargetSnapshotV1.from_source_target(target)
+            for target in compiled_targets
+        )
+        canonical_scope = (
+            authored_scope
+            if authored_scope.mode == "all"
+            else authored_scope.model_copy(
+                update={"classification_ids": selected_ids}
+            )
+        )
+        expansion_hash = payload_fingerprint(
+            [
+                {
+                    "node_key": item.node_key,
+                    "classification_id": item.classification_id,
+                    "query_semantics_hash": item.query_semantics_hash,
+                }
+                for item in selected
+            ]
+        )
+        return ResolvedRunScopeV1(
+            source_site="linkedin",
+            authored_scope=canonical_scope,
+            selected_classifications=selected,
+            classification_expansion_hash=expansion_hash,
+            query_targets=query_targets,
+            query_target_count=len(query_targets),
         )

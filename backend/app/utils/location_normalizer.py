@@ -186,10 +186,26 @@ _SG_SPECIAL_LOOKUP: dict[str, str] = {
     label.casefold(): region for label, region in SG_SPECIAL_REGION_VALUES.items()
 }
 
+_HK_DISTRICT_LOOKUP: dict[str, str] = {
+    district.casefold(): district for district in DISTRICT_TO_REGION
+}
+
+_HK_SPECIAL_LOOKUP: dict[str, str] = {
+    label.casefold(): region for label, region in SPECIAL_REGION_VALUES.items()
+}
+
+# Districts that exist in both Hong Kong and Singapore and must NOT trigger
+# Singapore auto-detection when country_code is omitted.
+_AMBIGUOUS_HK_SG_MARKERS = frozenset({"admiralty", "city hall"})
+
 # Unambiguous Singapore markers that identify SG even when country_code is omitted.
 _UNAMBIGUOUS_SG_MARKERS = frozenset(
     {
-        *(district.casefold() for district in SG_DISTRICT_TO_REGION),
+        *(
+            district.casefold()
+            for district in SG_DISTRICT_TO_REGION
+            if district.casefold() not in _AMBIGUOUS_HK_SG_MARKERS
+        ),
         "singapore",
         "singapore-wide",
         "all singapore",
@@ -261,9 +277,16 @@ def _normalize_sg_location(value: str) -> NormalizedLocation:
             matched_region = district_region
         elif part_key in _SG_SPECIAL_LOOKUP:
             special_region = _SG_SPECIAL_LOOKUP[part_key]
-            if matched_region is None or (
-                matched_region == REGION_SG_ISLANDWIDE
-                and special_region != REGION_SG_ISLANDWIDE
+            if (
+                matched_region is None
+                or (
+                    matched_region == REGION_OTHER
+                    and special_region != REGION_OTHER
+                )
+                or (
+                    matched_region == REGION_SG_ISLANDWIDE
+                    and special_region not in {REGION_SG_ISLANDWIDE, REGION_OTHER}
+                )
             ):
                 matched_region = special_region
 
@@ -300,9 +323,10 @@ def normalize_location(
     if resolved_country == "SG":
         return _normalize_sg_location(value)
 
-    if value in SPECIAL_REGION_VALUES:
+    lowered_value = value.casefold()
+    if lowered_value in _HK_SPECIAL_LOOKUP:
         return NormalizedLocation(
-            region=SPECIAL_REGION_VALUES[value],
+            region=_HK_SPECIAL_LOOKUP[lowered_value],
             district=None,
             raw=value,
             country_code=resolved_country,
@@ -319,9 +343,26 @@ def normalize_location(
 
     if "," in value:
         parts = [part.strip() for part in value.split(",") if part.strip()]
-        if parts and parts[-1] in SPECIAL_REGION_VALUES:
+        matched_hk_region: str | None = None
+        for part in parts:
+            part_region = _HK_SPECIAL_LOOKUP.get(part.casefold())
+            if part_region is None:
+                continue
+            if (
+                matched_hk_region is None
+                or (
+                    matched_hk_region == REGION_OTHER
+                    and part_region != REGION_OTHER
+                )
+                or (
+                    matched_hk_region == REGION_HONG_KONG_WIDE
+                    and part_region not in {REGION_HONG_KONG_WIDE, REGION_OTHER}
+                )
+            ):
+                matched_hk_region = part_region
+        if matched_hk_region is not None:
             return NormalizedLocation(
-                region=SPECIAL_REGION_VALUES[parts[-1]],
+                region=matched_hk_region,
                 district=None,
                 raw=value,
                 country_code=resolved_country,
@@ -339,12 +380,14 @@ def _extract_district(value: str) -> Optional[str]:
     if not value:
         return None
 
-    if value in DISTRICT_TO_REGION:
-        return value
+    direct = _HK_DISTRICT_LOOKUP.get(value.casefold())
+    if direct:
+        return direct
 
-    candidate = value.split(",")[-1].strip()
-    if candidate in DISTRICT_TO_REGION:
-        return candidate
+    for part in value.split(","):
+        candidate = _HK_DISTRICT_LOOKUP.get(part.strip().casefold())
+        if candidate:
+            return candidate
 
     return None
 

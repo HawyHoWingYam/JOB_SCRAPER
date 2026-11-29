@@ -54,6 +54,7 @@ SOURCE_BROWSER_PROFILE_DIR_NAMES: dict[str, str] = {
     "jobstreet_sg": "jobstreet-sg-browser-profile",
     "ctgoodjobs": "ctgoodjobs-browser-profile",
     "offertoday": "offertoday-browser-profile",
+    "linkedin": "linkedin-browser-profile",
 }
 
 
@@ -69,10 +70,16 @@ def derive_source_browser_profile_path(
     target_dir_name = SOURCE_BROWSER_PROFILE_DIR_NAMES.get(normalized_source)
     if not target_dir_name:
         return base
+    if normalized_source == "offertoday":
+        from app.config import settings
+
+        configured_ot = str(settings.offertoday_headed_browser_user_data_dir or "").strip()
+        if configured_ot and base == configured_ot:
+            return base
     base_path = Path(base)
     if base_path.name == target_dir_name:
         return base
-    if normalized_source in {"jobstreet_sg", "ctgoodjobs"}:
+    if normalized_source in {"jobstreet_sg", "ctgoodjobs", "offertoday", "linkedin"}:
         if base_path.name in SOURCE_BROWSER_PROFILE_DIR_NAMES.values():
             return str(base_path.with_name(target_dir_name))
         return str(base_path.parent / target_dir_name)
@@ -315,20 +322,24 @@ def normalize_manual_action_payload(
                 default_browser_profile_path,
             )
 
+    has_reusable_browser_fields = bool(
+        normalized.get("blocked_url")
+        and normalized.get("browser_channel")
+        and normalized.get("browser_profile_path")
+    )
     reuse_supported = normalized.get("reuse_open_browser_supported")
     if not isinstance(reuse_supported, bool):
+        reuse_supported = bool(resume_supported and has_reusable_browser_fields)
+    else:
         reuse_supported = bool(
-            resume_supported
-            and normalized.get("blocked_url")
-            and normalized.get("browser_channel")
-            and normalized.get("browser_profile_path")
+            reuse_supported and resume_supported and has_reusable_browser_fields
         )
-    if not resume_supported:
-        reuse_supported = False
     normalized["reuse_open_browser_supported"] = reuse_supported
 
     preferred_strategy = normalized.get("preferred_resume_strategy")
-    if preferred_strategy not in SUPPORTED_RESUME_STRATEGIES:
+    if preferred_strategy not in SUPPORTED_RESUME_STRATEGIES or (
+        not reuse_supported and preferred_strategy == RESUME_STRATEGY_REUSE_OPEN_BROWSER
+    ):
         preferred_strategy = (
             RESUME_STRATEGY_REUSE_OPEN_BROWSER
             if reuse_supported

@@ -268,10 +268,14 @@ class AIRuntimeSettingsService:
             field_name: getattr(row, field_name) for field_name in SECRET_FIELD_NAMES
         }
         decrypted_values, unreadable_fields = self._row_values_with_status(row)
+        pre_update_fingerprints = {
+            scope: self.build_config_fingerprint(scope, decrypted_values)
+            for scope in RUNTIME_SCOPES
+        }
         candidate = self._build_candidate_values(
             row, payload, base_values=decrypted_values
         )
-        self._validate_candidate(candidate)
+        self._validate_candidate(candidate, payload=payload)
 
         cipher = self._get_cipher()
         for field_name, value in candidate.items():
@@ -300,6 +304,8 @@ class AIRuntimeSettingsService:
 
         for scope in RUNTIME_SCOPES:
             current_fingerprint = self.build_config_fingerprint(scope, candidate)
+            if current_fingerprint == pre_update_fingerprints[scope]:
+                continue
             test_fields = PROFILE_TEST_FIELD_MAP[scope]
             last_successful = candidate.get(test_fields["success_fingerprint"])
             if current_fingerprint != last_successful:
@@ -794,7 +800,8 @@ class AIRuntimeSettingsService:
                 continue
 
             if field_name == "auto_promote_high_confidence_leads":
-                candidate[field_name] = bool(value) if value is not None else False
+                if value is not None:
+                    candidate[field_name] = bool(value)
                 continue
 
             candidate[field_name] = (
@@ -805,7 +812,12 @@ class AIRuntimeSettingsService:
 
         return candidate
 
-    def _validate_candidate(self, candidate: dict[str, Any]) -> None:
+    def _validate_candidate(
+        self,
+        candidate: dict[str, Any],
+        *,
+        payload: dict[str, Any] | None = None,
+    ) -> None:
         errors: list[dict[str, Any]] = []
 
         concurrency_specs = (
@@ -855,8 +867,10 @@ class AIRuntimeSettingsService:
                 )
 
         for field_name in URL_FIELD_NAMES:
-            if candidate.get(field_name) and not self._is_valid_url(
-                candidate[field_name]
+            if (
+                (payload is None or field_name in payload)
+                and candidate.get(field_name)
+                and not self._is_valid_url(candidate[field_name])
             ):
                 errors.append(
                     {
@@ -866,8 +880,11 @@ class AIRuntimeSettingsService:
                     }
                 )
 
-        errors.extend(self._validate_profile(candidate, "jobs"))
-        errors.extend(self._validate_profile(candidate, "companies"))
+        for scope in RUNTIME_SCOPES:
+            scope_fields = set(PROFILE_FIELD_NAME_MAP[scope].values())
+            if payload is not None and not scope_fields.intersection(payload.keys()):
+                continue
+            errors.extend(self._validate_profile(candidate, scope))
 
         if errors:
             raise RuntimeSettingsValidationError(errors)
@@ -1010,11 +1027,7 @@ class AIRuntimeSettingsService:
 
     @staticmethod
     def _validation_loc_for_field(scope: str, field_name: str) -> str:
-        if field_name in SECRET_FIELD_NAMES:
-            return field_name
-        if scope == "companies":
-            return f"company_{field_name}"
-        return field_name
+        return PROFILE_FIELD_NAME_MAP[scope].get(field_name, field_name)
 
     def _row_values_with_status(
         self, row: AppRuntimeSettings

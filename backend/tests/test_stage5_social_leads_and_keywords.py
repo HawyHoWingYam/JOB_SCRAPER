@@ -560,8 +560,9 @@ async def test_task_2_3_serper_brave_and_apify_cookieless_discovery():
     assert posts[0].image_urls == ["https://cdn.example.com/jd-poster.png"]
     assert posts[1].activity_urn == "urn:li:activity:7200000000000000002"
     assert posts[1].raw_payload["hydration_blocked_reason"] == "http_999"
+    assert posts[1].raw_payload["hydration_mode"] == "serp_snippet_fallback"
     assert posts[1].raw_text == "Hiring Senior Go Engineer in Singapore!"
-    assert proxy_runtime.metrics_snapshot()["proxy_requests_challenge"] == 1
+    assert proxy_runtime.metrics_snapshot()["proxy_requests_http_fail"] == 1
 
     # Apify cookieless provider
     def _apify_handler(request: httpx.Request) -> httpx.Response:

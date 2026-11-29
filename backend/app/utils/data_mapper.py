@@ -94,31 +94,35 @@ def parse_listing_date(date_string: Optional[str]) -> Optional[datetime]:
             return datetime(now.year, now.month, now.day) - timedelta(days=days)
         return None
 
+    stripped = date_string.strip()
+
+    # Parse full ISO 8601 dates/datetimes (e.g. "2024-03-15", "2024-03-15T10:30:00Z")
+    # BEFORE checking short MM-DD patterns so YYYY-MM-DD never loses its year.
+    try:
+        iso_candidate = (
+            stripped[:-1] + "+00:00" if stripped.endswith("Z") else stripped
+        )
+        return datetime.fromisoformat(iso_candidate)
+    except (ValueError, TypeError):
+        pass
+
     # Try OfferToday short date formats: "發布於06-15", "更新於06-24"
-    short_m = re.search(r"(\d{2})-(\d{2})$", date_string)
+    short_m = re.search(r"(?<!\d)(\d{2})-(\d{2})$", stripped)
     if short_m:
         month = int(short_m.group(1))
         day = int(short_m.group(2))
         now = datetime.now(timezone.utc)
         year = now.year
-        # If the parsed date is in the future relative to current month, use previous year
-        if month > now.month:
+        # If the parsed month/day is in the future relative to today, roll back to previous year
+        if (month, day) > (now.month, now.day):
             year = now.year - 1
         try:
             return datetime(year, month, day)
         except ValueError:
             return None
 
-    try:
-        # Handle ISO format with Z suffix
-        if date_string.endswith("Z"):
-            date_string = date_string[:-1] + "+00:00"
-
-        # Try parsing ISO format
-        return datetime.fromisoformat(date_string)
-    except (ValueError, TypeError) as e:
-        logger.warning(f"Failed to parse date '{date_string}': {e}")
-        return None
+    logger.warning(f"Failed to parse date '{date_string}'")
+    return None
 
 
 def join_work_types(work_types: Optional[List[str]]) -> Optional[str]:
@@ -286,6 +290,10 @@ def map_scraped_company_to_db(
             if source_company_id is not None and str(source_company_id).strip()
             else source_company_id
         )
+        advertiser = scraped_job.get("advertiser")
+        advertiser_name = (
+            advertiser.get("name") if isinstance(advertiser, dict) else None
+        )
         company_data = {
             "source_site": resolved_source,
             "source_company_id": source_company_id,
@@ -293,7 +301,7 @@ def map_scraped_company_to_db(
             "name": (
                 scraped_job.get("company_name") or
                 scraped_job.get("advertiser_name") or
-                scraped_job.get("advertiser", {}).get("name") or
+                advertiser_name or
                 "Unknown Company"
             ),
             "location": scraped_job.get("location"),

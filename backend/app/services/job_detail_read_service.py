@@ -1,10 +1,12 @@
 from __future__ import annotations
 
-from sqlalchemy import inspect as sa_inspect, select
+from sqlalchemy import func, inspect as sa_inspect, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload, undefer
 
 from app.job_intelligence.read_state import resolve_job_intelligence_state
 from app.job_intelligence.product_read_model import JobIntelligenceProductReadModel
+from app.models.company import Company
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence
 from app.models.related_jobs_snapshot import JobRelatedJobsSnapshot
@@ -15,6 +17,15 @@ from app.models.source_job_attributes import (
     JobSourceAttributeProjection,
 )
 from app.schemas.job import JobDetailSchema, JobSchema
+from app.services.canonical_employer_service import (
+    fold_suspected_cross_source_duplicates,
+    normalize_employer_name,
+)
+from app.utils.job_urls import build_job_url
+from app.utils.salary_currency import (
+    SOURCE_DEFAULT_COUNTRY,
+    resolve_effective_salary_and_monthly,
+)
 
 
 _JOB_DETAIL_SCALAR_FIELDS = (
@@ -28,6 +39,132 @@ _JOB_DETAIL_SCALAR_FIELDS = (
     "expiry_date",
     "is_expired",
 )
+
+
+_ALTERNATE_SOURCES_CANDIDATE_LIMIT = 100
+
+
+def _find_alternate_sources_for_job(
+    db: Session,
+    *,
+    job: Job,
+    company: Company | None,
+    source_site: str,
+    country_code: str,
+    canonical_employer_id,
+) -> list[dict]:
+    """Find suspected cross-source duplicate siblings for a Job Detail view (bounded)."""
+    if not job.title or company is None:
+        return []
+    try:
+        sibling_company_ids: list = []
+        if canonical_employer_id is not None:
+            sibling_company_ids = list(
+                db.scalars(
+                    select(Company.id).where(
+                        Company.canonical_employer_id == canonical_employer_id,
+                        Company.is_deleted.is_(False),
+                    )
+                ).all()
+            )
+        else:
+            normalized_name = normalize_employer_name(company.name)
+            if not normalized_name:
+                return []
+            raw_lower = str(company.name or "").strip().lower()
+            sibling_company_ids = list(
+                db.scalars(
+                    select(Company.id)
+                    .where(
+                        Company.is_deleted.is_(False),
+                        func.lower(func.trim(Company.name)) == raw_lower,
+                    )
+                    .limit(50)
+                ).all()
+            )
+        if not sibling_company_ids:
+            return []
+
+        stmt = (
+            select(
+                Job.id,
+                Job.job_id,
+                Job.source_site,
+                Job.title,
+                Job.country_code,
+                Job.posted_date,
+                Company.name,
+                Company.canonical_employer_id,
+            )
+            .join(Company, Company.id == Job.company_id)
+            .where(
+                Job.company_id.in_(sibling_company_ids),
+                Job.id != job.id,
+                Job.is_deleted.is_(False),
+                Job.source_site != source_site,
+                Job.country_code == country_code,
+            )
+            .order_by(
+                Job.posted_date.desc(),
+                Job.created_at.desc(),
+                Job.id.asc(),
+            )
+            .limit(_ALTERNATE_SOURCES_CANDIDATE_LIMIT)
+        )
+        sibling_rows = db.execute(stmt).all()
+        if not sibling_rows:
+            return []
+
+        candidates = [
+            {
+                "id": job.id,
+                "job_id": job.job_id,
+                "source_site": source_site,
+                "title": job.title,
+                "country_code": country_code,
+                "company_name": company.name,
+                "canonical_employer_id": canonical_employer_id,
+                "original_job_url": job.original_job_url
+                or build_job_url(source_site, job.job_id),
+                "posted_date": job.posted_date.isoformat()
+                if job.posted_date is not None
+                else None,
+            }
+        ]
+        for (
+            sib_id,
+            sib_job_id,
+            sib_source,
+            sib_title,
+            sib_country,
+            sib_posted,
+            sib_company_name,
+            sib_ce_id,
+        ) in sibling_rows:
+            normalized_sib_source = str(sib_source or "jobsdb").strip().lower()
+            candidates.append(
+                {
+                    "id": sib_id,
+                    "job_id": sib_job_id,
+                    "source_site": normalized_sib_source,
+                    "title": sib_title,
+                    "country_code": str(sib_country or country_code).strip().upper(),
+                    "company_name": sib_company_name,
+                    "canonical_employer_id": sib_ce_id,
+                    "original_job_url": build_job_url(normalized_sib_source, sib_job_id),
+                    "posted_date": sib_posted.isoformat()
+                    if sib_posted is not None
+                    else None,
+                }
+            )
+
+        folded = fold_suspected_cross_source_duplicates(candidates)
+        for entry in folded:
+            if entry.get("id") == job.id or str(entry.get("id")) == str(job.id):
+                return list(entry.get("alternate_sources") or [])
+        return []
+    except SQLAlchemyError:
+        return []
 
 
 def compose_current_job_detail(db: Session, job: Job) -> JobDetailSchema:
@@ -157,6 +294,56 @@ def compose_current_job_detail(db: Session, job: Job) -> JobDetailSchema:
             else None
         )
     )
+    canonical_employer_id = (
+        getattr(company, "canonical_employer_id", None)
+        if company is not None
+        else None
+    )
+    source_site = str(getattr(job, "source_site", None) or "jobsdb").strip().lower()
+    country_code = (
+        getattr(job, "country_code", None)
+        or SOURCE_DEFAULT_COUNTRY.get(source_site, "HK")
+    )
+    persisted_period = getattr(job, "salary_period", None)
+    persisted_eff_curr = getattr(job, "effective_salary_currency", None)
+    persisted_inferred = getattr(job, "currency_inferred", None)
+    persisted_norm_min = getattr(job, "normalized_monthly_salary_min", None)
+    persisted_norm_max = getattr(job, "normalized_monthly_salary_max", None)
+    salary_projection = resolve_effective_salary_and_monthly(
+        salary_label=job.salary_range,
+        salary_min=job.salary_min,
+        salary_max=job.salary_max,
+        salary_currency=job.salary_currency,
+        salary_period=persisted_period,
+        country_code=country_code,
+        source_site=source_site,
+    )
+    effective_salary_currency = (
+        persisted_eff_curr
+        if persisted_eff_curr is not None
+        else salary_projection.effective_salary_currency
+    )
+    currency_inferred = (
+        bool(persisted_inferred)
+        if persisted_eff_curr is not None and persisted_inferred is not None
+        else salary_projection.currency_inferred
+    )
+    if persisted_norm_min is not None or persisted_norm_max is not None:
+        normalized_monthly_salary_min = persisted_norm_min
+        normalized_monthly_salary_max = persisted_norm_max
+    else:
+        normalized_monthly_salary_min = salary_projection.normalized_monthly_salary_min
+        normalized_monthly_salary_max = salary_projection.normalized_monthly_salary_max
+    salary_period = persisted_period or salary_projection.salary_period
+    alternate_sources = _find_alternate_sources_for_job(
+        db,
+        job=job,
+        company=company,
+        source_site=source_site,
+        country_code=country_code,
+        canonical_employer_id=canonical_employer_id,
+    )
+
     derived_schema_fields = {
         "source_classification_paths",
         "employment_types",
@@ -175,19 +362,21 @@ def compose_current_job_detail(db: Session, job: Job) -> JobDetailSchema:
     )
     payload.update(
         {
+            "country_code": country_code,
+            "salary_period": salary_period,
+            "effective_salary_currency": effective_salary_currency,
+            "currency_inferred": currency_inferred,
+            "normalized_monthly_salary_min": normalized_monthly_salary_min,
+            "normalized_monthly_salary_max": normalized_monthly_salary_max,
             "company_name": company.name if company is not None else None,
             "company_ai_description": (
                 company.ai_description if company is not None else None
             ),
             "company_website": (company.website if company is not None else None),
-            "canonical_employer_id": (
-                getattr(company, "canonical_employer_id", None)
-                if company is not None
-                else None
-            ),
+            "canonical_employer_id": canonical_employer_id,
             "employer_kind": employer_kind,
             "company_industry_code": company_industry_code,
-            "alternate_sources": [],
+            "alternate_sources": alternate_sources,
             "origin": (
                 "manual_entry"
                 if is_manual

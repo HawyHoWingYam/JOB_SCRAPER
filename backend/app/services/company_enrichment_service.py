@@ -329,16 +329,23 @@ class CompanyEnrichmentService:
                 if canonical_id is not None and canonical_id in enriched_canonical_ids:
                     enriched_companies.append(company)
                     continue
-                if (
-                    await run_sync_step(
-                        self._existing_description,
-                        company,
-                        force,
-                        db,
-                        commit_mirror=False,
-                    )
-                    is not None
-                ):
+                had_description = self._has_ai_description(company)
+                existing = await run_sync_step(
+                    self._existing_description,
+                    company,
+                    force,
+                    db,
+                    commit_mirror=False,
+                )
+                if existing is not None:
+                    if not had_description:
+                        enriched_companies.append(company)
+                        if (
+                            getattr(company, "id", None)
+                            and company.id not in seen_linked_ids
+                        ):
+                            seen_linked_ids.add(company.id)
+                            all_linked_ids.append(company.id)
                     continue
                 generated = await self._generate_company_profile(
                     company,
@@ -504,6 +511,87 @@ class CompanyEnrichmentService:
             jobs,
             allow_web_search=web_search_enabled,
             linked_companies=linked_companies,
+        )
+
+    @staticmethod
+    def build_batch_system_prompt(*, allow_web_search: bool = False) -> str:
+        """Return static Canonical Employer schema + industry taxonomy instructions for caching."""
+        search_guidance = (
+            "Search the web first for current public information about the company.\n"
+            if allow_web_search
+            else "Use only the provided company metadata and recent hiring signals.\n"
+        )
+        return (
+            "Analyze the Canonical Employer and return JSON only with fields:\n"
+            '- "ai_description": short factual company description in 2-4 sentences. '
+            "Do not describe your search process or say that you are checking sources. Do not invent facts.\n"
+            '- "employer_kind": "agency" if this organization is a recruitment/staffing/headhunting agency '
+            'hiring on behalf of third-party clients, otherwise "direct".\n'
+            '- "primary_industry_code": the single best matching Level-2 (or Level-1) code from the '
+            "Company Industry Taxonomy below, or null if truly indeterminate.\n"
+            '- "confidence": float between 0.0 and 1.0.\n\n'
+            f"{search_guidance}"
+            "If search results are sparse, stay conservative and only state what is supported.\n\n"
+            "Allowed Company Industry Taxonomy codes (prefer Level-2 codes when supported):\n"
+            f"{_INDUSTRY_TAXONOMY_PROMPT_BLOCK}\n"
+        )
+
+    def build_batch_user_prompt(self, company, db: Session) -> str:
+        """Build the per-employer dynamic prompt slice paired with build_batch_system_prompt."""
+        linked_companies = self._load_linked_companies(company, db)
+        company_ids = [c.id for c in linked_companies if getattr(c, "id", None)]
+        if not company_ids:
+            company_ids = [company.id]
+
+        jobs = (
+            db.query(Job)
+            .filter(
+                Job.company_id.in_(company_ids),
+                Job.is_deleted.is_(False),
+            )
+            .order_by(
+                Job.posted_date.desc(),
+                Job.created_at.desc(),
+                Job.id.desc(),
+            )
+            .limit(5)
+            .all()
+        )
+        cohort = linked_companies or [company]
+        websites: list[str] = []
+        source_industry_labels: list[str] = []
+        locations: list[str] = []
+        names: list[str] = []
+        for item in cohort:
+            name = str(getattr(item, "name", None) or "").strip()
+            if name and name not in names:
+                names.append(name)
+            website = str(getattr(item, "website", None) or "").strip()
+            if website and website not in websites:
+                websites.append(website)
+            ind = str(getattr(item, "industry", None) or "").strip()
+            if ind and ind not in source_industry_labels:
+                source_industry_labels.append(ind)
+            loc = str(getattr(item, "location", None) or "").strip()
+            if loc and loc not in locations:
+                locations.append(loc)
+
+        job_lines = []
+        for job in jobs:
+            description = (job.description or "").strip()
+            if len(description) > 280:
+                description = f"{description[:280]}..."
+            taxonomy_path = job.source_classification_name or "Unknown"
+            job_lines.append(
+                f"- {job.title} | taxonomy: {taxonomy_path} | {description or 'No description'}"
+            )
+        jobs_context = "\n".join(job_lines) if job_lines else "- No recent jobs available"
+        return (
+            f"Company name(s): {', '.join(names) or company.name}\n"
+            f"Website(s): {', '.join(websites) or 'Unknown'}\n"
+            f"Source Industry Labels: {', '.join(source_industry_labels) or 'Unknown'}\n"
+            f"Location(s): {', '.join(locations) or 'Unknown'}\n"
+            f"Recent jobs:\n{jobs_context}\n"
         )
 
     def _build_company_prompt(

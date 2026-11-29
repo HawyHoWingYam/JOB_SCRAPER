@@ -39,7 +39,7 @@ def reset_plaintext_warning_state() -> None:
 
 def is_encrypted(value: str | None) -> bool:
     """Return True when value carries the versioned Fernet ciphertext prefix."""
-    return isinstance(value, str) and value.startswith(ENC_PREFIX)
+    return isinstance(value, str) and value.strip().startswith(ENC_PREFIX)
 
 
 def _derive_fernet_key(secret_key: str) -> bytes:
@@ -81,7 +81,7 @@ class SecretCipher:
         if value is None or not isinstance(value, str) or not value.strip():
             return None
         if self.is_encrypted(value):
-            return value
+            return value.strip()
         if self._fernet is None:
             _warn_plaintext_once()
             return value
@@ -94,9 +94,12 @@ class SecretCipher:
         *,
         field_name: str | None = None,
     ) -> tuple[str | None, bool]:
-        if value is None or not isinstance(value, str) or not value.strip():
+        if value is None or not isinstance(value, str):
             return None, False
-        if not self.is_encrypted(value):
+        cleaned = value.strip()
+        if not cleaned:
+            return None, False
+        if not self.is_encrypted(cleaned):
             return value, False
 
         label = field_name or "secret"
@@ -108,7 +111,7 @@ class SecretCipher:
             )
             return None, True
 
-        token = value[len(ENC_PREFIX) :]
+        token = cleaned[len(ENC_PREFIX) :]
         if not token:
             logger.warning(
                 "Stored %s has an empty ciphertext payload. "

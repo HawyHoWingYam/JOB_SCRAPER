@@ -68,6 +68,7 @@ class PendingJobFilters:
     source_subclassification_names: tuple[str, ...] = ()
     posted_date_from: date | None = None
     posted_date_to: date | None = None
+    job_ids: tuple[str, ...] = ()
 
     @property
     def has_constraints(self) -> bool:
@@ -79,6 +80,7 @@ class PendingJobFilters:
             or self.source_subclassification_names
             or self.posted_date_from
             or self.posted_date_to
+            or self.job_ids
         )
 
 
@@ -282,6 +284,14 @@ class EnrichmentRunService:
             self._pending_evidence_predicate(),
             ~self._reserved_job_exists(),
         )
+        if normalized.job_ids:
+            normalized_job_uuids = [
+                jid if isinstance(jid, uuid.UUID) else uuid.UUID(str(jid))
+                for jid in dict.fromkeys(normalized.job_ids)
+                if str(jid).strip()
+            ]
+            if normalized_job_uuids:
+                query = query.filter(Job.id.in_(normalized_job_uuids))
         non_source_selected = tuple(
             origin
             for origin in (MANUAL_ORIGIN, SOCIAL_POST_ORIGIN)
@@ -362,7 +372,11 @@ class EnrichmentRunService:
     ) -> int:
         """Return the current pending population without running taxonomy preflight."""
         query = self._query_pending_candidates(func.count(Job.id), filters=filters)
-        normalized_job_ids = tuple(str(job_id) for job_id in job_ids if str(job_id))
+        normalized_job_ids = tuple(
+            job_id if isinstance(job_id, uuid.UUID) else uuid.UUID(str(job_id))
+            for job_id in job_ids
+            if str(job_id).strip()
+        )
         if normalized_job_ids:
             query = query.filter(Job.id.in_(normalized_job_ids))
         return int(query.scalar() or 0)
@@ -767,7 +781,7 @@ class EnrichmentRunService:
         if trigger_result.flow_run_id and hasattr(run, "prefect_flow_run_id"):
             run.prefect_flow_run_id = trigger_result.flow_run_id
             self.db.flush()
-        return True
+        return bool(trigger_result.triggered)
 
     def request_ready_pending_runs(
         self, *, source_service: str = "enrichment-worker"
@@ -1785,7 +1799,7 @@ class EnrichmentRunService:
         self._require_active_slot()
         failed_item_rows = (
             self.db.query(
-                EnrichmentRun.id.label("run_id"),
+                EnrichmentRun,
                 EnrichmentRunItem,
             )
             .select_from(EnrichmentRun)
@@ -1806,10 +1820,13 @@ class EnrichmentRunService:
         if not failed_item_rows:
             return None
 
+        original = failed_item_rows[0][0]
         failed_items = [item for _, item in failed_item_rows if item is not None]
         if not failed_items:
             raise ValueError(f"Run {run_id} has no failed items to retry")
         return self._create_run(
             source_type="retry_failed",
             job_ids=[str(item.job_id) for item in failed_items],
+            execution_mode=getattr(original, "execution_mode", "interactive")
+            or "interactive",
         )

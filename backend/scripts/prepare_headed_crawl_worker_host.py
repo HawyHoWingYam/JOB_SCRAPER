@@ -43,6 +43,7 @@ MANUAL_ACTION_PROFILE_DIRS: tuple[str, ...] = (
     "jobstreet-sg-browser-profile",
     "ctgoodjobs-browser-profile",
     "offertoday-browser-profile",
+    "linkedin-browser-profile",
 )
 _DOCKER_DATABASE_HOSTS = frozenset({"postgres-db"})
 _HOST_DATABASE_OVERRIDE_ENV = "MANUAL_ACTION_HELPER_DATABASE_URL"
@@ -160,7 +161,7 @@ def _python_has_headed_host_packages(python_executable: Path) -> bool:
         [
             str(python_executable),
             "-c",
-            "import fastapi, uvicorn, sqlalchemy, psycopg2",
+            "import fastapi, uvicorn, sqlalchemy, psycopg2, pydantic_settings, playwright",
         ],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -404,6 +405,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         else str(runtime_paths.backend_dir)
     )
     env["JOBSDB_HEADED_BROWSER_CHANNEL"] = detected_channel
+    env.setdefault("OFFERTODAY_HEADED_BROWSER_CHANNEL", detected_channel)
+    if browser_executable:
+        env.setdefault("JOBSDB_HEADED_BROWSER_EXECUTABLE_PATH", browser_executable)
     if env.get("DATABASE_URL"):
         env["DATABASE_URL"] = _translate_host_database_url(
             env["DATABASE_URL"],

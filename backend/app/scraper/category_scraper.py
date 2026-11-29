@@ -11,13 +11,22 @@ import random
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from urllib.parse import urlencode
+
 import httpx
 
 from app.config import settings
+from app.manual_actions.live_browser_registry import get_live_browser_registry
 from app.scraper.access_block import classify_public_access_evidence
 from app.scraper.categories import JOBSDB_CATEGORIES, get_category_by_id, get_category_name
 from app.scraper.log_events import build_scrape_log_event
-from app.scraper.manual_action import build_session_recovery_manual_action
+from app.scraper.manual_action import (
+    ManualActionRequiredError,
+    RESUME_STRATEGY_REUSE_OPEN_BROWSER,
+    build_session_recovery_manual_action,
+    derive_source_browser_profile_path,
+    resolve_manual_action_cdp_connect_host,
+)
 from app.sources.jobsdb.request import build_jobsdb_search_params
 from app.sources.seek.config import SeekSiteConfig, get_seek_site_config
 from app.sources.seek.request import build_seek_search_params
@@ -54,6 +63,164 @@ class JobsDBListingPaginationInconsistentError(RuntimeError):
         )
 
 
+class _VerifiedBrowserCDPListingClient:
+    """Reuse an operator-verified visible browser session over CDP for listing API calls."""
+
+    def __init__(
+        self,
+        *,
+        source_site: str,
+        base_url: str,
+        browser_channel: str | None = None,
+        browser_profile_path: str | None = None,
+        registry=None,
+    ) -> None:
+        self.source_site = source_site
+        self.base_url = base_url.rstrip("/")
+        self.browser_channel = browser_channel or settings.jobsdb_headed_browser_channel
+        self.browser_profile_path = browser_profile_path or derive_source_browser_profile_path(
+            source_site,
+            settings.jobsdb_headed_browser_user_data_dir,
+        )
+        self._registry = registry
+        self._playwright = None
+        self._browser = None
+        self._context = None
+
+    def _build_unavailable_error(self, message: str) -> ManualActionRequiredError:
+        return ManualActionRequiredError(
+            source_site=self.source_site,
+            stage="browser_session",
+            blocked_url=f"{self.base_url}/jobs",
+            referer=self.base_url,
+            message=message,
+            action_type="human_verification",
+            instructions=[
+                "Click Open Verification Browser to launch the visible browser for this source profile.",
+                "Complete any verification challenge in that browser, then resume with Reuse Open Browser (or choose Fresh Profile).",
+            ],
+            resume_context={
+                "browser_channel": self.browser_channel,
+                "browser_profile_path": self.browser_profile_path,
+            },
+        )
+
+    async def __aenter__(self) -> "_VerifiedBrowserCDPListingClient":
+        registry = self._registry or get_live_browser_registry()
+        profile_path = str(self.browser_profile_path or "").strip()
+        session = registry.get(profile_path) if profile_path else None
+        if session is None or int(getattr(session, "debug_port", 0) or 0) <= 0:
+            raise self._build_unavailable_error(
+                "No reusable verified browser session is available for this listing profile. "
+                "Open the verification browser again or choose Fresh Profile."
+            )
+
+        cdp_host = settings.manual_action_cdp_host or settings.manual_action_helper_host
+        cdp_connect_host = resolve_manual_action_cdp_connect_host(cdp_host)
+        from playwright.async_api import async_playwright
+
+        self._playwright = await async_playwright().start()
+        try:
+            self._browser = await self._playwright.chromium.connect_over_cdp(
+                f"http://{cdp_connect_host}:{int(session.debug_port)}"
+            )
+            self._context = self._browser.contexts[0] if self._browser.contexts else None
+            if self._context is None:
+                raise RuntimeError("Attached browser exposes no reusable context")
+        except ManualActionRequiredError:
+            await self.aclose()
+            raise
+        except Exception as exc:
+            await self.aclose()
+            raise self._build_unavailable_error(
+                "Unable to attach to the operator's verified browser session over CDP. "
+                "Reopen the verification browser or choose Fresh Profile."
+            ) from exc
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        if self._playwright is not None:
+            try:
+                await self._playwright.stop()
+            except Exception:
+                pass
+        self._context = None
+        self._browser = None
+        self._playwright = None
+
+    async def get(
+        self,
+        url: str,
+        *,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        if self._context is None:
+            raise self._build_unavailable_error(
+                "Attached browser context is unavailable. Reopen the verification browser."
+            )
+        full_url = f"{url}?{urlencode(params, doseq=True)}" if params else url
+        api_response = await self._context.request.get(
+            url,
+            params=params,
+            headers=headers,
+            timeout=30_000,
+        )
+        body = await api_response.body()
+        response_headers = dict(api_response.headers or {})
+        response_url = str(api_response.url or full_url)
+        status_code = int(api_response.status)
+
+        if status_code == 403 and self._context.pages:
+            same_origin_page = next(
+                (
+                    page
+                    for page in self._context.pages
+                    if str(getattr(page, "url", "") or "").startswith(self.base_url)
+                ),
+                None,
+            )
+            if same_origin_page is not None:
+                try:
+                    fetched = await same_origin_page.evaluate(
+                        """async (targetUrl) => {
+                            const resp = await fetch(targetUrl, {
+                                method: "GET",
+                                credentials: "include",
+                                headers: {"Accept": "application/json, text/plain, */*"}
+                            });
+                            const text = await resp.text();
+                            return {
+                                status: resp.status,
+                                url: resp.url || targetUrl,
+                                contentType: resp.headers.get("content-type") || "",
+                                text,
+                            };
+                        }""",
+                        full_url,
+                    )
+                    if isinstance(fetched, dict) and fetched.get("status") is not None:
+                        status_code = int(fetched["status"])
+                        response_url = str(fetched.get("url") or full_url)
+                        body = str(fetched.get("text") or "").encode("utf-8")
+                        content_type = str(fetched.get("contentType") or "")
+                        response_headers = (
+                            {"content-type": content_type} if content_type else {}
+                        )
+                except Exception:
+                    pass
+
+        return httpx.Response(
+            status_code=status_code,
+            headers=response_headers,
+            content=body,
+            request=httpx.Request("GET", response_url),
+        )
+
+
 class CategoryListScraper:
     """Scrapes job listings from SEEK APAC sites (JobsDB HK / JobStreet SG) by category."""
 
@@ -66,6 +233,10 @@ class CategoryListScraper:
         source_site: str | SeekSiteConfig = "jobsdb",
         before_request=None,
         sleep=None,
+        resume_strategy: str | None = None,
+        browser_channel: str | None = None,
+        browser_profile_path: str | None = None,
+        cdp_client_factory: Callable[..., Any] | None = None,
     ):
         self.site_config: SeekSiteConfig = get_seek_site_config(source_site)
         self.source_site: str = self.site_config.source_site
@@ -88,6 +259,21 @@ class CategoryListScraper:
         self.before_request = before_request
         self.sleep = sleep or asyncio.sleep
         self.reuse_first_page = False
+        self.resume_strategy = str(resume_strategy or "").strip() or None
+        self.browser_channel = browser_channel
+        self.browser_profile_path = browser_profile_path
+        self._cdp_client_factory = cdp_client_factory
+
+    def _open_listing_client(self):
+        if self.resume_strategy == RESUME_STRATEGY_REUSE_OPEN_BROWSER:
+            factory = self._cdp_client_factory or _VerifiedBrowserCDPListingClient
+            return factory(
+                source_site=self.source_site,
+                base_url=self.base_url,
+                browser_channel=self.browser_channel,
+                browser_profile_path=self.browser_profile_path,
+            )
+        return httpx.AsyncClient(timeout=30.0)
 
     async def fetch_page(
         self,
@@ -111,8 +297,10 @@ class CategoryListScraper:
             )
 
         should_close = client is None
+        managed_client = None
         if client is None:
-            client = httpx.AsyncClient(timeout=30.0)
+            managed_client = self._open_listing_client()
+            client = await managed_client.__aenter__()
 
         try:
             max_retries = max(int(settings.scraper_max_retries), 0)
@@ -185,7 +373,9 @@ class CategoryListScraper:
                     ) from exc
                 raise
         finally:
-            if should_close:
+            if should_close and managed_client is not None:
+                await managed_client.__aexit__(None, None, None)
+            elif should_close:
                 await client.aclose()
 
     def _looks_like_interstitial_response(self, response: httpx.Response) -> bool:
@@ -245,7 +435,7 @@ class CategoryListScraper:
 
         before_request = self.before_request
         effective_sleep = self.sleep
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with self._open_listing_client() as client:
             # First request to get total count
             if before_request is not None:
                 before_request()

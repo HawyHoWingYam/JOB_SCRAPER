@@ -16,9 +16,15 @@ from app.services.source_sites import ACTIVE_CRAWL_SOURCE_SITES
 logger = logging.getLogger(__name__)
 
 CRAWL_DEPLOYMENT_NAME = "crawl-dispatch-flow/crawl-dispatch"
+SCHEDULED_AUTOMATION_DEPLOYMENT_NAME = (
+    "scheduled-automation-dispatch-flow/scheduled-automation-dispatch"
+)
 JOB_ENRICHMENT_DEPLOYMENT_NAME = "job-enrichment-run-flow/job-enrichment"
 COMPANY_ENRICHMENT_DEPLOYMENT_NAME = (
     "canonical-employer-enrichment-flow/canonical-employer-enrichment"
+)
+LINKEDIN_POSTS_TRIAGE_DEPLOYMENT_NAME = (
+    "linkedin-hiring-posts-triage-flow/linkedin-posts-triage"
 )
 DEFAULT_WORK_POOL = "default"
 CRAWLER_WORK_POOL = "crawler"
@@ -282,6 +288,34 @@ class PrefectOrchestrator:
             idempotency_key=f"company-enrichment-run:{run_id}:{normalized_mode}",
         )
 
+    def trigger_linkedin_posts_triage_flow(
+        self,
+        *,
+        queries: list[str] | None = None,
+        provider: str | None = None,
+        limit_per_query: int = 10,
+        include_pending: bool = True,
+    ) -> PrefectTriggerResult:
+        """Trigger Prefect LinkedIn hiring posts discovery & triage flow one-way."""
+        normalized_queries = [
+            str(item).strip() for item in (queries or []) if str(item or "").strip()
+        ]
+        parameters: dict[str, Any] = {
+            "queries": normalized_queries,
+            "limit_per_query": int(limit_per_query),
+            "include_pending": bool(include_pending),
+        }
+        normalized_provider = str(provider or "").strip()
+        if normalized_provider:
+            parameters["provider_name"] = normalized_provider
+        return self._trigger_deployment(
+            deployment_name=LINKEDIN_POSTS_TRIAGE_DEPLOYMENT_NAME,
+            work_pool=DEFAULT_WORK_POOL,
+            parameters=parameters,
+            tags=["leads", "source:linkedin", "triage"],
+            run_name="linkedin-posts-triage",
+        )
+
     def cancel_flow_run(
         self,
         flow_run_id: str | UUID | None,
@@ -307,7 +341,17 @@ class PrefectOrchestrator:
                 },
             )
             response.raise_for_status()
-            return True
+            payload = response.json() if response.content else {}
+            if not isinstance(payload, dict):
+                return False
+            accepted = str(payload.get("status") or "").upper() == "ACCEPT"
+            state = payload.get("state")
+            state_type = (
+                str(state.get("type") or "").upper()
+                if isinstance(state, dict)
+                else ""
+            )
+            return accepted and state_type == "CANCELLING"
         except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
             logger.warning(
                 "Prefect cancel_flow_run failed for flow_run_id=%s: %s",
@@ -351,7 +395,11 @@ class PrefectOrchestrator:
                 },
             )
             response.raise_for_status()
-            return True
+            payload = response.json() if response.content else {}
+            return (
+                isinstance(payload, dict)
+                and str(payload.get("status") or "").upper() == "ACCEPT"
+            )
         except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
             logger.warning(
                 "Prefect pause_crawl_flow_run failed for flow_run_id=%s: %s",
@@ -380,7 +428,11 @@ class PrefectOrchestrator:
                 json={"run_input": run_input or {}},
             )
             response.raise_for_status()
-            return True
+            payload = response.json() if response.content else {}
+            return (
+                isinstance(payload, dict)
+                and str(payload.get("status") or "").upper() == "ACCEPT"
+            )
         except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
             logger.warning(
                 "Prefect resume_crawl_flow_run failed for flow_run_id=%s: %s",
@@ -424,48 +476,49 @@ class PrefectOrchestrator:
 
         client = self._client()
         try:
-            health_resp = client.get(f"{self.api_url}/health")
-            health_resp.raise_for_status()
-        except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
-            return {
-                "engine": "prefect",
-                "enabled": True,
-                "available": False,
-                "running": False,
-                "status": "unreachable",
-                "api_url": self.api_url,
-                "ui_url": self.ui_base_url,
-                "work_pools": base_pools,
-                "reason": f"prefect_server_unreachable:{type(exc).__name__}",
-            }
+            try:
+                health_resp = client.get(f"{self.api_url}/health")
+                health_resp.raise_for_status()
+            except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
+                return {
+                    "engine": "prefect",
+                    "enabled": True,
+                    "available": False,
+                    "running": False,
+                    "status": "unreachable",
+                    "api_url": self.api_url,
+                    "ui_url": self.ui_base_url,
+                    "work_pools": base_pools,
+                    "reason": f"prefect_server_unreachable:{type(exc).__name__}",
+                }
 
-        try:
-            pools_resp = client.post(
-                f"{self.api_url}/work_pools/filter",
-                json={
-                    "work_pools": {
-                        "name": {"any_": [DEFAULT_WORK_POOL, CRAWLER_WORK_POOL]}
-                    }
-                },
-            )
-            pools_resp.raise_for_status()
-            pools_payload = pools_resp.json()
-            if isinstance(pools_payload, list):
-                for item in pools_payload:
-                    name = str(item.get("name") or "")
-                    if name not in base_pools:
-                        continue
-                    pool_status = str(item.get("status") or "NOT_READY").upper()
-                    is_paused = bool(item.get("is_paused", False))
-                    base_pools[name] = {
-                        "name": name,
-                        "available": (pool_status == "READY") and not is_paused,
-                        "status": pool_status.lower(),
-                        "is_paused": is_paused,
-                        "concurrency_limit": item.get("concurrency_limit"),
-                    }
-        except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
-            logger.debug("Prefect work_pools/filter inspection failed: %s", exc)
+            try:
+                pools_resp = client.post(
+                    f"{self.api_url}/work_pools/filter",
+                    json={
+                        "work_pools": {
+                            "name": {"any_": [DEFAULT_WORK_POOL, CRAWLER_WORK_POOL]}
+                        }
+                    },
+                )
+                pools_resp.raise_for_status()
+                pools_payload = pools_resp.json()
+                if isinstance(pools_payload, list):
+                    for item in pools_payload:
+                        name = str(item.get("name") or "")
+                        if name not in base_pools:
+                            continue
+                        pool_status = str(item.get("status") or "NOT_READY").upper()
+                        is_paused = bool(item.get("is_paused", False))
+                        base_pools[name] = {
+                            "name": name,
+                            "available": (pool_status == "READY") and not is_paused,
+                            "status": pool_status.lower(),
+                            "is_paused": is_paused,
+                            "concurrency_limit": item.get("concurrency_limit"),
+                        }
+            except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
+                logger.debug("Prefect work_pools/filter inspection failed: %s", exc)
         finally:
             self._close_if_owned(client)
 

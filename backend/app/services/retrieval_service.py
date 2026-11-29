@@ -215,6 +215,7 @@ class RetrievalService:
             raise ValueError(f"Unsupported retrieval_mode: {retrieval_mode}")
 
         include_facets = getattr(request, "include_facets", True)
+        fold_duplicates = getattr(request, "fold_duplicates", True)
         query_text = extract_semantic_query_text(request.scope)
 
         meili = self._resolve_meilisearch_service()
@@ -246,7 +247,17 @@ class RetrievalService:
                     total = len(hydrated_rows)
                 total = max(total, len(hydrated_rows))
 
-                is_ranked = retrieval_mode in {"semantic", "hybrid"} and bool(query_text)
+                effective_mode = getattr(search_result, "effective_mode", None)
+                if effective_mode is not None:
+                    is_ranked = effective_mode in {"semantic", "hybrid"} and bool(
+                        query_text
+                    )
+                else:
+                    is_ranked = (
+                        retrieval_mode in {"semantic", "hybrid"}
+                        and bool(query_text)
+                        and search_result.ranked_candidate_count is not None
+                    )
                 ranked_candidate_count = search_result.ranked_candidate_count
                 if is_ranked and ranked_candidate_count is not None:
                     ranked_candidate_count = max(ranked_candidate_count, total)
@@ -263,6 +274,7 @@ class RetrievalService:
                     result_kind="ranked" if is_ranked else "exhaustive",
                     result_limit=RANKED_RESULT_LIMIT if is_ranked else None,
                     ranked_candidate_count=ranked_candidate_count if is_ranked else None,
+                    fold_duplicates=fold_duplicates,
                 )
             except CurrentTaxonomyReadError as exc:
                 raise HTTPException(status_code=422, detail=exc.context) from exc
@@ -286,6 +298,7 @@ class RetrievalService:
                 include_facets=include_facets,
                 preserve_query_order=False,
                 facets_override=None,
+                fold_duplicates=fold_duplicates,
             )
 
         from app.search.deterministic_order import apply_deterministic_lexical_order
@@ -313,6 +326,7 @@ class RetrievalService:
             result_kind="ranked",
             result_limit=RANKED_RESULT_LIMIT,
             ranked_candidate_count=len(ranked_rows),
+            fold_duplicates=fold_duplicates,
         )
 
     def export_csv(self, request) -> JobSearchCsvExport:

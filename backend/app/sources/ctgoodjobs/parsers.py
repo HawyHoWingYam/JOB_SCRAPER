@@ -509,15 +509,17 @@ def parse_category_page(
     if description is None:
         description = ""
 
-    job_urls = _extract_job_urls(page_html, item_list)
+    raw_job_urls = _extract_job_urls(page_html, item_list)
+    job_urls: list[str] = []
     job_ids: list[str] = []
     seen_ids: set[str] = set()
-    for job_url in job_urls:
+    for job_url in raw_job_urls:
         job_id = _job_id_from_url(job_url)
         if job_id is None or job_id in seen_ids:
             continue
         seen_ids.add(job_id)
         job_ids.append(job_id)
+        job_urls.append(job_url)
 
     return {
         "source_site": "ctgoodjobs",

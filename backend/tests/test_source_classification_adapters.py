@@ -336,7 +336,7 @@ def test_offertoday_catalog_smokes_isolate_temporary_browser_profiles(monkeypatc
 
         async def fetch_listing_page(self, _payload, *, listing_url):
             assert listing_url.endswith("/wapi/geek/recommend/list")
-            return SimpleNamespace(payload={"data": {}}, http_status=200)
+            return SimpleNamespace(payload={"code": 0, "data": {}}, http_status=200)
 
     monkeypatch.setattr(
         "app.source_classifications.adapters.offertoday.OfferTodayBrowserRuntime",
@@ -378,7 +378,7 @@ def test_offertoday_validation_smokes_reuse_one_isolated_browser_session(monkeyp
 
         async def fetch_listing_page(self, _payload, *, listing_url):
             assert listing_url.endswith("/wapi/geek/recommend/list")
-            return SimpleNamespace(payload={"data": {}}, http_status=200)
+            return SimpleNamespace(payload={"code": 0, "data": {}}, http_status=200)
 
     monkeypatch.setattr(
         "app.source_classifications.adapters.offertoday.OfferTodayBrowserRuntime",

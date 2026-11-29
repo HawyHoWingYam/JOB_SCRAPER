@@ -43,6 +43,10 @@ from app.scraper.manual_action import (  # noqa: E402
     SUPPORTED_RESUME_STRATEGIES,
     derive_source_browser_profile_path,
 )
+from app.search.meilisearch_service import sync_job_id_best_effort  # noqa: E402
+from app.services.crawl_job_cancellation_service import (  # noqa: E402
+    CrawlJobCancellationService,
+)
 from app.services.crawl_job_runtime import CrawlJobRuntime, ListingBatchPersistResult  # noqa: E402
 from app.services.crawl_cancellation_token import (  # noqa: E402
     CrawlCancellationRequested,
@@ -188,7 +192,18 @@ def _apply_listing_runtime_plan(
     args.crawl_mode = runtime_plan.crawl_mode
     args.crawl_phase = "listing"
     args.skip_existing = True
-    args.is_resume = False
+    resume_context = getattr(runtime_plan, "resume_context", None)
+    args.is_resume = resume_context is not None
+    args.manual_action_browser_channel = ""
+    args.manual_action_browser_profile_path = ""
+    if resume_context is not None:
+        args.resume_strategy = resume_context.resume_strategy
+        args.manual_action_browser_channel = (
+            resume_context.browser_channel or ""
+        )
+        args.manual_action_browser_profile_path = (
+            resume_context.browser_profile_path or ""
+        )
 
 
 def _apply_detail_runtime_plan(
@@ -209,7 +224,7 @@ def _apply_detail_runtime_plan(
     args.detail_statuses = list(runtime_plan.resume_statuses)
     args.skip_existing = True
     args.is_resume = runtime_plan.resume_context is not None
-    args.detail_pacing = None
+    args.detail_pacing = getattr(runtime_plan, "detail_pacing", None)
     args.manual_action_browser_channel = ""
     args.manual_action_browser_profile_path = ""
     if runtime_plan.resume_context is not None:
@@ -301,10 +316,12 @@ def _build_manual_action_payload(
         crawl_mode=args.crawl_mode,
         browser_channel=(
             dict(exc.resume_context or {}).get("browser_channel")
+            or getattr(args, "manual_action_browser_channel", "")
             or settings.jobsdb_headed_browser_channel
         ),
         browser_profile_path=(
             dict(exc.resume_context or {}).get("browser_profile_path")
+            or getattr(args, "manual_action_browser_profile_path", "")
             or derive_source_browser_profile_path(
                 source_site,
                 settings.jobsdb_headed_browser_user_data_dir,
@@ -374,9 +391,21 @@ async def run_listing_phase(args, crawl_runtime: CrawlJobRuntime) -> ListingBatc
                 target.classification_id
             )
     try:
-        scraper = CategoryListScraper(source_site=source_site)
+        scraper = CategoryListScraper(
+            source_site=source_site,
+            resume_strategy=getattr(args, "resume_strategy", None),
+            browser_channel=(
+                getattr(args, "manual_action_browser_channel", "") or None
+            ),
+            browser_profile_path=(
+                getattr(args, "manual_action_browser_profile_path", "") or None
+            ),
+        )
     except TypeError:
-        scraper = CategoryListScraper()
+        try:
+            scraper = CategoryListScraper(source_site=source_site)
+        except TypeError:
+            scraper = CategoryListScraper()
     if runtime_plan is not None:
         scraper.reuse_first_page = True
     cancellation_token = resolve_cancellation_token(args)
@@ -844,6 +873,7 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
                             canonical,
                         )
                         db.commit()
+                        sync_job_id_best_effort(db, saved_job.id)
                     except InvalidIngestPayloadError:
                         db.rollback()
                         raise
@@ -1043,6 +1073,25 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
     return counts
 
 
+def _acknowledge_cancelled_best_effort(args, *, source_site: str) -> None:
+    crawl_job_id = str(getattr(args, "crawl_job_id", "") or "").strip()
+    if not crawl_job_id:
+        return
+    try:
+        CrawlJobCancellationService().acknowledge_cancelled(
+            crawl_job_id=crawl_job_id,
+            execution_generation=getattr(args, "execution_generation", None) or None,
+            emitted_by=f"{source_site}-crawl",
+        )
+    except Exception:
+        logger.warning(
+            "Unable to acknowledge cancellation for %s crawl_job_id=%s",
+            source_site,
+            crawl_job_id,
+            exc_info=True,
+        )
+
+
 async def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_argument_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
@@ -1094,6 +1143,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
     try:
         args.cancellation_token.raise_if_cancelled()
     except CrawlCancellationRequested:
+        _acknowledge_cancelled_best_effort(args, source_site=source_site)
         logger.info(
             build_scrape_log_event(
                 "SCRAPE_EXECUTOR_CANCELLED",
@@ -1246,6 +1296,7 @@ async def main(argv: Sequence[str] | None = None) -> int:
         )
         return 0
     except CrawlCancellationRequested:
+        _acknowledge_cancelled_best_effort(args, source_site=source_site)
         logger.info(
             build_scrape_log_event(
                 "SCRAPE_EXECUTOR_CANCELLED",

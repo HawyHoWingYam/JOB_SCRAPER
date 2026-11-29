@@ -96,6 +96,9 @@ def test_chromium_launch_uses_resolved_executable_and_registers_session(monkeypa
             f"--user-data-dir={Path('/tmp/jobsdb-profile')}",
             "--remote-debugging-address=127.0.0.1",
             "--remote-debugging-port=47801",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--new-window",
             "https://hk.jobsdb.com/",
         ]
     ]

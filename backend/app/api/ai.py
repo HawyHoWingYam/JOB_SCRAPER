@@ -7,7 +7,7 @@ import logging
 from typing import Literal, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 from pydantic import BaseModel, Field, model_validator
@@ -27,6 +27,7 @@ from app.services.enrichment_run_service import (
     PendingJobFilters,
 )
 from app.services.ai_runtime_settings_service import (
+    AIRuntimeSettingsService,
     ensure_profile_runtime_ready,
     ProfileRuntimeNotReadyError,
 )
@@ -37,18 +38,35 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 ACTIVE_AI_RUN_STATUSES = {"pending", "running", "stopping"}
 MAX_PENDING_RUN_LIMIT = 5000
+BATCH_CAPABLE_LLM_PROVIDERS = frozenset({"gemini", "anthropic", "claude", "mock"})
 
 
 class EnrichRequest(BaseModel):
     limit: int = Field(default=100, ge=1, le=MAX_PENDING_RUN_LIMIT)
     all_pending_acknowledged: bool = False
     execution_mode: Literal["interactive", "batch"] = "interactive"
+    job_id: Optional[UUID] = None
+    job_ids: Optional[list[UUID]] = None
 
     @model_validator(mode="after")
     def require_acknowledgement(self):
-        if not self.all_pending_acknowledged:
+        combined: list[UUID] = []
+        seen: set[UUID] = set()
+        if self.job_id is not None:
+            combined.append(self.job_id)
+            seen.add(self.job_id)
+        for candidate in self.job_ids or ():
+            if candidate not in seen:
+                seen.add(candidate)
+                combined.append(candidate)
+        self.job_ids = combined or None
+        if not self.job_ids and not self.all_pending_acknowledged:
             raise ValueError("all_pending_acknowledged must be true")
         return self
+
+
+class SingleJobEnrichRequest(BaseModel):
+    execution_mode: Literal["interactive", "batch"] = "interactive"
 
 
 PendingFiltersRequest = PendingSelectionScopeSchema
@@ -455,22 +473,50 @@ def _normalized_pending_payload(request: PendingSelectionRequest) -> dict:
     return request.filters.model_dump(mode="json")
 
 
+def _validate_batch_execution_mode(
+    execution_mode: str,
+    effective: object,
+    db: Session,
+) -> None:
+    if str(execution_mode or "").strip().lower() != "batch":
+        return
+    resolved_effective = effective
+    if resolved_effective is None:
+        resolved_effective = AIRuntimeSettingsService(db).get_effective_settings("jobs")
+    provider = (
+        str(getattr(resolved_effective, "llm_provider", None) or "").strip().lower()
+    )
+    if provider not in BATCH_CAPABLE_LLM_PROVIDERS:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Provider '{provider or 'unconfigured'}' does not support "
+                "Batch API execution; switch to Gemini, Anthropic, or Interactive mode."
+            ),
+        )
+
+
 @router.post("/enrich")
 def start_enrichment(
     request: EnrichRequest,
     db: Session = Depends(get_db),
 ):
-    """Start batch AI enrichment for unenriched jobs."""
+    """Start batch or targeted single/multi-job AI enrichment."""
     try:
-        ensure_profile_runtime_ready("jobs")
+        effective = ensure_profile_runtime_ready("jobs")
     except ProfileRuntimeNotReadyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _validate_batch_execution_mode(request.execution_mode, effective, db)
 
     service = EnrichmentRunService(db)
+    filters = PendingJobFilters(
+        job_ids=tuple(str(jid) for jid in (request.job_ids or ()))
+    )
+    effective_limit = len(request.job_ids) if request.job_ids else request.limit
     try:
         run = service.create_manual_pending_run(
-            limit=request.limit,
-            filters=PendingJobFilters(),
+            limit=effective_limit,
+            filters=filters,
             execution_mode=request.execution_mode,
         )
     except ActiveEnrichmentRunError as exc:
@@ -483,6 +529,63 @@ def start_enrichment(
     return {
         "task_id": run.id,
         "run_id": run.id,
+        "status": _run_execution_result(run, requested),
+        "run_status": run.status,
+        "execution_mode": getattr(run, "execution_mode", "interactive") or "interactive",
+        "prefect_flow_run_id": getattr(run, "prefect_flow_run_id", None),
+        "prefect_ui_url": build_prefect_flow_run_url(
+            getattr(run, "prefect_flow_run_id", None)
+        ),
+        "total_items": int(run.total_items or 0),
+        "excluded_items": int(getattr(run, "excluded_items", 0) or 0),
+    }
+
+
+@router.post("/jobs/{job_id}/enrich")
+def start_single_job_enrichment(
+    job_id: UUID,
+    request: SingleJobEnrichRequest | None = Body(default=None),
+    db: Session = Depends(get_db),
+):
+    """Start AI enrichment targeting one specific job."""
+    execution_mode = request.execution_mode if request is not None else "interactive"
+    try:
+        effective = ensure_profile_runtime_ready("jobs")
+    except ProfileRuntimeNotReadyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _validate_batch_execution_mode(execution_mode, effective, db)
+
+    exists = (
+        db.query(Job.id)
+        .filter(Job.id == job_id, Job.is_deleted.is_(False))
+        .one_or_none()
+    )
+    if exists is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    service = EnrichmentRunService(db)
+    try:
+        run = service.create_manual_pending_run(
+            limit=1,
+            filters=PendingJobFilters(job_ids=(str(job_id),)),
+            execution_mode=execution_mode,
+        )
+    except ActiveEnrichmentRunError as exc:
+        raise _active_run_conflict(exc) from exc
+    if run is None:
+        return {
+            "task_id": None,
+            "run_id": None,
+            "job_id": str(job_id),
+            "status": "no_jobs",
+        }
+
+    requested = _publish_run_request(db, service=service, run_id=run.id)
+    db.refresh(run)
+    return {
+        "task_id": run.id,
+        "run_id": run.id,
+        "job_id": str(job_id),
         "status": _run_execution_result(run, requested),
         "run_status": run.status,
         "execution_mode": getattr(run, "execution_mode", "interactive") or "interactive",
@@ -673,9 +776,10 @@ def create_enrichment_run(
 ):
     """Create a persisted enrichment run."""
     try:
-        ensure_profile_runtime_ready("jobs")
+        effective = ensure_profile_runtime_ready("jobs")
     except ProfileRuntimeNotReadyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _validate_batch_execution_mode(request.execution_mode, effective, db)
 
     service = EnrichmentRunService(db)
 
@@ -782,7 +886,20 @@ def retry_failed_enrichment_run(
     db: Session = Depends(get_db),
 ):
     """Create a retry run from the failed items of a previous run."""
+    try:
+        effective = ensure_profile_runtime_ready("jobs")
+    except ProfileRuntimeNotReadyError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     service = EnrichmentRunService(db)
+    original = service.get_run(run_id)
+    if original is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    _validate_batch_execution_mode(
+        getattr(original, "execution_mode", "interactive") or "interactive",
+        effective,
+        db,
+    )
     try:
         run = service.create_retry_run_from_failed_items(run_id)
     except ActiveEnrichmentRunError as exc:

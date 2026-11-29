@@ -8,6 +8,7 @@ import importlib.util
 import io
 import logging
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -21,8 +22,8 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
-import app.models  # noqa: F401  # Register all 44 ORM tables on Base.metadata.
-from app.database import Base, engine
+import app.models  # noqa: E402, F401  # Register all ORM tables on Base.metadata.
+from app.database import Base, engine  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +31,64 @@ INITIAL_REVISION = "0001_initial"
 ALEMBIC_VERSION_TABLE = "alembic_version"
 MIGRATION_LOCK_KEY = 72639451028411732
 ALEMBIC_INI_PATH = BACKEND_ROOT / "alembic.ini"
+_SAFE_PG_IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+# Explicit frozen table set representing the pre-Alembic 0001_initial baseline
+# (before 0003 retired job_embeddings, 0004 added canonical_employers/company_industries,
+# 0005 retired event_outbox, and 0006 added social_hiring_* & linkedin_keyword_* tables).
+_CORE_INITIAL_TABLES: frozenset[str] = frozenset(
+    {
+        "app_runtime_settings",
+        "automation_delete_reviews",
+        "companies",
+        "company_enrichment_run_items",
+        "company_enrichment_runs",
+        "crawl_dispatch_plan_target_rows",
+        "crawl_dispatch_plan_targets",
+        "crawl_dispatch_plans",
+        "crawl_job_events",
+        "crawl_job_executions",
+        "crawl_job_listings",
+        "crawl_jobs",
+        "crawl_runs",
+        "current_job_skill_assignments",
+        "current_job_skill_mentions",
+        "current_skill_candidates",
+        "current_taxonomy_aliases",
+        "current_taxonomy_nodes",
+        "employment_types",
+        "enrichment_run_items",
+        "enrichment_runs",
+        "governance_audit_events",
+        "governance_idempotency_records",
+        "job_employment_types",
+        "job_related_jobs_snapshot_items",
+        "job_related_jobs_snapshots",
+        "job_source_attribute_projections",
+        "job_source_classification_path_nodes",
+        "job_source_classification_paths",
+        "job_source_employment_labels",
+        "jobs",
+        "manual_job_evidence",
+        "manual_job_mutation_receipts",
+        "offertoday_keyword_csv_reviews",
+        "offertoday_keyword_entries",
+        "offertoday_keyword_mutation_logs",
+        "offertoday_taxonomy_snapshots",
+        "schedule_executions",
+        "scheduler_runtime_heartbeats",
+        "scrape_schedules",
+        "scraper_pacing_settings",
+        "source_classifications",
+    }
+)
+INITIAL_BASELINE_TABLES: frozenset[str] = _CORE_INITIAL_TABLES | {
+    "event_outbox",
+    "job_embeddings",
+}
+_INITIAL_BASELINE_WITHOUT_EMBEDDINGS: frozenset[str] = _CORE_INITIAL_TABLES | {
+    "event_outbox",
+}
 
 
 class DatabaseMigrationError(RuntimeError):
@@ -104,6 +163,45 @@ def _release_advisory_lock(connection: Connection) -> None:
         logger.warning("Failed to release PostgreSQL migration advisory lock: %s", exc)
 
 
+def ensure_prefect_database(
+    active_engine: Engine,
+    *,
+    database_name: str = "prefect",
+) -> bool:
+    """Idempotently ensure the dedicated Prefect metadata database exists on PostgreSQL.
+
+    Docker initdb scripts only execute on empty volumes; running this inside
+    ``migrate_database`` guarantees upgraded existing ``pg_data`` volumes never
+    fail Prefect Server boot with ``database "prefect" does not exist``.
+    """
+    if active_engine.dialect.name != "postgresql":
+        return False
+    if not _SAFE_PG_IDENTIFIER_RE.match(database_name):
+        raise ValueError(f"Unsafe PostgreSQL database identifier: {database_name!r}")
+
+    try:
+        with active_engine.connect().execution_options(
+            isolation_level="AUTOCOMMIT"
+        ) as conn:
+            exists = conn.execute(
+                text("SELECT 1 FROM pg_database WHERE datname = :db_name"),
+                {"db_name": database_name},
+            ).scalar()
+            if exists:
+                return False
+            conn.execute(text(f'CREATE DATABASE "{database_name}"'))
+            logger.info("Provisioned missing PostgreSQL database %r", database_name)
+            return True
+    except SQLAlchemyError as exc:
+        # Handle benign concurrent creation races or restricted test DB roles.
+        logger.warning(
+            "Unable to ensure PostgreSQL database %r (continuing): %s",
+            database_name,
+            exc,
+        )
+        return False
+
+
 def migrate_database(
     *,
     db_engine: Engine | None = None,
@@ -115,7 +213,16 @@ def migrate_database(
 ) -> str:
     """Migrate a fresh, versioned, or legacy pre-Alembic database to target_revision."""
     expected_metadata = metadata if metadata is not None else Base.metadata
-    expected_tables = set(expected_metadata.tables)
+    if metadata is not None:
+        accepted_legacy_table_sets: tuple[set[str], ...] = (set(metadata.tables),)
+        expected_tables = set(metadata.tables)
+    else:
+        accepted_legacy_table_sets = (
+            set(INITIAL_BASELINE_TABLES),
+            set(_INITIAL_BASELINE_WITHOUT_EMBEDDINGS),
+            set(Base.metadata.tables),
+        )
+        expected_tables = set(INITIAL_BASELINE_TABLES)
 
     owns_engine = False
     if db_engine is not None:
@@ -138,6 +245,7 @@ def migrate_database(
             active_engine = engine
 
     try:
+        ensure_prefect_database(active_engine)
         with active_engine.connect() as connection:
             _acquire_advisory_lock(connection)
             try:
@@ -159,7 +267,10 @@ def migrate_database(
                     command.upgrade(alembic_cfg, target_revision)
                     return "upgraded"
 
-                if app_tables == expected_tables:
+                if any(
+                    app_tables == candidate_tables
+                    for candidate_tables in accepted_legacy_table_sets
+                ):
                     if stamp_legacy_if_matching:
                         command.stamp(alembic_cfg, INITIAL_REVISION)
                         command.upgrade(alembic_cfg, target_revision)

@@ -21,6 +21,24 @@ class PendingSelectionScopeSchema(BaseModel):
     source_subclassification_names: list[str] = Field(default_factory=list)
     posted_date_from: date | None = None
     posted_date_to: date | None = None
+    job_ids: list[UUID] | None = None
+
+    @field_validator("job_ids", mode="before")
+    @classmethod
+    def normalize_job_ids(cls, value):
+        if value is None:
+            return None
+        raw_items = value if isinstance(value, (list, tuple, set)) else [value]
+        normalized: list[UUID] = []
+        seen: set[UUID] = set()
+        for item in raw_items:
+            if item is None or (isinstance(item, str) and not item.strip()):
+                continue
+            parsed = item if isinstance(item, UUID) else UUID(str(item).strip())
+            if parsed not in seen:
+                seen.add(parsed)
+                normalized.append(parsed)
+        return normalized
 
     @field_validator(
         "source_sites",
@@ -78,9 +96,13 @@ class PendingSelectionScopeSchema(BaseModel):
     @field_validator("source_sites")
     @classmethod
     def validate_sources(cls, value: list[str]) -> list[str]:
+        from app.job_intelligence.enrichment_evidence import (
+            MANUAL_ORIGIN,
+            SOCIAL_POST_ORIGIN,
+        )
         from app.services.source_sites import list_supported_source_sites
 
-        supported = {*list_supported_source_sites(), "manual"}
+        supported = {*list_supported_source_sites(), MANUAL_ORIGIN, SOCIAL_POST_ORIGIN}
         unsupported = [source for source in value if source not in supported]
         if unsupported:
             raise ValueError(f"Unsupported source site(s): {', '.join(unsupported)}")
@@ -106,6 +128,7 @@ class PendingSelectionScopeSchema(BaseModel):
             or self.source_subclassification_names
             or self.posted_date_from
             or self.posted_date_to
+            or self.job_ids
         )
 
     def to_service_filters(self):
@@ -119,6 +142,7 @@ class PendingSelectionScopeSchema(BaseModel):
             source_subclassification_names=tuple(self.source_subclassification_names),
             posted_date_from=self.posted_date_from,
             posted_date_to=self.posted_date_to,
+            job_ids=tuple(str(job_id) for job_id in (self.job_ids or ())),
         )
 
 

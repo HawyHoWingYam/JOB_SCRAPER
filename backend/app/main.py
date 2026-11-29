@@ -32,6 +32,9 @@ from app.services.source_classification_registry import (
 from app.services.offertoday_keyword_catalog import OfferTodayKeywordCatalog
 from app.services.offertoday_taxonomy_resolver import OfferTodayTaxonomyResolver
 from app.services.skill_taxonomy_bootstrap import synchronize_initial_skill_taxonomy
+from app.source_classifications.adapters.offertoday import (
+    OfferTodaySourceClassificationAdapter,
+)
 
 configure_logging(settings.log_level, settings.scraper_log_level)
 logger = logging.getLogger(__name__)
@@ -50,16 +53,34 @@ def synchronize_source_classifications_on_startup() -> dict[str, object]:
             ),
         )
         try:
+            offertoday_adapter = adapters["offertoday"]
+            if (
+                isinstance(offertoday_adapter, OfferTodaySourceClassificationAdapter)
+                and getattr(offertoday_adapter, "_taxonomy_payload_provider", None) is None
+                and float(getattr(offertoday_adapter, "_taxonomy_timeout_seconds", 15.0)) > 5.0
+            ):
+                offertoday_adapter = OfferTodaySourceClassificationAdapter(
+                    live_discovery=True,
+                    taxonomy_timeout_seconds=5.0,
+                )
             taxonomy = OfferTodayTaxonomyResolver(
                 startup_db,
-                adapter=adapters["offertoday"],
-            ).refresh_or_last_verified(refresh=True)
+                adapter=offertoday_adapter,
+            ).refresh_or_last_verified(
+                refresh=True,
+                allow_bundled_seed_fallback=True,
+            )
             results["offertoday"] = {
                 "freshness": taxonomy.freshness,
                 "fingerprint": taxonomy.fingerprint,
             }
             OfferTodayKeywordCatalog(startup_db).bootstrap_initial_it_pack()
         except Exception as exc:
+            logger.warning(
+                "OfferToday startup classification sync failed (%s): %s",
+                type(exc).__name__,
+                exc,
+            )
             results["offertoday"] = type(exc).__name__
         startup_db.commit()
         return results
@@ -117,7 +138,11 @@ app = FastAPI(
 )
 
 # Configure CORS
-cors_origins = settings.cors_origins.split(",")
+cors_origins = [
+    origin.strip()
+    for origin in str(settings.cors_origins or "").split(",")
+    if origin.strip()
+]
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,

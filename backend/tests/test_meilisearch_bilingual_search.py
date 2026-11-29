@@ -461,12 +461,12 @@ def test_encode_meilisearch_doc_id_handles_colons_slashes_and_collisions() -> No
 
 
 def test_build_index_settings_profiles_and_placeholder_gemini_guard() -> None:
-    # Placeholder key must NOT create a broken REST embedder
+    # Placeholder key must explicitly clear embedders (None) rather than creating a broken REST embedder
     placeholder_cfg = build_index_settings(
         embedding_backend="gemini",
         gemini_api_key="your_gemini_key_here",
     )
-    assert "embedders" not in placeholder_cfg
+    assert placeholder_cfg["embedders"] is None
     assert placeholder_cfg["nonSeparatorTokens"] == ["+", "#", "."]
     assert placeholder_cfg["typoTolerance"] == {
         "enabled": True,

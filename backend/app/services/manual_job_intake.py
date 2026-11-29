@@ -6,16 +6,22 @@ import json
 from typing import Any, Literal
 import uuid
 
-from sqlalchemy import func, or_
+from sqlalchemy import func, null, or_
 from sqlalchemy.orm import Session
 
 from app.models.company import Company
 from app.models.job import Job
+from app.services.canonical_employer_service import resolve_or_create_canonical_employer
 from app.services.embedding_document_builder import EmbeddingDocumentBuilder
 from app.services.job_description_projection import JobDescriptionProjection
 from app.models.manual_job import ManualJobEvidence, ManualJobMutationReceipt
 from app.models.source_job_attributes import EmploymentType, JobEmploymentType
 from app.schemas.job import ManualJobCreateSchema, NewCompanyChoiceSchema
+from app.utils.location_normalizer import _looks_like_singapore_location
+from app.utils.salary_currency import (
+    COUNTRY_DEFAULT_CURRENCY,
+    resolve_effective_salary_and_monthly,
+)
 
 
 class ManualJobIntakeError(RuntimeError):
@@ -92,6 +98,11 @@ class ManualJobIntake:
         if company is None:
             company = self._create_company(command.company)
 
+        country_code = self._resolve_country_code(command, company)
+        salary_currency, projection = self._resolve_salary_projection(
+            command, country_code=country_code
+        )
+
         manual_job_id = f"manual:{uuid.uuid4()}"
         job = Job(
             job_id=manual_job_id,
@@ -103,7 +114,13 @@ class ManualJobIntake:
             salary_range=None,
             salary_min=command.salary_min,
             salary_max=command.salary_max,
-            salary_currency=command.salary_currency,
+            salary_currency=salary_currency if salary_currency is not None else null(),
+            country_code=country_code,
+            salary_period=projection.salary_period,
+            effective_salary_currency=projection.effective_salary_currency,
+            currency_inferred=projection.currency_inferred,
+            normalized_monthly_salary_min=projection.normalized_monthly_salary_min,
+            normalized_monthly_salary_max=projection.normalized_monthly_salary_max,
             location=command.location,
             employment_type=None,
             posted_date=command.posted_date,
@@ -177,13 +194,24 @@ class ManualJobIntake:
         if company is None:
             company = self._create_company(command.company)
 
+        country_code = self._resolve_country_code(command, company)
+        salary_currency, projection = self._resolve_salary_projection(
+            command, country_code=country_code
+        )
+
         job.company_id = company.id
         job.title = command.title
         job.description = command.description
         job.salary_range = None
         job.salary_min = command.salary_min
         job.salary_max = command.salary_max
-        job.salary_currency = command.salary_currency
+        job.salary_currency = salary_currency
+        job.country_code = country_code
+        job.salary_period = projection.salary_period
+        job.effective_salary_currency = projection.effective_salary_currency
+        job.currency_inferred = projection.currency_inferred
+        job.normalized_monthly_salary_min = projection.normalized_monthly_salary_min
+        job.normalized_monthly_salary_max = projection.normalized_monthly_salary_max
         job.location = command.location
         job.employment_type = None
         job.posted_date = command.posted_date
@@ -287,6 +315,53 @@ class ManualJobIntake:
         )
         return None, list(candidates)
 
+    @staticmethod
+    def _resolve_country_code(
+        command: ManualJobCreateSchema,
+        company: Company,
+    ) -> str:
+        if command.country_code:
+            return command.country_code.strip().upper()
+        if command.location and _looks_like_singapore_location(command.location):
+            return "SG"
+        has_salary_bounds = (
+            command.salary_min is not None or command.salary_max is not None
+        )
+        if has_salary_bounds and (command.salary_currency or "").strip().upper() == "SGD":
+            return "SG"
+        if company.location and _looks_like_singapore_location(company.location):
+            return "SG"
+        return "HK"
+
+    @staticmethod
+    def _resolve_salary_projection(
+        command: ManualJobCreateSchema,
+        *,
+        country_code: str,
+    ):
+        has_salary_bounds = (
+            command.salary_min is not None or command.salary_max is not None
+        )
+        if not has_salary_bounds:
+            stored_currency = None
+            stored_period = command.salary_period
+        else:
+            stored_currency = (
+                command.salary_currency
+                or COUNTRY_DEFAULT_CURRENCY.get(country_code, "HKD")
+            )
+            stored_period = command.salary_period or "monthly"
+        projection = resolve_effective_salary_and_monthly(
+            salary_label=None,
+            salary_min=command.salary_min,
+            salary_max=command.salary_max,
+            salary_currency=stored_currency,
+            salary_period=stored_period,
+            country_code=country_code,
+            source_site="manual",
+        )
+        return stored_currency, projection
+
     def _create_company(self, choice: NewCompanyChoiceSchema) -> Company:
         manual_company_id = f"manual:{uuid.uuid4()}"
         company = Company(
@@ -300,6 +375,7 @@ class ManualJobIntake:
         )
         self._db.add(company)
         self._db.flush()
+        resolve_or_create_canonical_employer(self._db, company, auto_commit=False)
         return company
 
     def _job_candidates(
@@ -441,6 +517,8 @@ class ManualJobIntake:
             "description",
             "salary_min",
             "salary_max",
+            "salary_period",
+            "country_code",
             "location",
             "posted_date",
             "experience_min_years",

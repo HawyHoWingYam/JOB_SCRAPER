@@ -18,7 +18,7 @@ from uuid import UUID
 import meilisearch
 import requests
 from meilisearch.errors import MeilisearchApiError, MeilisearchError
-from sqlalchemy import column, event, inspect, select, table
+from sqlalchemy import UUID as SA_UUID, column, event, inspect, select, table
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, undefer
 
@@ -64,6 +64,7 @@ from app.utils.salary_currency import (
     SOURCE_DEFAULT_COUNTRY,
     resolve_effective_salary_and_monthly,
 )
+from app.utils.sql_patterns import escape_like_literal
 from app.utils.time import as_utc
 
 logger = logging.getLogger(__name__)
@@ -130,7 +131,7 @@ MEILISEARCH_TYPO_TOLERANCE: dict[str, Any] = {
     },
 }
 
-_SOURCE_FACET_FIELDS = frozenset({"source_site"})
+_SOURCE_FACET_FIELDS = frozenset({"source_site", "source_sites", "job_origin"})
 _EMPLOYMENT_TYPE_FACET_FIELDS = frozenset({"employment_type", "employment_type_codes"})
 _CLASSIFICATION_FACET_FIELDS = frozenset({"source_classification_ids"})
 _COUNTRY_FACET_FIELDS = frozenset({"country_code"})
@@ -239,10 +240,90 @@ def resolve_effective_salary_currency_filter(
         country = getattr(filters, "country_code", None)
         if country and str(country).strip().upper() in COUNTRY_DEFAULT_CURRENCY:
             return COUNTRY_DEFAULT_CURRENCY[str(country).strip().upper()]
-        if filters.source_site == "jobstreet_sg":
-            return "SGD"
+        sources: list[str] = []
+        if filters.source_site:
+            sources.append(str(filters.source_site).strip().lower())
+        for site in getattr(filters, "source_sites", None) or ():
+            cleaned = str(site or "").strip().lower()
+            if cleaned and cleaned not in sources:
+                sources.append(cleaned)
+        if sources:
+            inferred_currencies = {
+                COUNTRY_DEFAULT_CURRENCY[SOURCE_DEFAULT_COUNTRY[src]]
+                for src in sources
+                if src in SOURCE_DEFAULT_COUNTRY
+                and SOURCE_DEFAULT_COUNTRY[src] in COUNTRY_DEFAULT_CURRENCY
+            }
+            if len(inferred_currencies) == 1:
+                return next(iter(inferred_currencies))
         return "HKD"
     return None
+
+
+def resolve_scope_effective_salary_currency(
+    scope: JobSearchScopeSchema,
+) -> str | None:
+    """Resolve effective salary currency ONCE across the full un-stripped scope.
+
+    Inspects every layer before any disjunctive facet stripping so cross-layer
+    refinements (e.g. Layer 1 country_code='SG', Layer 2 salary_min=5000) and
+    disjunctive facets (stripping country_code or source_site) keep the exact
+    intended currency without ever performing FX conversion.
+    """
+    explicit_currency: str | None = None
+    has_salary_bounds = False
+    inferred_country: str | None = None
+    specified_sources: list[str] = []
+
+    for layer in scope.layers:
+        filters = layer.structured_filters
+        if filters.effective_salary_currency:
+            explicit_currency = str(filters.effective_salary_currency).strip().upper()
+        if filters.salary_min is not None or filters.salary_max is not None:
+            has_salary_bounds = True
+        if filters.country_code:
+            inferred_country = str(filters.country_code).strip().upper()
+        if filters.source_site:
+            src = str(filters.source_site).strip().lower()
+            if src and src not in specified_sources:
+                specified_sources.append(src)
+        for site in getattr(filters, "source_sites", None) or ():
+            src = str(site or "").strip().lower()
+            if src and src not in specified_sources:
+                specified_sources.append(src)
+
+    if explicit_currency is not None:
+        return explicit_currency
+    if not has_salary_bounds:
+        return None
+    if inferred_country and inferred_country in COUNTRY_DEFAULT_CURRENCY:
+        return COUNTRY_DEFAULT_CURRENCY[inferred_country]
+    if specified_sources:
+        source_currencies = {
+            COUNTRY_DEFAULT_CURRENCY[SOURCE_DEFAULT_COUNTRY[src]]
+            for src in specified_sources
+            if src in SOURCE_DEFAULT_COUNTRY
+            and SOURCE_DEFAULT_COUNTRY[src] in COUNTRY_DEFAULT_CURRENCY
+        }
+        if len(source_currencies) == 1:
+            return next(iter(source_currencies))
+    return "HKD"
+
+
+def _lookup_company_canonical_employer_id(
+    db: Session | None,
+    company_id: UUID,
+) -> UUID | None:
+    """Look up Company.canonical_employer_id when db and column are available."""
+    if db is None:
+        return None
+    canonical_col = getattr(Company, "canonical_employer_id", None)
+    if canonical_col is None:
+        return None
+    try:
+        return db.scalar(select(canonical_col).where(Company.id == company_id))
+    except SQLAlchemyError:
+        return None
 
 
 def expand_company_industry_codes(
@@ -345,8 +426,11 @@ def build_gemini_rest_embedder_config(
         "source": "rest",
         "url": (
             f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{model}:embedContent?key={api_key}"
+            f"{model}:embedContent"
         ),
+        "headers": {
+            "x-goog-api-key": api_key,
+        },
         "request": {
             "model": f"models/{model}",
             "content": {"parts": [{"text": "{{text}}"}]},
@@ -357,7 +441,7 @@ def build_gemini_rest_embedder_config(
         },
         "documentTemplate": (
             "{{doc.title}} {{doc.company_name}} "
-            "{{doc.governed_skills}} {{doc.description}}"
+            "{{doc.governed_skills | join: ' '}} {{doc.description}}"
         ),
         "documentTemplateMaxBytes": 4000,
     }
@@ -446,7 +530,7 @@ class GeminiEmbeddingProvider:
             for text in texts:
                 response = client.post(
                     url,
-                    params={"key": self.api_key},
+                    headers={"x-goog-api-key": self.api_key},
                     json={
                         "model": f"models/{self.model}",
                         "content": {"parts": [{"text": str(text or "")[:8000]}]},
@@ -525,7 +609,7 @@ def build_index_settings(
                 MEILISEARCH_TYPO_TOLERANCE["minWordSizeForTypos"]
             ),
         },
-        "pagination": {"maxTotalHits": 10000},
+        "pagination": {"maxTotalHits": JOB_SEARCH_EXPORT_MAX_ROWS + 1},
         "faceting": {"maxValuesPerFacet": 500},
     }
 
@@ -551,6 +635,8 @@ def build_index_settings(
         index_settings["embedders"] = {
             MEILISEARCH_EMBEDDER_NAME: build_gemini_rest_embedder_config(str(api_key))
         }
+    else:
+        index_settings["embedders"] = None
 
     return index_settings
 
@@ -840,6 +926,7 @@ def build_meilisearch_filter(
     *,
     db: Session | None = None,
     exclude_fields: frozenset[str] = frozenset(),
+    resolved_salary_currency: str | None = None,
 ) -> tuple[str | None, bool]:
     """Compile all scope layers into a Meilisearch filter expression.
 
@@ -847,10 +934,18 @@ def build_meilisearch_filter(
     signals an empty filter domain (e.g., an unrecognized skill label) so callers
     can short-circuit to 0 hits without issuing an invalid filter.
     """
+    # Resolve salary currency ONCE across the full un-stripped scope BEFORE
+    # removing any disjunctive facet fields.
+    scope_currency = (
+        resolved_salary_currency
+        if resolved_salary_currency is not None
+        else resolve_scope_effective_salary_currency(scope)
+    )
     effective_scope = (
         _scope_without_fields(scope, exclude_fields) if exclude_fields else scope
     )
     clauses: list[str] = []
+    emitted_inferred_currency = False
 
     for layer in effective_scope.layers:
         filters = layer.structured_filters
@@ -858,6 +953,24 @@ def build_meilisearch_filter(
             clauses.append(
                 f"source_site = {_escape_filter_string(filters.source_site)}"
             )
+        if getattr(filters, "source_sites", None):
+            clauses.append(_build_in_filter("source_site", filters.source_sites))
+        if getattr(filters, "canonical_employer_id", None) is not None:
+            clauses.append(
+                "canonical_employer_id = "
+                f"{_escape_filter_string(str(filters.canonical_employer_id))}"
+            )
+        if getattr(filters, "company_id", None) is not None:
+            linked_ce_id = _lookup_company_canonical_employer_id(db, filters.company_id)
+            if linked_ce_id is not None:
+                clauses.append(
+                    f"(canonical_employer_id = {_escape_filter_string(str(linked_ce_id))} "
+                    f"OR company_id = {_escape_filter_string(str(filters.company_id))})"
+                )
+            else:
+                clauses.append(
+                    f"company_id = {_escape_filter_string(str(filters.company_id))}"
+                )
         if filters.country_code:
             clauses.append(
                 f"country_code = {_escape_filter_string(filters.country_code)}"
@@ -938,12 +1051,13 @@ def build_meilisearch_filter(
             and not filters.district
             and db is not None
         ):
+            escaped_location = escape_like_literal(filters.location)
             matching_ids = [
                 str(row_id)
                 for row_id in db.scalars(
                     select(Job.id).where(
                         Job.is_deleted.is_(False),
-                        Job.location.ilike(f"%{filters.location}%"),
+                        Job.location.ilike(f"%{escaped_location}%", escape="\\"),
                     )
                 ).all()
             ]
@@ -951,18 +1065,34 @@ def build_meilisearch_filter(
                 return None, True
             clauses.append(_build_in_filter("db_id", matching_ids))
 
-        target_currency = resolve_effective_salary_currency_filter(filters)
-        if target_currency is not None:
+        if filters.effective_salary_currency:
             clauses.append(
-                f"effective_salary_currency = {_escape_filter_string(target_currency)}"
+                "effective_salary_currency = "
+                f"{_escape_filter_string(str(filters.effective_salary_currency).strip().upper())}"
             )
-        if filters.salary_min is not None:
+        elif (
+            (filters.salary_min is not None or filters.salary_max is not None)
+            and scope_currency is not None
+            and not emitted_inferred_currency
+        ):
             clauses.append(
-                f"normalized_monthly_salary_max >= {int(filters.salary_min)}"
+                f"effective_salary_currency = {_escape_filter_string(scope_currency)}"
+            )
+            emitted_inferred_currency = True
+
+        if filters.salary_min is not None:
+            min_val = int(filters.salary_min)
+            clauses.append(
+                f"(normalized_monthly_salary_max >= {min_val} OR "
+                f"(normalized_monthly_salary_max IS NULL AND "
+                f"normalized_monthly_salary_min >= {min_val}))"
             )
         if filters.salary_max is not None:
+            max_val = int(filters.salary_max)
             clauses.append(
-                f"normalized_monthly_salary_min <= {int(filters.salary_max)}"
+                f"(normalized_monthly_salary_min <= {max_val} OR "
+                f"(normalized_monthly_salary_min IS NULL AND "
+                f"normalized_monthly_salary_max <= {max_val}))"
             )
 
     return (" AND ".join(clauses) if clauses else None), False
@@ -974,6 +1104,7 @@ class MeilisearchScopeSearchResult:
     total: int
     ranked_candidate_count: int | None
     facets: JobSearchFacetsSchema | None
+    effective_mode: str | None = None
 
 
 @dataclass(frozen=True)
@@ -1251,7 +1382,7 @@ class MeilisearchSyncService:
         if canonical_ids and "canonical_employers" in table_names:
             ce_tbl = table(
                 "canonical_employers",
-                column("id"),
+                column("id", SA_UUID(as_uuid=True)),
                 column("employer_kind"),
                 column("primary_industry_code"),
             )
@@ -1729,10 +1860,50 @@ class MeilisearchSyncService:
             query_text = extract_meilisearch_query_text(scope)
             return query_text, filter_expr, False, "lexical", None
 
+        # Guard semantic/hybrid ranked mode on actual vector support so we never
+        # claim ranked vector retrieval while executing plain lexical search.
+        vector_available = query_vector is not None or self.has_vector_support
+        if not vector_available:
+            query_text = extract_meilisearch_query_text(scope)
+            return query_text, filter_expr, False, "lexical", None
+
         prior_query = extract_meilisearch_query_text(scope, exclude_last_layer=True)
-        combined_query = " ".join(
-            part for part in (prior_query, semantic_text) if part
-        ).strip()
+        if prior_query:
+            prior_response = self.search_documents(
+                prior_query,
+                filter_expression=filter_expr,
+                page=1,
+                hits_per_page=JOB_SEARCH_EXPORT_MAX_ROWS,
+                retrieval_mode="lexical",
+                attributes_to_retrieve=["db_id", "job_id"],
+            )
+            prior_hits = list(prior_response.get("hits") or [])
+            prior_db_ids = list(
+                dict.fromkeys(
+                    str(hit["db_id"]) for hit in prior_hits if hit.get("db_id")
+                )
+            )
+            if prior_db_ids:
+                prior_filter = _build_in_filter("db_id", prior_db_ids)
+                filter_expr = (
+                    f"({filter_expr}) AND {prior_filter}"
+                    if filter_expr
+                    else prior_filter
+                )
+            else:
+                prior_job_ids = list(
+                    dict.fromkeys(
+                        str(hit["job_id"]) for hit in prior_hits if hit.get("job_id")
+                    )
+                )
+                if not prior_job_ids:
+                    return "", None, True, retrieval_mode, None
+                prior_filter = _build_in_filter("job_id", prior_job_ids)
+                filter_expr = (
+                    f"({filter_expr}) AND {prior_filter}"
+                    if filter_expr
+                    else prior_filter
+                )
 
         vector = query_vector
         if vector is None and self.uses_user_provided_embedder:
@@ -1740,7 +1911,7 @@ class MeilisearchSyncService:
             if provider is not None:
                 vector = provider.embed_query(semantic_text)
 
-        return combined_query, filter_expr, False, retrieval_mode, vector
+        return semantic_text, filter_expr, False, retrieval_mode, vector
 
     def search_scope(
         self,
@@ -1768,15 +1939,16 @@ class MeilisearchSyncService:
         )
         if impossible:
             facets = (
-                self.build_facets_for_scope(db, scope, retrieval_mode=retrieval_mode)
+                self.build_facets_for_scope(db, scope, retrieval_mode=effective_mode)
                 if include_facets
                 else None
             )
             return MeilisearchScopeSearchResult(
                 hits=[],
                 total=0,
-                ranked_candidate_count=0 if retrieval_mode != "lexical" else None,
+                ranked_candidate_count=0 if effective_mode != "lexical" else None,
                 facets=facets,
+                effective_mode=effective_mode,
             )
 
         sort: list[str] | None = None
@@ -1843,7 +2015,7 @@ class MeilisearchSyncService:
             ranked_candidate_count = None
 
         facets = (
-            self.build_facets_for_scope(db, scope, retrieval_mode=retrieval_mode)
+            self.build_facets_for_scope(db, scope, retrieval_mode=effective_mode)
             if include_facets
             else None
         )
@@ -1852,6 +2024,7 @@ class MeilisearchSyncService:
             total=total,
             ranked_candidate_count=ranked_candidate_count,
             facets=facets,
+            effective_mode=effective_mode,
         )
 
     def collect_scope_hits(
@@ -1892,8 +2065,8 @@ class MeilisearchSyncService:
             query_text,
             filter_expression=filter_expr,
             sort=sort,
-            offset=0,
-            limit=fetch_cap,
+            page=1,
+            hits_per_page=fetch_cap,
             retrieval_mode=effective_mode,
             query_vector=resolved_vector,
             attributes_to_retrieve=["id", "db_id", "job_id"],
@@ -1915,6 +2088,7 @@ class MeilisearchSyncService:
         retrieval_mode: str = "lexical",
     ) -> JobSearchFacetsSchema:
         """Compute disjunctive facet counts in one Meilisearch multi_search round-trip."""
+        scope_currency = resolve_scope_effective_salary_currency(scope)
         facet_scope = scope
         if retrieval_mode in {"semantic", "hybrid"} and extract_semantic_query_text(scope):
             facet_scope = build_semantic_candidate_scope(scope)
@@ -1932,7 +2106,7 @@ class MeilisearchSyncService:
             (
                 "company_industries",
                 _COMPANY_INDUSTRY_FACET_FIELDS,
-                "company_industry_code",
+                "company_industry_codes",
             ),
             ("employer_kinds", _EMPLOYER_KIND_FACET_FIELDS, "employer_kind"),
         )
@@ -1952,6 +2126,7 @@ class MeilisearchSyncService:
                 facet_scope,
                 db=db,
                 exclude_fields=exclude_fields,
+                resolved_salary_currency=scope_currency,
             )
             if impossible:
                 continue
@@ -1976,11 +2151,13 @@ class MeilisearchSyncService:
                     str(key): int(val) for key, val in dist.items()
                 }
 
-        selected_sources = {
-            layer.structured_filters.source_site
-            for layer in scope.layers
-            if layer.structured_filters.source_site
-        }
+        selected_sources: set[str] = set()
+        for layer in scope.layers:
+            if layer.structured_filters.source_site:
+                selected_sources.add(layer.structured_filters.source_site)
+            for site in getattr(layer.structured_filters, "source_sites", None) or ():
+                if site:
+                    selected_sources.add(site)
         return self._assemble_facet_schema(
             db,
             counts_by_dimension,
@@ -2050,24 +2227,29 @@ class MeilisearchSyncService:
             seen_ids: set[str] = set()
             current_path_id = None
             breadcrumb: list[str] = []
+            parent_id: str | None = None
             for row in rows:
                 if row.id != current_path_id:
                     current_path_id = row.id
                     breadcrumb = []
+                    parent_id = None
                 breadcrumb.append(row.label)
-                if row.source_classification_id in seen_ids:
-                    continue
-                seen_ids.add(row.source_classification_id)
-                source_classifications.append(
-                    JobSearchFacetOptionSchema(
-                        id=row.source_classification_id,
-                        label=row.label,
-                        count=cls_counts.get(row.source_classification_id, 0),
-                        order=len(source_classifications) + 1,
-                        source=row.source_site,
-                        path=" / ".join(breadcrumb),
+                classification_id = row.source_classification_id
+                if classification_id not in seen_ids:
+                    seen_ids.add(classification_id)
+                    source_classifications.append(
+                        JobSearchFacetOptionSchema(
+                            id=classification_id,
+                            label=row.label,
+                            count=cls_counts.get(classification_id, 0),
+                            order=len(source_classifications) + 1,
+                            parent_id=parent_id,
+                            level=str(row.native_depth),
+                            source=row.source_site,
+                            path=" / ".join(breadcrumb),
+                        )
                     )
-                )
+                parent_id = classification_id
 
         country_labels = {"HK": "Hong Kong", "SG": "Singapore"}
         country_counts = counts.get("countries") or {}
@@ -2399,6 +2581,8 @@ __all__ = [
     "encode_meilisearch_doc_id",
     "get_meilisearch_service",
     "reset_default_meilisearch_service",
+    "resolve_effective_salary_currency_filter",
+    "resolve_scope_effective_salary_currency",
     "schedule_post_commit_company_sync",
     "schedule_post_commit_job_sync",
     "sync_company_jobs_best_effort",

@@ -79,7 +79,10 @@ def _mock_prefect_client(routes: dict[tuple[str, str], tuple[int, dict | list]])
         key = (request.method, request.url.path)
         if key not in routes:
             return httpx.Response(404, json={"detail": f"Unmocked {key}"})
-        status_code, payload = routes[key]
+        route_value = routes[key]
+        status_code, payload = (
+            route_value(body) if callable(route_value) else route_value
+        )
         return httpx.Response(status_code, json=payload)
 
     transport = httpx.MockTransport(handler)
@@ -101,7 +104,15 @@ def test_prefect_orchestrator_one_way_trigger_cancel_pause_resume_and_status() -
             (
                 "POST",
                 f"/api/flow_runs/{flow_run_id}/set_state",
-            ): (200, {"status": "ACCEPT"}),
+            ): lambda body: (
+                200,
+                {
+                    "status": "ACCEPT",
+                    "state": {
+                        "type": (body or {}).get("state", {}).get("type", "RUNNING")
+                    },
+                },
+            ),
             (
                 "POST",
                 f"/api/flow_runs/{flow_run_id}/resume",
@@ -681,7 +692,19 @@ async def test_enrichment_flows_integrate_with_stage4a_mock_batch_adapter(
         job_id_str = str(job.id)
 
     adapter = MockBatchAdapter(
-        responses={job_id_str: {"summary": "Strong backend role"}},
+        responses={
+            job_id_str: {
+                "summary": "Strong backend role",
+                "experience": {
+                    "min_years": 3,
+                    "max_years": 5,
+                    "level": "mid",
+                    "raw_text": "3-5 years",
+                },
+                "skills": [],
+                "related_job_titles": [],
+            }
+        },
         polls_until_complete=1,
     )
     synced_batches: list[list[str]] = []
@@ -790,7 +813,12 @@ def test_browser_profile_recovery_degrades_gracefully_without_psutil(monkeypatch
         return real_import(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", blocked_psutil)
-    assert browser_profile_recovery._default_process_lister() == []
+    processes = browser_profile_recovery._default_process_lister()
+    assert isinstance(processes, list)
+    assert all(
+        isinstance(item, dict) and {"pid", "name", "cmdline", "status"} <= set(item)
+        for item in processes
+    )
     assert prefect_runtime.ensure_crawl_runtime_ready(
         crawl_mode="headless", source_site="jobsdb"
     ) is None

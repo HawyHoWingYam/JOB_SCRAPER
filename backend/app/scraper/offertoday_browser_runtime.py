@@ -12,6 +12,7 @@ from uuid import uuid4
 from app.config import settings
 from app.manual_actions.live_browser_registry import get_live_browser_registry
 from app.scraper.browser_launch import launch_persistent_context_with_fallback_async
+from app.scraper.browser_profile_recovery import is_profile_lock_error
 from app.scraper.manual_action import (
     ManualActionRequiredError,
     RESUME_STRATEGY_FRESH_PROFILE,
@@ -164,6 +165,11 @@ class OfferTodayBrowserRuntime:
 
     async def stop(self) -> None:
         try:
+            if not self._owns_context and self._page is not None:
+                try:
+                    await self._page.close()
+                except Exception:
+                    pass
             if self._owns_context and self._context is not None:
                 await self._context.close()
             if self._owns_browser and self._browser is not None:
@@ -455,6 +461,7 @@ class OfferTodayBrowserRuntime:
             )
         except Exception as exc:
             self._raise_if_headed_display_unavailable(exc)
+            self._raise_if_profile_in_use(exc)
             raise
         if launch_result.attempted_fallback:
             logger.warning(
@@ -761,6 +768,36 @@ class OfferTodayBrowserRuntime:
                 "Run the backend in a desktop session with display support before retrying headed mode.",
                 "Or retry the crawl in headless mode if manual verification is not required.",
             ],
+        ) from exc
+
+    def _raise_if_profile_in_use(self, exc: Exception) -> None:
+        if not is_profile_lock_error(exc):
+            return
+        message = str(exc or "")
+        profile_path = self._resolve_user_data_dir()
+        logger.warning(
+            "offertoday_browser_profile_in_use user_data_dir=%s error=%s",
+            profile_path,
+            message.splitlines()[0] if message else type(exc).__name__,
+        )
+        raise ManualActionRequiredError(
+            source_site="offertoday",
+            stage="browser_profile_in_use",
+            blocked_url=f"{OFFERTODAY_BASE_URL}/hk/search",
+            referer=OFFERTODAY_BASE_URL,
+            message=(
+                "The OfferToday browser profile is already in use. Close the open browser window "
+                "using this automation profile or resume with Reuse Open Browser."
+            ),
+            action_type="close_browser_window",
+            instructions=[
+                "Close the browser window using the OfferToday automation profile, or use Reuse Open Browser.",
+                "Return to the app and click Resume.",
+            ],
+            resume_context={
+                "browser_channel": self.browser_channel,
+                "browser_profile_path": str(profile_path),
+            },
         ) from exc
 
     def _resolve_user_data_dir(self) -> Path:

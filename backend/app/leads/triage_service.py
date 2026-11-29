@@ -13,13 +13,18 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.ai.gateway import run_structured_output
+from app.ai.gateway import (
+    LLMCapabilityError,
+    LLMUpstreamError,
+    run_structured_output,
+    safe_llm_error_message,
+)
 from app.database import SessionLocal
 from app.leads.discovery import (
     DiscoveredSocialPost,
     build_post_discovery_provider,
 )
-from app.leads.promotion_service import LeadPromotionService
+from app.leads.promotion_service import LeadPromotionError, LeadPromotionService
 from app.models.canonical_employer import CanonicalEmployer
 from app.models.company import Company
 from app.models.social_hiring import SocialHiringLead, SocialHiringPost
@@ -50,14 +55,14 @@ _OUTBOUND_URL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "jobsdb",
         re.compile(
-            r"https?://(?:[\w-]+\.)?jobsdb\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?job/(\d+)[^\s)\"'>]*",
+            r"https?://(?:[\w-]+\.)?jobsdb\.com/(?:[a-z]{2}(?:/[a-z]{2}|-[a-z]{2})?/)?job/(\d+)[^\s)\"'>]*",
             re.IGNORECASE,
         ),
     ),
     (
         "jobstreet_sg",
         re.compile(
-            r"https?://(?:[\w-]+\.)?jobstreet\.com(?:\.sg)?/(?:[a-z]{2}(?:-[a-z]{2})?/)?job/(\d+)[^\s)\"'>]*",
+            r"https?://(?:[\w-]+\.)?jobstreet\.com(?:\.sg)?/(?:[a-z]{2}(?:/[a-z]{2}|-[a-z]{2})?/)?job/(\d+)[^\s)\"'>]*",
             re.IGNORECASE,
         ),
     ),
@@ -364,12 +369,10 @@ class SocialHiringTriageService:
         # Stage (b): Outbound job URL detector & router
         outbound_urls = extract_outbound_job_urls(post.raw_text)
         post.outbound_job_urls = outbound_urls
-        if outbound_urls:
-            routed_meta: Any = None
-            if self.outbound_router is not None:
-                routed_meta = self.outbound_router(outbound_urls, self.db)
-                if hasattr(routed_meta, "__await__"):
-                    routed_meta = await routed_meta
+        if outbound_urls and self.outbound_router is not None:
+            routed_meta = self.outbound_router(outbound_urls, self.db)
+            if hasattr(routed_meta, "__await__"):
+                routed_meta = await routed_meta
             payload = dict(post.raw_payload or {})
             payload["routed_outbound_urls"] = outbound_urls
             if routed_meta is not None:
@@ -387,26 +390,57 @@ class SocialHiringTriageService:
                 "auto_promoted_count": 0,
             }
 
-        # Stage (c): Multi-vacancy text + optional poster-image OCR extractor
+        # Stage (c): Multi-vacancy text + vision / poster-image OCR extractor
         ocr_text: str | None = None
-        if post.image_urls and self.image_ocr_fn is not None:
-            maybe_ocr = self.image_ocr_fn(list(post.image_urls))
-            if hasattr(maybe_ocr, "__await__"):
-                maybe_ocr = await maybe_ocr
-            if isinstance(maybe_ocr, str) and maybe_ocr.strip():
-                ocr_text = maybe_ocr.strip()
+        vision_image_urls: list[str] | None = None
+        if post.image_urls:
+            if self.image_ocr_fn is not None:
+                maybe_ocr = self.image_ocr_fn(list(post.image_urls))
+                if hasattr(maybe_ocr, "__await__"):
+                    maybe_ocr = await maybe_ocr
+                if isinstance(maybe_ocr, str) and maybe_ocr.strip():
+                    ocr_text = maybe_ocr.strip()
+            else:
+                vision_image_urls = list(post.image_urls)
 
+        extraction_prompt = _build_extraction_prompt(post, ocr_text=ocr_text)
+        extraction_system_prompt = (
+            "You extract structured job vacancies and hiring contact evidence "
+            "from LinkedIn hiring posts and attached JD poster images."
+        )
+        extraction_client = self.extraction_client or self.intent_client
         try:
-            extraction = await run_structured_output(
-                HiringPostVacanciesOutput,
-                _build_extraction_prompt(post, ocr_text=ocr_text),
-                client=self.extraction_client or self.intent_client,
-                system_prompt=(
-                    "You extract structured job vacancies and hiring contact evidence "
-                    "from LinkedIn hiring posts and attached JD poster images."
-                ),
-                max_retries=2,
-            )
+            if vision_image_urls:
+                try:
+                    extraction = await run_structured_output(
+                        HiringPostVacanciesOutput,
+                        extraction_prompt,
+                        client=extraction_client,
+                        system_prompt=extraction_system_prompt,
+                        max_retries=2,
+                        image_urls=vision_image_urls,
+                    )
+                except (LLMCapabilityError, LLMUpstreamError, ValueError, TypeError) as vision_exc:
+                    logger.warning(
+                        "Vision extraction degraded to text-only for post %s (%s)",
+                        post.id,
+                        type(vision_exc).__name__,
+                    )
+                    extraction = await run_structured_output(
+                        HiringPostVacanciesOutput,
+                        extraction_prompt,
+                        client=extraction_client,
+                        system_prompt=extraction_system_prompt,
+                        max_retries=2,
+                    )
+            else:
+                extraction = await run_structured_output(
+                    HiringPostVacanciesOutput,
+                    extraction_prompt,
+                    client=extraction_client,
+                    system_prompt=extraction_system_prompt,
+                    max_retries=2,
+                )
         except Exception as exc:
             post.triage_status = "failed"
             post.intent_reason = f"extraction_error:{type(exc).__name__}"
@@ -508,11 +542,20 @@ class SocialHiringTriageService:
         promotion_service = LeadPromotionService(self.db)
         for lead in created_leads:
             if self._should_auto_promote(lead):
-                result = promotion_service.promote(
-                    lead.id,
-                    overrides=None,
-                    auto_promoted=True,
-                )
+                try:
+                    result = promotion_service.promote(
+                        lead.id,
+                        overrides=None,
+                        auto_promoted=True,
+                    )
+                except LeadPromotionError as exc:
+                    self.db.rollback()
+                    logger.warning(
+                        "Auto-promotion failed for lead %s (%s); leaving in pending_review",
+                        lead.id,
+                        exc.code,
+                    )
+                    continue
                 auto_promoted_job_ids.append(str(result.job.id))
 
         return {
@@ -582,6 +625,7 @@ async def linkedin_hiring_posts_triage_flow(
     provider_name: str | None = None,
     limit_per_query: int = 20,
     post_ids: Sequence[str] | None = None,
+    include_pending: bool = True,
     session_factory: Any = None,
     intent_client: Any = None,
     extraction_client: Any = None,
@@ -605,6 +649,18 @@ async def linkedin_hiring_posts_triage_flow(
         )
         target_post_ids.extend(discovered_ids)
 
+    if include_pending:
+        pending_db = (session_factory or SessionLocal)()
+        try:
+            pending_rows = pending_db.scalars(
+                select(SocialHiringPost.id)
+                .where(SocialHiringPost.triage_status == "pending")
+                .order_by(SocialHiringPost.discovered_at.asc(), SocialHiringPost.id.asc())
+            ).all()
+            target_post_ids.extend(str(pid) for pid in pending_rows)
+        finally:
+            pending_db.close()
+
     triage_fn = getattr(
         triage_social_hiring_post_task,
         "fn",
@@ -612,14 +668,28 @@ async def linkedin_hiring_posts_triage_flow(
     )
     results: list[dict[str, Any]] = []
     for pid in dict.fromkeys(target_post_ids):
-        outcome = await triage_fn(
-            pid,
-            session_factory=session_factory,
-            intent_client=intent_client,
-            extraction_client=extraction_client,
-            outbound_router=outbound_router,
-            image_ocr_fn=image_ocr_fn,
-        )
+        try:
+            outcome = await triage_fn(
+                pid,
+                session_factory=session_factory,
+                intent_client=intent_client,
+                extraction_client=extraction_client,
+                outbound_router=outbound_router,
+                image_ocr_fn=image_ocr_fn,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Triage failed for SocialHiringPost %s: %s",
+                pid,
+                type(exc).__name__,
+            )
+            outcome = {
+                "post_id": str(pid),
+                "triage_status": "failed",
+                "error": safe_llm_error_message(exc),
+                "leads_created": 0,
+                "auto_promoted_count": 0,
+            }
         results.append(outcome)
 
     return {

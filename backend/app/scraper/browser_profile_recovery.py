@@ -2,11 +2,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import timedelta
+import errno
+import json
 import os
 from pathlib import Path
+import shlex
 import shutil
+import subprocess
 import time
 from typing import Any, Callable, Literal
+import urllib.error
+from urllib.request import urlopen
 
 from app.config import settings
 from app.manual_actions.live_browser_registry import get_live_browser_registry
@@ -249,27 +255,136 @@ def _browser_name_matches(name: str, browser_channel: str | None) -> bool:
 def _command_profile_path(command_line: list[str] | tuple[str, ...] | None) -> str:
     values = [str(item) for item in (command_line or ())]
     for index, value in enumerate(values):
-        normalized = value.strip()
-        if normalized.startswith("--user-data-dir="):
-            return normalize_profile_path(normalized.split("=", 1)[1].strip('"'))
-        if normalized == "--user-data-dir" and index + 1 < len(values):
-            return normalize_profile_path(values[index + 1].strip('"'))
+        normalized = value.strip().strip('"').strip("'")
+        if normalized.lower().startswith("--user-data-dir="):
+            return normalize_profile_path(
+                normalized.split("=", 1)[1].strip().strip('"').strip("'")
+            )
+        if normalized.lower() == "--user-data-dir" and index + 1 < len(values):
+            return normalize_profile_path(
+                values[index + 1].strip().strip('"').strip("'")
+            )
     return ""
+
+
+def _split_command_line_tokens(raw_cmdline: str | None, *, posix: bool) -> list[str] | None:
+    if raw_cmdline is None:
+        return None
+    text = str(raw_cmdline).strip()
+    if not text:
+        return []
+    try:
+        return shlex.split(text, posix=posix)
+    except ValueError:
+        return text.split()
 
 
 def _default_process_lister() -> list[dict[str, Any]]:
     try:
         import psutil
-    except ImportError:  # pragma: no cover - optional dependency after Stage 4
-        return []
+    except ImportError:
+        psutil = None
 
-    processes: list[dict[str, Any]] = []
-    for process in psutil.process_iter(["pid", "name", "cmdline", "status"]):
+    if psutil is not None:
+        processes: list[dict[str, Any]] = []
+        for process in psutil.process_iter(["pid", "name", "cmdline", "status"]):
+            try:
+                info = process.info
+            except (psutil.AccessDenied, psutil.NoSuchProcess) as exc:
+                raise RuntimeError("Browser process inspection is incomplete") from exc
+            processes.append(info)
+        return processes
+
+    if os.name == "nt":
         try:
-            info = process.info
-        except (psutil.AccessDenied, psutil.NoSuchProcess) as exc:
-            raise RuntimeError("Browser process inspection is incomplete") from exc
-        processes.append(info)
+            result = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    "Get-CimInstance Win32_Process | Select-Object ProcessId,Name,CommandLine | ConvertTo-Json -Compress",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=15,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError("Windows browser process inspection failed") from exc
+        if result.returncode != 0:
+            raise RuntimeError("Windows browser process inspection returned non-zero status")
+        stdout = (result.stdout or "").strip()
+        if not stdout:
+            return []
+        try:
+            payload = json.loads(stdout)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("Windows browser process inspection returned invalid JSON") from exc
+        if isinstance(payload, dict):
+            payload = [payload]
+        if not isinstance(payload, list):
+            raise RuntimeError("Windows browser process inspection returned unexpected payload")
+
+        processes = []
+        for row in payload:
+            if not isinstance(row, dict) or row.get("ProcessId") is None:
+                continue
+            try:
+                pid = int(row["ProcessId"])
+            except (TypeError, ValueError):
+                continue
+            raw_cmdline = row.get("CommandLine")
+            processes.append(
+                {
+                    "pid": pid,
+                    "name": str(row.get("Name") or ""),
+                    "cmdline": _split_command_line_tokens(
+                        str(raw_cmdline) if raw_cmdline is not None else None,
+                        posix=False,
+                    ),
+                    "status": "running",
+                }
+            )
+        return processes
+
+    try:
+        result = subprocess.run(
+            ["ps", "-eo", "pid=,comm=,stat=,args="],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=15,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError("POSIX browser process inspection failed") from exc
+    if result.returncode != 0:
+        raise RuntimeError("POSIX browser process inspection returned non-zero status")
+
+    processes = []
+    for raw_line in (result.stdout or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = line.split(None, 3)
+        if len(parts) < 3:
+            continue
+        try:
+            pid = int(parts[0])
+        except ValueError:
+            continue
+        comm = parts[1]
+        stat = parts[2]
+        args_str = parts[3] if len(parts) > 3 else ""
+        status = "zombie" if stat.upper().startswith("Z") else stat.lower()
+        cmdline = _split_command_line_tokens(args_str, posix=True) if args_str else None
+        processes.append(
+            {
+                "pid": pid,
+                "name": Path(comm).name,
+                "cmdline": cmdline,
+                "status": status,
+            }
+        )
     return processes
 
 
@@ -295,6 +410,17 @@ def _matching_processes(
     return tuple(sorted(set(matched)))
 
 
+def _is_connection_refused_error(exc: BaseException | None) -> bool:
+    if isinstance(exc, ConnectionRefusedError):
+        return True
+    if isinstance(exc, OSError):
+        if getattr(exc, "errno", None) == errno.ECONNREFUSED:
+            return True
+        if getattr(exc, "winerror", None) == 10061:
+            return True
+    return False
+
+
 def _probe_registry_session(session: Any) -> Literal["live", "dead", "unknown"]:
     debug_port = int(getattr(session, "debug_port", 0) or 0)
     if debug_port <= 0:
@@ -303,9 +429,6 @@ def _probe_registry_session(session: Any) -> Literal["live", "dead", "unknown"]:
         settings.manual_action_cdp_host or settings.manual_action_helper_host
     )
     try:
-        import json
-        from urllib.request import urlopen
-
         with urlopen(
             f"http://{host}:{debug_port}/json/version",
             timeout=1.0,
@@ -316,9 +439,15 @@ def _probe_registry_session(session: Any) -> Literal["live", "dead", "unknown"]:
             if payload.get("Browser") or payload.get("webSocketDebuggerUrl")
             else LIVENESS_DEAD
         )
-    except ConnectionRefusedError:
-        return LIVENESS_DEAD
-    except (OSError, TimeoutError, ValueError, UnicodeError):
+    except urllib.error.URLError as exc:
+        if _is_connection_refused_error(getattr(exc, "reason", None)):
+            return LIVENESS_DEAD
+        return LIVENESS_UNKNOWN
+    except OSError as exc:
+        if _is_connection_refused_error(exc):
+            return LIVENESS_DEAD
+        return LIVENESS_UNKNOWN
+    except (TimeoutError, ValueError, UnicodeError):
         return LIVENESS_UNKNOWN
 
 

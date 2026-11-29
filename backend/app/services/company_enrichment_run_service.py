@@ -39,20 +39,44 @@ class CompanyEnrichmentRunService:
         self.prefect_orchestrator = prefect_orchestrator or PrefectOrchestrator()
 
     def _eligible_company_query(self, mode: str):
-        query = self.db.query(Company.id).filter(Company.is_deleted.is_(False))
         description_present = company_description_present_clause(Company.ai_description)
         if mode == "generate_missing":
-            return query.filter(
-                ~description_present,
-            ).order_by(Company.created_at.asc(), Company.id.asc())
-        if mode == "regenerate_existing":
-            return query.filter(
-                description_present,
-            ).order_by(
+            base_filter = (~description_present,)
+            order_cols = (Company.created_at.asc(), Company.id.asc())
+        elif mode == "regenerate_existing":
+            base_filter = (description_present,)
+            order_cols = (
                 Company.ai_description_updated_at.asc().nullsfirst(),
                 Company.id.asc(),
             )
-        raise ValueError(f"Unsupported Company Enrichment mode: {mode}")
+        else:
+            raise ValueError(f"Unsupported Company Enrichment mode: {mode}")
+
+        employer_group = func.coalesce(Company.canonical_employer_id, Company.id)
+        ranked = (
+            self.db.query(
+                Company.id.label("company_id"),
+                Company.created_at.label("created_at"),
+                Company.ai_description_updated_at.label("ai_description_updated_at"),
+                func.row_number()
+                .over(partition_by=employer_group, order_by=order_cols)
+                .label("employer_rank"),
+            )
+            .filter(Company.is_deleted.is_(False), *base_filter)
+            .subquery()
+        )
+        if mode == "generate_missing":
+            outer_order = (ranked.c.created_at.asc(), ranked.c.company_id.asc())
+        else:
+            outer_order = (
+                ranked.c.ai_description_updated_at.asc().nullsfirst(),
+                ranked.c.company_id.asc(),
+            )
+        return (
+            self.db.query(ranked.c.company_id)
+            .filter(ranked.c.employer_rank == 1)
+            .order_by(*outer_order)
+        )
 
     def get_active_run(self) -> Optional[CompanyEnrichmentRun]:
         return (
@@ -544,12 +568,13 @@ class CompanyEnrichmentRunService:
         existing, context = await db_step(self._prepare_execution, run_id)
         if context is None:
             return existing
-        service = enrichment_service or await run_in_threadpool(CompanyEnrichmentService)
         item_queue = asyncio.Queue()
         for item in context.items:
             item_queue.put_nowait(item)
 
         try:
+            service = enrichment_service or await run_in_threadpool(CompanyEnrichmentService)
+
             async def worker() -> None:
                 while True:
                     try:
@@ -611,11 +636,16 @@ class CompanyEnrichmentRunService:
                 await await_owned(asyncio.gather(*workers, return_exceptions=True))
                 raise
         except Exception as exc:
-            failed_run = await db_step(
-                self.mark_run_failed,
-                run_id,
-                safe_llm_error_message(exc),
-            )
+            error_message = safe_llm_error_message(exc)
+
+            def _fail_and_commit():
+                failed = self.mark_run_failed(run_id, error_message)
+                self.db.commit()
+                if failed is not None:
+                    self.db.refresh(failed)
+                return failed
+
+            failed_run = await db_step(_fail_and_commit)
             if failed_run is None:
                 raise NoResultFound(f"Company Enrichment run not found: {run_id}")
             return failed_run

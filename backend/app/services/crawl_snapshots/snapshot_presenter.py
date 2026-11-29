@@ -11,7 +11,10 @@ from app.crawl_modes import resolve_crawl_mode
 from app.database import SessionLocal
 from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.schemas.scraper_pacing import DetailPacingConfig
-from app.scraper.manual_action import normalize_manual_action_payload
+from app.scraper.manual_action import (
+    derive_source_browser_profile_path,
+    normalize_manual_action_payload,
+)
 from app.services.crawl_snapshots.snapshot_metrics import (
     ACTIONABLE_CRAWL_JOB_STATUSES,
     ACTIVE_CRAWL_JOB_STATUSES,
@@ -520,24 +523,28 @@ def build_crawl_task_snapshot(
         manual_action_event_payload.get("request_payload") or request_payload
     )
     raw_manual_action = _event_manual_action(manual_action_event)
-    source_uses_shared_headed_browser_defaults = str(
-        crawl_job.source_site or ""
-    ).strip().lower() in {"jobsdb", "jobstreet_sg", "ctgoodjobs"}
+    normalized_source = str(crawl_job.source_site or "").strip().lower()
+    if normalized_source == "offertoday":
+        default_browser_channel = active_settings.offertoday_headed_browser_channel
+        default_browser_profile_path = (
+            active_settings.offertoday_headed_browser_user_data_dir
+        )
+    elif normalized_source in {"jobsdb", "jobstreet_sg", "ctgoodjobs", "linkedin"}:
+        default_browser_channel = active_settings.jobsdb_headed_browser_channel
+        default_browser_profile_path = derive_source_browser_profile_path(
+            normalized_source,
+            active_settings.jobsdb_headed_browser_user_data_dir,
+        )
+    else:
+        default_browser_channel = None
+        default_browser_profile_path = None
     manual_action = (
         normalize_manual_action_payload(
             raw_manual_action,
             source_site=crawl_job.source_site,
             request_payload=manual_action_request_payload,
-            default_browser_channel=(
-                active_settings.jobsdb_headed_browser_channel
-                if source_uses_shared_headed_browser_defaults
-                else None
-            ),
-            default_browser_profile_path=(
-                active_settings.jobsdb_headed_browser_user_data_dir
-                if source_uses_shared_headed_browser_defaults
-                else None
-            ),
+            default_browser_channel=default_browser_channel,
+            default_browser_profile_path=default_browser_profile_path,
         )
         if raw_manual_action
         else None

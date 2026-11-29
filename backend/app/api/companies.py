@@ -365,6 +365,9 @@ def _serialize_run(
     }
 
 
+_BATCH_SUPPORTED_PROVIDERS = frozenset({"gemini", "anthropic", "claude", "mock"})
+
+
 def _ensure_company_web_search_available(db: Session, enabled: bool) -> None:
     if not enabled:
         return
@@ -377,6 +380,42 @@ def _ensure_company_web_search_available(db: Session, enabled: bool) -> None:
         )
 
 
+def _ensure_company_batch_mode_supported(
+    db: Session,
+    *,
+    execution_mode: str,
+    web_search_enabled: bool,
+    effective_settings=None,
+) -> None:
+    if str(execution_mode or "").strip().lower() != "batch":
+        return
+    if web_search_enabled:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Batch execution mode does not support Company Web Search. "
+                "Disable web search or switch to interactive mode."
+            ),
+        )
+    provider = str(getattr(effective_settings, "llm_provider", "") or "").strip().lower()
+    if not provider:
+        try:
+            provider = str(
+                AIRuntimeSettingsService(db).get_effective_settings("companies").llm_provider
+                or ""
+            ).strip().lower()
+        except Exception:  # noqa: BLE001
+            provider = ""
+    if provider not in _BATCH_SUPPORTED_PROVIDERS:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Batch execution mode is unsupported for provider '{provider or 'unconfigured'}'. "
+                "Supported batch providers: gemini, anthropic, claude, mock."
+            ),
+        )
+
+
 @router.post("/enrichment-runs")
 def create_company_enrichment_run(
     request: CompanyEnrichmentRunRequest | None = Body(default=None),
@@ -384,7 +423,7 @@ def create_company_enrichment_run(
 ):
     """Create or resume a persisted company enrichment run via Prefect one-way."""
     try:
-        ensure_profile_runtime_ready("companies")
+        effective_settings = ensure_profile_runtime_ready("companies")
     except ProfileRuntimeNotReadyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
 
@@ -397,6 +436,12 @@ def create_company_enrichment_run(
         raise HTTPException(status_code=422, detail="Company Enrichment run options are required")
     web_search_enabled = bool(request.web_search_enabled)
     _ensure_company_web_search_available(db, web_search_enabled)
+    _ensure_company_batch_mode_supported(
+        db,
+        execution_mode=request.execution_mode,
+        web_search_enabled=web_search_enabled,
+        effective_settings=effective_settings,
+    )
 
     run = service.create_pending_run(
         mode=request.mode,
@@ -427,10 +472,16 @@ def retry_failed_company_enrichment_run(
     if original is None:
         raise HTTPException(status_code=404, detail="Run not found")
     try:
-        ensure_profile_runtime_ready("companies")
+        effective_settings = ensure_profile_runtime_ready("companies")
     except ProfileRuntimeNotReadyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     _ensure_company_web_search_available(db, bool(original.web_search_enabled))
+    _ensure_company_batch_mode_supported(
+        db,
+        execution_mode=getattr(original, "execution_mode", "interactive") or "interactive",
+        web_search_enabled=bool(original.web_search_enabled),
+        effective_settings=effective_settings,
+    )
     try:
         run = service.create_retry_run_from_failed_items(run_id)
     except ValueError as exc:
@@ -501,7 +552,7 @@ def list_company_industries(db: Session = Depends(get_db)):
 @router.get("", response_model=CompanyListResponse | CompanyLookupListResponse)
 def list_companies(
     q: str | None = Query(None),
-    status: str = Query("pending"),
+    status: str | None = Query(default=None),
     employer_kind: Literal["direct", "agency"] | None = Query(None),
     industry_code: str | None = Query(None),
     country_code: str | None = Query(None),
@@ -512,6 +563,9 @@ def list_companies(
 ):
     """List all companies with pagination and Canonical Employer / Industry / Country filters."""
     current_offset = query_page_offset(page, page_size)
+    effective_status = (
+        status if status is not None else ("all" if projection == "lookup" else "pending")
+    )
     ai_missing_clause = ~company_description_present_clause(Company.ai_description)
     query = (
         db.query(Company.id, Company.name, Company.location)
@@ -523,11 +577,11 @@ def list_companies(
         query = query.filter(
             Company.name.ilike(f"%{escape_like_literal(q)}%", escape="\\")
         )
-    if status == "pending":
+    if effective_status == "pending":
         query = query.filter(ai_missing_clause)
-    elif status == "ready":
+    elif effective_status == "ready":
         query = query.filter(~ai_missing_clause)
-    elif status != "all":
+    elif effective_status != "all":
         raise HTTPException(status_code=422, detail="Unsupported company status filter")
 
     if employer_kind is not None or (industry_code and industry_code.strip()):
@@ -578,7 +632,7 @@ def list_companies(
             query = query.filter(has_matching_job)
 
     sort_pending_first = case((ai_missing_clause, 0), else_=1)
-    if status == "all":
+    if effective_status == "all":
         ordering = (
             sort_pending_first.asc(),
             Company.created_at.desc(),
@@ -665,6 +719,24 @@ def update_company_classification(
             detail="employer_kind must be 'direct' or 'agency'",
         )
 
+    # Verify an active Company exists BEFORE mutating/committing canonical employer state.
+    target_company = (
+        db.query(Company.id)
+        .filter(Company.id == company_id, Company.is_deleted.is_(False))
+        .first()
+    )
+    if target_company is None:
+        target_company = (
+            db.query(Company.id)
+            .filter(
+                Company.canonical_employer_id == company_id,
+                Company.is_deleted.is_(False),
+            )
+            .first()
+        )
+    if target_company is None:
+        raise HTTPException(status_code=404, detail="Company not found")
+
     try:
         _employer, company = update_employer_classification(
             db,
@@ -683,8 +755,10 @@ def update_company_classification(
             trigger_search_sync=True,
         )
     except LookupError as exc:
+        db.rollback()
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
+        db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     if company is None:

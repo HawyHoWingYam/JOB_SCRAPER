@@ -9,6 +9,7 @@ import secrets
 from typing import Any
 from uuid import UUID
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.offertoday_coverage import (
@@ -274,7 +275,7 @@ class OfferTodayKeywordCatalog:
         file_identities: set[tuple[str, str]] = set()
 
         for row_number, row in parsed_rows:
-            classification_id = row["classification_id"]
+            classification_id = row["classification_id"].strip()
             classification = classifications.get(classification_id)
             if classification is None:
                 issues.append(
@@ -298,11 +299,11 @@ class OfferTodayKeywordCatalog:
                     )
                 )
                 continue
-            if len(keyword) > 255 or len(row["notes"]) > 4000:
+            if len(keyword) > 255 or len(normalized) > 255 or len(row["notes"]) > 4000:
                 issues.append(
                     KeywordCsvRowIssue(
                         row_number,
-                        "keyword" if len(keyword) > 255 else "notes",
+                        "keyword" if (len(keyword) > 255 or len(normalized) > 255) else "notes",
                         "VALUE_TOO_LONG",
                         "Keyword or notes exceeds the supported length",
                     )
@@ -473,7 +474,7 @@ class OfferTodayKeywordCatalog:
                 "Keyword CSV review is expired, consumed, or stale",
             )
 
-        classifications = self._classification_by_identity()
+        classifications = self._classification_by_identity(for_update=True)
         entries = {
             (classification.classification_id, entry.normalized_keyword): entry
             for entry, classification in self.db.execute(
@@ -539,6 +540,12 @@ class OfferTodayKeywordCatalog:
         )
         try:
             self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise OfferTodayKeywordCatalogError(
+                "KEYWORD_DUPLICATE",
+                "A concurrent mutation introduced a duplicate OfferToday keyword",
+            ) from exc
         except Exception:
             self.db.rollback()
             raise
@@ -559,7 +566,17 @@ class OfferTodayKeywordCatalog:
     ) -> dict[str, Any]:
         """Inline-add one keyword entry with audit logging (ADR-0011)."""
         self._validate_actor(actor)
-        classification = self._classification_by_identity().get(classification_id)
+        cleaned_classification_id = str(classification_id or "").strip()
+        classification = self.db.scalar(
+            select(SourceClassification)
+            .where(
+                SourceClassification.source_site == "offertoday",
+                SourceClassification.classification_id == cleaned_classification_id,
+                SourceClassification.is_top_level.is_(True),
+                SourceClassification.is_active.is_(True),
+            )
+            .with_for_update()
+        )
         if classification is None:
             raise OfferTodayKeywordCatalogError(
                 "CLASSIFICATION_INVALID",
@@ -573,7 +590,7 @@ class OfferTodayKeywordCatalog:
                 "Keyword cannot be empty",
             )
         notes_str = str(notes or "")
-        if len(display_kw) > 255 or len(notes_str) > 4000:
+        if len(display_kw) > 255 or len(normalized) > 255 or len(notes_str) > 4000:
             raise OfferTodayKeywordCatalogError(
                 "VALUE_TOO_LONG",
                 "Keyword or notes exceeds the supported length",
@@ -590,7 +607,7 @@ class OfferTodayKeywordCatalog:
         if duplicate is not None:
             raise OfferTodayKeywordCatalogError(
                 "KEYWORD_DUPLICATE",
-                f"Keyword {display_kw!r} already exists in {classification_id}",
+                f"Keyword {display_kw!r} already exists in {cleaned_classification_id}",
             )
 
         enabled_flag = bool(enabled)
@@ -608,7 +625,7 @@ class OfferTodayKeywordCatalog:
             if enabled_count + 1 > OFFERTODAY_KEYWORD_ENABLED_LIMIT:
                 raise OfferTodayKeywordCatalogError(
                     "ENABLED_LIMIT_EXCEEDED",
-                    f"{classification_id} would have {enabled_count + 1} enabled keywords; "
+                    f"{cleaned_classification_id} would have {enabled_count + 1} enabled keywords; "
                     f"maximum is {OFFERTODAY_KEYWORD_ENABLED_LIMIT}",
                 )
 
@@ -625,7 +642,14 @@ class OfferTodayKeywordCatalog:
             updated_at=now,
         )
         self.db.add(entry)
-        self.db.flush()
+        try:
+            self.db.flush()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise OfferTodayKeywordCatalogError(
+                "KEYWORD_DUPLICATE",
+                f"Keyword {display_kw!r} already exists in {cleaned_classification_id}",
+            ) from exc
 
         mutation_detail = {
             "action": "add",
@@ -652,7 +676,14 @@ class OfferTodayKeywordCatalog:
                 mutation_detail=mutation_detail,
             )
         )
-        self.db.commit()
+        try:
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise OfferTodayKeywordCatalogError(
+                "KEYWORD_DUPLICATE",
+                f"Keyword {display_kw!r} already exists in {cleaned_classification_id}",
+            ) from exc
         self.db.refresh(entry)
         return {
             "action": "add",
@@ -690,6 +721,17 @@ class OfferTodayKeywordCatalog:
                 f"Keyword entry {entry_id} was not found",
             )
         entry, classification = row
+        # Lock parent classification explicitly to serialize enabled-cap and duplicate checks.
+        self.db.scalar(
+            select(SourceClassification)
+            .where(SourceClassification.id == classification.id)
+            .with_for_update()
+        )
+        if not (classification.is_active and classification.is_top_level):
+            raise OfferTodayKeywordCatalogError(
+                "CLASSIFICATION_INVALID",
+                "Classification must be an active top-level OfferToday identity",
+            )
         before = {
             "keyword": entry.keyword,
             "normalized_keyword": entry.normalized_keyword,
@@ -707,7 +749,7 @@ class OfferTodayKeywordCatalog:
                     "KEYWORD_EMPTY",
                     "Keyword cannot be empty",
                 )
-            if len(new_keyword) > 255:
+            if len(new_keyword) > 255 or len(new_normalized) > 255:
                 raise OfferTodayKeywordCatalogError(
                     "VALUE_TOO_LONG",
                     "Keyword exceeds the supported length",
@@ -736,6 +778,22 @@ class OfferTodayKeywordCatalog:
             )
 
         new_enabled = bool(entry.enabled) if enabled is None else bool(enabled)
+        if (
+            new_keyword == entry.keyword
+            and new_normalized == entry.normalized_keyword
+            and new_enabled == bool(entry.enabled)
+            and new_notes == entry.notes
+        ):
+            catalog_fingerprint = self.catalog_fingerprint()
+            return {
+                "action": "update",
+                "entry": self._entry_payload(entry, classification),
+                "deleted_entry_id": None,
+                "mutation_hash": catalog_fingerprint,
+                "enabled_counts": self._enabled_counts_by_classification(),
+                "catalog_fingerprint": catalog_fingerprint,
+            }
+
         if not entry.enabled and new_enabled:
             enabled_count = int(
                 self.db.scalar(
@@ -763,7 +821,15 @@ class OfferTodayKeywordCatalog:
         entry.notes = new_notes
         entry.updated_by = actor
         entry.updated_at = now
-        self.db.flush()
+        try:
+            self.db.flush()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise OfferTodayKeywordCatalogError(
+                "KEYWORD_DUPLICATE",
+                f"Keyword {new_keyword!r} already exists in "
+                f"{classification.classification_id}",
+            ) from exc
 
         is_disable = was_enabled and not new_enabled
         action = "disable" if is_disable else "update"
@@ -794,7 +860,15 @@ class OfferTodayKeywordCatalog:
                 mutation_detail=mutation_detail,
             )
         )
-        self.db.commit()
+        try:
+            self.db.commit()
+        except IntegrityError as exc:
+            self.db.rollback()
+            raise OfferTodayKeywordCatalogError(
+                "KEYWORD_DUPLICATE",
+                f"Keyword {new_keyword!r} already exists in "
+                f"{classification.classification_id}",
+            ) from exc
         self.db.refresh(entry)
         return {
             "action": action,
@@ -829,6 +903,11 @@ class OfferTodayKeywordCatalog:
                 f"Keyword entry {entry_id} was not found",
             )
         entry, classification = row
+        self.db.scalar(
+            select(SourceClassification)
+            .where(SourceClassification.id == classification.id)
+            .with_for_update()
+        )
         before = {
             "keyword": entry.keyword,
             "normalized_keyword": entry.normalized_keyword,
@@ -954,12 +1033,21 @@ class OfferTodayKeywordCatalog:
                             "CSV row has more values than the header",
                         )
                     ]
+                if all(value is None or not str(value).strip() for value in row.values()):
+                    continue
+                if None in row.values():
+                    return [], [
+                        KeywordCsvRowIssue(
+                            reader.line_num,
+                            "row",
+                            "CSV_ROW_INVALID",
+                            "CSV row has fewer values than the header",
+                        )
+                    ]
                 normalized_row = {
                     column: str(row.get(column) or "")
                     for column in OFFERTODAY_KEYWORD_CSV_COLUMNS
                 }
-                if not any(value.strip() for value in normalized_row.values()):
-                    continue
                 rows.append((reader.line_num, normalized_row))
             return rows, []
         except csv.Error:
@@ -972,16 +1060,21 @@ class OfferTodayKeywordCatalog:
                 )
             ]
 
-    def _classification_by_identity(self) -> dict[str, SourceClassification]:
+    def _classification_by_identity(
+        self,
+        *,
+        for_update: bool = False,
+    ) -> dict[str, SourceClassification]:
+        statement = select(SourceClassification).where(
+            SourceClassification.source_site == "offertoday",
+            SourceClassification.is_top_level.is_(True),
+            SourceClassification.is_active.is_(True),
+        )
+        if for_update:
+            statement = statement.with_for_update()
         return {
             row.classification_id: row
-            for row in self.db.scalars(
-                select(SourceClassification).where(
-                    SourceClassification.source_site == "offertoday",
-                    SourceClassification.is_top_level.is_(True),
-                    SourceClassification.is_active.is_(True),
-                )
-            )
+            for row in self.db.scalars(statement)
         }
 
     def _entry_state(self) -> dict[tuple[str, str], dict[str, Any]]:

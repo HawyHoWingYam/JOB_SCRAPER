@@ -34,7 +34,7 @@ def _emit_offline_upgrade_sql() -> None:
         sa.text(
             "CREATE TABLE IF NOT EXISTS social_hiring_posts ("
             "id UUID PRIMARY KEY, "
-            "activity_urn VARCHAR(128) NOT NULL UNIQUE, "
+            "activity_urn VARCHAR(128) NOT NULL, "
             "provider VARCHAR(32) NOT NULL, "
             "post_url VARCHAR(2048) NOT NULL, "
             "author_name VARCHAR(255), "
@@ -110,7 +110,7 @@ def _emit_offline_upgrade_sql() -> None:
             "application_cta TEXT, "
             "extracted_payload JSON, "
             "operator_edited_fields JSON NOT NULL, "
-            "promoted_job_id UUID UNIQUE REFERENCES jobs(id) ON DELETE SET NULL, "
+            "promoted_job_id UUID REFERENCES jobs(id) ON DELETE SET NULL, "
             "auto_promoted BOOLEAN NOT NULL DEFAULT false, "
             "created_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
             "updated_at TIMESTAMPTZ NOT NULL DEFAULT now(), "
@@ -128,7 +128,6 @@ def _emit_offline_upgrade_sql() -> None:
         ("ix_social_hiring_leads_matched_company_id", "matched_company_id"),
         ("ix_social_hiring_leads_matched_canonical_employer_id", "matched_canonical_employer_id"),
         ("ix_social_hiring_leads_country_code", "country_code"),
-        ("ix_social_hiring_leads_promoted_job_id", "promoted_job_id"),
         ("ix_social_hiring_leads_created_at", "created_at"),
         ("ix_social_hiring_leads_status_created", "status, created_at"),
     ):
@@ -137,13 +136,19 @@ def _emit_offline_upgrade_sql() -> None:
                 f"CREATE INDEX IF NOT EXISTS {index_name} ON social_hiring_leads ({cols})"
             )
         )
+    op.execute(
+        sa.text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_social_hiring_leads_promoted_job_id "
+            "ON social_hiring_leads (promoted_job_id)"
+        )
+    )
 
     op.execute(
         sa.text(
             "CREATE TABLE IF NOT EXISTS social_post_job_evidence ("
             "job_id UUID PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE, "
             "post_id UUID NOT NULL REFERENCES social_hiring_posts(id) ON DELETE RESTRICT, "
-            "lead_id UUID NOT NULL UNIQUE REFERENCES social_hiring_leads(id) ON DELETE RESTRICT, "
+            "lead_id UUID NOT NULL REFERENCES social_hiring_leads(id) ON DELETE RESTRICT, "
             "evidence_hash VARCHAR(64) NOT NULL, "
             "enriched_evidence_hash VARCHAR(64), "
             "operator_authored_fields JSON NOT NULL, "

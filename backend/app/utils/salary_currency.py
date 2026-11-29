@@ -19,6 +19,7 @@ SOURCE_DEFAULT_COUNTRY: dict[str, str] = {
     "ctgoodjobs": "HK",
     "offertoday": "HK",
     "jobstreet_sg": "SG",
+    "linkedin": "HK",
     "manual": "HK",
 }
 
@@ -40,6 +41,7 @@ _CURRENCY_EVIDENCE = re.compile(
     + "|".join(sorted(SUPPORTED_SALARY_CURRENCIES))
     + r")(?![A-Za-z])"
     + r"|(?<![A-Za-z])(?:HK|US|SG|AU|CA)\s*\$"
+    + r"|(?<![A-Za-z])(?-i:S|A)\s*\$"
     + r"|(?<![A-Za-z])[A-Za-z]{1,4}\$"
     + r"|(?<![A-Za-z])(?-i:[A-Z]{3})\s*\$",
     re.IGNORECASE,

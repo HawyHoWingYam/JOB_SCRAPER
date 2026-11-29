@@ -12,7 +12,10 @@ import httpx
 from croniter import CroniterBadCronError, CroniterBadDateError, croniter
 
 from app.models.schedule import ScrapeSchedule
-from app.workflows.prefect_runtime import CRAWL_DEPLOYMENT_NAME, PrefectOrchestrator
+from app.workflows.prefect_runtime import (
+    SCHEDULED_AUTOMATION_DEPLOYMENT_NAME,
+    PrefectOrchestrator,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -104,9 +107,14 @@ def sync_schedule_deployment(
         lookup = client.get(f"{runtime.api_url}/deployments/name/{target_name}")
         if lookup.status_code == 404:
             lookup = client.get(
-                f"{runtime.api_url}/deployments/name/{CRAWL_DEPLOYMENT_NAME}"
+                f"{runtime.api_url}/deployments/name/{SCHEDULED_AUTOMATION_DEPLOYMENT_NAME}"
             )
             if lookup.status_code == 404:
+                logger.warning(
+                    "Base Prefect deployment %s is not registered; skipping schedule sync for automation=%s.",
+                    SCHEDULED_AUTOMATION_DEPLOYMENT_NAME,
+                    automation.id,
+                )
                 summary["reason"] = "deployment_not_found"
                 return summary
         lookup.raise_for_status()
@@ -139,26 +147,34 @@ def sync_schedule_deployment(
         if not flow_id:
             summary["reason"] = "flow_id_missing"
             return summary
+        create_payload: dict[str, Any] = {
+            "name": deployment_slug,
+            "flow_id": flow_id,
+            "paused": not active,
+            "parameters": {"automation_id": str(automation.id)},
+            "tags": [
+                "automation",
+                f"source:{automation.source_site}",
+                f"automation:{automation.id}",
+            ],
+            "schedules": [
+                {
+                    "schedule": schedule_payload,
+                    "active": active,
+                }
+            ],
+        }
+        for field in ("entrypoint", "path", "parameter_openapi_schema"):
+            value = deployment.get(field)
+            if value is not None:
+                create_payload[field] = value
+        work_pool_name = str(deployment.get("work_pool_name") or "").strip()
+        if work_pool_name:
+            create_payload["work_pool_name"] = work_pool_name
+
         create_resp = client.post(
             f"{runtime.api_url}/deployments/",
-            json={
-                "name": deployment_slug,
-                "flow_id": flow_id,
-                "work_pool_name": deployment.get("work_pool_name") or "crawler",
-                "paused": not active,
-                "parameters": {"automation_id": str(automation.id)},
-                "tags": [
-                    "automation",
-                    f"source:{automation.source_site}",
-                    f"automation:{automation.id}",
-                ],
-                "schedules": [
-                    {
-                        "schedule": schedule_payload,
-                        "active": active,
-                    }
-                ],
-            },
+            json=create_payload,
         )
         create_resp.raise_for_status()
         summary["synced"] = True

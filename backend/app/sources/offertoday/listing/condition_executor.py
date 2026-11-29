@@ -602,6 +602,10 @@ async def execute_listing_condition(
                 rows=staged_rows,
             )
 
+    distinct_job_id_count = len(condition_seen_result_job_ids)
+    newly_contributed_job_id_count = (
+        len(run_state.ordered_job_ids) - condition_ordered_job_count
+    )
     outcome = ListingConditionOutcome(
         condition=condition,
         pages_observed=pages_observed,
@@ -609,15 +613,18 @@ async def execute_listing_condition(
         is_complete=condition_is_complete,
         is_partial=condition_is_partial,
         observed_job_id_count=condition_observed_job_id_count,
-        distinct_job_id_count=len(condition_seen_result_job_ids),
-        newly_contributed_job_id_count=(
-            len(run_state.ordered_job_ids) - condition_ordered_job_count
-        ),
+        distinct_job_id_count=distinct_job_id_count,
+        newly_contributed_job_id_count=newly_contributed_job_id_count,
         duplicate_rate=(
             0.0
-            if condition_observed_job_id_count == 0
-            else 1.0
-            - (len(condition_seen_result_job_ids) / condition_observed_job_id_count)
+            if distinct_job_id_count == 0
+            else max(
+                0.0,
+                min(
+                    1.0,
+                    1.0 - (newly_contributed_job_id_count / distinct_job_id_count),
+                ),
+            )
         ),
         stall_recovery_count=stall_restart_count,
         browser_loss_recovery_count=condition_restart_count,

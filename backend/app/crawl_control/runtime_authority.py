@@ -125,6 +125,7 @@ def load_worker_startup_input(
         listing_runtime_plan = build_listing_runtime_plan(
             authority,
             expected_source_site=effective_source,
+            resume_context=resume_context,
         )
         detail_runtime_plan = None
         source_site = listing_runtime_plan.source_site

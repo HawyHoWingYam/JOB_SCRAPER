@@ -92,7 +92,9 @@ class ManualJobCreateSchema(BaseModel):
     description: Optional[str] = None
     salary_min: Optional[int] = Field(default=None, ge=0)
     salary_max: Optional[int] = Field(default=None, ge=0)
-    salary_currency: str = Field(default="HKD", min_length=3, max_length=3)
+    salary_currency: Optional[str] = Field(default="HKD", min_length=3, max_length=3)
+    salary_period: Optional[Literal["monthly", "annual", "daily", "hourly"]] = None
+    country_code: Optional[str] = Field(default=None, min_length=2, max_length=2)
     location: Optional[str] = Field(default=None, max_length=255)
     employment_type_codes: list[EmploymentTypeCode] = Field(default_factory=list)
     posted_date: Optional[datetime] = None
@@ -119,14 +121,44 @@ class ManualJobCreateSchema(BaseModel):
         normalized = str(value or "").strip()
         return normalized or None
 
-    @field_validator("salary_currency")
+    @field_validator("salary_currency", mode="before")
     @classmethod
-    def _normalize_currency(cls, value: str) -> str:
-        normalized = value.strip().upper()
-        if normalized not in SUPPORTED_MANUAL_SALARY_CURRENCIES:
-            supported = ", ".join(sorted(SUPPORTED_MANUAL_SALARY_CURRENCIES))
-            raise ValueError(f"salary_currency must be one of: {supported}")
-        return normalized
+    def _normalize_currency(cls, value) -> Optional[str]:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            normalized = value.strip().upper()
+            if not normalized:
+                return None
+            if normalized not in SUPPORTED_MANUAL_SALARY_CURRENCIES:
+                supported = ", ".join(sorted(SUPPORTED_MANUAL_SALARY_CURRENCIES))
+                raise ValueError(f"salary_currency must be one of: {supported}")
+            return normalized
+        raise ValueError("salary_currency must be a 3-letter currency code")
+
+    @field_validator("salary_period", mode="before")
+    @classmethod
+    def _normalize_salary_period(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            return normalized or None
+        return value
+
+    @field_validator("country_code", mode="before")
+    @classmethod
+    def _normalize_country_code(cls, value):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            normalized = value.strip().upper()
+            if not normalized:
+                return None
+            if len(normalized) != 2 or not normalized.isalpha():
+                raise ValueError("country_code must be a 2-letter ISO code")
+            return normalized
+        raise ValueError("country_code must be a 2-letter ISO code")
 
     @field_validator("employment_type_codes")
     @classmethod

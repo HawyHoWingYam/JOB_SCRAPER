@@ -863,6 +863,14 @@ def test_snapshot_does_not_inject_jobsdb_browser_defaults_for_offertoday(
         "app.services.crawl_task_snapshot_service.settings.jobsdb_headed_browser_user_data_dir",
         "C:/profiles/jobsdb",
     )
+    monkeypatch.setattr(
+        "app.services.crawl_task_snapshot_service.settings.offertoday_headed_browser_channel",
+        "offertoday-browser",
+    )
+    monkeypatch.setattr(
+        "app.services.crawl_task_snapshot_service.settings.offertoday_headed_browser_user_data_dir",
+        "C:/profiles/offertoday",
+    )
     manual_action_event = _event(
         {
             "manual_action": {
@@ -883,9 +891,9 @@ def test_snapshot_does_not_inject_jobsdb_browser_defaults_for_offertoday(
     )
 
     manual_action = snapshot["manual_action"]
-    assert "browser_channel" not in manual_action
-    assert "browser_profile_path" not in manual_action
-    assert manual_action["reuse_open_browser_supported"] is False
+    assert manual_action["browser_channel"] == "offertoday-browser"
+    assert manual_action["browser_profile_path"] == "C:/profiles/offertoday"
+    assert manual_action["reuse_open_browser_supported"] is True
 
 
 def test_snapshot_projects_recorded_detail_pacing_and_missing_value() -> None:

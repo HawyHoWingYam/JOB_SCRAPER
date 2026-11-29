@@ -95,6 +95,7 @@ class DetailRuntimePlan:
     membership_fingerprint: str
     targets: tuple[DetailRuntimeTarget, ...]
     resume_context: ExecutionResumeContextV1 | None = None
+    detail_pacing: dict[str, float | int] | None = None
 
     def __post_init__(self) -> None:
         if self.selected_target_count != len(self.targets):
@@ -399,11 +400,14 @@ def build_detail_runtime_plan(
         source_listing_crawl_job_id = (
             settings.backlog_scope.source_listing_crawl_job_id
         )
+    from app.crawl_control.dispatch_plan_service import DispatchPlanService
+
     complete_run_cap = (
         backlog_snapshot.selected_target_count
         if settings.limit.kind == "entire_snapshot"
         else settings.limit.detail_run_cap
     )
+    detail_pacing = DispatchPlanService.detail_pacing_payload(snapshot)
     return DetailRuntimePlan(
         crawl_job_id=authority.crawl_job_id,
         dispatch_plan_id=snapshot.plan_id,
@@ -452,6 +456,7 @@ def build_detail_runtime_plan(
             for target in snapshot.targets
         ),
         resume_context=resume_context,
+        detail_pacing=detail_pacing,
     )
 
 

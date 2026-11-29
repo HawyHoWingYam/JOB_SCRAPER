@@ -19,6 +19,10 @@ from app.crawl_control.dispatch_plan_contracts import (
     DispatchPlanReadinessV1,
 )
 from app.crawl_control.scope_service import CrawlScopeService
+from app.crawl_modes import (
+    SUPPORTED_CRAWL_MODES_BY_SOURCE,
+    get_supported_crawl_modes,
+)
 from app.source_classifications.domain import payload_fingerprint
 from app.utils.time import utc_now
 from app.workflows.schedule_sync import (
@@ -158,6 +162,7 @@ class AutomationReviewService:
                     status="blocked",
                     checked_at=now,
                     blocking_errors=(
+                        *readiness.blocking_errors,
                         CrawlScopeErrorPayloadV1(
                             code="BACKLOG_SAFETY_CAP_EXCEEDED",
                             message="Current detail preview exceeds the absolute safety cap",
@@ -201,26 +206,45 @@ class AutomationReviewService:
             "crawl_mode": settings.crawl_mode,
             "runtime_ready": True,
         }
-        try:
-            self.runtime_readiness_check(
-                crawl_mode=settings.crawl_mode,
-                source_site=configuration.scope.source_site,
-            )
-        except Exception as exc:
-            from app.workflows.prefect_runtime import (
-                HeadedCrawlWorkerUnavailableError,
-            )
-
-            if not isinstance(exc, HeadedCrawlWorkerUnavailableError):
-                raise
+        source_site = configuration.scope.source_site
+        supported_modes = SUPPORTED_CRAWL_MODES_BY_SOURCE.get(
+            source_site,
+            get_supported_crawl_modes(source_site),
+        )
+        if settings.crawl_mode not in supported_modes:
             capabilities["runtime_ready"] = False
             blocking_errors.append(
                 CrawlScopeErrorPayloadV1(
-                    code="HEADED_WORKER_UNAVAILABLE",
-                    message=str(exc),
-                    context={"source_site": configuration.scope.source_site},
+                    code="UNSUPPORTED_CRAWL_MODE",
+                    message="Crawl mode is not supported by this source",
+                    context={
+                        "source_site": source_site,
+                        "crawl_mode": settings.crawl_mode,
+                        "supported_crawl_modes": ",".join(supported_modes),
+                    },
                 )
             )
+        else:
+            try:
+                self.runtime_readiness_check(
+                    crawl_mode=settings.crawl_mode,
+                    source_site=source_site,
+                )
+            except Exception as exc:
+                from app.workflows.prefect_runtime import (
+                    HeadedCrawlWorkerUnavailableError,
+                )
+
+                if not isinstance(exc, HeadedCrawlWorkerUnavailableError):
+                    raise
+                capabilities["runtime_ready"] = False
+                blocking_errors.append(
+                    CrawlScopeErrorPayloadV1(
+                        code="HEADED_WORKER_UNAVAILABLE",
+                        message=str(exc),
+                        context={"source_site": source_site},
+                    )
+                )
         return DispatchPlanReadinessV1(
             status="blocked" if blocking_errors else "ready",
             checked_at=now,

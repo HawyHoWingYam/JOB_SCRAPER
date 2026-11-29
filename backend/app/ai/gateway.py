@@ -8,6 +8,7 @@ automatic PydanticAI validation retries.
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import importlib
 import inspect
@@ -22,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
@@ -617,6 +619,7 @@ def _extract_responses_text(text: str) -> str:
         return parsed
 
     deltas: list[str] = []
+    latest_parsed: str | None = None
     saw_terminal_event = False
     for line in text.splitlines():
         if not line.startswith("data:"):
@@ -629,7 +632,18 @@ def _extract_responses_text(text: str) -> str:
             continue
         parsed = _extract_responses_text_from_json(payload)
         if parsed is not None:
-            return parsed
+            if parsed:
+                latest_parsed = parsed
+            try:
+                parsed_event = json.loads(payload)
+                if isinstance(parsed_event, dict) and parsed_event.get("type") in {
+                    "response.completed",
+                    "response.done",
+                }:
+                    saw_terminal_event = True
+            except json.JSONDecodeError:
+                pass
+            continue
         try:
             event = json.loads(payload)
         except json.JSONDecodeError as exc:
@@ -651,6 +665,8 @@ def _extract_responses_text(text: str) -> str:
         elif event.get("type") in {"response.completed", "response.done"}:
             saw_terminal_event = True
 
+    if latest_parsed:
+        return latest_parsed
     if deltas and not saw_terminal_event:
         raise LLMResponseShapeError(
             provider_name="custom",
@@ -756,6 +772,8 @@ class GatewayLLMClient(LLMClient):
                 config.model,
                 config.api_base,
                 config.extra_headers or DEFAULT_ANTHROPIC_HEADERS,
+                provider="custom",
+                api_format="anthropic",
             )
         return cls(
             provider=config.provider,
@@ -806,27 +824,34 @@ class GatewayLLMClient(LLMClient):
         image_payload = _consume_image_kwargs(
             kwargs, provider_name="custom", supported=True
         )
+        raw_image_urls = kwargs.pop("image_urls", None)
+        extra_image_urls = [
+            str(url).strip()
+            for url in (raw_image_urls or ())
+            if isinstance(url, str) and str(url).strip()
+        ]
         headers = {
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
         input_payload: Any = prompt
-        if image_payload is not None:
-            input_payload = [
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "input_text", "text": prompt},
-                        {
-                            "type": "input_image",
-                            "image_url": (
-                                f"data:{image_payload['image_media_type']};base64,"
-                                f"{image_payload['image_base64']}"
-                            ),
-                        },
-                    ],
-                }
+        if image_payload is not None or extra_image_urls:
+            content_blocks: list[dict[str, Any]] = [
+                {"type": "input_text", "text": prompt}
             ]
+            if image_payload is not None:
+                content_blocks.append(
+                    {
+                        "type": "input_image",
+                        "image_url": (
+                            f"data:{image_payload['image_media_type']};base64,"
+                            f"{image_payload['image_base64']}"
+                        ),
+                    }
+                )
+            for img_url in extra_image_urls:
+                content_blocks.append({"type": "input_image", "image_url": img_url})
+            input_payload = [{"role": "user", "content": content_blocks}]
         payload: dict[str, Any] = {
             "model": self.model,
             "input": input_payload,
@@ -886,19 +911,53 @@ class GatewayLLMClient(LLMClient):
             provider_name=self._error_provider_name,
             supported=self._supports_images(),
         )
+        raw_image_urls = kwargs.pop("image_urls", None)
+        explicit_image_urls = [
+            str(url).strip()
+            for url in (raw_image_urls or ())
+            if isinstance(url, str) and str(url).strip()
+        ]
+        if explicit_image_urls and not self._supports_images():
+            raise LLMCapabilityError(
+                f"{self._error_provider_name} client does not support image-assisted requests"
+            )
 
         if self.api_format == "openai_responses" or web_search:
-            flattened = "\n\n".join(
-                f"{m.get('role', 'user').upper()}: {m.get('content', '')}"
-                if len(messages) > 1
-                else str(m.get("content", ""))
-                for m in messages
-            )
+            text_parts: list[str] = []
+            collected_image_urls: list[str] = list(explicit_image_urls)
+            for m in messages:
+                role = m.get("role", "user").upper()
+                content = m.get("content", "")
+                if isinstance(content, list):
+                    block_texts: list[str] = []
+                    for block in content:
+                        if not isinstance(block, dict):
+                            block_texts.append(str(block))
+                        elif block.get("type") == "text":
+                            block_texts.append(str(block.get("text") or ""))
+                        elif block.get("type") == "image_url":
+                            img_val = block.get("image_url")
+                            url_str = (
+                                img_val.get("url")
+                                if isinstance(img_val, dict)
+                                else img_val
+                            )
+                            if isinstance(url_str, str) and url_str.strip():
+                                collected_image_urls.append(url_str.strip())
+                    rendered = "\n".join(part for part in block_texts if part)
+                else:
+                    rendered = str(content)
+                text_parts.append(
+                    f"{role}: {rendered}" if len(messages) > 1 else rendered
+                )
+            flattened = "\n\n".join(text_parts)
             req_kwargs = dict(kwargs)
             if web_search:
                 req_kwargs["web_search"] = True
             if image_payload is not None:
                 req_kwargs.update(image_payload)
+            if collected_image_urls:
+                req_kwargs["image_urls"] = collected_image_urls
             raw_response = await self._request_responses_text(flattened, **req_kwargs)
             text = _extract_responses_text(raw_response)
             if not text:
@@ -910,21 +969,32 @@ class GatewayLLMClient(LLMClient):
             return text
 
         prepared_messages = [dict(m) for m in messages]
-        if image_payload is not None and prepared_messages:
+        if (image_payload is not None or explicit_image_urls) and prepared_messages:
             last = prepared_messages[-1]
-            text_content = str(last.get("content") or "")
-            last["content"] = [
-                {"type": "text", "text": text_content},
-                {
-                    "type": "image_url",
-                    "image_url": {
-                        "url": (
-                            f"data:{image_payload['image_media_type']};base64,"
-                            f"{image_payload['image_base64']}"
-                        )
-                    },
-                },
-            ]
+            existing_content = last.get("content")
+            if isinstance(existing_content, list):
+                content_blocks = list(existing_content)
+            else:
+                content_blocks = [
+                    {"type": "text", "text": str(existing_content or "")}
+                ]
+            if image_payload is not None:
+                content_blocks.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {
+                            "url": (
+                                f"data:{image_payload['image_media_type']};base64,"
+                                f"{image_payload['image_base64']}"
+                            )
+                        },
+                    }
+                )
+            for img_url in explicit_image_urls:
+                content_blocks.append(
+                    {"type": "image_url", "image_url": {"url": img_url}}
+                )
+            last["content"] = content_blocks
 
         litellm = _import_litellm()
         call_kwargs: dict[str, Any] = {
@@ -1054,12 +1124,16 @@ class AnthropicClient(GatewayLLMClient):
         model: str = DEFAULT_ANTHROPIC_MODEL,
         base_url: str | None = None,
         default_headers: dict[str, str] | None = None,
+        *,
+        provider: str = "anthropic",
+        api_format: str | None = None,
     ):
         super().__init__(
-            provider="anthropic",
+            provider=provider,
             model=model,
             api_key=api_key,
             api_base=base_url,
+            api_format=api_format,
             extra_headers=default_headers,
         )
 
@@ -1192,20 +1266,79 @@ def build_gateway_client(runtime_settings: EffectiveAIRuntimeSettings) -> LLMCli
     return GatewayLLMClient.from_config(config)
 
 
-def _stringify_part_content(content: Any) -> str:
+def _part_content_to_litellm(
+    content: Any,
+    *,
+    extra_image_urls: Sequence[str] = (),
+) -> str | list[dict[str, Any]]:
+    normalized_extras = [
+        str(url).strip()
+        for url in extra_image_urls
+        if isinstance(url, str) and str(url).strip()
+    ]
+    blocks: list[dict[str, Any]] = []
+    has_media = bool(normalized_extras)
+
     if isinstance(content, str):
-        return content
-    if isinstance(content, Sequence):
-        return "\n".join(str(item) for item in content)
-    return str(content)
+        if not has_media:
+            return content
+        blocks.append({"type": "text", "text": content})
+    elif isinstance(content, Sequence):
+        for item in content:
+            if isinstance(item, str):
+                blocks.append({"type": "text", "text": item})
+            elif isinstance(item, dict) and item.get("type") == "image_url":
+                has_media = True
+                blocks.append(dict(item))
+            elif hasattr(item, "url") and isinstance(getattr(item, "url", None), str):
+                has_media = True
+                blocks.append(
+                    {"type": "image_url", "image_url": {"url": str(item.url).strip()}}
+                )
+            elif hasattr(item, "data") and isinstance(
+                getattr(item, "data", None), (bytes, bytearray)
+            ):
+                has_media = True
+                media_type = (
+                    str(getattr(item, "media_type", None) or "image/png").strip()
+                    or "image/png"
+                )
+                encoded = base64.b64encode(bytes(item.data)).decode("ascii")
+                blocks.append(
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": f"data:{media_type};base64,{encoded}"},
+                    }
+                )
+            else:
+                blocks.append({"type": "text", "text": str(item)})
+    else:
+        text = str(content)
+        if not has_media:
+            return text
+        blocks.append({"type": "text", "text": text})
+
+    for img_url in normalized_extras:
+        blocks.append({"type": "image_url", "image_url": {"url": img_url}})
+
+    if not has_media:
+        return "\n".join(str(b.get("text") or "") for b in blocks)
+    return blocks
 
 
 def _pydantic_messages_to_litellm(
     messages: Sequence[ModelMessage],
     info: AgentInfo,
+    *,
+    image_urls: Sequence[str] | None = None,
 ) -> list[dict[str, Any]]:
     system_blocks: list[str] = []
     chat_messages: list[dict[str, Any]] = []
+    pending_image_urls = [
+        str(url).strip()
+        for url in (image_urls or ())
+        if isinstance(url, str) and str(url).strip()
+    ]
 
     if info.instructions:
         system_blocks.append(info.instructions)
@@ -1221,10 +1354,15 @@ def _pydantic_messages_to_litellm(
                         {"role": "user", "content": part.model_response()}
                     )
                 elif isinstance(part, UserPromptPart):
+                    extra_urls = pending_image_urls if pending_image_urls else ()
+                    pending_image_urls = []
                     chat_messages.append(
                         {
                             "role": "user",
-                            "content": _stringify_part_content(part.content),
+                            "content": _part_content_to_litellm(
+                                part.content,
+                                extra_image_urls=extra_urls,
+                            ),
                         }
                     )
         elif isinstance(message, ModelResponse):
@@ -1252,6 +1390,7 @@ async def run_structured_output[T: BaseModel](
     system_prompt: str | None = None,
     max_retries: int = 2,
     web_search: bool = False,
+    image_urls: Sequence[str] | None = None,
     validator: Callable[[T], T | None] | None = None,
     scope: str = "jobs",
 ) -> T:
@@ -1263,6 +1402,11 @@ async def run_structured_output[T: BaseModel](
     - Injected test doubles / ``MockClient`` invoke ``generate_json`` directly
       and validate against ``output_type`` without adding hidden extra calls.
     """
+    normalized_image_urls = [
+        str(url).strip()
+        for url in (image_urls or ())
+        if isinstance(url, str) and str(url).strip()
+    ]
     resolved_client = client
     if resolved_client is None:
         if isinstance(runtime_config, GatewayModelConfig):
@@ -1276,7 +1420,9 @@ async def run_structured_output[T: BaseModel](
         else:
             from app.ai.llm_client import resolve_current_llm_runtime
 
-            resolved_client, _runtime = resolve_current_llm_runtime(scope)
+            resolved_client, _runtime = await run_in_threadpool(
+                resolve_current_llm_runtime, scope
+            )
 
     if isinstance(resolved_client, GatewayLLMClient) or callable(
         getattr(resolved_client, "complete_messages", None)
@@ -1286,7 +1432,12 @@ async def run_structured_output[T: BaseModel](
         async def _model_fn(
             messages: list[ModelMessage], info: AgentInfo
         ) -> ModelResponse:
-            chat_messages = _pydantic_messages_to_litellm(messages, info)
+            last_validator_error.clear()
+            chat_messages = _pydantic_messages_to_litellm(
+                messages,
+                info,
+                image_urls=normalized_image_urls or None,
+            )
             raw_text = await resolved_client.complete_messages(
                 chat_messages,
                 web_search=web_search,
@@ -1334,10 +1485,21 @@ async def run_structured_output[T: BaseModel](
         raise LLMCapabilityError(
             "Configured client does not support structured JSON output"
         )
+    call_kwargs: dict[str, Any] = {}
     if web_search:
-        raw_payload = await generate_json(prompt, web_search=True)
-    else:
-        raw_payload = await generate_json(prompt)
+        call_kwargs["web_search"] = True
+    if normalized_image_urls:
+        try:
+            sig = inspect.signature(generate_json)
+            accepts_image_urls = "image_urls" in sig.parameters or any(
+                param.kind == inspect.Parameter.VAR_KEYWORD
+                for param in sig.parameters.values()
+            )
+        except (TypeError, ValueError):
+            accepts_image_urls = False
+        if accepts_image_urls:
+            call_kwargs["image_urls"] = normalized_image_urls
+    raw_payload = await generate_json(prompt, **call_kwargs)
     validated = output_type.model_validate(raw_payload)
     if validator is not None:
         updated = validator(validated)

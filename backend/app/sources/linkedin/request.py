@@ -5,11 +5,18 @@ import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlencode
 
 import httpx
 
+from app.config import settings
 from app.scraper.access_block import PublicAccessEvidence
+from app.scraper.manual_action import (
+    derive_source_browser_profile_path,
+    resolve_manual_action_cdp_connect_host,
+)
 from app.scraper.proxy_rotation import (
     SourceProxyRuntime,
     build_source_proxy_runtime,
@@ -261,6 +268,143 @@ def build_linkedin_detail_url(source_job_id: str | int) -> str:
     return GUEST_DETAIL_URL.format(job_id=clean_id)
 
 
+def build_linkedin_public_search_url(
+    *,
+    function_code: str | None = None,
+    country_code: str = "HK",
+    geo_id: str | None = None,
+    time_range: str | None = None,
+    keyword: str | None = None,
+) -> str:
+    """Build a human-viewable public LinkedIn job search URL for HITL verification."""
+
+    params = build_linkedin_search_params(
+        function_code=function_code,
+        country_code=country_code,
+        geo_id=geo_id,
+        time_range=time_range,
+        keyword=keyword,
+        start=0,
+    )
+    params.pop("start", None)
+    query = urlencode(params)
+    return (
+        f"https://www.linkedin.com/jobs/search?{query}"
+        if query
+        else "https://www.linkedin.com/jobs/search"
+    )
+
+
+def resolve_linkedin_browser_profile_path() -> str | None:
+    """Resolve the source-isolated LinkedIn manual verification browser profile path."""
+
+    base = settings.jobsdb_headed_browser_user_data_dir
+    derived = derive_source_browser_profile_path("linkedin", base)
+    if not derived:
+        return None
+    derived_path = Path(derived)
+    if derived_path.name == "linkedin-browser-profile":
+        return str(derived_path)
+    return str(derived_path.with_name("linkedin-browser-profile"))
+
+
+async def fetch_linkedin_html_via_live_browser(
+    url: str,
+    *,
+    kind: Literal["search", "detail"] = "search",
+    params: Mapping[str, Any] | None = None,
+    profile_path: str | None = None,
+    timeout_ms: int = 45_000,
+) -> LinkedInFetchResult:
+    """Fetch a public LinkedIn guest URL using the operator's live verified CDP browser.
+
+    Strictly compliant Human-in-the-Loop reuse: connects only to an operator-opened
+    verification browser registered in ``LiveBrowserRegistry``, opens a temporary tab
+    for the public guest URL, closes the tab afterward, and never harvests cookies or
+    attempts CAPTCHA/authwall bypasses.
+    """
+
+    from app.manual_actions.live_browser_registry import get_live_browser_registry
+
+    resolved_profile = profile_path or resolve_linkedin_browser_profile_path()
+    if not resolved_profile:
+        raise RuntimeError("reuse_open_browser_unavailable: missing LinkedIn browser profile path")
+    session = get_live_browser_registry().get(resolved_profile)
+    if session is None or int(getattr(session, "debug_port", 0) or 0) <= 0:
+        raise RuntimeError(
+            "reuse_open_browser_unavailable: no live LinkedIn verification browser session"
+        )
+
+    request_params = dict(params or {})
+    if "start" in request_params:
+        request_params["start"] = clamp_linkedin_start_offset(
+            int(request_params["start"])
+        )
+    full_url = f"{url}?{urlencode(request_params)}" if request_params else url
+
+    cdp_host = settings.manual_action_cdp_host or settings.manual_action_helper_host
+    cdp_connect_host = resolve_manual_action_cdp_connect_host(cdp_host)
+
+    from playwright.async_api import async_playwright
+
+    async with async_playwright() as pw:
+        try:
+            browser = await pw.chromium.connect_over_cdp(
+                f"http://{cdp_connect_host}:{session.debug_port}"
+            )
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(
+                f"reuse_open_browser_unavailable: failed to connect over CDP ({exc})"
+            ) from exc
+
+        context = browser.contexts[0] if browser.contexts else None
+        if context is None:
+            raise RuntimeError(
+                "reuse_open_browser_unavailable: attached browser has no open context"
+            )
+
+        page = await context.new_page()
+        try:
+            response = await page.goto(
+                full_url,
+                wait_until="domcontentloaded",
+                timeout=timeout_ms,
+            )
+            status_code = response.status if response is not None else 200
+            final_url = page.url or full_url
+            html = await page.content()
+        finally:
+            try:
+                await page.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    start_offset = int(request_params.get("start", 0) or 0)
+    evidence = classify_linkedin_guest_response(
+        status_code,
+        final_url,
+        html,
+        kind=kind,
+        start_offset=start_offset,
+    )
+    if evidence is not None:
+        raise LinkedInAccessBlockedError(
+            evidence,
+            attempts=1,
+            quarantined_leases=(),
+        )
+
+    return LinkedInFetchResult(
+        url=final_url,
+        status_code=status_code,
+        html=html,
+        lease_identity="live_browser_cdp",
+        attempts=1,
+        quarantined_leases=(),
+        params=request_params,
+    )
+
+
 def _resolve_linkedin_proxy_runtime(
     proxy_runtime: SourceProxyRuntime | None,
 ) -> SourceProxyRuntime:
@@ -339,6 +483,7 @@ async def fetch_linkedin_guest_html(
             str(response.url),
             response.text,
             kind=kind,
+            start_offset=int(request_params.get("start", 0) or 0),
         )
         if evidence is not None:
             last_evidence = evidence

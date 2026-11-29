@@ -183,6 +183,13 @@ class GeminiBatchAdapter(BatchEnrichmentAdapter):
         "JOB_STATE_FAILED": "failed",
         "JOB_STATE_CANCELLED": "cancelled",
         "JOB_STATE_EXPIRED": "expired",
+        "BATCH_STATE_UNSPECIFIED": "in_progress",
+        "BATCH_STATE_PENDING": "in_progress",
+        "BATCH_STATE_RUNNING": "in_progress",
+        "BATCH_STATE_SUCCEEDED": "completed",
+        "BATCH_STATE_FAILED": "failed",
+        "BATCH_STATE_CANCELLED": "cancelled",
+        "BATCH_STATE_EXPIRED": "expired",
     }
 
     def __init__(
@@ -335,14 +342,10 @@ class GeminiBatchAdapter(BatchEnrichmentAdapter):
             data = resp.json()
 
         metadata = data.get("metadata") if isinstance(data.get("metadata"), dict) else {}
-        raw_state = str(
-            metadata.get("state") or data.get("state") or "JOB_STATE_RUNNING"
-        )
-        if data.get("done") is True and raw_state == "JOB_STATE_RUNNING":
-            raw_state = (
-                "JOB_STATE_FAILED" if data.get("error") else "JOB_STATE_SUCCEEDED"
-            )
+        raw_state = str(metadata.get("state") or data.get("state") or "").strip()
         normalized_status = self._STATE_MAP.get(raw_state, "in_progress")
+        if data.get("done") is True and normalized_status == "in_progress":
+            normalized_status = "failed" if data.get("error") else "completed"
 
         stats = (
             metadata.get("batchStats")
@@ -640,11 +643,17 @@ class AnthropicBatchAdapter(BatchEnrichmentAdapter):
 
             if result_type != "succeeded":
                 error_obj = result_block.get("error") or {}
-                error_msg = (
-                    error_obj.get("message")
-                    if isinstance(error_obj, dict)
-                    else None
-                ) or f"Anthropic batch item status={result_type or 'errored'}"
+                if isinstance(error_obj, dict):
+                    nested_err = error_obj.get("error")
+                    error_msg = (
+                        (nested_err.get("message") if isinstance(nested_err, dict) else None)
+                        or error_obj.get("message")
+                    )
+                else:
+                    error_msg = str(error_obj) if error_obj else None
+                error_msg = error_msg or (
+                    f"Anthropic batch item status={result_type or 'errored'}"
+                )
                 results.append(
                     BatchItemResult(
                         custom_id=custom_id,

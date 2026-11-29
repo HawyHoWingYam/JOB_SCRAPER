@@ -56,6 +56,7 @@ from app.scraper.browser_profile_recovery import (
     is_fixed_profile,
     is_task_owned_profile,
 )
+from app.scraper.manual_action import derive_source_browser_profile_path
 from app.services.source_sites import (
     ACTIVE_CRAWL_SOURCE_SITES,
     SUPPORTED_SOURCE_SITES,
@@ -432,6 +433,8 @@ def _manual_action_guidance(
         "jobsdb",
         "jobstreet_sg",
         "ctgoodjobs",
+        "offertoday",
+        "linkedin",
     } and profile_stage in {
         "browser_profile_in_use",
         "profile_lock",
@@ -444,15 +447,45 @@ def _manual_action_guidance(
         profile_path = str(raw.get("browser_profile_path") or "").strip()
         if profile_path:
             browser_channel = str(raw.get("browser_channel") or "").strip() or None
-            task_owned = is_task_owned_profile(
-                profile_path,
-                configured_path=settings.jobsdb_headed_browser_user_data_dir,
-                browser_channel=browser_channel,
+            if source_site == "offertoday":
+                candidate_roots = tuple(
+                    dict.fromkeys(
+                        root
+                        for root in (settings.offertoday_headed_browser_user_data_dir,)
+                        if root
+                    )
+                )
+            else:
+                candidate_roots = tuple(
+                    dict.fromkeys(
+                        root
+                        for root in (
+                            derive_source_browser_profile_path(
+                                source_site,
+                                settings.jobsdb_headed_browser_user_data_dir,
+                            ),
+                            settings.jobsdb_headed_browser_user_data_dir,
+                        )
+                        if root
+                    )
+                )
+            if not candidate_roots:
+                candidate_roots = (None,)
+            task_owned = any(
+                is_task_owned_profile(
+                    profile_path,
+                    configured_path=root,
+                    browser_channel=browser_channel,
+                )
+                for root in candidate_roots
             )
-            fixed_profile = is_fixed_profile(
-                profile_path,
-                configured_path=settings.jobsdb_headed_browser_user_data_dir,
-                browser_channel=browser_channel,
+            fixed_profile = any(
+                is_fixed_profile(
+                    profile_path,
+                    configured_path=root,
+                    browser_channel=browser_channel,
+                )
+                for root in candidate_roots
             )
             profile_scope = profile_scope or (
                 "fresh_profile" if task_owned else PROFILE_SCOPE_FIXED

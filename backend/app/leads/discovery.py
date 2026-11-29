@@ -16,16 +16,19 @@ import json
 import logging
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+import inspect
 from typing import Any
 from urllib.parse import unquote
 
 import httpx
 
 from app.config import settings
+from app.scraper.manual_action import resolve_manual_action_cdp_connect_host
 from app.scraper.proxy_rotation import SourceProxyRuntime, build_source_proxy_runtime
+from app.sources.linkedin.request import resolve_linkedin_browser_profile_path
 
 logger = logging.getLogger(__name__)
 
@@ -43,8 +46,16 @@ _STANDARD_PUBLIC_HEADERS = {
     "Accept-Language": "en-US,en;q=0.9",
 }
 
-_URN_RE = re.compile(r"urn:li:activity:(\d+)", re.IGNORECASE)
-_SLUG_ACTIVITY_RE = re.compile(r"(?:^|[-_/])activity-(\d+)(?:[-_/?#]|$)", re.IGNORECASE)
+_URN_RE = re.compile(r"urn:li:(activity|ugcPost|share):(\d+)", re.IGNORECASE)
+_SLUG_ACTIVITY_RE = re.compile(
+    r"(?:^|[-_/])(activity|ugcPost|share)-(\d+)(?:[-_/?#]|$)",
+    re.IGNORECASE,
+)
+_CANONICAL_URN_KIND = {
+    "activity": "activity",
+    "ugcpost": "ugcPost",
+    "share": "share",
+}
 _JSON_LD_SCRIPT_RE = re.compile(
     r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
     re.IGNORECASE | re.DOTALL,
@@ -97,17 +108,49 @@ class DiscoveredSocialPost:
 
 
 def extract_activity_urn(value: str | None) -> str | None:
-    """Extract canonical ``urn:li:activity:<id>`` from a URN or LinkedIn post URL."""
+    """Extract canonical ``urn:li:<activity|ugcPost|share>:<id>`` from a URN or URL."""
     if not value or not isinstance(value, str):
         return None
     decoded = unquote(value.strip())
     urn_match = _URN_RE.search(decoded)
     if urn_match:
-        return f"urn:li:activity:{urn_match.group(1)}"
+        kind = _CANONICAL_URN_KIND[urn_match.group(1).lower()]
+        return f"urn:li:{kind}:{urn_match.group(2)}"
     slug_match = _SLUG_ACTIVITY_RE.search(decoded)
     if slug_match:
-        return f"urn:li:activity:{slug_match.group(1)}"
+        kind = _CANONICAL_URN_KIND[slug_match.group(1).lower()]
+        return f"urn:li:{kind}:{slug_match.group(2)}"
     return None
+
+
+def _has_valid_social_media_posting_json_ld(html: str) -> bool:
+    if not html:
+        return False
+    for match in _JSON_LD_SCRIPT_RE.finditer(html):
+        raw_block = match.group(1).strip()
+        if not raw_block:
+            continue
+        try:
+            parsed = json.loads(raw_block)
+        except json.JSONDecodeError:
+            continue
+        for node in _iter_json_ld_nodes(parsed):
+            node_type = node.get("@type")
+            types = (
+                {str(t).lower() for t in node_type}
+                if isinstance(node_type, list)
+                else {str(node_type or "").lower()}
+            )
+            if "socialmediaposting" not in types:
+                continue
+            body_text = (
+                node.get("articleBody")
+                or node.get("text")
+                or node.get("description")
+            )
+            if (isinstance(body_text, str) and body_text.strip()) or node.get("author"):
+                return True
+    return False
 
 
 def is_linkedin_post_blocked(
@@ -115,18 +158,87 @@ def is_linkedin_post_blocked(
     url: str,
     body: str,
 ) -> tuple[bool, str | None]:
-    """Detect LinkedIn rate-limiting (429), anti-bot block (999), or /authwall cleanly."""
+    """Detect LinkedIn rate-limiting (429), anti-bot block (999), 403, or /authwall cleanly."""
     if status_code == 429:
         return True, "http_429"
     if status_code == 999:
         return True, "http_999"
+    if status_code == 403:
+        return True, "http_403"
     lowered_url = str(url or "").lower()
     if any(marker in lowered_url for marker in _AUTHWALL_URL_MARKERS):
         return True, "authwall"
-    lowered_body = str(body or "").lower()
+    body_text = str(body or "")
+    if _has_valid_social_media_posting_json_ld(body_text):
+        return False, None
+    lowered_body = body_text.lower()
     if any(marker in lowered_body for marker in _AUTHWALL_BODY_MARKERS):
         return True, "authwall"
     return False, None
+
+
+async def fetch_public_post_via_live_browser(
+    post_url: str,
+    *,
+    profile_path: str | None = None,
+    timeout_ms: int = 30_000,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Hydrate a public LinkedIn post via an already-open verified operator browser (CDP)."""
+    from app.manual_actions.live_browser_registry import get_live_browser_registry
+
+    resolved_profile = profile_path or resolve_linkedin_browser_profile_path()
+    if not resolved_profile:
+        return None, "no_live_browser"
+    session = get_live_browser_registry().get(resolved_profile)
+    if (
+        session is None
+        or str(getattr(session, "status", "")).lower() != "live"
+        or int(getattr(session, "debug_port", 0) or 0) <= 0
+    ):
+        return None, "no_live_browser"
+
+    cdp_host = settings.manual_action_cdp_host or settings.manual_action_helper_host
+    cdp_connect_host = resolve_manual_action_cdp_connect_host(cdp_host)
+
+    try:
+        from playwright.async_api import async_playwright
+
+        async with async_playwright() as pw:
+            browser = await pw.chromium.connect_over_cdp(
+                f"http://{cdp_connect_host}:{session.debug_port}"
+            )
+            context = browser.contexts[0] if browser.contexts else None
+            if context is None:
+                return None, "live_browser_no_context"
+            page = await context.new_page()
+            try:
+                response = await page.goto(
+                    post_url,
+                    wait_until="domcontentloaded",
+                    timeout=timeout_ms,
+                )
+                status_code = response.status if response is not None else 200
+                final_url = page.url or post_url
+                html = await page.content()
+            finally:
+                try:
+                    await page.close()
+                except Exception:  # noqa: BLE001
+                    pass
+    except Exception as exc:  # noqa: BLE001
+        logger.debug(
+            "Live browser CDP post hydration unavailable for %s: %s",
+            post_url,
+            type(exc).__name__,
+        )
+        return None, f"live_browser_error:{type(exc).__name__}"
+
+    blocked, reason = is_linkedin_post_blocked(status_code, final_url, html)
+    if blocked:
+        return None, reason
+    if status_code >= 400:
+        return None, f"http_{status_code}"
+    return parse_linkedin_post_json_ld(html, fallback_url=post_url), None
 
 
 def _parse_iso_datetime(value: Any) -> datetime | None:
@@ -325,6 +437,8 @@ class SerperBraveSerpProvider(PostDiscoveryProvider):
         post_http_client: httpx.AsyncClient | None = None,
         hydrate_public_posts: bool = True,
         timeout_s: float = 20.0,
+        max_attempts: int = 3,
+        cdp_post_fetcher: Callable[[str], Any] | None = None,
     ) -> None:
         resolved = (
             provider or settings.linkedin_posts_discovery_provider or "serper"
@@ -347,6 +461,8 @@ class SerperBraveSerpProvider(PostDiscoveryProvider):
         self._post_http_client = post_http_client
         self.hydrate_public_posts = hydrate_public_posts
         self.timeout_s = max(float(timeout_s), 1.0)
+        self.max_attempts = max(1, int(max_attempts))
+        self._cdp_post_fetcher = cdp_post_fetcher
 
     @staticmethod
     def _scope_query(query: str) -> str:
@@ -410,61 +526,129 @@ class SerperBraveSerpProvider(PostDiscoveryProvider):
     ) -> tuple[dict[str, Any] | None, str | None]:
         """Fetch a public LinkedIn ``/posts/`` page via standard ``httpx`` + proxy runtime.
 
+        Quarantines burned leases immediately on strike 1 (403/429/999 or authwall),
+        retries bounded attempts on fresh leases, and if still blocked falls back to
+        an already-open verified operator browser in ``LiveBrowserRegistry`` when present.
         Returns ``(parsed_json_ld_dict, blocked_reason)``. Never bypasses authwalls.
         """
-        lease = await self.proxy_runtime.acquire_lease()
-        headers = self.proxy_runtime.merge_request_headers(dict(_STANDARD_PUBLIC_HEADERS))
-
-        try:
-            if self._post_http_client is not None:
-                response = await self._post_http_client.get(
-                    post_url,
-                    headers=headers,
-                    follow_redirects=True,
-                    timeout=self.timeout_s,
-                )
-            else:
-                client_kwargs = self.proxy_runtime.build_httpx_client_kwargs(lease)
-                async with httpx.AsyncClient(
-                    follow_redirects=True,
-                    timeout=self.timeout_s,
-                    **client_kwargs,
-                ) as http_client:
-                    response = await http_client.get(post_url, headers=headers)
-        except httpx.HTTPError as exc:
-            await self.proxy_runtime.report_network_failure(stage="detail", lease=lease)
-            logger.warning(
-                "Public LinkedIn post network error url=%s error=%s",
-                post_url,
-                type(exc).__name__,
-            )
-            return None, f"network_error:{type(exc).__name__}"
-
-        blocked, reason = is_linkedin_post_blocked(
-            response.status_code,
-            str(response.url),
-            response.text,
+        headers = self.proxy_runtime.merge_request_headers(
+            dict(_STANDARD_PUBLIC_HEADERS)
         )
-        if blocked:
-            await self.proxy_runtime.report_challenge(stage="detail", lease=lease)
-            logger.info(
-                "Public LinkedIn post blocked cleanly (no bypass): url=%s status=%s reason=%s",
-                post_url,
+        last_reason: str | None = None
+
+        for attempt in range(1, self.max_attempts + 1):
+            try:
+                lease = await self.proxy_runtime.acquire_lease()
+            except Exception as exc:  # noqa: BLE001
+                logger.info(
+                    "Public LinkedIn post proxy pool exhausted (attempt=%s/%s url=%s error=%s)",
+                    attempt,
+                    self.max_attempts,
+                    post_url,
+                    type(exc).__name__,
+                )
+                last_reason = last_reason or f"proxy_pool_exhausted:{type(exc).__name__}"
+                break
+
+            try:
+                if self._post_http_client is not None:
+                    response = await self._post_http_client.get(
+                        post_url,
+                        headers=headers,
+                        follow_redirects=True,
+                        timeout=self.timeout_s,
+                    )
+                else:
+                    client_kwargs = self.proxy_runtime.build_httpx_client_kwargs(lease)
+                    async with httpx.AsyncClient(
+                        follow_redirects=True,
+                        timeout=self.timeout_s,
+                        **client_kwargs,
+                    ) as http_client:
+                        response = await http_client.get(post_url, headers=headers)
+            except httpx.HTTPError as exc:
+                await self.proxy_runtime.report_network_failure(
+                    stage="detail", lease=lease
+                )
+                last_reason = f"network_error:{type(exc).__name__}"
+                logger.warning(
+                    "Public LinkedIn post network error attempt=%s/%s url=%s error=%s",
+                    attempt,
+                    self.max_attempts,
+                    post_url,
+                    type(exc).__name__,
+                )
+                if attempt < self.max_attempts:
+                    continue
+                break
+
+            blocked, reason = is_linkedin_post_blocked(
                 response.status_code,
-                reason,
+                str(response.url),
+                response.text,
             )
-            return None, reason
+            if blocked:
+                last_reason = reason
+                if response.status_code in {403, 429, 999}:
+                    await self.proxy_runtime.report_http_failure(
+                        stage="detail",
+                        lease=lease,
+                        status_code=response.status_code,
+                        immediate=True,
+                    )
+                else:
+                    await self.proxy_runtime.report_challenge(
+                        stage="detail",
+                        lease=lease,
+                        immediate=True,
+                    )
+                logger.info(
+                    "Public LinkedIn post blocked cleanly (no bypass): attempt=%s/%s url=%s status=%s reason=%s",
+                    attempt,
+                    self.max_attempts,
+                    post_url,
+                    response.status_code,
+                    reason,
+                )
+                # Only retry on another attempt if we had a rotatable proxy lease
+                # with a distinct identity that can be quarantined/rotated away from.
+                if (
+                    attempt < self.max_attempts
+                    and lease is not None
+                    and bool(lease.identity)
+                ):
+                    continue
+                break
 
-        if response.status_code >= 400:
-            await self.proxy_runtime.report_http_failure(
-                stage="detail",
-                lease=lease,
-                status_code=response.status_code,
-            )
-            return None, f"http_{response.status_code}"
+            if response.status_code >= 400:
+                await self.proxy_runtime.report_http_failure(
+                    stage="detail",
+                    lease=lease,
+                    status_code=response.status_code,
+                )
+                last_reason = f"http_{response.status_code}"
+                if response.status_code >= 500 and attempt < self.max_attempts:
+                    continue
+                break
 
-        await self.proxy_runtime.report_success(stage="detail", lease=lease)
-        return parse_linkedin_post_json_ld(response.text, fallback_url=post_url), None
+            await self.proxy_runtime.report_success(stage="detail", lease=lease)
+            parsed = parse_linkedin_post_json_ld(response.text, fallback_url=post_url)
+            parsed["_hydration_mode"] = "public_json_ld"
+            return parsed, None
+
+        # Compliant fallback: if operator already has a live verified LinkedIn browser open, hydrate via CDP.
+        if self._cdp_post_fetcher is not None:
+            cdp_result = self._cdp_post_fetcher(post_url)
+            if inspect.isawaitable(cdp_result):
+                cdp_result = await cdp_result
+            cdp_parsed, _cdp_err = cdp_result
+        else:
+            cdp_parsed, _cdp_err = await fetch_public_post_via_live_browser(post_url)
+        if cdp_parsed is not None:
+            cdp_parsed["_hydration_mode"] = "live_browser_cdp"
+            return cdp_parsed, None
+
+        return None, last_reason
 
     async def discover(
         self,
@@ -504,10 +688,15 @@ class SerperBraveSerpProvider(PostDiscoveryProvider):
 
                     hydrated: dict[str, Any] | None = None
                     blocked_reason: str | None = None
+                    hydration_mode: str | None = None
                     if self.hydrate_public_posts and raw_url:
                         hydrated, blocked_reason = await self.fetch_public_post_json_ld(
                             raw_url
                         )
+                        if isinstance(hydrated, dict):
+                            hydration_mode = hydrated.pop(
+                                "_hydration_mode", "public_json_ld"
+                            )
 
                     raw_text = (
                         (hydrated.get("raw_text") if hydrated else "")
@@ -520,6 +709,10 @@ class SerperBraveSerpProvider(PostDiscoveryProvider):
                     }
                     if blocked_reason:
                         raw_payload["hydration_blocked_reason"] = blocked_reason
+                    if hydration_mode:
+                        raw_payload["hydration_mode"] = hydration_mode
+                    elif raw_text:
+                        raw_payload["hydration_mode"] = "serp_snippet_fallback"
 
                     discovered.append(
                         DiscoveredSocialPost(
@@ -629,13 +822,19 @@ class ApifyCookielessPostsProvider(PostDiscoveryProvider):
                         or item.get("post_url")
                         or ""
                     ).strip()
-                    urn_candidate = str(
-                        item.get("activity_urn")
-                        or item.get("activityUrn")
-                        or item.get("urn")
-                        or post_url
-                    ).strip()
-                    activity_urn = extract_activity_urn(urn_candidate)
+                    activity_urn = None
+                    for candidate in (
+                        item.get("activity_urn"),
+                        item.get("activityUrn"),
+                        item.get("urn"),
+                        post_url,
+                    ):
+                        if candidate is None:
+                            continue
+                        extracted = extract_activity_urn(str(candidate))
+                        if extracted:
+                            activity_urn = extracted
+                            break
                     if not activity_urn or activity_urn in seen_urns:
                         continue
                     seen_urns.add(activity_urn)

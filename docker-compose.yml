@@ -1,3 +1,58 @@
+x-shared-runtime-env: &shared-runtime-env
+  PYTHONPATH: /app
+  DATABASE_URL: postgresql://admin:${POSTGRES_PASSWORD:-dev_password}@postgres-db:5432/jobsdb
+  # Hardcode container-internal URLs so host .env 127.0.0.1 never breaks container networking.
+  PREFECT_API_URL: http://prefect-server:4200/api
+  PREFECT_UI_BASE_URL: ${PREFECT_UI_BASE_URL:-http://127.0.0.1:4200}
+  APP_SECRET_KEY: ${APP_SECRET_KEY:-}
+  MEILISEARCH_URL: http://meilisearch:7700
+  MEILISEARCH_MASTER_KEY: ${MEILISEARCH_MASTER_KEY:-dev_meili_master_key_change_me}
+  MEILISEARCH_INDEX_NAME: ${MEILISEARCH_INDEX_NAME:-jobs}
+  EMBEDDING_BACKEND: ${EMBEDDING_BACKEND:-gemini}
+  MEILISEARCH_EMBEDDING_BACKEND: ${MEILISEARCH_EMBEDDING_BACKEND:-${EMBEDDING_BACKEND:-gemini}}
+  ONNX_EMBEDDING_MODEL: ${ONNX_EMBEDDING_MODEL:-sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2}
+  CUSTOM_API_KEY: ${CUSTOM_API_KEY:-}
+  CUSTOM_BASE_URL: ${CUSTOM_BASE_URL:-https://api.deepseek.com/anthropic}
+  CUSTOM_API_FORMAT: ${CUSTOM_API_FORMAT:-anthropic}
+  CUSTOM_MODEL: ${CUSTOM_MODEL:-deepseek-v4-flash}
+  GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+  GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+  ZHIPU_API_KEY: ${ZHIPU_API_KEY:-}
+  ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+  ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-4-5}
+  ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
+  LLM_PROVIDER: ${LLM_PROVIDER:-custom}
+  SERPER_API_KEY: ${SERPER_API_KEY:-}
+  BRAVE_SEARCH_API_KEY: ${BRAVE_SEARCH_API_KEY:-}
+  APIFY_API_TOKEN: ${APIFY_API_TOKEN:-}
+  APIFY_LINKEDIN_POSTS_ACTOR_ID: ${APIFY_LINKEDIN_POSTS_ACTOR_ID:-}
+  LINKEDIN_POSTS_DISCOVERY_PROVIDER: ${LINKEDIN_POSTS_DISCOVERY_PROVIDER:-serper}
+  PROXY_RESIDENTIAL_GATEWAY_URL: ${PROXY_RESIDENTIAL_GATEWAY_URL:-}
+  PROXY_STICKY_TTL_MINUTES: ${PROXY_STICKY_TTL_MINUTES:-20}
+  PROXY_QUARANTINE_MINUTES_CHALLENGE: ${PROXY_QUARANTINE_MINUTES_CHALLENGE:-15}
+  PROXY_QUARANTINE_MINUTES_NETWORK: ${PROXY_QUARANTINE_MINUTES_NETWORK:-10}
+  JOBSDB_PROXY_MODE: ${JOBSDB_PROXY_MODE:-direct}
+  JOBSDB_PROXY_URL: ${JOBSDB_PROXY_URL:-}
+  JOBSTREET_SG_PROXY_MODE: ${JOBSTREET_SG_PROXY_MODE:-direct}
+  JOBSTREET_SG_PROXY_URL: ${JOBSTREET_SG_PROXY_URL:-}
+  CTGOODJOBS_PROXY_ENABLED: ${CTGOODJOBS_PROXY_ENABLED:-false}
+  CTGOODJOBS_PROXY_PROVIDER: ${CTGOODJOBS_PROXY_PROVIDER:-static}
+  CTGOODJOBS_PROXY_STATIC_URL: ${CTGOODJOBS_PROXY_STATIC_URL:-}
+  CTGOODJOBS_PROXY_POOL_API_BASE_URL: ${CTGOODJOBS_PROXY_POOL_API_BASE_URL:-}
+  CTGOODJOBS_PROXY_POOL_GET_PATH: ${CTGOODJOBS_PROXY_POOL_GET_PATH:-/get}
+  CTGOODJOBS_PROXY_POOL_DELETE_PATH: ${CTGOODJOBS_PROXY_POOL_DELETE_PATH:-/delete}
+  CTGOODJOBS_PROXY_REQUEST_TIMEOUT_S: ${CTGOODJOBS_PROXY_REQUEST_TIMEOUT_S:-30}
+  CTGOODJOBS_PROXY_QUARANTINE_MINUTES_CHALLENGE: ${CTGOODJOBS_PROXY_QUARANTINE_MINUTES_CHALLENGE:-15}
+  CTGOODJOBS_PROXY_QUARANTINE_MINUTES_NETWORK: ${CTGOODJOBS_PROXY_QUARANTINE_MINUTES_NETWORK:-10}
+  CTGOODJOBS_PROXY_MIN_SECONDS_BETWEEN_REUSE: ${CTGOODJOBS_PROXY_MIN_SECONDS_BETWEEN_REUSE:-0}
+  CTGOODJOBS_PROXY_REQUIRE_HTTPS_CAPABLE: ${CTGOODJOBS_PROXY_REQUIRE_HTTPS_CAPABLE:-false}
+  CTGOODJOBS_PROXY_PROVIDER_AUTH_HEADER: ${CTGOODJOBS_PROXY_PROVIDER_AUTH_HEADER:-}
+  CTGOODJOBS_PROXY_MODE: ${CTGOODJOBS_PROXY_MODE:-rotating_request}
+  LINKEDIN_PROXY_MODE: ${LINKEDIN_PROXY_MODE:-rotating_request}
+  LINKEDIN_PROXY_URL: ${LINKEDIN_PROXY_URL:-}
+  OFFERTODAY_PROXY_MODE: ${OFFERTODAY_PROXY_MODE:-direct_or_static_only}
+  OFFERTODAY_STATIC_PROXY_URL: ${OFFERTODAY_STATIC_PROXY_URL:-}
+
 services:
   postgres-db:
     image: pgvector/pgvector:pg15
@@ -38,6 +93,21 @@ services:
     networks:
       - jobsdb-network
 
+  db-migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.worker
+    command: python /app/scripts/migrate_db.py
+    environment:
+      DATABASE_URL: postgresql://admin:${POSTGRES_PASSWORD:-dev_password}@postgres-db:5432/jobsdb
+      APP_SECRET_KEY: ${APP_SECRET_KEY:-}
+    depends_on:
+      postgres-db:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - jobsdb-network
+
   prefect-server:
     image: prefecthq/prefect:3-latest
     container_name: prefect-server
@@ -51,6 +121,8 @@ services:
     depends_on:
       postgres-db:
         condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:4200/api/health')"]
       interval: 10s
@@ -59,17 +131,18 @@ services:
     networks:
       - jobsdb-network
 
-  db-migrate:
+  prefect-deploy:
     build:
       context: ./backend
       dockerfile: Dockerfile.worker
-    command: python /app/scripts/migrate_db.py
+    command: python /app/scripts/serve_prefect_flows.py --deploy
     environment:
-      DATABASE_URL: postgresql://admin:${POSTGRES_PASSWORD:-dev_password}@postgres-db:5432/jobsdb
-      APP_SECRET_KEY: ${APP_SECRET_KEY:-}
+      <<: *shared-runtime-env
     depends_on:
-      postgres-db:
+      prefect-server:
         condition: service_healthy
+      db-migrate:
+        condition: service_completed_successfully
     restart: "no"
     networks:
       - jobsdb-network
@@ -88,29 +161,7 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
-      DATABASE_URL: postgresql://admin:${POSTGRES_PASSWORD:-dev_password}@postgres-db:5432/jobsdb
-      PREFECT_API_URL: ${PREFECT_API_URL:-http://prefect-server:4200/api}
-      PREFECT_UI_BASE_URL: ${PREFECT_UI_BASE_URL:-http://127.0.0.1:4200}
-      APP_SECRET_KEY: ${APP_SECRET_KEY:-}
-      MEILISEARCH_URL: ${MEILISEARCH_URL:-http://meilisearch:7700}
-      MEILISEARCH_MASTER_KEY: ${MEILISEARCH_MASTER_KEY:-dev_meili_master_key_change_me}
-      MEILISEARCH_INDEX_NAME: ${MEILISEARCH_INDEX_NAME:-jobs}
-      EMBEDDING_BACKEND: ${EMBEDDING_BACKEND:-gemini}
-      CUSTOM_API_KEY: ${CUSTOM_API_KEY:-}
-      CUSTOM_BASE_URL: ${CUSTOM_BASE_URL:-https://api.deepseek.com/anthropic}
-      CUSTOM_API_FORMAT: ${CUSTOM_API_FORMAT:-anthropic}
-      CUSTOM_MODEL: ${CUSTOM_MODEL:-deepseek-v4-flash}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
-      ZHIPU_API_KEY: ${ZHIPU_API_KEY:-}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-4-5}
-      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
-      LLM_PROVIDER: ${LLM_PROVIDER:-custom}
-      SERPER_API_KEY: ${SERPER_API_KEY:-}
-      BRAVE_SEARCH_API_KEY: ${BRAVE_SEARCH_API_KEY:-}
-      APIFY_API_TOKEN: ${APIFY_API_TOKEN:-}
-      LINKEDIN_POSTS_DISCOVERY_PROVIDER: ${LINKEDIN_POSTS_DISCOVERY_PROVIDER:-serper}
+      <<: *shared-runtime-env
       JOBSDB_HEADED_BROWSER_CHANNEL: ${JOBSDB_HEADED_BROWSER_CHANNEL:-chromium}
       JOBSDB_HEADED_BROWSER_USER_DATA_DIR: ${JOBSDB_HEADED_BROWSER_USER_DATA_DIR:-/app/.host_browser_profiles/chromium}
       OFFERTODAY_HEADED_BROWSER_CHANNEL: ${OFFERTODAY_HEADED_BROWSER_CHANNEL:-chromium}
@@ -128,6 +179,8 @@ services:
         condition: service_healthy
       db-migrate:
         condition: service_completed_successfully
+      prefect-deploy:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
@@ -142,31 +195,11 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile.worker
-    command: ["sh", "-c", "prefect work-pool create --type process default || true && exec prefect worker start --pool default"]
+    command: ["sh", "-c", "prefect work-pool create default --type process || true && exec prefect worker start --pool default"]
+    volumes:
+      - ./backend:/app
     environment:
-      DATABASE_URL: postgresql://admin:${POSTGRES_PASSWORD:-dev_password}@postgres-db:5432/jobsdb
-      PREFECT_API_URL: http://prefect-server:4200/api
-      PREFECT_UI_BASE_URL: ${PREFECT_UI_BASE_URL:-http://127.0.0.1:4200}
-      APP_SECRET_KEY: ${APP_SECRET_KEY:-}
-      MEILISEARCH_URL: ${MEILISEARCH_URL:-http://meilisearch:7700}
-      MEILISEARCH_MASTER_KEY: ${MEILISEARCH_MASTER_KEY:-dev_meili_master_key_change_me}
-      MEILISEARCH_INDEX_NAME: ${MEILISEARCH_INDEX_NAME:-jobs}
-      EMBEDDING_BACKEND: ${EMBEDDING_BACKEND:-gemini}
-      CUSTOM_API_KEY: ${CUSTOM_API_KEY:-}
-      CUSTOM_BASE_URL: ${CUSTOM_BASE_URL:-https://api.deepseek.com/anthropic}
-      CUSTOM_API_FORMAT: ${CUSTOM_API_FORMAT:-anthropic}
-      CUSTOM_MODEL: ${CUSTOM_MODEL:-deepseek-v4-flash}
-      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
-      ZHIPU_API_KEY: ${ZHIPU_API_KEY:-}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-4-5}
-      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
-      LLM_PROVIDER: ${LLM_PROVIDER:-custom}
-      SERPER_API_KEY: ${SERPER_API_KEY:-}
-      BRAVE_SEARCH_API_KEY: ${BRAVE_SEARCH_API_KEY:-}
-      APIFY_API_TOKEN: ${APIFY_API_TOKEN:-}
-      LINKEDIN_POSTS_DISCOVERY_PROVIDER: ${LINKEDIN_POSTS_DISCOVERY_PROVIDER:-serper}
+      <<: *shared-runtime-env
       WORKER_NAME: prefect-worker-default
     depends_on:
       postgres-db:
@@ -177,6 +210,8 @@ services:
         condition: service_healthy
       db-migrate:
         condition: service_completed_successfully
+      prefect-deploy:
+        condition: service_completed_successfully
     networks:
       - jobsdb-network
 
@@ -186,17 +221,13 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile.crawler
-    command: ["sh", "-c", "prefect work-pool create --type process crawler || true && exec prefect worker start --pool crawler"]
+    command: ["sh", "-c", "prefect work-pool create crawler --type process || true && exec prefect worker start --pool crawler"]
+    volumes:
+      - ./backend:/app
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
-      DATABASE_URL: postgresql://admin:${POSTGRES_PASSWORD:-dev_password}@postgres-db:5432/jobsdb
-      PREFECT_API_URL: http://prefect-server:4200/api
-      PREFECT_UI_BASE_URL: ${PREFECT_UI_BASE_URL:-http://127.0.0.1:4200}
-      APP_SECRET_KEY: ${APP_SECRET_KEY:-}
-      MEILISEARCH_URL: ${MEILISEARCH_URL:-http://meilisearch:7700}
-      MEILISEARCH_MASTER_KEY: ${MEILISEARCH_MASTER_KEY:-dev_meili_master_key_change_me}
-      MEILISEARCH_INDEX_NAME: ${MEILISEARCH_INDEX_NAME:-jobs}
+      <<: *shared-runtime-env
       JOBSDB_HEADED_BROWSER_CHANNEL: ${JOBSDB_HEADED_BROWSER_CHANNEL:-chromium}
       JOBSDB_HEADED_BROWSER_USER_DATA_DIR: ${JOBSDB_HEADED_BROWSER_USER_DATA_DIR:-/app/.host_browser_profiles/chromium}
       OFFERTODAY_HEADED_BROWSER_CHANNEL: ${OFFERTODAY_HEADED_BROWSER_CHANNEL:-chromium}
@@ -205,9 +236,13 @@ services:
     depends_on:
       postgres-db:
         condition: service_healthy
+      meilisearch:
+        condition: service_healthy
       prefect-server:
         condition: service_healthy
       db-migrate:
+        condition: service_completed_successfully
+      prefect-deploy:
         condition: service_completed_successfully
     networks:
       - jobsdb-network
@@ -229,7 +264,7 @@ services:
       backend-api:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:5173"]
+      test: ["CMD", "wget", "--quiet --tries=1 --spider http://127.0.0.1:5173"]
       interval: 10s
       timeout: 5s
       retries: 5

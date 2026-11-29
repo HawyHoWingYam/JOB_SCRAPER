@@ -4,11 +4,13 @@ import contextvars
 import re
 from datetime import date
 from typing import Any, List, Literal, Optional
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 from sqlalchemy import (
+    UUID as SA_UUID,
     and_,
     column,
     false,
@@ -68,9 +70,11 @@ from app.search.browser_page_query import prepare_browser_page_query
 from app.search.classification_catalog import source_classification_catalog_query
 from app.search.deterministic_order import apply_deterministic_lexical_order
 from app.search.meilisearch_service import (
+    _lookup_company_canonical_employer_id,
     _safe_orm_attr,
     expand_company_industry_codes,
     resolve_effective_salary_currency_filter,
+    resolve_scope_effective_salary_currency,
 )
 from app.search.posted_date_filters import apply_posted_date_filters
 from app.services.job_search_facets import JobSearchFacets
@@ -81,12 +85,15 @@ from app.services.retrieval_client import (
     retrieval_api_invalid_response_detail,
 )
 from app.utils.async_work import run_sync_step
+from app.utils.job_urls import build_job_url
 from app.utils.sql_patterns import escape_like_literal
 from app.utils.location_normalizer import (
     DISTRICT_TO_REGION,
+    HK_REGION_ORDER,
     REGION_ORDER,
     REGION_OTHER,
     SG_DISTRICT_TO_REGION,
+    SG_REGION_ORDER,
     SG_SPECIAL_REGION_VALUES,
     SPECIAL_REGION_VALUES,
     normalize_location,
@@ -147,13 +154,54 @@ def _build_location_hierarchy(raw_locations: List[str]) -> List[LocationHierarch
     ]
 
 
-def _location_matches_district(column_expr, district: str):
+_HK_REGIONS = frozenset(HK_REGION_ORDER) - {REGION_OTHER}
+_SG_REGIONS = frozenset(SG_REGION_ORDER) - {REGION_OTHER}
+_HK_DISTRICTS_LOWER = frozenset(d.casefold() for d in DISTRICT_TO_REGION)
+_SG_DISTRICTS_LOWER = frozenset(d.casefold() for d in SG_DISTRICT_TO_REGION)
+
+
+def _location_matches_token(column_expr, token: str):
+    escaped = escape_like_literal(token)
     return or_(
-        column_expr.ilike(district),
-        column_expr.ilike(f"%, {district}"),
-        column_expr.ilike(f"{district},%"),
-        column_expr.ilike(f"%, {district},%"),
+        column_expr.ilike(escaped, escape="\\"),
+        column_expr.ilike(f"{escaped},%", escape="\\"),
+        column_expr.ilike(f"%,{escaped}", escape="\\"),
+        column_expr.ilike(f"%, {escaped}", escape="\\"),
+        column_expr.ilike(f"%,{escaped},%", escape="\\"),
+        column_expr.ilike(f"%, {escaped},%", escape="\\"),
     )
+
+
+def _job_country_scope_clause(country_code: str):
+    country_col = getattr(Job, "country_code", None)
+    if country_col is not None:
+        return country_col == country_code
+    if country_code == "SG":
+        return Job.source_site == "jobstreet_sg"
+    if country_code == "HK":
+        return Job.source_site != "jobstreet_sg"
+    return true()
+
+
+def _location_matches_district(
+    column_expr,
+    district: str,
+    *,
+    country_code: str | None = None,
+):
+    token_match = _location_matches_token(column_expr, district)
+    inferred_country = country_code
+    if inferred_country is None:
+        lowered = district.strip().casefold()
+        in_hk = lowered in _HK_DISTRICTS_LOWER
+        in_sg = lowered in _SG_DISTRICTS_LOWER
+        if in_sg and not in_hk:
+            inferred_country = "SG"
+        elif in_hk and not in_sg:
+            inferred_country = "HK"
+    if inferred_country in {"HK", "SG"}:
+        return and_(_job_country_scope_clause(inferred_country), token_match)
+    return token_match
 
 
 def _all_special_region_values() -> dict[str, str]:
@@ -169,63 +217,119 @@ def _all_district_to_region() -> dict[str, str]:
     return merged
 
 
-def _recognized_non_other_location(column_expr):
-    special_values = _all_special_region_values()
+def _recognized_non_other_location_for_country(
+    column_expr,
+    *,
+    special_values: dict[str, str],
+    district_map: dict[str, str],
+):
     exact_values = [
         raw_value
         for raw_value, normalized_value in special_values.items()
         if normalized_value != REGION_OTHER
     ]
-    clauses = []
-    if exact_values:
-        clauses.append(column_expr.in_(exact_values))
-        for raw_value in exact_values:
-            clauses.append(column_expr.ilike(f"%, {raw_value}"))
+    clauses = [_location_matches_token(column_expr, raw_value) for raw_value in exact_values]
     clauses.extend(
-        _location_matches_district(column_expr, district)
-        for district in _all_district_to_region()
+        _location_matches_token(column_expr, district) for district in district_map
     )
     return or_(*clauses) if clauses else false()
 
 
-def _location_matches_region(column_expr, region: str):
-    special_values = _all_special_region_values()
-    district_map = _all_district_to_region()
+def _recognized_non_other_location(column_expr):
+    return _recognized_non_other_location_for_country(
+        column_expr,
+        special_values=_all_special_region_values(),
+        district_map=_all_district_to_region(),
+    )
+
+
+def _location_matches_region(
+    column_expr,
+    region: str,
+    *,
+    country_code: str | None = None,
+):
     if region == REGION_OTHER:
-        other_exact_values = [
+        sg_other_values = [
             raw_value
-            for raw_value, normalized_value in special_values.items()
+            for raw_value, normalized_value in SG_SPECIAL_REGION_VALUES.items()
             if normalized_value == REGION_OTHER
         ]
-        return or_(
-            column_expr.is_(None),
-            column_expr == "",
-            column_expr.in_(other_exact_values),
-            and_(
-                column_expr.is_not(None),
-                column_expr != "",
-                not_(_recognized_non_other_location(column_expr)),
-                not_(column_expr.in_(other_exact_values)),
+        hk_other_values = [
+            raw_value
+            for raw_value, normalized_value in SPECIAL_REGION_VALUES.items()
+            if normalized_value == REGION_OTHER
+        ]
+        sg_non_other = _recognized_non_other_location_for_country(
+            column_expr,
+            special_values=SG_SPECIAL_REGION_VALUES,
+            district_map=SG_DISTRICT_TO_REGION,
+        )
+        hk_non_other = _recognized_non_other_location_for_country(
+            column_expr,
+            special_values=SPECIAL_REGION_VALUES,
+            district_map=DISTRICT_TO_REGION,
+        )
+        sg_other_clause = and_(
+            _job_country_scope_clause("SG"),
+            or_(
+                column_expr.is_(None),
+                column_expr == "",
+                *[
+                    column_expr.ilike(escape_like_literal(val), escape="\\")
+                    for val in sg_other_values
+                ],
+                not_(sg_non_other),
             ),
         )
+        hk_other_clause = and_(
+            not_(_job_country_scope_clause("SG")),
+            or_(
+                column_expr.is_(None),
+                column_expr == "",
+                *[
+                    column_expr.ilike(escape_like_literal(val), escape="\\")
+                    for val in hk_other_values
+                ],
+                not_(hk_non_other),
+            ),
+        )
+        if country_code == "SG":
+            return sg_other_clause
+        if country_code == "HK":
+            return hk_other_clause
+        return or_(sg_other_clause, hk_other_clause)
+
+    if region in _SG_REGIONS:
+        special_values = SG_SPECIAL_REGION_VALUES
+        district_map = SG_DISTRICT_TO_REGION
+        scoped_country = "SG"
+    elif region in _HK_REGIONS:
+        special_values = SPECIAL_REGION_VALUES
+        district_map = DISTRICT_TO_REGION
+        scoped_country = "HK"
+    else:
+        special_values = _all_special_region_values()
+        district_map = _all_district_to_region()
+        scoped_country = country_code
 
     exact_values = [
         raw_value
         for raw_value, normalized_value in special_values.items()
         if normalized_value == region
     ]
-    clauses = []
-    if exact_values:
-        clauses.append(column_expr.in_(exact_values))
-        for raw_value in exact_values:
-            clauses.append(column_expr.ilike(f"%, {raw_value}"))
-            clauses.append(column_expr.ilike(f"%, {raw_value},%"))
+    clauses = [_location_matches_token(column_expr, raw_value) for raw_value in exact_values]
     clauses.extend(
-        _location_matches_district(column_expr, district)
+        _location_matches_token(column_expr, district)
         for district, district_region in district_map.items()
         if district_region == region
     )
-    return or_(*clauses) if clauses else false()
+    if not clauses:
+        return false()
+    region_match = or_(*clauses)
+    if scoped_country in {"HK", "SG"}:
+        return and_(_job_country_scope_clause(scoped_country), region_match)
+    return region_match
 
 
 def parse_search_tokens(query: Optional[str]) -> list[str]:
@@ -335,9 +439,39 @@ def _session_table_names(db: Session | None) -> set[str]:
         return set()
 
 
-def _apply_structured_filters(query, filters: JobSearchFiltersSchema):
+def _apply_structured_filters(
+    query,
+    filters: JobSearchFiltersSchema,
+    *,
+    resolved_salary_currency: str | None = None,
+):
     if filters.source_site:
         query = query.filter(Job.source_site == filters.source_site)
+    if getattr(filters, "source_sites", None):
+        query = query.filter(Job.source_site.in_(filters.source_sites))
+
+    canonical_id_col = getattr(Company, "canonical_employer_id", None)
+    if getattr(filters, "canonical_employer_id", None) is not None:
+        if canonical_id_col is not None:
+            query = query.filter(
+                Job.company.has(canonical_id_col == filters.canonical_employer_id)
+            )
+        else:
+            query = query.filter(false())
+
+    if getattr(filters, "company_id", None) is not None:
+        linked_ce_id = _lookup_company_canonical_employer_id(
+            query.session, filters.company_id
+        )
+        if linked_ce_id is not None and canonical_id_col is not None:
+            query = query.filter(
+                or_(
+                    Job.company_id == filters.company_id,
+                    Job.company.has(canonical_id_col == linked_ce_id),
+                )
+            )
+        else:
+            query = query.filter(Job.company_id == filters.company_id)
 
     if filters.country_code:
         country_col = getattr(Job, "country_code", None)
@@ -354,7 +488,6 @@ def _apply_structured_filters(query, filters: JobSearchFiltersSchema):
         else:
             query = query.filter(false())
 
-    canonical_id_col = getattr(Company, "canonical_employer_id", None)
     table_names = (
         _session_table_names(query.session)
         if (
@@ -368,7 +501,7 @@ def _apply_structured_filters(query, filters: JobSearchFiltersSchema):
         if canonical_id_col is not None and "canonical_employers" in table_names:
             ce_tbl = table(
                 "canonical_employers",
-                column("id"),
+                column("id", SA_UUID(as_uuid=True)),
                 column("employer_kind"),
             )
             agency_ids = select(ce_tbl.c.id).where(ce_tbl.c.employer_kind == "agency")
@@ -399,7 +532,7 @@ def _apply_structured_filters(query, filters: JobSearchFiltersSchema):
             )
             ce_tbl = table(
                 "canonical_employers",
-                column("id"),
+                column("id", SA_UUID(as_uuid=True)),
                 column("employer_kind"),
                 column("primary_industry_code"),
             )
@@ -415,7 +548,12 @@ def _apply_structured_filters(query, filters: JobSearchFiltersSchema):
             query = query.filter(false())
 
     if filters.location and not filters.region and not filters.district:
-        query = query.filter(Job.location.ilike(f"%{filters.location}%"))
+        query = query.filter(
+            Job.location.ilike(
+                f"%{escape_like_literal(filters.location)}%",
+                escape="\\",
+            )
+        )
     query = SourceJobAttributes(query.session).build_filters(
         query,
         source_classification_ids=filters.source_classification_ids or [],
@@ -471,11 +609,35 @@ def _apply_structured_filters(query, filters: JobSearchFiltersSchema):
             raise HTTPException(status_code=422, detail=exc.context) from exc
 
     if filters.district:
-        query = query.filter(_location_matches_district(Job.location, filters.district))
+        query = query.filter(
+            _location_matches_district(
+                Job.location,
+                filters.district,
+                country_code=filters.country_code,
+            )
+        )
     if filters.region:
-        query = query.filter(_location_matches_region(Job.location, filters.region))
+        query = query.filter(
+            _location_matches_region(
+                Job.location,
+                filters.region,
+                country_code=filters.country_code,
+            )
+        )
 
-    target_currency = resolve_effective_salary_currency_filter(filters)
+    if filters.effective_salary_currency:
+        target_currency: str | None = (
+            str(filters.effective_salary_currency).strip().upper()
+        )
+    elif filters.salary_min is not None or filters.salary_max is not None:
+        target_currency = (
+            resolved_salary_currency
+            if resolved_salary_currency is not None
+            else resolve_effective_salary_currency_filter(filters)
+        )
+    else:
+        target_currency = None
+
     eff_currency_col = getattr(Job, "effective_salary_currency", None)
     norm_min_col = getattr(Job, "normalized_monthly_salary_min", None)
     norm_max_col = getattr(Job, "normalized_monthly_salary_max", None)
@@ -499,17 +661,20 @@ def _apply_structured_filters(query, filters: JobSearchFiltersSchema):
             )
             query = query.filter(
                 or_(
-                    norm_max_col >= filters.salary_min,
+                    func.coalesce(norm_max_col, norm_min_col) >= filters.salary_min,
                     and_(
                         norm_min_col.is_(None),
                         norm_max_col.is_(None),
                         fallback_period_ok,
-                        Job.salary_max >= filters.salary_min,
+                        func.coalesce(Job.salary_max, Job.salary_min)
+                        >= filters.salary_min,
                     ),
                 )
             )
         else:
-            query = query.filter(Job.salary_max >= filters.salary_min)
+            query = query.filter(
+                func.coalesce(Job.salary_max, Job.salary_min) >= filters.salary_min
+            )
 
     if filters.salary_max is not None:
         if norm_min_col is not None and norm_max_col is not None:
@@ -520,17 +685,20 @@ def _apply_structured_filters(query, filters: JobSearchFiltersSchema):
             )
             query = query.filter(
                 or_(
-                    norm_min_col <= filters.salary_max,
+                    func.coalesce(norm_min_col, norm_max_col) <= filters.salary_max,
                     and_(
                         norm_min_col.is_(None),
                         norm_max_col.is_(None),
                         fallback_period_ok,
-                        Job.salary_min <= filters.salary_max,
+                        func.coalesce(Job.salary_min, Job.salary_max)
+                        <= filters.salary_max,
                     ),
                 )
             )
         else:
-            query = query.filter(Job.salary_min <= filters.salary_max)
+            query = query.filter(
+                func.coalesce(Job.salary_min, Job.salary_max) <= filters.salary_max
+            )
 
     return query
 
@@ -550,6 +718,17 @@ def _summarize_layer(layer: JobSearchLayerSchema) -> JobSearchLayerSummarySchema
         parts.append(
             f"Source: {SOURCE_SITE_LABELS.get(filters.source_site, filters.source_site)}"
         )
+    if getattr(filters, "source_sites", None):
+        parts.append(
+            "Sources: "
+            + ", ".join(
+                SOURCE_SITE_LABELS.get(site, site) for site in filters.source_sites
+            )
+        )
+    if getattr(filters, "company_id", None) is not None:
+        parts.append(f"Company: {filters.company_id}")
+    if getattr(filters, "canonical_employer_id", None) is not None:
+        parts.append(f"Employer ID: {filters.canonical_employer_id}")
     if filters.country_code:
         parts.append(f"Country: {filters.country_code}")
     if filters.employer_kind:
@@ -591,13 +770,27 @@ def _apply_sql_text_clauses(query, clauses: list[ParsedSearchClause]):
     return query
 
 
-def _apply_scope_filters(query, scope: JobSearchScopeSchema):
+def _apply_scope_filters(
+    query,
+    scope: JobSearchScopeSchema,
+    *,
+    resolved_salary_currency: str | None = None,
+):
     query = query.filter(Job.is_deleted.is_(False))
+    scope_currency = (
+        resolved_salary_currency
+        if resolved_salary_currency is not None
+        else resolve_scope_effective_salary_currency(scope)
+    )
     for layer in scope.layers:
         query = _apply_sql_text_clauses(
             query, parse_search_expression(layer.text_expression)
         )
-        query = _apply_structured_filters(query, layer.structured_filters)
+        query = _apply_structured_filters(
+            query,
+            layer.structured_filters,
+            resolved_salary_currency=scope_currency,
+        )
 
     return query
 
@@ -620,6 +813,10 @@ def _build_legacy_scope(
     *,
     q: Optional[str],
     source_site: Optional[SourceSiteFilter | str],
+    source_sites: Optional[List[SourceSiteFilter | str]] = None,
+    job_origin: Optional[SourceSiteFilter | str] = None,
+    company_id: Optional[UUID] = None,
+    canonical_employer_id: Optional[UUID] = None,
     country_code: Optional[str] = None,
     employer_kind: Optional[EmployerKindFilter | str] = None,
     direct_employers_only: Optional[bool] = None,
@@ -650,6 +847,10 @@ def _build_legacy_scope(
                 text_expression=q or "",
                 structured_filters=JobSearchFiltersSchema(
                     source_site=source_site,
+                    source_sites=source_sites,
+                    job_origin=job_origin,
+                    company_id=company_id,
+                    canonical_employer_id=canonical_employer_id,
                     country_code=country_code,
                     employer_kind=employer_kind,
                     direct_employers_only=direct_employers_only,
@@ -725,6 +926,7 @@ def _apply_duplicate_folding(
             c_meta.get("canonical_employer_id")
             or _safe_orm_attr(company, "canonical_employer_id", None)
         )
+        posted_date_val = _safe_orm_attr(job, "posted_date", None)
         candidates.append(
             {
                 "job": job,
@@ -735,6 +937,12 @@ def _apply_duplicate_folding(
                 "country_code": country_code,
                 "company_name": company.name if company else None,
                 "canonical_employer_id": canonical_employer_id,
+                "original_job_url": build_job_url(source_site, job.job_id),
+                "posted_date": (
+                    posted_date_val.isoformat()
+                    if hasattr(posted_date_val, "isoformat")
+                    else posted_date_val
+                ),
             }
         )
 
@@ -823,7 +1031,7 @@ def _load_card_stage3_metadata(
         try:
             ce_tbl = table(
                 "canonical_employers",
-                column("id"),
+                column("id", SA_UUID(as_uuid=True)),
                 column("employer_kind"),
                 column("primary_industry_code"),
             )
@@ -1184,6 +1392,22 @@ def search_jobs(
         None,
         description="Filter by job source site",
     ),
+    source_sites: Optional[List[SourceSiteFilter]] = Query(
+        None,
+        description="Filter by multiple job source sites",
+    ),
+    job_origin: Optional[str] = Query(
+        None,
+        description="Filter by job origin (mapped as fallback to source_site)",
+    ),
+    company_id: Optional[UUID] = Query(
+        None,
+        description="Filter by Company UUID (expands to sibling companies sharing canonical_employer_id)",
+    ),
+    canonical_employer_id: Optional[UUID] = Query(
+        None,
+        description="Filter by Canonical Employer UUID",
+    ),
     country_code: Optional[str] = Query(
         None, description="Filter by two-letter country code (e.g. HK, SG)"
     ),
@@ -1257,6 +1481,10 @@ def search_jobs(
         scope = _build_legacy_scope(
             q=q,
             source_site=source_site,
+            source_sites=source_sites,
+            job_origin=job_origin,
+            company_id=company_id,
+            canonical_employer_id=canonical_employer_id,
             country_code=country_code,
             employer_kind=employer_kind,
             direct_employers_only=direct_employers_only,
