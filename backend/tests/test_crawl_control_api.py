@@ -554,12 +554,19 @@ def test_task_control_board_returns_normalized_automation_and_run_rows(
     assert board_response.status_code == 200
     board = board_response.json()
     assert board["selected_source"] == "jobsdb"
-    assert board_sources == ["jobsdb", "ctgoodjobs", "offertoday", "jobstreet_sg"]
+    assert board_sources == [
+        "jobsdb",
+        "ctgoodjobs",
+        "offertoday",
+        "jobstreet_sg",
+        "linkedin",
+    ]
     assert [item["source_site"] for item in board["source_summaries"]] == [
         "jobsdb",
         "ctgoodjobs",
         "offertoday",
         "jobstreet_sg",
+        "linkedin",
     ]
     assert "catalog_health" not in board["source_summaries"][0]
     assert board["needs_attention"] == []

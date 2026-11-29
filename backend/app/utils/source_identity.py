@@ -85,7 +85,9 @@ def _derive_source_company_id_from_payload(source_site: str, raw_data: dict[str,
 
     if source_site == "linkedin":
         return (
-            raw_data.get("company_id")
+            raw_data.get("company_slug")
+            or raw_data.get("companySlug")
+            or raw_data.get("company_id")
             or raw_data.get("companyId")
             or raw_data.get("organization_id")
         )

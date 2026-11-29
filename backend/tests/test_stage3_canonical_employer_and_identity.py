@@ -610,6 +610,7 @@ def test_centralized_source_registry_urls_contracts_and_widened_orm_constraints(
         "ctgoodjobs",
         "offertoday",
         "jobstreet_sg",
+        "linkedin",
     )
     assert DOMAIN_SUPPORTED_SOURCE_SITES == SUPPORTED_SOURCE_SITES
     assert list_supported_source_sites() == SUPPORTED_SOURCE_SITES

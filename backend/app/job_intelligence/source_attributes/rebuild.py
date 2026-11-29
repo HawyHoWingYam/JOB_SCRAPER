@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, undefer
 from app.job_intelligence.foundation import Provenance, normalized_content_hash
 from app.job_intelligence.source_attributes.adapters import (
     CTGoodJobsSourceEvidenceAdapter,
+    LinkedInSourceEvidenceAdapter,
     OfferTodaySourceEvidenceAdapter,
     SeekSourceEvidenceAdapter,
 )
@@ -37,6 +38,19 @@ _RAW_ATTRIBUTE_FIELDS_BY_SOURCE: dict[str, frozenset[str]] = {
             "workingDays",
         }
     ),
+    "linkedin": frozenset(
+        {
+            "job_functions",
+            "jobFunctions",
+            "function_code",
+            "function_codes",
+            "employment_type",
+            "employment_types",
+            "employmentType",
+            "workplace_type",
+            "workplaceType",
+        }
+    ),
 }
 
 _RAW_EVIDENCE_ADAPTERS_BY_SOURCE: dict[str, Callable[[], Any]] = {
@@ -44,6 +58,7 @@ _RAW_EVIDENCE_ADAPTERS_BY_SOURCE: dict[str, Callable[[], Any]] = {
     "jobstreet_sg": lambda: SeekSourceEvidenceAdapter("jobstreet_sg"),
     "ctgoodjobs": CTGoodJobsSourceEvidenceAdapter,
     "offertoday": OfferTodaySourceEvidenceAdapter,
+    "linkedin": LinkedInSourceEvidenceAdapter,
 }
 
 

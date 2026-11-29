@@ -45,6 +45,22 @@ _OFFERTODAY_EMPLOYMENT_LABELS = {
     "實習": "internship",
 }
 
+_LINKEDIN_EMPLOYMENT_TYPES: dict[str, str | None] = {
+    "full-time": "full_time",
+    "full time": "full_time",
+    "full_time": "full_time",
+    "part-time": "part_time",
+    "part time": "part_time",
+    "part_time": "part_time",
+    "contract": "contract",
+    "temporary": "temporary",
+    "internship": "internship",
+    "permanent": "permanent",
+    "freelance": "freelance",
+    "volunteer": None,
+    "other": None,
+}
+
 
 def _normalized_text(value: Any) -> str | None:
     if not isinstance(value, str):
@@ -603,4 +619,135 @@ class OfferTodaySourceEvidenceAdapter:
             source_classification_id=f"offertoday:{native_id}",
             native_id=native_id,
             label=label,
+        )
+
+
+class LinkedInSourceEvidenceAdapter:
+    """Extracts LinkedIn f_F job functions (is_primary=False), employment, and workplace evidence."""
+
+    source_site = "linkedin"
+
+    def extract(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        provenance: Provenance,
+    ) -> SourceJobAttributeEvidence:
+        import re
+
+        from app.sources.linkedin.constants import resolve_linkedin_job_function
+
+        raw_functions: list[Any] = []
+        for field_name in ("job_functions", "jobFunctions", "function_codes"):
+            value = payload.get(field_name)
+            if isinstance(value, str) and value.strip():
+                raw_functions.extend(
+                    part.strip()
+                    for part in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", value)
+                    if part.strip()
+                )
+            elif isinstance(value, (list, tuple)):
+                raw_functions.extend(value)
+
+        if not raw_functions:
+            fallback_code = payload.get("function_code") or payload.get(
+                "query_function_code"
+            )
+            if isinstance(fallback_code, str) and fallback_code.strip():
+                raw_functions.append(fallback_code.strip())
+
+        paths: list[SourceClassificationPathEvidence] = []
+        seen_classification_ids: set[str] = set()
+        for item in raw_functions:
+            candidate: str | None = None
+            if isinstance(item, str):
+                candidate = item
+            elif isinstance(item, Mapping):
+                candidate = str(
+                    item.get("code")
+                    or item.get("function_code")
+                    or item.get("classification_id")
+                    or item.get("label")
+                    or item.get("name")
+                    or ""
+                ).strip()
+            resolved_fn = resolve_linkedin_job_function(candidate)
+            if (
+                resolved_fn is None
+                or resolved_fn.classification_id in seen_classification_ids
+            ):
+                continue
+            seen_classification_ids.add(resolved_fn.classification_id)
+            paths.append(
+                SourceClassificationPathEvidence(
+                    source_order=len(paths),
+                    nodes=(
+                        SourceClassificationNodeEvidence(
+                            source_position=0,
+                            native_depth=0,
+                            source_classification_id=resolved_fn.classification_id,
+                            native_id=resolved_fn.code,
+                            label=resolved_fn.label,
+                        ),
+                    ),
+                    source_declared_primary=False,
+                    primary_basis=None,
+                    provenance=provenance,
+                )
+            )
+
+        employment_labels: list[SourceEmploymentLabelEvidence] = []
+        raw_employment_values: list[Any] = []
+        for field_name in ("employment_types", "employment_type", "employmentType"):
+            if field_name not in payload:
+                continue
+            value = payload.get(field_name)
+            if value is None:
+                continue
+            if isinstance(value, (list, tuple)):
+                raw_employment_values.extend(value)
+            else:
+                raw_employment_values.append(value)
+            break
+
+        for raw_value in raw_employment_values:
+            raw_label, malformed = _bounded_employment_text(raw_value)
+            lookup_key = None if malformed else _lookup_key(raw_label)
+            mapped_type = (
+                None if malformed else _LINKEDIN_EMPLOYMENT_TYPES.get(lookup_key or "")
+            )
+            employment_labels.append(
+                SourceEmploymentLabelEvidence(
+                    source_order=len(employment_labels),
+                    raw_code=None,
+                    raw_label=raw_label,
+                    normalized_lookup_key=lookup_key,
+                    mapped_type_code=mapped_type,
+                    mapping_id=(
+                        f"linkedin-employment-v1:{lookup_key}"
+                        if mapped_type is not None and lookup_key is not None
+                        else None
+                    ),
+                    provenance=provenance,
+                )
+            )
+
+        work_arrangements: list[str] = []
+        for field_name in ("workplace_type", "workplaceType", "work_arrangements"):
+            value = payload.get(field_name)
+            if isinstance(value, str):
+                normalized = _normalized_text(value)
+                if normalized and normalized not in work_arrangements:
+                    work_arrangements.append(normalized)
+            elif isinstance(value, (list, tuple)):
+                for entry in value:
+                    normalized = _normalized_text(entry)
+                    if normalized and normalized not in work_arrangements:
+                        work_arrangements.append(normalized)
+
+        return SourceJobAttributeEvidence(
+            source_site=self.source_site,
+            classification_paths=tuple(paths),
+            employment_labels=tuple(employment_labels),
+            work_arrangements=tuple(work_arrangements),
         )

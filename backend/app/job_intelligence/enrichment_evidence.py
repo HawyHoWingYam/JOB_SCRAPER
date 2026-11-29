@@ -16,9 +16,11 @@ from app.job_intelligence.source_attributes import (
 )
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence
+from app.models.social_hiring import SocialPostJobEvidence
 
 
 MANUAL_ORIGIN = "manual"
+SOCIAL_POST_ORIGIN = "social_post"
 _SOURCE_INPUT_JOB_FIELDS = (
     "source_site", "source_job_id", "title", "description",
     "source_classification_name", "source_subclassification_name",
@@ -94,8 +96,11 @@ class JobEnrichmentEvidence:
         self.db = db
 
     def inspect(self, job: Job) -> JobEnrichmentInspection:
-        if str(job.source_site or "").strip().lower() == MANUAL_ORIGIN:
+        origin = str(job.source_site or "").strip().lower()
+        if origin == MANUAL_ORIGIN:
             return self._inspect_manual(job)
+        if origin == SOCIAL_POST_ORIGIN:
+            return self._inspect_social_post(job)
         return self._inspect_source(job)
 
     def _inspect_manual(self, job: Job) -> JobEnrichmentInspection:
@@ -138,6 +143,46 @@ class JobEnrichmentEvidence:
             ),
         )
 
+    def _inspect_social_post(self, job: Job) -> JobEnrichmentInspection:
+        evidence = self.db.get(SocialPostJobEvidence, job.id, populate_existing=True)
+        if evidence is None:
+            return JobEnrichmentInspection(
+                status="excluded",
+                reason="social_post_evidence_missing",
+            )
+        if not str(job.description or "").strip():
+            return JobEnrichmentInspection(
+                status="needs_job_description",
+                reason="needs_job_description",
+            )
+        employment_types = tuple(
+            EmploymentTypeView(
+                code=item.code,
+                label=item.label,
+                sort_order=item.sort_order,
+            )
+            for item in job.employment_types
+        )
+        view = SourceJobAttributesView(
+            job_id=job.id,
+            source_site=SOCIAL_POST_ORIGIN,
+            evidence_hash=evidence.evidence_hash,
+            source_classification_paths=(),
+            employment_types=employment_types,
+            source_employment_labels=(),
+        )
+        return JobEnrichmentInspection(
+            status="supported",
+            enrichment_input=JobEnrichmentInput(
+                origin=SOCIAL_POST_ORIGIN,
+                evidence=view,
+                operator_authored_fields=frozenset(
+                    str(field) for field in (evidence.operator_authored_fields or [])
+                ),
+                input_fingerprint=evidence.evidence_hash,
+            ),
+        )
+
     def _inspect_source(self, job: Job) -> JobEnrichmentInspection:
         try:
             evidence = SourceJobAttributes(self.db).get(job.id)
@@ -164,6 +209,7 @@ __all__ = [
     "JobEnrichmentInput",
     "JobEnrichmentInspection",
     "MANUAL_ORIGIN",
+    "SOCIAL_POST_ORIGIN",
     "source_enrichment_input_fingerprint",
     "source_enrichment_input_fingerprint_expression",
 ]

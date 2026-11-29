@@ -93,6 +93,7 @@ PERSISTED_FIELD_NAMES = (
     "companies_web_search_last_test_error",
     "companies_web_search_last_test_latency_ms",
     "companies_web_search_last_test_fingerprint",
+    "auto_promote_high_confidence_leads",
 )
 PROFILE_FIELD_NAME_MAP = {
     "jobs": {
@@ -546,6 +547,9 @@ class AIRuntimeSettingsService:
             "company_ai_enrichment_run_concurrency": values[
                 "company_ai_enrichment_run_concurrency"
             ],
+            "auto_promote_high_confidence_leads": bool(
+                values.get("auto_promote_high_confidence_leads", False)
+            ),
             "anthropic": {
                 "model": values["anthropic_model"],
                 "base_url": values["anthropic_base_url"],
@@ -611,6 +615,9 @@ class AIRuntimeSettingsService:
             "ai_enrichment_run_concurrency": self.get_effective_concurrency("jobs"),
             "company_ai_enrichment_run_concurrency": self.get_effective_concurrency(
                 "companies"
+            ),
+            "auto_promote_high_confidence_leads": (
+                self.is_auto_promote_high_confidence_leads_enabled()
             ),
             "anthropic": {
                 "model": job_effective.anthropic_model,
@@ -681,6 +688,16 @@ class AIRuntimeSettingsService:
             AI_ENRICHMENT_RUN_CONCURRENCY_MIN,
             min(value, AI_ENRICHMENT_RUN_CONCURRENCY_MAX),
         )
+
+    def is_auto_promote_high_confidence_leads_enabled(self) -> bool:
+        row = (
+            self.db.query(AppRuntimeSettings)
+            .filter(AppRuntimeSettings.id == 1)
+            .one_or_none()
+        )
+        if row is None:
+            return False
+        return bool(getattr(row, "auto_promote_high_confidence_leads", False))
 
     def build_config_fingerprint(
         self, scope: str, values: dict[str, Any]
@@ -774,6 +791,10 @@ class AIRuntimeSettingsService:
                 "company_ai_enrichment_run_concurrency",
             }:
                 candidate[field_name] = value
+                continue
+
+            if field_name == "auto_promote_high_confidence_leads":
+                candidate[field_name] = bool(value) if value is not None else False
                 continue
 
             candidate[field_name] = (
@@ -1010,6 +1031,8 @@ class AIRuntimeSettingsService:
                 values[field_name] = decrypted
                 if unreadable:
                     unreadable_fields.add(field_name)
+            elif field_name == "auto_promote_high_confidence_leads":
+                values[field_name] = bool(raw_value)
             else:
                 values[field_name] = raw_value
         return values, unreadable_fields

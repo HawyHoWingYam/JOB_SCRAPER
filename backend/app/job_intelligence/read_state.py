@@ -4,13 +4,18 @@ from dataclasses import dataclass
 from typing import Iterable, Literal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import inspect as sa_inspect, select
 from sqlalchemy.orm import Session
 
-from app.job_intelligence.enrichment_evidence import source_enrichment_input_fingerprint
+from app.job_intelligence.enrichment_evidence import (
+    MANUAL_ORIGIN,
+    SOCIAL_POST_ORIGIN,
+    source_enrichment_input_fingerprint,
+)
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence
 from app.models.related_jobs_snapshot import JobRelatedJobsSnapshot
+from app.models.social_hiring import SocialPostJobEvidence
 from app.models.source_job_attributes import JobSourceAttributeProjection
 
 
@@ -19,6 +24,7 @@ class JobIntelligenceReadState:
     freshness: Literal["not_enriched", "current", "stale"]
     eligibility: Literal["needs_job_description", "pending", "current", "stale"]
     is_manual: bool
+    is_social_post: bool = False
 
 
 def resolve_job_intelligence_state(
@@ -28,11 +34,20 @@ def resolve_job_intelligence_state(
     attribute_hash: str | None,
     saved_manual_hash: str | None,
     manual_hash: str | None,
+    saved_social_post_hash: str | None = None,
+    social_post_hash: str | None = None,
 ) -> JobIntelligenceReadState:
     """Resolve saved analysis from one coherent set of facts and input markers."""
-    is_manual = str(job.source_site or "").strip().lower() == "manual"
+    origin = str(job.source_site or "").strip().lower()
+    is_manual = origin == MANUAL_ORIGIN
+    is_social_post = origin == SOCIAL_POST_ORIGIN
     if is_manual:
         is_stale = saved_manual_hash is not None and saved_manual_hash != manual_hash
+    elif is_social_post:
+        is_stale = (
+            saved_social_post_hash is not None
+            and saved_social_post_hash != social_post_hash
+        )
     else:
         is_stale = job.ai_enriched_at is not None and (
             saved_source_hash is None
@@ -47,7 +62,7 @@ def resolve_job_intelligence_state(
     else:
         freshness = "not_enriched"
 
-    if is_manual and not str(job.description or "").strip():
+    if (is_manual or is_social_post) and not str(job.description or "").strip():
         eligibility = "needs_job_description"
     elif is_stale:
         eligibility = "stale"
@@ -55,7 +70,12 @@ def resolve_job_intelligence_state(
         eligibility = "current"
     else:
         eligibility = "pending"
-    return JobIntelligenceReadState(freshness, eligibility, is_manual)
+    return JobIntelligenceReadState(
+        freshness,
+        eligibility,
+        is_manual,
+        is_social_post=is_social_post,
+    )
 
 
 def read_job_intelligence_states(
@@ -65,21 +85,34 @@ def read_job_intelligence_states(
     identities = tuple(dict.fromkeys(job_ids))
     if not identities:
         return {}
-    rows = db.execute(
-        select(
-            Job.id,
-            Job.source_site,
-            Job.source_job_id,
-            Job.title,
-            Job.description,
-            Job.source_classification_name,
-            Job.source_subclassification_name,
-            Job.ai_enriched_at,
-            JobRelatedJobsSnapshot.source_evidence_hash.label("saved_source_hash"),
-            JobSourceAttributeProjection.evidence_hash.label("attribute_hash"),
-            ManualJobEvidence.enriched_evidence_hash.label("saved_manual_hash"),
-            ManualJobEvidence.evidence_hash.label("manual_hash"),
+    has_social = sa_inspect(db.connection()).has_table(
+        SocialPostJobEvidence.__tablename__
+    )
+    columns = [
+        Job.id,
+        Job.source_site,
+        Job.source_job_id,
+        Job.title,
+        Job.description,
+        Job.source_classification_name,
+        Job.source_subclassification_name,
+        Job.ai_enriched_at,
+        JobRelatedJobsSnapshot.source_evidence_hash.label("saved_source_hash"),
+        JobSourceAttributeProjection.evidence_hash.label("attribute_hash"),
+        ManualJobEvidence.enriched_evidence_hash.label("saved_manual_hash"),
+        ManualJobEvidence.evidence_hash.label("manual_hash"),
+    ]
+    if has_social:
+        columns.extend(
+            [
+                SocialPostJobEvidence.enriched_evidence_hash.label(
+                    "saved_social_post_hash"
+                ),
+                SocialPostJobEvidence.evidence_hash.label("social_post_hash"),
+            ]
         )
+    stmt = (
+        select(*columns)
         .outerjoin(
             JobRelatedJobsSnapshot, JobRelatedJobsSnapshot.source_job_id == Job.id
         )
@@ -87,7 +120,13 @@ def read_job_intelligence_states(
             JobSourceAttributeProjection, JobSourceAttributeProjection.job_id == Job.id
         )
         .outerjoin(ManualJobEvidence, ManualJobEvidence.job_id == Job.id)
-        .where(Job.id.in_(identities), Job.is_deleted.is_(False))
+    )
+    if has_social:
+        stmt = stmt.outerjoin(
+            SocialPostJobEvidence, SocialPostJobEvidence.job_id == Job.id
+        )
+    rows = db.execute(
+        stmt.where(Job.id.in_(identities), Job.is_deleted.is_(False))
     ).all()
     return {
         row.id: resolve_job_intelligence_state(
@@ -96,6 +135,10 @@ def read_job_intelligence_states(
             attribute_hash=row.attribute_hash,
             saved_manual_hash=row.saved_manual_hash,
             manual_hash=row.manual_hash,
+            saved_social_post_hash=(
+                row.saved_social_post_hash if has_social else None
+            ),
+            social_post_hash=(row.social_post_hash if has_social else None),
         )
         for row in rows
     }

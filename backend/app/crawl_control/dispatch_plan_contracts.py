@@ -17,6 +17,7 @@ from app.crawl_control.contracts import (
     SHA256_PATTERN,
     SourceSite,
 )
+from app.crawl_modes import get_supported_crawl_modes
 from app.source_classifications.domain import payload_fingerprint
 
 
@@ -42,7 +43,20 @@ class OneOffRunV1(FrozenContract):
             raise ValueError(
                 "One-off run requires exactly one Listing or Detail settings contract"
             )
+        if self.listing_settings is not None:
+            supported_modes = get_supported_crawl_modes(self.scope.source_site)
+            if self.listing_settings.crawl_mode not in supported_modes:
+                raise ValueError(
+                    f"Unsupported crawl_mode {self.listing_settings.crawl_mode!r} "
+                    f"for source {self.scope.source_site!r}"
+                )
         if self.detail_settings is not None:
+            supported_modes = get_supported_crawl_modes(self.scope.source_site)
+            if self.detail_settings.crawl_mode not in supported_modes:
+                raise ValueError(
+                    f"Unsupported crawl_mode {self.detail_settings.crawl_mode!r} "
+                    f"for source {self.scope.source_site!r}"
+                )
             if self.detail_settings.backlog_snapshot is not None:
                 raise ValueError(
                     "One-off run cannot provide a pre-frozen backlog snapshot"

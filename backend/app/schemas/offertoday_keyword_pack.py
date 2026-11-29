@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field
 
@@ -15,6 +15,19 @@ class OfferTodayKeywordCsvPreviewRequestV1(FrozenContract):
 class OfferTodayKeywordCsvConfirmRequestV1(FrozenContract):
     confirmation_token: str = Field(min_length=20)
     csv_hash: str = Field(pattern=SHA256_PATTERN)
+
+
+class OfferTodayKeywordEntryCreateRequestV1(FrozenContract):
+    classification_id: str = Field(min_length=1, max_length=128)
+    keyword: str = Field(min_length=1, max_length=255)
+    enabled: bool = True
+    notes: str = Field(default="", max_length=4000)
+
+
+class OfferTodayKeywordEntryUpdateRequestV1(FrozenContract):
+    keyword: str | None = Field(default=None, max_length=255)
+    enabled: bool | None = None
+    notes: str | None = Field(default=None, max_length=4000)
 
 
 class OfferTodayKeywordEntryV1(FrozenContract):
@@ -58,11 +71,23 @@ class OfferTodayKeywordCsvConfirmV1(FrozenContract):
     resulting_enabled_counts: dict[str, int]
 
 
+class OfferTodayKeywordInlineMutationV1(FrozenContract):
+    action: Literal["add", "update", "disable", "delete"]
+    entry: OfferTodayKeywordEntryV1 | None = None
+    deleted_entry_id: str | None = None
+    mutation_hash: str = Field(pattern=SHA256_PATTERN)
+    enabled_counts: dict[str, int]
+    catalog_fingerprint: str = Field(pattern=SHA256_PATTERN)
+
+
 __all__ = [
     "OfferTodayKeywordCsvConfirmRequestV1",
     "OfferTodayKeywordCsvConfirmV1",
     "OfferTodayKeywordCsvPreviewRequestV1",
     "OfferTodayKeywordCsvPreviewV1",
+    "OfferTodayKeywordEntryCreateRequestV1",
+    "OfferTodayKeywordEntryUpdateRequestV1",
     "OfferTodayKeywordEntryV1",
+    "OfferTodayKeywordInlineMutationV1",
     "OfferTodayKeywordPackListV1",
 ]

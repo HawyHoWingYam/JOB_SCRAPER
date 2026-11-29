@@ -10,6 +10,7 @@ import logging
 from typing import Any, Callable, Dict, List, Optional
 from uuid import UUID
 
+from sqlalchemy import inspect as sa_inspect, or_
 from sqlalchemy.orm import Session, undefer
 
 from app.ai.job_insight_extractor import JobInsightExtractor, get_job_insight_extractor
@@ -20,8 +21,10 @@ from app.job_intelligence.current_taxonomies.enrichment import (
 from app.job_intelligence.enrichment_evidence import (
     JobEnrichmentEvidence,
     JobEnrichmentInput,
+    SOCIAL_POST_ORIGIN,
 )
 from app.models.job import Job
+from app.models.social_hiring import SocialPostJobEvidence
 from app.database import SessionLocal
 from app.search.meilisearch_service import sync_job_id_best_effort
 from app.services.job_recommendation_service import JobRecommendationService
@@ -248,6 +251,13 @@ class AIEnrichmentService:
             job.manual_evidence.enriched_evidence_hash = (
                 enrichment_input.evidence.evidence_hash
             )
+        elif (
+            enrichment_input.origin == SOCIAL_POST_ORIGIN
+            and job.social_post_evidence is not None
+        ):
+            job.social_post_evidence.enriched_evidence_hash = (
+                enrichment_input.evidence.evidence_hash
+            )
         db.commit()
         sync_job_id_best_effort(db, job.id)
 
@@ -263,7 +273,10 @@ class AIEnrichmentService:
         )
         if current is None:
             return False
-        db.expire(job, ["manual_evidence", "employment_type_assignments"])
+        db.expire(
+            job,
+            ["manual_evidence", "social_post_evidence", "employment_type_assignments"],
+        )
         return True
 
     @staticmethod
@@ -398,12 +411,23 @@ class AIEnrichmentService:
 
     @staticmethod
     def _load_unenriched_ids(db: Session, limit: int) -> List[UUID]:
+        has_social = sa_inspect(db.connection()).has_table(
+            SocialPostJobEvidence.__tablename__
+        )
+        evidence_filter = (
+            or_(
+                Job.source_attribute_projection.has(),
+                Job.social_post_evidence.has(),
+            )
+            if has_social
+            else Job.source_attribute_projection.has()
+        )
         jobs = (
             db.query(Job)
             .filter(
                 Job.ai_enriched_at.is_(None),
                 Job.is_deleted.is_(False),
-                Job.source_attribute_projection.has(),
+                evidence_filter,
             )
             .limit(limit)
             .all()

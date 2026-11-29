@@ -15,6 +15,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
@@ -155,7 +156,7 @@ class OfferTodayKeywordCsvReview(Base):
 
 
 class OfferTodayKeywordMutationLog(Base):
-    """Non-restorable audit summary for one confirmed keyword CSV merge."""
+    """Audit summary for one CSV merge or inline keyword mutation."""
 
     __tablename__ = "offertoday_keyword_mutation_logs"
     __table_args__ = (
@@ -163,6 +164,10 @@ class OfferTodayKeywordMutationLog(Base):
             "length(csv_hash) = 64 AND added_count >= 0 "
             "AND updated_count >= 0 AND disabled_count >= 0",
             name="ck_offertoday_keyword_mutation_logs_summary",
+        ),
+        CheckConstraint(
+            "mutation_source IN ('csv', 'inline')",
+            name="ck_offertoday_keyword_mutation_logs_source",
         ),
         Index("ix_offertoday_keyword_mutation_logs_created", "created_at", "id"),
     )
@@ -173,6 +178,13 @@ class OfferTodayKeywordMutationLog(Base):
     added_count = Column(Integer, nullable=False)
     updated_count = Column(Integer, nullable=False)
     disabled_count = Column(Integer, nullable=False)
+    mutation_source = Column(
+        String(16),
+        nullable=False,
+        default="csv",
+        server_default=text("'csv'"),
+    )
+    mutation_detail = Column(JSON, nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, default=utc_now)
 
 

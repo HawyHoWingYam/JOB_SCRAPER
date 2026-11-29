@@ -90,7 +90,7 @@ def classify_public_access_evidence(
     1. ``cf-mitigated: challenge`` header -> ``waf_challenge``
     2. ``_WAF_CHALLENGE_MARKERS`` -> ``waf_challenge``
     3. ``_SOURCE_BLOCKED_MARKERS`` -> ``source_blocked``
-    4. ``_IP_BLOCK_MARKERS`` or HTTP 429 -> ``ip_blocked``
+    4. ``_IP_BLOCK_MARKERS`` or HTTP 429/999 -> ``ip_blocked``
     5. HTTP 403 or ``"access denied"`` marker -> ``access_denied``
 
     The returned reason is a compact marker identifier; response bodies are
@@ -159,6 +159,14 @@ def classify_public_access_evidence(
             status_code=normalized_status,
             final_url=normalized_url,
             reason="http_status_429",
+        )
+
+    if normalized_status == 999:
+        return PublicAccessEvidence(
+            classification="ip_blocked",
+            status_code=normalized_status,
+            final_url=normalized_url,
+            reason="http_status_999",
         )
 
     if normalized_status == 403:

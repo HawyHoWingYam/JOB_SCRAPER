@@ -140,7 +140,7 @@ def build_listing_runtime_plan(
         "jobstreet_sg": "jobstreet_sg.classification",
         "ctgoodjobs": "ctgoodjobs.category",
         "offertoday": "offertoday.category",
-        "linkedin": "linkedin.classification",
+        "linkedin": "linkedin.job_function",
     }[content.source_site]
     if any(
         target.adapter != expected_adapter

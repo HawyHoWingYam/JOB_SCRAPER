@@ -347,7 +347,9 @@ def _apply_structured_filters(query, filters: JobSearchFiltersSchema):
             query = query.filter(Job.source_site == "jobstreet_sg")
         elif filters.country_code == "HK":
             query = query.filter(
-                Job.source_site.in_(("jobsdb", "ctgoodjobs", "offertoday", "manual"))
+                Job.source_site.in_(
+                    ("jobsdb", "ctgoodjobs", "offertoday", "manual", "social_post")
+                )
             )
         else:
             query = query.filter(false())
@@ -1175,6 +1177,7 @@ def search_jobs(
             "offertoday",
             "linkedin",
             "manual",
+            "social_post",
             "",
         ]
     ] = Query(

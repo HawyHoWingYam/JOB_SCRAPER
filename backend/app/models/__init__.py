@@ -35,6 +35,16 @@ from app.models.offertoday_coverage import (
     OfferTodayKeywordMutationLog,
     OfferTodayTaxonomySnapshot,
 )
+from app.models.linkedin_coverage import (
+    LinkedInKeywordCsvReview,
+    LinkedInKeywordEntry,
+    LinkedInKeywordMutationLog,
+)
+from app.models.social_hiring import (
+    SocialHiringLead,
+    SocialHiringPost,
+    SocialPostJobEvidence,
+)
 from app.models.current_taxonomy import (
     CurrentTaxonomyAliasRecord,
     CurrentJobSkillMention,
@@ -87,6 +97,12 @@ __all__ = [
     "OfferTodayKeywordEntry",
     "OfferTodayKeywordMutationLog",
     "OfferTodayTaxonomySnapshot",
+    "LinkedInKeywordCsvReview",
+    "LinkedInKeywordEntry",
+    "LinkedInKeywordMutationLog",
+    "SocialHiringLead",
+    "SocialHiringPost",
+    "SocialPostJobEvidence",
     "CurrentTaxonomyAliasRecord",
     "CurrentJobSkillMention",
     "CurrentJobSkillAssignment",

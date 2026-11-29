@@ -10,7 +10,10 @@ DEFAULT_CRAWL_MODE_BY_SOURCE = {
     source_site: "headless" for source_site in SUPPORTED_SOURCE_SITES
 }
 SUPPORTED_CRAWL_MODES_BY_SOURCE = {
-    source_site: ("headless", "headed") for source_site in SUPPORTED_SOURCE_SITES
+    source_site: (
+        ("headless",) if source_site == "linkedin" else ("headless", "headed")
+    )
+    for source_site in SUPPORTED_SOURCE_SITES
 }
 LEGACY_CRAWL_MODE_UPGRADES: dict[tuple[str, str], str] = {}
 

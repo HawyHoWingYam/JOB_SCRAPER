@@ -15,6 +15,7 @@ from app.ai.llm_client import (
     safe_llm_error_message,
 )
 from app.ai.schemas import CompaniesProbeOutput, JobsProbeOutput
+from app.config import settings as app_settings
 from app.crawl_cancellation import ACTIVE_MANUAL_DETAIL_STATUSES
 from app.database import get_db
 from app.repositories.crawl_job_repository import CrawlJobRepository
@@ -121,6 +122,7 @@ class AISettingsUpdateRequest(BaseModel):
     company_custom_api_format: str | None = None
     zhipu_api_key: str | None = None
     company_zhipu_api_key: str | None = None
+    auto_promote_high_confidence_leads: bool | None = None
 
 
 class DraftProfilePayload(BaseModel):
@@ -419,3 +421,72 @@ def _record_failed_profile_probe(service, db, request, safe_error):
     )
     db.commit()
     return fingerprint
+
+
+def _build_proxy_policy_summary() -> dict:
+    has_gateway = bool(app_settings.proxy_residential_gateway_url)
+    sources: dict | None = None
+    try:
+        from app.scraper import proxy_rotation
+
+        summary_fn = getattr(proxy_rotation, "get_proxy_policy_summary", None)
+        if callable(summary_fn):
+            raw_summary = summary_fn(app_settings)
+            if isinstance(raw_summary, dict):
+                sources = (
+                    raw_summary["sources"]
+                    if "sources" in raw_summary
+                    and isinstance(raw_summary["sources"], dict)
+                    else raw_summary
+                )
+    except Exception:  # noqa: BLE001
+        sources = None
+
+    if sources is None:
+        sources = {
+            "jobsdb": {
+                "mode": app_settings.jobsdb_proxy_mode,
+                "configured": bool(
+                    app_settings.jobsdb_proxy_url
+                    or (app_settings.jobsdb_proxy_mode != "direct" and has_gateway)
+                ),
+            },
+            "jobstreet_sg": {
+                "mode": app_settings.jobstreet_sg_proxy_mode,
+                "configured": bool(
+                    app_settings.jobstreet_sg_proxy_url
+                    or (
+                        app_settings.jobstreet_sg_proxy_mode != "direct"
+                        and has_gateway
+                    )
+                ),
+            },
+            "ctgoodjobs": {
+                "mode": app_settings.ctgoodjobs_proxy_mode,
+                "configured": bool(
+                    app_settings.ctgoodjobs_proxy_enabled or has_gateway
+                ),
+            },
+            "offertoday": {
+                "mode": app_settings.offertoday_proxy_mode,
+                "configured": bool(app_settings.offertoday_static_proxy_url),
+                "rotating_pool_forbidden": True,
+            },
+            "linkedin": {
+                "mode": app_settings.linkedin_proxy_mode,
+                "configured": bool(app_settings.linkedin_proxy_url or has_gateway),
+            },
+        }
+
+    return {
+        "residential_gateway_configured": has_gateway,
+        "sticky_ttl_minutes": app_settings.proxy_sticky_ttl_minutes,
+        "quarantine_minutes_challenge": app_settings.proxy_quarantine_minutes_challenge,
+        "quarantine_minutes_network": app_settings.proxy_quarantine_minutes_network,
+        "sources": sources,
+    }
+
+
+@router.get("/proxy-policy")
+def get_proxy_policy_settings():
+    return _build_proxy_policy_summary()

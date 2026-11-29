@@ -141,6 +141,10 @@ class Settings(BaseSettings):
         "jobstreet_sg_proxy_url",
         "linkedin_proxy_url",
         "offertoday_static_proxy_url",
+        "serper_api_key",
+        "brave_search_api_key",
+        "apify_api_token",
+        "apify_linkedin_posts_actor_id",
         mode="before",
     )
     @classmethod
@@ -163,9 +167,12 @@ class Settings(BaseSettings):
             )
         return self
 
-    # Google Custom Search
-    google_api_key: Optional[str] = None
-    google_cse_id: Optional[str] = None
+    # LinkedIn Hiring Posts Cookieless Discovery (Stage 5)
+    serper_api_key: Optional[str] = None
+    brave_search_api_key: Optional[str] = None
+    apify_api_token: Optional[str] = None
+    linkedin_posts_discovery_provider: str = "serper"
+    apify_linkedin_posts_actor_id: Optional[str] = None
 
     # Taxonomy visibility thresholds
     filter_skill_l3_min_jobs: int = 5

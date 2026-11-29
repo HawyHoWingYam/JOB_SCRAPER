@@ -34,7 +34,7 @@ from scripts.migrate_db import (
 )
 from tests.db_test_helpers import bootstrap_database, ensure_schema_indexes
 
-HEAD_REVISION = "0005_ai_batch_and_prefect"
+HEAD_REVISION = "0006_linkedin_social_leads"
 
 RETIRED_UPGRADE_INDEX_NAMES = (
     "ix_enrichment_runs_terminal_completed",
@@ -81,11 +81,17 @@ def test_alembic_config_and_initial_revision_are_valid() -> None:
     assert initial is not None
     assert initial.revision == INITIAL_REVISION
     assert initial.down_revision is None
-    assert len(Base.metadata.tables) == 44
+    assert len(Base.metadata.tables) == 50
     assert "job_embeddings" not in Base.metadata.tables
     assert "event_outbox" not in Base.metadata.tables
     assert "canonical_employers" in Base.metadata.tables
     assert "company_industries" in Base.metadata.tables
+    assert "social_hiring_posts" in Base.metadata.tables
+    assert "social_hiring_leads" in Base.metadata.tables
+    assert "social_post_job_evidence" in Base.metadata.tables
+    assert "linkedin_keyword_entries" in Base.metadata.tables
+    assert "linkedin_keyword_csv_reviews" in Base.metadata.tables
+    assert "linkedin_keyword_mutation_logs" in Base.metadata.tables
 
 
 def test_initial_migration_offline_sql_covers_all_44_tables_extensions_and_indexes() -> None:

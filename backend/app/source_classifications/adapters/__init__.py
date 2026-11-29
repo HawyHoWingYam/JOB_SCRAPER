@@ -7,6 +7,9 @@ from app.source_classifications.adapters.jobsdb import (
     JobsDBSourceClassificationAdapter,
     SeekSourceClassificationAdapter,
 )
+from app.source_classifications.adapters.linkedin import (
+    LinkedInSourceClassificationAdapter,
+)
 from app.source_classifications.adapters.offertoday import (
     OfferTodaySourceClassificationAdapter,
 )
@@ -15,6 +18,7 @@ __all__ = [
     "CTgoodjobsSourceClassificationAdapter",
     "JobStreetSGSourceClassificationAdapter",
     "JobsDBSourceClassificationAdapter",
+    "LinkedInSourceClassificationAdapter",
     "OfferTodaySourceClassificationAdapter",
     "SeekSourceClassificationAdapter",
     "SourceClassificationAdapter",

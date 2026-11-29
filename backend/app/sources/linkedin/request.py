@@ -1,0 +1,649 @@
+from __future__ import annotations
+
+import logging
+import math
+import re
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Literal
+
+import httpx
+
+from app.scraper.access_block import PublicAccessEvidence
+from app.scraper.proxy_rotation import (
+    SourceProxyRuntime,
+    build_source_proxy_runtime,
+    get_active_source_proxy_runtime,
+)
+from app.sources.linkedin.access import classify_linkedin_guest_response
+from app.sources.linkedin.constants import (
+    DEFAULT_LINKEDIN_HEADERS,
+    GUEST_DETAIL_URL,
+    GUEST_SEARCH_URL,
+    LINKEDIN_COUNTRY_BY_GEO_ID,
+    LINKEDIN_GEO_IDS,
+    LINKEDIN_JOB_FUNCTION_BY_CODE,
+    LINKEDIN_JOB_VIEW_BASE_URL,
+    LINKEDIN_MAX_START_OFFSET,
+    LINKEDIN_PAGE_SIZE,
+    LINKEDIN_STALLED_CONSECUTIVE_PAGES,
+    LINKEDIN_TIME_RANGES,
+)
+from app.sources.linkedin.parsers import (
+    parse_linkedin_detail_html,
+    parse_linkedin_search_cards,
+)
+from app.utils.source_identity import strip_source_prefix
+
+logger = logging.getLogger(__name__)
+
+_TIME_RANGE_RAW_RE = re.compile(r"^r[0-9]+$")
+
+
+class LinkedInAccessBlockedError(RuntimeError):
+    """Raised when LinkedIn guest requests are blocked across all proxy attempts."""
+
+    def __init__(
+        self,
+        evidence: PublicAccessEvidence,
+        *,
+        attempts: int,
+        quarantined_leases: tuple[str, ...] = (),
+    ) -> None:
+        self.evidence = evidence
+        self.attempts = int(attempts)
+        self.quarantined_leases = quarantined_leases
+        super().__init__(
+            f"LinkedIn guest access blocked ({evidence.classification}: {evidence.reason}) "
+            f"after {attempts} attempt(s)"
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class LinkedInFetchResult:
+    url: str
+    status_code: int
+    html: str
+    lease_identity: str | None
+    attempts: int
+    quarantined_leases: tuple[str, ...] = ()
+    params: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True)
+class PageDuplicationDecision:
+    total_cards: int
+    new_ids: tuple[str, ...]
+    duplicate_ids: tuple[str, ...]
+    duplicate_ratio: float
+    consecutive_stalled_pages: int
+    is_stalled: bool
+
+
+class StalledQueryTargetTracker:
+    """Implements the CONTEXT.md Stalled Query Target duplicate-ratio stop rule.
+
+    Stops a Query Target as degraded (not naturally exhausted) when consecutive pages
+    produce zero new listing identities or exceed ``duplicate_ratio_threshold``.
+    """
+
+    def __init__(
+        self,
+        *,
+        max_consecutive_stalled_pages: int = LINKEDIN_STALLED_CONSECUTIVE_PAGES,
+        duplicate_ratio_threshold: float = 0.95,
+    ) -> None:
+        if max_consecutive_stalled_pages < 1:
+            raise ValueError("max_consecutive_stalled_pages must be >= 1")
+        if not 0.0 < duplicate_ratio_threshold <= 1.0:
+            raise ValueError("duplicate_ratio_threshold must be in (0.0, 1.0]")
+        self.max_consecutive_stalled_pages = int(max_consecutive_stalled_pages)
+        self.duplicate_ratio_threshold = float(duplicate_ratio_threshold)
+        self.seen_job_ids: set[str] = set()
+        self.consecutive_stalled_pages = 0
+
+    def record_page(self, job_ids: Sequence[str]) -> PageDuplicationDecision:
+        cleaned_ids = [str(item).strip() for item in job_ids if str(item).strip()]
+        total_cards = len(cleaned_ids)
+        new_ids: list[str] = []
+        duplicate_ids: list[str] = []
+        for job_id in cleaned_ids:
+            if job_id in self.seen_job_ids:
+                duplicate_ids.append(job_id)
+            else:
+                self.seen_job_ids.add(job_id)
+                new_ids.append(job_id)
+
+        duplicate_ratio = (len(duplicate_ids) / total_cards) if total_cards > 0 else 0.0
+        page_stalled = total_cards > 0 and (
+            len(new_ids) == 0 or duplicate_ratio >= self.duplicate_ratio_threshold
+        )
+        if page_stalled:
+            self.consecutive_stalled_pages += 1
+        else:
+            self.consecutive_stalled_pages = 0
+
+        return PageDuplicationDecision(
+            total_cards=total_cards,
+            new_ids=tuple(new_ids),
+            duplicate_ids=tuple(duplicate_ids),
+            duplicate_ratio=duplicate_ratio,
+            consecutive_stalled_pages=self.consecutive_stalled_pages,
+            is_stalled=(
+                self.consecutive_stalled_pages >= self.max_consecutive_stalled_pages
+            ),
+        )
+
+
+def resolve_linkedin_geo_id(
+    *,
+    country_code: str | None = None,
+    geo_id: str | None = None,
+) -> tuple[str, str]:
+    """Resolve and validate a (country_code, geo_id) pair for HK or SG."""
+
+    if geo_id is not None and str(geo_id).strip():
+        resolved_geo = str(geo_id).strip()
+        resolved_country = (
+            str(country_code).strip().upper()
+            if country_code and str(country_code).strip()
+            else LINKEDIN_COUNTRY_BY_GEO_ID.get(resolved_geo, "HK")
+        )
+        if resolved_country not in LINKEDIN_GEO_IDS:
+            raise ValueError(f"Unsupported LinkedIn country_code: {resolved_country!r}")
+        return resolved_country, resolved_geo
+
+    resolved_country = str(country_code or "HK").strip().upper()
+    if resolved_country not in LINKEDIN_GEO_IDS:
+        raise ValueError(
+            f"Unsupported LinkedIn country_code {resolved_country!r}; "
+            f"expected one of {sorted(LINKEDIN_GEO_IDS)}"
+        )
+    return resolved_country, LINKEDIN_GEO_IDS[resolved_country]
+
+
+def resolve_linkedin_time_range(time_range: str | None) -> str | None:
+    """Resolve a human alias ('24h', '7d', '30d') or raw f_TPR token ('r86400')."""
+
+    if time_range is None:
+        return None
+    normalized = str(time_range).strip().lower()
+    if not normalized:
+        return None
+    if normalized in LINKEDIN_TIME_RANGES:
+        return LINKEDIN_TIME_RANGES[normalized]
+    if _TIME_RANGE_RAW_RE.fullmatch(normalized):
+        return normalized
+    raise ValueError(
+        f"Unsupported LinkedIn time_range {time_range!r}; "
+        f"expected one of {sorted(LINKEDIN_TIME_RANGES)} or r<seconds>"
+    )
+
+
+def clamp_linkedin_start_offset(start: int) -> int:
+    """Strictly cap LinkedIn guest pagination offset at <= LINKEDIN_MAX_START_OFFSET (975)."""
+
+    offset = int(start)
+    if offset < 0:
+        raise ValueError("LinkedIn start offset cannot be negative")
+    return min(offset, LINKEDIN_MAX_START_OFFSET)
+
+
+def iter_linkedin_start_offsets(
+    *,
+    max_pages: int = 39,
+    start_offset: int = 0,
+    page_size: int = LINKEDIN_PAGE_SIZE,
+) -> list[int]:
+    """Generate deterministic LinkedIn guest pagination offsets strictly capped <= 975."""
+
+    if max_pages < 1:
+        return []
+    if start_offset < 0:
+        raise ValueError("start_offset cannot be negative")
+    if page_size < 1:
+        raise ValueError("page_size must be positive")
+    offsets: list[int] = []
+    for index in range(int(max_pages)):
+        offset = int(start_offset) + (index * int(page_size))
+        if offset > LINKEDIN_MAX_START_OFFSET:
+            break
+        offsets.append(offset)
+    return offsets
+
+
+def build_linkedin_search_params(
+    *,
+    function_code: str | None = None,
+    country_code: str = "HK",
+    geo_id: str | None = None,
+    time_range: str | None = None,
+    keyword: str | None = None,
+    start: int = 0,
+) -> dict[str, str | int]:
+    """Build guest search query parameters with `start` strictly capped at <= 975."""
+
+    _resolved_country, resolved_geo_id = resolve_linkedin_geo_id(
+        country_code=country_code,
+        geo_id=geo_id,
+    )
+    capped_start = clamp_linkedin_start_offset(start)
+    params: dict[str, str | int] = {
+        "geoId": resolved_geo_id,
+        "start": capped_start,
+    }
+    if function_code is not None and str(function_code).strip():
+        normalized_fn = strip_source_prefix(str(function_code), "linkedin").lower()
+        if normalized_fn not in LINKEDIN_JOB_FUNCTION_BY_CODE:
+            raise ValueError(
+                f"Unsupported LinkedIn f_F job function code: {function_code!r}"
+            )
+        params["f_F"] = normalized_fn
+
+    resolved_tpr = resolve_linkedin_time_range(time_range)
+    if resolved_tpr is not None:
+        params["f_TPR"] = resolved_tpr
+
+    if keyword is not None and str(keyword).strip():
+        params["keywords"] = " ".join(str(keyword).split())
+
+    return params
+
+
+def build_linkedin_detail_url(source_job_id: str | int) -> str:
+    """Build the unauthenticated LinkedIn guest jobPosting detail URL."""
+
+    clean_id = strip_source_prefix(str(source_job_id), "linkedin")
+    if not clean_id or not clean_id.isdigit():
+        raise ValueError(
+            f"LinkedIn source_job_id must be numeric; got {source_job_id!r}"
+        )
+    return GUEST_DETAIL_URL.format(job_id=clean_id)
+
+
+def _resolve_linkedin_proxy_runtime(
+    proxy_runtime: SourceProxyRuntime | None,
+) -> SourceProxyRuntime:
+    if proxy_runtime is not None:
+        return proxy_runtime
+    active = get_active_source_proxy_runtime("linkedin")
+    if active is not None:
+        return active
+    return build_source_proxy_runtime("linkedin")
+
+
+async def fetch_linkedin_guest_html(
+    url: str,
+    *,
+    kind: Literal["search", "detail"] = "search",
+    params: Mapping[str, Any] | None = None,
+    proxy_runtime: SourceProxyRuntime | None = None,
+    client_factory: Callable[[dict[str, Any]], httpx.AsyncClient] | None = None,
+    max_attempts: int = 3,
+    headers: Mapping[str, str] | None = None,
+    timeout_s: float = 30.0,
+) -> LinkedInFetchResult:
+    """Fetch a public LinkedIn guest HTML endpoint over standard httpx + rotating proxy.
+
+    Strictly compliant:
+    - Uses standard ``httpx.AsyncClient`` with ``build_httpx_client_kwargs(lease)`` only.
+    - Never sends session cookies or bypasses authwalls/CAPTCHAs.
+    - Immediately quarantines burned leases on strike 1 (``immediate=True``) upon
+      HTTP 429, HTTP 999, HTTP 403, or HTTP 200 ``/authwall`` / missing guest DOM,
+      then retries cleanly on a fresh lease.
+    """
+
+    runtime = _resolve_linkedin_proxy_runtime(proxy_runtime)
+    stage = "listing_page" if kind == "search" else "detail_page"
+    attempts_limit = max(1, int(max_attempts))
+    quarantined_leases: list[str] = []
+    last_evidence: PublicAccessEvidence | None = None
+
+    request_params = dict(params or {})
+    if "start" in request_params:
+        request_params["start"] = clamp_linkedin_start_offset(
+            int(request_params["start"])
+        )
+
+    merged_headers = runtime.merge_request_headers(
+        {**DEFAULT_LINKEDIN_HEADERS, **dict(headers or {})}
+    )
+
+    for attempt in range(1, attempts_limit + 1):
+        lease = await runtime.acquire_lease()
+        client_kwargs = runtime.build_httpx_client_kwargs(lease)
+        if client_factory is not None:
+            client = client_factory(client_kwargs)
+        else:
+            client = httpx.AsyncClient(
+                timeout=timeout_s,
+                follow_redirects=True,
+                **client_kwargs,
+            )
+
+        try:
+            async with client:
+                response = await client.get(
+                    url,
+                    params=request_params or None,
+                    headers=merged_headers,
+                )
+        except httpx.HTTPError:
+            await runtime.report_network_failure(stage=stage, lease=lease)
+            if attempt >= attempts_limit:
+                raise
+            continue
+
+        evidence = classify_linkedin_guest_response(
+            response.status_code,
+            str(response.url),
+            response.text,
+            kind=kind,
+        )
+        if evidence is not None:
+            last_evidence = evidence
+            if lease is not None and lease.identity:
+                quarantined_leases.append(lease.identity)
+            if response.status_code in {403, 429, 999}:
+                await runtime.report_http_failure(
+                    stage=stage,
+                    lease=lease,
+                    status_code=response.status_code,
+                    immediate=True,
+                )
+            else:
+                await runtime.report_challenge(
+                    stage=stage,
+                    lease=lease,
+                    immediate=True,
+                )
+            logger.warning(
+                "LinkedIn guest request blocked (attempt=%s/%s classification=%s reason=%s status=%s proxy=%s)",
+                attempt,
+                attempts_limit,
+                evidence.classification,
+                evidence.reason,
+                response.status_code,
+                lease.redacted_proxy_url if lease is not None else "direct",
+            )
+            if attempt < attempts_limit:
+                continue
+            raise LinkedInAccessBlockedError(
+                evidence,
+                attempts=attempt,
+                quarantined_leases=tuple(quarantined_leases),
+            )
+
+        if 200 <= response.status_code < 300:
+            await runtime.report_success(stage=stage, lease=lease)
+            return LinkedInFetchResult(
+                url=str(response.url),
+                status_code=response.status_code,
+                html=response.text,
+                lease_identity=lease.identity if lease is not None else None,
+                attempts=attempt,
+                quarantined_leases=tuple(quarantined_leases),
+                params=request_params,
+            )
+
+        await runtime.report_http_failure(
+            stage=stage,
+            lease=lease,
+            status_code=response.status_code,
+        )
+        if response.status_code >= 500 and attempt < attempts_limit:
+            continue
+        response.raise_for_status()
+
+    assert last_evidence is not None
+    raise LinkedInAccessBlockedError(
+        last_evidence,
+        attempts=attempts_limit,
+        quarantined_leases=tuple(quarantined_leases),
+    )
+
+
+async def fetch_linkedin_search_page(
+    *,
+    function_code: str | None = None,
+    country_code: str = "HK",
+    geo_id: str | None = None,
+    time_range: str | None = None,
+    keyword: str | None = None,
+    start: int = 0,
+    proxy_runtime: SourceProxyRuntime | None = None,
+    client_factory: Callable[[dict[str, Any]], httpx.AsyncClient] | None = None,
+    max_attempts: int = 3,
+) -> tuple[list[dict[str, Any]], LinkedInFetchResult]:
+    """Fetch and parse one LinkedIn guest search page (25 cards)."""
+
+    resolved_country, resolved_geo = resolve_linkedin_geo_id(
+        country_code=country_code,
+        geo_id=geo_id,
+    )
+    params = build_linkedin_search_params(
+        function_code=function_code,
+        country_code=resolved_country,
+        geo_id=resolved_geo,
+        time_range=time_range,
+        keyword=keyword,
+        start=start,
+    )
+    fetch_result = await fetch_linkedin_guest_html(
+        GUEST_SEARCH_URL,
+        kind="search",
+        params=params,
+        proxy_runtime=proxy_runtime,
+        client_factory=client_factory,
+        max_attempts=max_attempts,
+    )
+    cards = parse_linkedin_search_cards(fetch_result.html, country_code=resolved_country)
+    if function_code:
+        normalized_fn = strip_source_prefix(function_code, "linkedin").lower()
+        for card in cards:
+            card["query_function_code"] = normalized_fn
+    return cards, fetch_result
+
+
+async def fetch_linkedin_job_detail(
+    source_job_id: str | int,
+    *,
+    country_code: str = "HK",
+    proxy_runtime: SourceProxyRuntime | None = None,
+    client_factory: Callable[[dict[str, Any]], httpx.AsyncClient] | None = None,
+    max_attempts: int = 3,
+) -> tuple[dict[str, Any], LinkedInFetchResult]:
+    """Fetch and parse one LinkedIn guest jobPosting detail page."""
+
+    resolved_country, _ = resolve_linkedin_geo_id(country_code=country_code)
+    url = build_linkedin_detail_url(source_job_id)
+    fetch_result = await fetch_linkedin_guest_html(
+        url,
+        kind="detail",
+        proxy_runtime=proxy_runtime,
+        client_factory=client_factory,
+        max_attempts=max_attempts,
+    )
+    parsed = parse_linkedin_detail_html(
+        fetch_result.html,
+        source_job_id=source_job_id,
+        country_code=resolved_country,
+    )
+    return parsed, fetch_result
+
+
+def _extract_jobspy_numeric_id(row: Mapping[str, Any]) -> str | None:
+    for key in ("id", "job_id", "source_job_id"):
+        raw = row.get(key)
+        if raw is None:
+            continue
+        text = str(raw).strip().removeprefix("li-")
+        text = strip_source_prefix(text, "linkedin")
+        if text.isdigit():
+            return text
+    job_url = str(row.get("job_url") or row.get("job_url_direct") or "")
+    match = re.search(r"/jobs/view/(?:[^/?#]*-)?(\d+)", job_url)
+    if match:
+        return match.group(1)
+    return None
+
+
+def _extract_jobspy_company_slug(row: Mapping[str, Any]) -> str | None:
+    company_url = str(row.get("company_url") or "").strip()
+    match = re.search(r"/company/([^/?#]+)", company_url, re.IGNORECASE)
+    if match:
+        return match.group(1).strip().strip("/").lower() or None
+    return None
+
+
+def _clean_jobspy_scalar(value: Any) -> Any:
+    if value is None:
+        return None
+    # Handle pandas NaN without requiring pandas at import time.
+    if isinstance(value, float) and math.isnan(value):
+        return None
+    if isinstance(value, str):
+        cleaned = value.strip()
+        return cleaned or None
+    return value
+
+
+async def fetch_linkedin_jobs_via_jobspy(
+    *,
+    keyword: str | None = None,
+    country_code: str = "HK",
+    function_code: str | None = None,
+    hours_old: int | None = None,
+    results_wanted: int = LINKEDIN_PAGE_SIZE,
+    offset: int = 0,
+    linkedin_fetch_description: bool = True,
+    proxy_runtime: SourceProxyRuntime | None = None,
+    scrape_fn: Callable[..., Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Optional adapter wrapper around `python-jobspy` (`jobspy.scrape_jobs`).
+
+    Routes requests through `SourceProxyRuntime("linkedin")` and normalizes rows
+    into the exact same parsed LinkedIn job dict schema as the native guest parser.
+    """
+
+    resolved_country, _ = resolve_linkedin_geo_id(country_code=country_code)
+    capped_offset = clamp_linkedin_start_offset(offset)
+
+    if scrape_fn is None:
+        try:
+            from jobspy import scrape_jobs as default_scrape_jobs
+        except ImportError as exc:
+            raise RuntimeError(
+                "python-jobspy is not installed; install python-jobspy>=1.1.75"
+            ) from exc
+        scrape_fn = default_scrape_jobs
+
+    runtime = _resolve_linkedin_proxy_runtime(proxy_runtime)
+    lease = await runtime.acquire_lease()
+
+    location_label = "Singapore" if resolved_country == "SG" else "Hong Kong"
+    kwargs: dict[str, Any] = {
+        "site_name": ["linkedin"],
+        "search_term": " ".join(str(keyword or "").split()) or None,
+        "location": location_label,
+        "results_wanted": max(1, int(results_wanted)),
+        "offset": capped_offset,
+        "linkedin_fetch_description": bool(linkedin_fetch_description),
+    }
+    if hours_old is not None:
+        kwargs["hours_old"] = int(hours_old)
+    if lease is not None:
+        kwargs["proxies"] = [lease.proxy_url]
+
+    try:
+        raw_result = scrape_fn(**kwargs)
+    except Exception:
+        await runtime.report_network_failure(stage="listing_page", lease=lease)
+        raise
+
+    await runtime.report_success(stage="listing_page", lease=lease)
+
+    if hasattr(raw_result, "to_dict"):
+        records = list(raw_result.to_dict(orient="records"))
+    elif isinstance(raw_result, Sequence) and not isinstance(raw_result, (str, bytes)):
+        records = [dict(item) for item in raw_result if isinstance(item, Mapping)]
+    else:
+        records = []
+
+    normalized_fn = (
+        strip_source_prefix(function_code, "linkedin").lower()
+        if function_code
+        else None
+    )
+    normalized_jobs: list[dict[str, Any]] = []
+    for row in records:
+        source_job_id = _extract_jobspy_numeric_id(row)
+        if not source_job_id:
+            continue
+
+        min_amount = _clean_jobspy_scalar(row.get("min_amount"))
+        max_amount = _clean_jobspy_scalar(row.get("max_amount"))
+        currency = _clean_jobspy_scalar(row.get("currency"))
+        interval = _clean_jobspy_scalar(row.get("interval"))
+        salary_range = _clean_jobspy_scalar(row.get("salary_range"))
+        if salary_range is None and (min_amount is not None or max_amount is not None):
+            prefix = f"{currency} " if currency else ""
+            interval_suffix = f"/{interval}" if interval else ""
+            if min_amount is not None and max_amount is not None:
+                salary_range = (
+                    f"{prefix}{int(float(min_amount)):,} - {int(float(max_amount)):,}{interval_suffix}"
+                )
+            else:
+                bound = min_amount if min_amount is not None else max_amount
+                salary_range = f"{prefix}{int(float(bound)):,}{interval_suffix}"
+
+        raw_job_fn = _clean_jobspy_scalar(row.get("job_function"))
+        job_functions: list[str] = []
+        if isinstance(raw_job_fn, str):
+            job_functions = [
+                part.strip()
+                for part in re.split(r"\s*,\s*(?:and\s+)?|\s+and\s+", raw_job_fn)
+                if part.strip()
+            ]
+        elif isinstance(raw_job_fn, list):
+            job_functions = [str(item).strip() for item in raw_job_fn if str(item).strip()]
+        if not job_functions and normalized_fn:
+            job_functions = [normalized_fn]
+
+        is_remote = row.get("is_remote")
+        workplace_type = _clean_jobspy_scalar(row.get("workplace_type"))
+        if workplace_type is None and is_remote is True:
+            workplace_type = "Remote"
+
+        posted_raw = _clean_jobspy_scalar(row.get("date_posted"))
+        posted_date = (
+            posted_raw.isoformat()
+            if hasattr(posted_raw, "isoformat")
+            else (str(posted_raw) if posted_raw is not None else None)
+        )
+        canonical_url = f"{LINKEDIN_JOB_VIEW_BASE_URL}/{source_job_id}"
+
+        normalized_jobs.append(
+            {
+                "source_site": "linkedin",
+                "source_job_id": source_job_id,
+                "source_url": canonical_url,
+                "canonical_job_url": canonical_url,
+                "title": _clean_jobspy_scalar(row.get("title")) or "",
+                "company_name": _clean_jobspy_scalar(row.get("company")),
+                "company_slug": _extract_jobspy_company_slug(row),
+                "location": _clean_jobspy_scalar(row.get("location")),
+                "country_code": resolved_country,
+                "posted_date": posted_date,
+                "salary_range": salary_range,
+                "description": _clean_jobspy_scalar(row.get("description")),
+                "employment_type": _clean_jobspy_scalar(row.get("job_type")),
+                "job_functions": job_functions,
+                "workplace_type": workplace_type,
+                "source_industry_label": _clean_jobspy_scalar(
+                    row.get("company_industry")
+                ),
+            }
+        )
+
+    return normalized_jobs

@@ -234,6 +234,64 @@ def _crawl_workers_capability(prefect_status: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _proxy_policy_capability() -> dict[str, Any]:
+    has_gateway = bool(settings.proxy_residential_gateway_url)
+    sources: dict[str, Any] | None = None
+    try:
+        from app.scraper import proxy_rotation
+
+        summary_fn = getattr(proxy_rotation, "get_proxy_policy_summary", None)
+        if callable(summary_fn):
+            raw_summary = summary_fn(settings)
+            if isinstance(raw_summary, dict):
+                sources = (
+                    raw_summary["sources"]
+                    if "sources" in raw_summary and isinstance(raw_summary["sources"], dict)
+                    else raw_summary
+                )
+    except Exception:  # noqa: BLE001
+        sources = None
+
+    if sources is None:
+        sources = {
+            "jobsdb": {
+                "mode": settings.jobsdb_proxy_mode,
+                "configured": bool(
+                    settings.jobsdb_proxy_url
+                    or (settings.jobsdb_proxy_mode != "direct" and has_gateway)
+                ),
+            },
+            "jobstreet_sg": {
+                "mode": settings.jobstreet_sg_proxy_mode,
+                "configured": bool(
+                    settings.jobstreet_sg_proxy_url
+                    or (settings.jobstreet_sg_proxy_mode != "direct" and has_gateway)
+                ),
+            },
+            "ctgoodjobs": {
+                "mode": settings.ctgoodjobs_proxy_mode,
+                "configured": bool(settings.ctgoodjobs_proxy_enabled or has_gateway),
+            },
+            "offertoday": {
+                "mode": settings.offertoday_proxy_mode,
+                "configured": bool(settings.offertoday_static_proxy_url),
+                "rotating_pool_forbidden": True,
+            },
+            "linkedin": {
+                "mode": settings.linkedin_proxy_mode,
+                "configured": bool(settings.linkedin_proxy_url or has_gateway),
+            },
+        }
+
+    return {
+        "residential_gateway_configured": has_gateway,
+        "sticky_ttl_minutes": settings.proxy_sticky_ttl_minutes,
+        "quarantine_minutes_challenge": settings.proxy_quarantine_minutes_challenge,
+        "quarantine_minutes_network": settings.proxy_quarantine_minutes_network,
+        "sources": sources,
+    }
+
+
 def build_runtime_capabilities() -> dict[str, Any]:
     retrieval = _in_process_capability()
     recommendations = _in_process_capability()
@@ -274,4 +332,5 @@ def build_runtime_capabilities() -> dict[str, Any]:
         "crawl_workers": _crawl_workers_capability(orchestration),
         "manual_actions": _host_manual_action_helper_capability(),
         "sources": _source_capabilities(),
+        "proxy_policy": _proxy_policy_capability(),
     }

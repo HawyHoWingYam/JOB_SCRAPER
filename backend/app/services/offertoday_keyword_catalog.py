@@ -7,7 +7,8 @@ import hashlib
 import io
 import secrets
 from typing import Any
-from sqlalchemy import select
+from uuid import UUID
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.offertoday_coverage import (
@@ -528,6 +529,12 @@ class OfferTodayKeywordCatalog:
                 added_count=counts["added"],
                 updated_count=counts["updated"],
                 disabled_count=counts["disabled"],
+                mutation_source="csv",
+                mutation_detail={
+                    "action": "csv_confirm",
+                    "row_count": len(review.change_set),
+                    "resulting_enabled_counts": dict(review.resulting_enabled_counts),
+                },
             )
         )
         try:
@@ -539,6 +546,348 @@ class OfferTodayKeywordCatalog:
             **counts,
             "csv_hash": review.csv_hash,
             "resulting_enabled_counts": dict(review.resulting_enabled_counts),
+        }
+
+    def create_entry(
+        self,
+        *,
+        classification_id: str,
+        keyword: str,
+        enabled: bool = True,
+        notes: str = "",
+        actor: str,
+    ) -> dict[str, Any]:
+        """Inline-add one keyword entry with audit logging (ADR-0011)."""
+        self._validate_actor(actor)
+        classification = self._classification_by_identity().get(classification_id)
+        if classification is None:
+            raise OfferTodayKeywordCatalogError(
+                "CLASSIFICATION_INVALID",
+                "Classification must be an active top-level OfferToday identity",
+            )
+        display_kw = _display_keyword(keyword)
+        normalized = normalize_offertoday_keyword(display_kw)
+        if not normalized:
+            raise OfferTodayKeywordCatalogError(
+                "KEYWORD_EMPTY",
+                "Keyword cannot be empty",
+            )
+        notes_str = str(notes or "")
+        if len(display_kw) > 255 or len(notes_str) > 4000:
+            raise OfferTodayKeywordCatalogError(
+                "VALUE_TOO_LONG",
+                "Keyword or notes exceeds the supported length",
+            )
+
+        duplicate = self.db.scalar(
+            select(OfferTodayKeywordEntry)
+            .where(
+                OfferTodayKeywordEntry.source_classification_id == classification.id,
+                OfferTodayKeywordEntry.normalized_keyword == normalized,
+            )
+            .with_for_update()
+        )
+        if duplicate is not None:
+            raise OfferTodayKeywordCatalogError(
+                "KEYWORD_DUPLICATE",
+                f"Keyword {display_kw!r} already exists in {classification_id}",
+            )
+
+        enabled_flag = bool(enabled)
+        if enabled_flag:
+            enabled_count = int(
+                self.db.scalar(
+                    select(func.count(OfferTodayKeywordEntry.id)).where(
+                        OfferTodayKeywordEntry.source_classification_id
+                        == classification.id,
+                        OfferTodayKeywordEntry.enabled.is_(True),
+                    )
+                )
+                or 0
+            )
+            if enabled_count + 1 > OFFERTODAY_KEYWORD_ENABLED_LIMIT:
+                raise OfferTodayKeywordCatalogError(
+                    "ENABLED_LIMIT_EXCEEDED",
+                    f"{classification_id} would have {enabled_count + 1} enabled keywords; "
+                    f"maximum is {OFFERTODAY_KEYWORD_ENABLED_LIMIT}",
+                )
+
+        now = utc_now()
+        entry = OfferTodayKeywordEntry(
+            source_classification_id=classification.id,
+            keyword=display_kw,
+            normalized_keyword=normalized,
+            enabled=enabled_flag,
+            notes=notes_str,
+            created_by=actor,
+            updated_by=actor,
+            created_at=now,
+            updated_at=now,
+        )
+        self.db.add(entry)
+        self.db.flush()
+
+        mutation_detail = {
+            "action": "add",
+            "entry_id": str(entry.id),
+            "classification_id": classification.classification_id,
+            "after": {
+                "keyword": entry.keyword,
+                "normalized_keyword": entry.normalized_keyword,
+                "enabled": bool(entry.enabled),
+                "notes": entry.notes,
+            },
+        }
+        mutation_hash = payload_fingerprint(
+            {"source": "offertoday", "mutation": mutation_detail}
+        )
+        self.db.add(
+            OfferTodayKeywordMutationLog(
+                actor=actor,
+                csv_hash=mutation_hash,
+                added_count=1,
+                updated_count=0,
+                disabled_count=0,
+                mutation_source="inline",
+                mutation_detail=mutation_detail,
+            )
+        )
+        self.db.commit()
+        self.db.refresh(entry)
+        return {
+            "action": "add",
+            "entry": self._entry_payload(entry, classification),
+            "deleted_entry_id": None,
+            "mutation_hash": mutation_hash,
+            "enabled_counts": self._enabled_counts_by_classification(),
+            "catalog_fingerprint": self.catalog_fingerprint(),
+        }
+
+    def update_entry(
+        self,
+        entry_id: UUID,
+        *,
+        keyword: str | None = None,
+        enabled: bool | None = None,
+        notes: str | None = None,
+        actor: str,
+    ) -> dict[str, Any]:
+        """Inline-update keyword text, enabled toggle, or notes with audit logging (ADR-0011)."""
+        self._validate_actor(actor)
+        row = self.db.execute(
+            select(OfferTodayKeywordEntry, SourceClassification)
+            .join(
+                SourceClassification,
+                SourceClassification.id
+                == OfferTodayKeywordEntry.source_classification_id,
+            )
+            .where(OfferTodayKeywordEntry.id == entry_id)
+            .with_for_update()
+        ).one_or_none()
+        if row is None:
+            raise OfferTodayKeywordCatalogError(
+                "KEYWORD_ENTRY_NOT_FOUND",
+                f"Keyword entry {entry_id} was not found",
+            )
+        entry, classification = row
+        before = {
+            "keyword": entry.keyword,
+            "normalized_keyword": entry.normalized_keyword,
+            "enabled": bool(entry.enabled),
+            "notes": entry.notes,
+        }
+
+        new_keyword = entry.keyword
+        new_normalized = entry.normalized_keyword
+        if keyword is not None:
+            new_keyword = _display_keyword(keyword)
+            new_normalized = normalize_offertoday_keyword(new_keyword)
+            if not new_normalized:
+                raise OfferTodayKeywordCatalogError(
+                    "KEYWORD_EMPTY",
+                    "Keyword cannot be empty",
+                )
+            if len(new_keyword) > 255:
+                raise OfferTodayKeywordCatalogError(
+                    "VALUE_TOO_LONG",
+                    "Keyword exceeds the supported length",
+                )
+            if new_normalized != entry.normalized_keyword:
+                duplicate = self.db.scalar(
+                    select(OfferTodayKeywordEntry).where(
+                        OfferTodayKeywordEntry.source_classification_id
+                        == entry.source_classification_id,
+                        OfferTodayKeywordEntry.normalized_keyword == new_normalized,
+                        OfferTodayKeywordEntry.id != entry.id,
+                    )
+                )
+                if duplicate is not None:
+                    raise OfferTodayKeywordCatalogError(
+                        "KEYWORD_DUPLICATE",
+                        f"Keyword {new_keyword!r} already exists in "
+                        f"{classification.classification_id}",
+                    )
+
+        new_notes = entry.notes if notes is None else str(notes)
+        if len(new_notes) > 4000:
+            raise OfferTodayKeywordCatalogError(
+                "VALUE_TOO_LONG",
+                "Notes exceeds the supported length",
+            )
+
+        new_enabled = bool(entry.enabled) if enabled is None else bool(enabled)
+        if not entry.enabled and new_enabled:
+            enabled_count = int(
+                self.db.scalar(
+                    select(func.count(OfferTodayKeywordEntry.id)).where(
+                        OfferTodayKeywordEntry.source_classification_id
+                        == entry.source_classification_id,
+                        OfferTodayKeywordEntry.enabled.is_(True),
+                    )
+                )
+                or 0
+            )
+            if enabled_count + 1 > OFFERTODAY_KEYWORD_ENABLED_LIMIT:
+                raise OfferTodayKeywordCatalogError(
+                    "ENABLED_LIMIT_EXCEEDED",
+                    f"{classification.classification_id} would have "
+                    f"{enabled_count + 1} enabled keywords; "
+                    f"maximum is {OFFERTODAY_KEYWORD_ENABLED_LIMIT}",
+                )
+
+        was_enabled = bool(entry.enabled)
+        now = utc_now()
+        entry.keyword = new_keyword
+        entry.normalized_keyword = new_normalized
+        entry.enabled = new_enabled
+        entry.notes = new_notes
+        entry.updated_by = actor
+        entry.updated_at = now
+        self.db.flush()
+
+        is_disable = was_enabled and not new_enabled
+        action = "disable" if is_disable else "update"
+        after = {
+            "keyword": entry.keyword,
+            "normalized_keyword": entry.normalized_keyword,
+            "enabled": bool(entry.enabled),
+            "notes": entry.notes,
+        }
+        mutation_detail = {
+            "action": action,
+            "entry_id": str(entry.id),
+            "classification_id": classification.classification_id,
+            "before": before,
+            "after": after,
+        }
+        mutation_hash = payload_fingerprint(
+            {"source": "offertoday", "mutation": mutation_detail}
+        )
+        self.db.add(
+            OfferTodayKeywordMutationLog(
+                actor=actor,
+                csv_hash=mutation_hash,
+                added_count=0,
+                updated_count=0 if is_disable else 1,
+                disabled_count=1 if is_disable else 0,
+                mutation_source="inline",
+                mutation_detail=mutation_detail,
+            )
+        )
+        self.db.commit()
+        self.db.refresh(entry)
+        return {
+            "action": action,
+            "entry": self._entry_payload(entry, classification),
+            "deleted_entry_id": None,
+            "mutation_hash": mutation_hash,
+            "enabled_counts": self._enabled_counts_by_classification(),
+            "catalog_fingerprint": self.catalog_fingerprint(),
+        }
+
+    def delete_entry(
+        self,
+        entry_id: UUID,
+        *,
+        actor: str,
+    ) -> dict[str, Any]:
+        """Inline-delete one keyword entry with audit logging (ADR-0011)."""
+        self._validate_actor(actor)
+        row = self.db.execute(
+            select(OfferTodayKeywordEntry, SourceClassification)
+            .join(
+                SourceClassification,
+                SourceClassification.id
+                == OfferTodayKeywordEntry.source_classification_id,
+            )
+            .where(OfferTodayKeywordEntry.id == entry_id)
+            .with_for_update()
+        ).one_or_none()
+        if row is None:
+            raise OfferTodayKeywordCatalogError(
+                "KEYWORD_ENTRY_NOT_FOUND",
+                f"Keyword entry {entry_id} was not found",
+            )
+        entry, classification = row
+        before = {
+            "keyword": entry.keyword,
+            "normalized_keyword": entry.normalized_keyword,
+            "enabled": bool(entry.enabled),
+            "notes": entry.notes,
+        }
+        entry_snapshot = self._entry_payload(entry, classification)
+        was_enabled = bool(entry.enabled)
+
+        self.db.delete(entry)
+        self.db.flush()
+
+        mutation_detail = {
+            "action": "delete",
+            "entry_id": str(entry_id),
+            "classification_id": classification.classification_id,
+            "before": before,
+        }
+        mutation_hash = payload_fingerprint(
+            {"source": "offertoday", "mutation": mutation_detail}
+        )
+        self.db.add(
+            OfferTodayKeywordMutationLog(
+                actor=actor,
+                csv_hash=mutation_hash,
+                added_count=0,
+                updated_count=0,
+                disabled_count=1 if was_enabled else 0,
+                mutation_source="inline",
+                mutation_detail=mutation_detail,
+            )
+        )
+        self.db.commit()
+        return {
+            "action": "delete",
+            "entry": entry_snapshot,
+            "deleted_entry_id": str(entry_id),
+            "mutation_hash": mutation_hash,
+            "enabled_counts": self._enabled_counts_by_classification(),
+            "catalog_fingerprint": self.catalog_fingerprint(),
+        }
+
+    def _enabled_counts_by_classification(self) -> dict[str, int]:
+        rows = self.db.execute(
+            select(
+                SourceClassification.classification_id,
+                func.count(OfferTodayKeywordEntry.id),
+            )
+            .join(
+                SourceClassification,
+                SourceClassification.id
+                == OfferTodayKeywordEntry.source_classification_id,
+            )
+            .where(OfferTodayKeywordEntry.enabled.is_(True))
+            .group_by(SourceClassification.classification_id)
+        ).all()
+        return {
+            str(classification_id): int(count or 0)
+            for classification_id, count in sorted(rows)
         }
 
     def catalog_fingerprint(self, *, for_update: bool = False) -> str:

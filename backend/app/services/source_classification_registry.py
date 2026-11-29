@@ -11,6 +11,7 @@ from app.models.source_classification import SourceClassification
 from app.source_classifications.adapters import (
     CTgoodjobsSourceClassificationAdapter,
     JobsDBSourceClassificationAdapter,
+    LinkedInSourceClassificationAdapter,
     OfferTodaySourceClassificationAdapter,
     SeekSourceClassificationAdapter,
     SourceClassificationAdapter,
@@ -278,6 +279,7 @@ def build_source_classification_adapters() -> dict[str, SourceClassificationAdap
         SeekSourceClassificationAdapter(JOBSTREET_SG_CONFIG),
         CTgoodjobsSourceClassificationAdapter(),
         OfferTodaySourceClassificationAdapter(live_discovery=True),
+        LinkedInSourceClassificationAdapter(),
     )
     return {adapter.source_site: adapter for adapter in adapters}
 

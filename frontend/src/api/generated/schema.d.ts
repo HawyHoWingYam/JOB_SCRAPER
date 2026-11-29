@@ -499,7 +499,7 @@ export interface paths {
         put?: never;
         /**
          * Create Company Enrichment Run
-         * @description Create or resume a persisted company enrichment run.
+         * @description Create or resume a persisted company enrichment run via Prefect one-way.
          */
         post: operations["create_company_enrichment_run_api_companies_enrichment_runs_post"];
         delete?: never;
@@ -1225,6 +1225,160 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/leads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Leads */
+        get: operations["list_leads_api_leads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/leads/{lead_id}/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Dismiss Lead */
+        post: operations["dismiss_lead_api_leads__lead_id__dismiss_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/leads/{lead_id}/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Promote Lead */
+        post: operations["promote_lead_api_leads__lead_id__promote_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/linkedin-keyword-packs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Linkedin Keyword Packs */
+        get: operations["list_linkedin_keyword_packs_api_linkedin_keyword_packs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/linkedin-keyword-packs/csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Export Linkedin Keyword Packs Csv */
+        get: operations["export_linkedin_keyword_packs_csv_api_linkedin_keyword_packs_csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/linkedin-keyword-packs/csv/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Linkedin Keyword Packs Csv */
+        post: operations["confirm_linkedin_keyword_packs_csv_api_linkedin_keyword_packs_csv_confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/linkedin-keyword-packs/csv/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Linkedin Keyword Packs Csv */
+        post: operations["preview_linkedin_keyword_packs_csv_api_linkedin_keyword_packs_csv_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/linkedin-keyword-packs/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Linkedin Keyword Pack Entry */
+        post: operations["create_linkedin_keyword_pack_entry_api_linkedin_keyword_packs_entries_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/linkedin-keyword-packs/entries/{entry_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Linkedin Keyword Pack Entry */
+        delete: operations["delete_linkedin_keyword_pack_entry_api_linkedin_keyword_packs_entries__entry_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Linkedin Keyword Pack Entry */
+        patch: operations["update_linkedin_keyword_pack_entry_api_linkedin_keyword_packs_entries__entry_id__patch"];
+        trace?: never;
+    };
     "/api/offertoday-keyword-packs": {
         parameters: {
             query?: never;
@@ -1291,6 +1445,41 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/offertoday-keyword-packs/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Keyword Pack Entry */
+        post: operations["create_keyword_pack_entry_api_offertoday_keyword_packs_entries_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/offertoday-keyword-packs/entries/{entry_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Keyword Pack Entry */
+        delete: operations["delete_keyword_pack_entry_api_offertoday_keyword_packs_entries__entry_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Keyword Pack Entry */
+        patch: operations["update_keyword_pack_entry_api_offertoday_keyword_packs_entries__entry_id__patch"];
         trace?: never;
     };
     "/api/recommendations/jobs": {
@@ -1382,6 +1571,23 @@ export interface paths {
         put?: never;
         /** Test Ai Settings Profile */
         post: operations["test_ai_settings_profile_api_settings_ai_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/proxy-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Proxy Policy Settings */
+        get: operations["get_proxy_policy_settings_api_settings_proxy_policy_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1587,6 +1793,8 @@ export interface components {
             anthropic_base_url?: string | null;
             /** Anthropic Model */
             anthropic_model?: string | null;
+            /** Auto Promote High Confidence Leads */
+            auto_promote_high_confidence_leads?: boolean | null;
             /** Company Ai Enrichment Run Concurrency */
             company_ai_enrichment_run_concurrency?: number | null;
             /** Company Anthropic Api Key */
@@ -1663,26 +1871,12 @@ export interface components {
             source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
         };
         /** AutomationConfigurationV1 */
-        "AutomationConfigurationV1-Input": {
+        AutomationConfigurationV1: {
             /** Cron Expression */
             cron_expression: string;
             /** Description */
             description?: string | null;
-            detail_settings?: components["schemas"]["DetailSettingsV1-Input"] | null;
-            listing_settings?: components["schemas"]["ListingSettingsV1"] | null;
-            /** Name */
-            name: string;
-            scope: components["schemas"]["AuthoredCrawlScopeV1"];
-            /** Timezone */
-            timezone: string;
-        };
-        /** AutomationConfigurationV1 */
-        "AutomationConfigurationV1-Output": {
-            /** Cron Expression */
-            cron_expression: string;
-            /** Description */
-            description?: string | null;
-            detail_settings?: components["schemas"]["DetailSettingsV1-Output"] | null;
+            detail_settings?: components["schemas"]["DetailSettingsV1"] | null;
             listing_settings?: components["schemas"]["ListingSettingsV1"] | null;
             /** Name */
             name: string;
@@ -1692,7 +1886,7 @@ export interface components {
         };
         /** AutomationCreateRequestV1 */
         AutomationCreateRequestV1: {
-            configuration: components["schemas"]["AutomationConfigurationV1-Input"];
+            configuration: components["schemas"]["AutomationConfigurationV1"];
             /**
              * Initial State
              * @default paused
@@ -1816,7 +2010,7 @@ export interface components {
         AutomationReviewRequestV1: {
             /** Automation Id */
             automation_id?: string | null;
-            configuration: components["schemas"]["AutomationConfigurationV1-Input"];
+            configuration: components["schemas"]["AutomationConfigurationV1"];
         };
         /** AutomationReviewV1 */
         AutomationReviewV1: {
@@ -1918,7 +2112,7 @@ export interface components {
              * Format: uuid
              */
             automation_id: string;
-            configuration: components["schemas"]["AutomationConfigurationV1-Output"];
+            configuration: components["schemas"]["AutomationConfigurationV1"];
             /**
              * Lifecycle State
              * @enum {string}
@@ -1928,7 +2122,7 @@ export interface components {
         };
         /** AutomationUpdateRequestV1 */
         AutomationUpdateRequestV1: {
-            configuration: components["schemas"]["AutomationConfigurationV1-Input"];
+            configuration: components["schemas"]["AutomationConfigurationV1"];
             /** Review Fingerprint */
             review_fingerprint: string;
         };
@@ -2088,6 +2282,12 @@ export interface components {
          * @description Options for a persisted global Company Enrichment run.
          */
         CompanyEnrichmentRunRequest: {
+            /**
+             * Execution Mode
+             * @default interactive
+             * @enum {string}
+             */
+            execution_mode: "interactive" | "batch";
             /**
              * Mode
              * @default generate_missing
@@ -2390,6 +2590,10 @@ export interface components {
             metrics: {
                 [key: string]: unknown;
             } | null;
+            /** Prefect Flow Run Id */
+            prefect_flow_run_id?: string | null;
+            /** Prefect Ui Url */
+            prefect_ui_url?: string | null;
             /**
              * Queued At
              * Format: date-time
@@ -2617,6 +2821,12 @@ export interface components {
              * @default false
              */
             all_pending_acknowledged: boolean;
+            /**
+             * Execution Mode
+             * @default interactive
+             * @enum {string}
+             */
+            execution_mode: "interactive" | "batch";
             filters?: components["schemas"]["PendingSelectionScopeSchema"];
             /**
              * Limit
@@ -2737,20 +2947,7 @@ export interface components {
             interval_min_seconds: number;
         };
         /** DetailSettingsV1 */
-        "DetailSettingsV1-Input": {
-            /** Backlog Scope */
-            backlog_scope: components["schemas"]["SourceBacklogScopeV1"] | components["schemas"]["CrawlScopeBacklogScopeV1"] | components["schemas"]["ListingBatchBacklogScopeV1"];
-            backlog_snapshot?: components["schemas"]["DetailBacklogSnapshotV1"] | null;
-            /**
-             * Crawl Mode
-             * @enum {string}
-             */
-            crawl_mode: "headless" | "headed";
-            /** Limit */
-            limit: components["schemas"]["EntireSnapshotDetailLimitV1"] | components["schemas"]["StopAfterDetailLimitV1"];
-        };
-        /** DetailSettingsV1 */
-        "DetailSettingsV1-Output": {
+        DetailSettingsV1: {
             /** Backlog Scope */
             backlog_scope: components["schemas"]["SourceBacklogScopeV1"] | components["schemas"]["CrawlScopeBacklogScopeV1"] | components["schemas"]["ListingBatchBacklogScopeV1"];
             backlog_snapshot?: components["schemas"]["DetailBacklogSnapshotV1"] | null;
@@ -2823,7 +3020,7 @@ export interface components {
              * @enum {string}
              */
             crawl_phase: "listing" | "detail";
-            detail_settings?: components["schemas"]["DetailSettingsV1-Output"] | null;
+            detail_settings?: components["schemas"]["DetailSettingsV1"] | null;
             listing_settings?: components["schemas"]["ListingSettingsV1"] | null;
             resolved_scope: components["schemas"]["ResolvedRunScopeV1"];
             /**
@@ -3004,6 +3201,12 @@ export interface components {
              */
             all_pending_acknowledged: boolean;
             /**
+             * Execution Mode
+             * @default interactive
+             * @enum {string}
+             */
+            execution_mode: "interactive" | "batch";
+            /**
              * Limit
              * @default 100
              */
@@ -3049,6 +3252,22 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /**
+         * HiringContactEvidenceSchema
+         * @description Structured poster & application-CTA evidence for promoted social_post Jobs (ADR-0013).
+         */
+        HiringContactEvidenceSchema: {
+            /** Application Cta */
+            application_cta?: string | null;
+            /** Author Headline */
+            author_headline?: string | null;
+            /** Author Name */
+            author_name?: string | null;
+            /** Author Profile Url */
+            author_profile_url?: string | null;
+            /** Post Url */
+            post_url?: string | null;
         };
         /**
          * JobCreateSchema
@@ -3151,6 +3370,7 @@ export interface components {
             experience_summary?: string | null;
             /** Expiry Date */
             expiry_date?: string | null;
+            hiring_contact_evidence?: components["schemas"]["HiringContactEvidenceSchema"] | null;
             /**
              * Id
              * Format: uuid
@@ -3412,7 +3632,7 @@ export interface components {
              * @enum {string}
              */
             retrieval_mode: "lexical" | "semantic" | "hybrid";
-            scope: components["schemas"]["JobSearchScopeSchema-Input"];
+            scope: components["schemas"]["JobSearchScopeSchema"];
         };
         /** JobSearchFacetsSchema */
         JobSearchFacetsSchema: {
@@ -3498,7 +3718,7 @@ export interface components {
             /** Source Classification Ids */
             source_classification_ids?: string[] | null;
             /** Source Site */
-            source_site?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "manual") | null;
+            source_site?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "manual" | "social_post") | null;
             /** Technology Ids */
             technology_ids?: string[] | null;
         };
@@ -3548,14 +3768,14 @@ export interface components {
              * @enum {string}
              */
             retrieval_mode: "lexical" | "semantic" | "hybrid";
-            scope: components["schemas"]["JobSearchScopeSchema-Input"];
+            scope: components["schemas"]["JobSearchScopeSchema"];
         };
         /**
          * JobSearchResponse
          * @description Paginated Job Browser response contract.
          */
         JobSearchResponse: {
-            applied_scope?: components["schemas"]["JobSearchScopeSchema-Output"] | null;
+            applied_scope?: components["schemas"]["JobSearchScopeSchema"] | null;
             /**
              * Export Max Rows
              * @default 10000
@@ -3586,12 +3806,7 @@ export interface components {
             total_pages: number;
         };
         /** JobSearchScopeSchema */
-        "JobSearchScopeSchema-Input": {
-            /** Layers */
-            layers?: components["schemas"]["JobSearchLayerSchema"][];
-        };
-        /** JobSearchScopeSchema */
-        "JobSearchScopeSchema-Output": {
+        JobSearchScopeSchema: {
             /** Layers */
             layers?: components["schemas"]["JobSearchLayerSchema"][];
         };
@@ -3671,6 +3886,251 @@ export interface components {
         JobsDBQueryTargetParametersV1: {
             /** Native Id */
             native_id: number;
+        };
+        /** LeadDismissRequestSchema */
+        LeadDismissRequestSchema: {
+            /** Reason */
+            reason?: string | null;
+        };
+        /** LeadDismissResponseSchema */
+        LeadDismissResponseSchema: {
+            lead: components["schemas"]["SocialHiringLeadItemSchema"];
+        };
+        /** LeadListResponseSchema */
+        LeadListResponseSchema: {
+            /** Auto Promote High Confidence Leads */
+            auto_promote_high_confidence_leads: boolean;
+            /** Counts By Status */
+            counts_by_status: {
+                [key: string]: number;
+            };
+            /** Items */
+            items: components["schemas"]["SocialHiringLeadItemSchema"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+        };
+        /**
+         * LeadPromoteRequestSchema
+         * @description Optional operator edits applied on promotion. Only edited fields lock as facts.
+         */
+        LeadPromoteRequestSchema: {
+            /** Application Cta */
+            application_cta?: string | null;
+            /** Company Name */
+            company_name?: string | null;
+            /** Country Code */
+            country_code?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Employment Type Codes */
+            employment_type_codes?: string[] | null;
+            /** Experience Max Years */
+            experience_max_years?: number | null;
+            /** Experience Min Years */
+            experience_min_years?: number | null;
+            /** Location */
+            location?: string | null;
+            /** Matched Canonical Employer Id */
+            matched_canonical_employer_id?: string | null;
+            /** Matched Company Id */
+            matched_company_id?: string | null;
+            /** Salary Currency */
+            salary_currency?: string | null;
+            /** Salary Max */
+            salary_max?: number | null;
+            /** Salary Min */
+            salary_min?: number | null;
+            /** Salary Range */
+            salary_range?: string | null;
+            /** Title */
+            title?: string | null;
+        };
+        /** LeadPromoteResponseSchema */
+        LeadPromoteResponseSchema: {
+            /**
+             * Already Promoted
+             * @default false
+             */
+            already_promoted: boolean;
+            job: components["schemas"]["JobDetailSchema"];
+            lead: components["schemas"]["SocialHiringLeadItemSchema"];
+            /** Operator Authored Fields */
+            operator_authored_fields: string[];
+        };
+        /** LinkedInKeywordCsvConfirmRequestV1 */
+        LinkedInKeywordCsvConfirmRequestV1: {
+            /** Confirmation Token */
+            confirmation_token: string;
+            /** Csv Hash */
+            csv_hash: string;
+        };
+        /** LinkedInKeywordCsvConfirmV1 */
+        LinkedInKeywordCsvConfirmV1: {
+            /** Added */
+            added: number;
+            /** Csv Hash */
+            csv_hash: string;
+            /** Disabled */
+            disabled: number;
+            /** Resulting Enabled Counts */
+            resulting_enabled_counts: {
+                [key: string]: number;
+            };
+            /** Updated */
+            updated: number;
+        };
+        /** LinkedInKeywordCsvPreviewRequestV1 */
+        LinkedInKeywordCsvPreviewRequestV1: {
+            /** Csv Content */
+            csv_content: string;
+        };
+        /** LinkedInKeywordCsvPreviewV1 */
+        LinkedInKeywordCsvPreviewV1: {
+            /** Confirmation Token */
+            confirmation_token?: string | null;
+            /** Csv Hash */
+            csv_hash: string;
+            /** Diff */
+            diff: {
+                [key: string]: unknown;
+            }[];
+            /** Errors */
+            errors: {
+                [key: string]: unknown;
+            }[];
+            /** Expires At */
+            expires_at?: string | null;
+            /** Resulting Enabled Counts */
+            resulting_enabled_counts: {
+                [key: string]: number;
+            };
+            /** Valid */
+            valid: boolean;
+            /** Warnings */
+            warnings: {
+                [key: string]: unknown;
+            }[];
+            /** Workload Impact */
+            workload_impact: {
+                [key: string]: unknown;
+            };
+        };
+        /** LinkedInKeywordEntryCreateRequestV1 */
+        LinkedInKeywordEntryCreateRequestV1: {
+            /** Classification Id */
+            classification_id: string;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Keyword */
+            keyword: string;
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+        };
+        /** LinkedInKeywordEntryUpdateRequestV1 */
+        LinkedInKeywordEntryUpdateRequestV1: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Keyword */
+            keyword?: string | null;
+            /** Notes */
+            notes?: string | null;
+        };
+        /** LinkedInKeywordEntryV1 */
+        LinkedInKeywordEntryV1: {
+            /** Classification Id */
+            classification_id: string;
+            /** Classification Label */
+            classification_label: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Id */
+            id: string;
+            /** Keyword */
+            keyword: string;
+            /** Last Duplicate Rate */
+            last_duplicate_rate?: number | null;
+            /** Last New Job Ids */
+            last_new_job_ids?: number | null;
+            /** Last Run At */
+            last_run_at?: string | null;
+            /** Normalized Keyword */
+            normalized_keyword: string;
+            /** Notes */
+            notes: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** LinkedInKeywordInlineMutationV1 */
+        LinkedInKeywordInlineMutationV1: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "add" | "update" | "disable" | "delete";
+            /** Catalog Fingerprint */
+            catalog_fingerprint: string;
+            /** Deleted Entry Id */
+            deleted_entry_id?: string | null;
+            /** Enabled Counts */
+            enabled_counts: {
+                [key: string]: number;
+            };
+            entry?: components["schemas"]["LinkedInKeywordEntryV1"] | null;
+            /** Mutation Hash */
+            mutation_hash: string;
+        };
+        /** LinkedInKeywordPackListV1 */
+        LinkedInKeywordPackListV1: {
+            /** Catalog Fingerprint */
+            catalog_fingerprint: string;
+            /** Catalog Updated At */
+            catalog_updated_at?: string | null;
+            /** Enabled Counts */
+            enabled_counts: {
+                [key: string]: number;
+            };
+            /** Items */
+            items: components["schemas"]["LinkedInKeywordEntryV1"][];
+        };
+        /** LinkedInQueryTargetParametersV1 */
+        LinkedInQueryTargetParametersV1: {
+            /**
+             * Country Code
+             * @default HK
+             * @enum {string}
+             */
+            country_code: "HK" | "SG";
+            /** Function Code */
+            function_code: string;
+            /**
+             * Geo Id
+             * @default 103291313
+             */
+            geo_id: string;
+            /**
+             * Keyword
+             * @default
+             */
+            keyword: string;
+            /** Keyword Catalog Fingerprint */
+            keyword_catalog_fingerprint?: string | null;
+            /** Normalized Keyword */
+            normalized_keyword?: string | null;
+            /** Time Range */
+            time_range?: string | null;
         };
         /** ListingBatchBacklogScopeV1 */
         ListingBatchBacklogScopeV1: {
@@ -3936,6 +4396,32 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** OfferTodayKeywordEntryCreateRequestV1 */
+        OfferTodayKeywordEntryCreateRequestV1: {
+            /** Classification Id */
+            classification_id: string;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Keyword */
+            keyword: string;
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+        };
+        /** OfferTodayKeywordEntryUpdateRequestV1 */
+        OfferTodayKeywordEntryUpdateRequestV1: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Keyword */
+            keyword?: string | null;
+            /** Notes */
+            notes?: string | null;
+        };
         /** OfferTodayKeywordEntryV1 */
         OfferTodayKeywordEntryV1: {
             /** Classification Id */
@@ -3963,6 +4449,25 @@ export interface components {
              * Format: date-time
              */
             updated_at: string;
+        };
+        /** OfferTodayKeywordInlineMutationV1 */
+        OfferTodayKeywordInlineMutationV1: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "add" | "update" | "disable" | "delete";
+            /** Catalog Fingerprint */
+            catalog_fingerprint: string;
+            /** Deleted Entry Id */
+            deleted_entry_id?: string | null;
+            /** Enabled Counts */
+            enabled_counts: {
+                [key: string]: number;
+            };
+            entry?: components["schemas"]["OfferTodayKeywordEntryV1"] | null;
+            /** Mutation Hash */
+            mutation_hash: string;
         };
         /** OfferTodayKeywordPackListV1 */
         OfferTodayKeywordPackListV1: {
@@ -4024,7 +4529,7 @@ export interface components {
          * @description Operator-authored configuration reviewed into one immutable run.
          */
         OneOffRunV1: {
-            detail_settings?: components["schemas"]["DetailSettingsV1-Input"] | null;
+            detail_settings?: components["schemas"]["DetailSettingsV1"] | null;
             /**
              * Kind
              * @default one_off
@@ -4075,7 +4580,7 @@ export interface components {
             /** Classification Id */
             classification_id: string;
             /** Parameters */
-            parameters: components["schemas"]["JobsDBQueryTargetParametersV1"] | components["schemas"]["CTgoodjobsQueryTargetParametersV1"] | components["schemas"]["OfferTodayQueryTargetParametersV1"] | components["schemas"]["OfferTodayKeywordQueryTargetParametersV1"] | components["schemas"]["OfferTodayAdaptiveQueryTargetParametersV1"];
+            parameters: components["schemas"]["JobsDBQueryTargetParametersV1"] | components["schemas"]["CTgoodjobsQueryTargetParametersV1"] | components["schemas"]["OfferTodayQueryTargetParametersV1"] | components["schemas"]["OfferTodayKeywordQueryTargetParametersV1"] | components["schemas"]["OfferTodayAdaptiveQueryTargetParametersV1"] | components["schemas"]["LinkedInQueryTargetParametersV1"];
             /** Query Target Fingerprint */
             query_target_fingerprint: string;
         };
@@ -4260,6 +4765,88 @@ export interface components {
             node_key: string;
             /** Query Semantics Hash */
             query_semantics_hash: string;
+        };
+        /** SocialHiringLeadItemSchema */
+        SocialHiringLeadItemSchema: {
+            /** Activity Urn */
+            activity_urn: string;
+            /**
+             * Auto Promoted
+             * @default false
+             */
+            auto_promoted: boolean;
+            /** Company Name */
+            company_name?: string | null;
+            /** Confidence */
+            confidence: number;
+            /** Country Code */
+            country_code?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Description */
+            description?: string | null;
+            /** Employment Type Codes */
+            employment_type_codes?: string[];
+            /** Experience Max Years */
+            experience_max_years?: number | null;
+            /** Experience Min Years */
+            experience_min_years?: number | null;
+            hiring_contact_evidence: components["schemas"]["HiringContactEvidenceSchema"];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Location */
+            location?: string | null;
+            /** Matched Canonical Employer Id */
+            matched_canonical_employer_id?: string | null;
+            /** Matched Company Id */
+            matched_company_id?: string | null;
+            /** Matched Employer Kind */
+            matched_employer_kind?: ("direct" | "agency") | null;
+            /** Matched Employer Name */
+            matched_employer_name?: string | null;
+            /** Operator Edited Fields */
+            operator_edited_fields?: string[];
+            /**
+             * Post Id
+             * Format: uuid
+             */
+            post_id: string;
+            /** Promoted Job Id */
+            promoted_job_id?: string | null;
+            /** Provider */
+            provider: string;
+            /** Published At */
+            published_at?: string | null;
+            /** Reviewed At */
+            reviewed_at?: string | null;
+            /** Role Index */
+            role_index: number;
+            /** Salary Currency */
+            salary_currency?: string | null;
+            /** Salary Max */
+            salary_max?: number | null;
+            /** Salary Min */
+            salary_min?: number | null;
+            /** Salary Range */
+            salary_range?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending_review" | "promoted" | "dismissed";
+            /** Title */
+            title: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /** SourceBacklogScopeV1 */
         SourceBacklogScopeV1: {
@@ -6467,7 +7054,7 @@ export interface operations {
                 /** @description Full-text search query */
                 q?: string | null;
                 /** @description Filter by job source site */
-                source_site?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "manual" | "") | null;
+                source_site?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "manual" | "social_post" | "") | null;
                 /** @description Filter by two-letter country code (e.g. HK, SG) */
                 country_code?: string | null;
                 /** @description Filter by employer kind (direct or agency) */
@@ -6708,6 +7295,319 @@ export interface operations {
             };
         };
     };
+    list_leads_api_leads_get: {
+        parameters: {
+            query?: {
+                /** @description Filter leads by triage status */
+                status?: ("pending_review" | "promoted" | "dismissed") | null;
+                /** @description Filter leads by two-letter country code (e.g. HK, SG) */
+                country_code?: string | null;
+                /** @description Minimum extraction confidence */
+                min_confidence?: number | null;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadListResponseSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    dismiss_lead_api_leads__lead_id__dismiss_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lead_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["LeadDismissRequestSchema"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadDismissResponseSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    promote_lead_api_leads__lead_id__promote_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                lead_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["LeadPromoteRequestSchema"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeadPromoteResponseSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_linkedin_keyword_packs_api_linkedin_keyword_packs_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkedInKeywordPackListV1"];
+                };
+            };
+        };
+    };
+    export_linkedin_keyword_packs_csv_api_linkedin_keyword_packs_csv_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+        };
+    };
+    confirm_linkedin_keyword_packs_csv_api_linkedin_keyword_packs_csv_confirm_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkedInKeywordCsvConfirmRequestV1"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkedInKeywordCsvConfirmV1"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_linkedin_keyword_packs_csv_api_linkedin_keyword_packs_csv_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkedInKeywordCsvPreviewRequestV1"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkedInKeywordCsvPreviewV1"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_linkedin_keyword_pack_entry_api_linkedin_keyword_packs_entries_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkedInKeywordEntryCreateRequestV1"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkedInKeywordInlineMutationV1"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_linkedin_keyword_pack_entry_api_linkedin_keyword_packs_entries__entry_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkedInKeywordInlineMutationV1"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_linkedin_keyword_pack_entry_api_linkedin_keyword_packs_entries__entry_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LinkedInKeywordEntryUpdateRequestV1"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkedInKeywordInlineMutationV1"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_keyword_packs_api_offertoday_keyword_packs_get: {
         parameters: {
             query?: never;
@@ -6801,6 +7701,105 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OfferTodayKeywordCsvPreviewV1"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_keyword_pack_entry_api_offertoday_keyword_packs_entries_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OfferTodayKeywordEntryCreateRequestV1"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferTodayKeywordInlineMutationV1"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_keyword_pack_entry_api_offertoday_keyword_packs_entries__entry_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferTodayKeywordInlineMutationV1"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_keyword_pack_entry_api_offertoday_keyword_packs_entries__entry_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                entry_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OfferTodayKeywordEntryUpdateRequestV1"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfferTodayKeywordInlineMutationV1"];
                 };
             };
             /** @description Validation Error */
@@ -6979,6 +7978,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_proxy_policy_settings_api_settings_proxy_policy_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
         };

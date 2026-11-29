@@ -66,6 +66,17 @@
             ],
             "title": "Anthropic Model"
           },
+          "auto_promote_high_confidence_leads": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Promote High Confidence Leads"
+          },
           "company_ai_enrichment_run_concurrency": {
             "anyOf": [
               {
@@ -412,7 +423,7 @@
         "title": "AuthoredCrawlScopeV1",
         "type": "object"
       },
-      "AutomationConfigurationV1-Input": {
+      "AutomationConfigurationV1": {
         "additionalProperties": false,
         "properties": {
           "cron_expression": {
@@ -436,73 +447,7 @@
           "detail_settings": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/DetailSettingsV1-Input"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "listing_settings": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ListingSettingsV1"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "name": {
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Name",
-            "type": "string"
-          },
-          "scope": {
-            "$ref": "#/components/schemas/AuthoredCrawlScopeV1"
-          },
-          "timezone": {
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Timezone",
-            "type": "string"
-          }
-        },
-        "required": [
-          "name",
-          "cron_expression",
-          "timezone",
-          "scope"
-        ],
-        "title": "AutomationConfigurationV1",
-        "type": "object"
-      },
-      "AutomationConfigurationV1-Output": {
-        "additionalProperties": false,
-        "properties": {
-          "cron_expression": {
-            "maxLength": 100,
-            "minLength": 9,
-            "title": "Cron Expression",
-            "type": "string"
-          },
-          "description": {
-            "anyOf": [
-              {
-                "maxLength": 5000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Description"
-          },
-          "detail_settings": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DetailSettingsV1-Output"
+                "$ref": "#/components/schemas/DetailSettingsV1"
               },
               {
                 "type": "null"
@@ -548,7 +493,7 @@
         "additionalProperties": false,
         "properties": {
           "configuration": {
-            "$ref": "#/components/schemas/AutomationConfigurationV1-Input"
+            "$ref": "#/components/schemas/AutomationConfigurationV1"
           },
           "initial_state": {
             "default": "paused",
@@ -917,7 +862,7 @@
             "title": "Automation Id"
           },
           "configuration": {
-            "$ref": "#/components/schemas/AutomationConfigurationV1-Input"
+            "$ref": "#/components/schemas/AutomationConfigurationV1"
           }
         },
         "required": [
@@ -1248,7 +1193,7 @@
             "type": "string"
           },
           "configuration": {
-            "$ref": "#/components/schemas/AutomationConfigurationV1-Output"
+            "$ref": "#/components/schemas/AutomationConfigurationV1"
           },
           "lifecycle_state": {
             "enum": [
@@ -1283,7 +1228,7 @@
         "additionalProperties": false,
         "properties": {
           "configuration": {
-            "$ref": "#/components/schemas/AutomationConfigurationV1-Input"
+            "$ref": "#/components/schemas/AutomationConfigurationV1"
           },
           "review_fingerprint": {
             "pattern": "^[0-9a-f]{64}$",
@@ -1740,6 +1685,15 @@
         "additionalProperties": false,
         "description": "Options for a persisted global Company Enrichment run.",
         "properties": {
+          "execution_mode": {
+            "default": "interactive",
+            "enum": [
+              "interactive",
+              "batch"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
           "mode": {
             "default": "generate_missing",
             "pattern": "^(generate_missing|regenerate_existing)$",
@@ -2545,6 +2499,28 @@
             ],
             "title": "Metrics"
           },
+          "prefect_flow_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefect Flow Run Id"
+          },
+          "prefect_ui_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefect Ui Url"
+          },
           "queued_at": {
             "format": "date-time",
             "title": "Queued At",
@@ -3333,6 +3309,15 @@
             "title": "All Pending Acknowledged",
             "type": "boolean"
           },
+          "execution_mode": {
+            "default": "interactive",
+            "enum": [
+              "interactive",
+              "batch"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
           "filters": {
             "$ref": "#/components/schemas/PendingSelectionScopeSchema"
           },
@@ -3642,77 +3627,7 @@
         "title": "DetailPacingConfig",
         "type": "object"
       },
-      "DetailSettingsV1-Input": {
-        "additionalProperties": false,
-        "properties": {
-          "backlog_scope": {
-            "discriminator": {
-              "mapping": {
-                "crawl_scope": "#/components/schemas/CrawlScopeBacklogScopeV1",
-                "listing_batch": "#/components/schemas/ListingBatchBacklogScopeV1",
-                "source_backlog": "#/components/schemas/SourceBacklogScopeV1"
-              },
-              "propertyName": "kind"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/SourceBacklogScopeV1"
-              },
-              {
-                "$ref": "#/components/schemas/CrawlScopeBacklogScopeV1"
-              },
-              {
-                "$ref": "#/components/schemas/ListingBatchBacklogScopeV1"
-              }
-            ],
-            "title": "Backlog Scope"
-          },
-          "backlog_snapshot": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DetailBacklogSnapshotV1"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "crawl_mode": {
-            "enum": [
-              "headless",
-              "headed"
-            ],
-            "title": "Crawl Mode",
-            "type": "string"
-          },
-          "limit": {
-            "discriminator": {
-              "mapping": {
-                "entire_snapshot": "#/components/schemas/EntireSnapshotDetailLimitV1",
-                "stop_after": "#/components/schemas/StopAfterDetailLimitV1"
-              },
-              "propertyName": "kind"
-            },
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/EntireSnapshotDetailLimitV1"
-              },
-              {
-                "$ref": "#/components/schemas/StopAfterDetailLimitV1"
-              }
-            ],
-            "title": "Limit"
-          }
-        },
-        "required": [
-          "crawl_mode",
-          "backlog_scope",
-          "limit"
-        ],
-        "title": "DetailSettingsV1",
-        "type": "object"
-      },
-      "DetailSettingsV1-Output": {
+      "DetailSettingsV1": {
         "additionalProperties": false,
         "properties": {
           "backlog_scope": {
@@ -3948,7 +3863,7 @@
           "detail_settings": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/DetailSettingsV1-Output"
+                "$ref": "#/components/schemas/DetailSettingsV1"
               },
               {
                 "type": "null"
@@ -4539,6 +4454,15 @@
             "title": "All Pending Acknowledged",
             "type": "boolean"
           },
+          "execution_mode": {
+            "default": "interactive",
+            "enum": [
+              "interactive",
+              "batch"
+            ],
+            "title": "Execution Mode",
+            "type": "string"
+          },
           "limit": {
             "default": 100,
             "maximum": 5000.0,
@@ -4651,6 +4575,68 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HiringContactEvidenceSchema": {
+        "description": "Structured poster & application-CTA evidence for promoted social_post Jobs (ADR-0013).",
+        "properties": {
+          "application_cta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Application Cta"
+          },
+          "author_headline": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Headline"
+          },
+          "author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Name"
+          },
+          "author_profile_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author Profile Url"
+          },
+          "post_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Post Url"
+          }
+        },
+        "title": "HiringContactEvidenceSchema",
         "type": "object"
       },
       "JobCreateSchema": {
@@ -5037,6 +5023,16 @@
               }
             ],
             "title": "Expiry Date"
+          },
+          "hiring_contact_evidence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HiringContactEvidenceSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "format": "uuid",
@@ -5897,7 +5893,7 @@
             "type": "string"
           },
           "scope": {
-            "$ref": "#/components/schemas/JobSearchScopeSchema-Input"
+            "$ref": "#/components/schemas/JobSearchScopeSchema"
           }
         },
         "required": [
@@ -6241,7 +6237,8 @@
                   "ctgoodjobs",
                   "offertoday",
                   "linkedin",
-                  "manual"
+                  "manual",
+                  "social_post"
                 ],
                 "type": "string"
               },
@@ -6344,7 +6341,7 @@
             "type": "string"
           },
           "scope": {
-            "$ref": "#/components/schemas/JobSearchScopeSchema-Input"
+            "$ref": "#/components/schemas/JobSearchScopeSchema"
           }
         },
         "required": [
@@ -6359,7 +6356,7 @@
           "applied_scope": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/JobSearchScopeSchema-Output"
+                "$ref": "#/components/schemas/JobSearchScopeSchema"
               },
               {
                 "type": "null"
@@ -6467,20 +6464,7 @@
         "title": "JobSearchResponse",
         "type": "object"
       },
-      "JobSearchScopeSchema-Input": {
-        "properties": {
-          "layers": {
-            "items": {
-              "$ref": "#/components/schemas/JobSearchLayerSchema"
-            },
-            "title": "Layers",
-            "type": "array"
-          }
-        },
-        "title": "JobSearchScopeSchema",
-        "type": "object"
-      },
-      "JobSearchScopeSchema-Output": {
+      "JobSearchScopeSchema": {
         "properties": {
           "layers": {
             "items": {
@@ -6823,6 +6807,793 @@
           "native_id"
         ],
         "title": "JobsDBQueryTargetParametersV1",
+        "type": "object"
+      },
+      "LeadDismissRequestSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "title": "LeadDismissRequestSchema",
+        "type": "object"
+      },
+      "LeadDismissResponseSchema": {
+        "properties": {
+          "lead": {
+            "$ref": "#/components/schemas/SocialHiringLeadItemSchema"
+          }
+        },
+        "required": [
+          "lead"
+        ],
+        "title": "LeadDismissResponseSchema",
+        "type": "object"
+      },
+      "LeadListResponseSchema": {
+        "properties": {
+          "auto_promote_high_confidence_leads": {
+            "title": "Auto Promote High Confidence Leads",
+            "type": "boolean"
+          },
+          "counts_by_status": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Counts By Status",
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SocialHiringLeadItemSchema"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "page_size": {
+            "minimum": 1.0,
+            "title": "Page Size",
+            "type": "integer"
+          },
+          "total": {
+            "minimum": 0.0,
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size",
+          "counts_by_status",
+          "auto_promote_high_confidence_leads"
+        ],
+        "title": "LeadListResponseSchema",
+        "type": "object"
+      },
+      "LeadPromoteRequestSchema": {
+        "additionalProperties": false,
+        "description": "Optional operator edits applied on promotion. Only edited fields lock as facts.",
+        "properties": {
+          "application_cta": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Application Cta"
+          },
+          "company_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Name"
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "employment_type_codes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Employment Type Codes"
+          },
+          "experience_max_years": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experience Max Years"
+          },
+          "experience_min_years": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experience Min Years"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "matched_canonical_employer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Canonical Employer Id"
+          },
+          "matched_company_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Company Id"
+          },
+          "salary_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary Currency"
+          },
+          "salary_max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary Max"
+          },
+          "salary_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary Min"
+          },
+          "salary_range": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary Range"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "title": "LeadPromoteRequestSchema",
+        "type": "object"
+      },
+      "LeadPromoteResponseSchema": {
+        "properties": {
+          "already_promoted": {
+            "default": false,
+            "title": "Already Promoted",
+            "type": "boolean"
+          },
+          "job": {
+            "$ref": "#/components/schemas/JobDetailSchema"
+          },
+          "lead": {
+            "$ref": "#/components/schemas/SocialHiringLeadItemSchema"
+          },
+          "operator_authored_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Operator Authored Fields",
+            "type": "array"
+          }
+        },
+        "required": [
+          "lead",
+          "job",
+          "operator_authored_fields"
+        ],
+        "title": "LeadPromoteResponseSchema",
+        "type": "object"
+      },
+      "LinkedInKeywordCsvConfirmRequestV1": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmation_token": {
+            "minLength": 20,
+            "title": "Confirmation Token",
+            "type": "string"
+          },
+          "csv_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Csv Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirmation_token",
+          "csv_hash"
+        ],
+        "title": "LinkedInKeywordCsvConfirmRequestV1",
+        "type": "object"
+      },
+      "LinkedInKeywordCsvConfirmV1": {
+        "additionalProperties": false,
+        "properties": {
+          "added": {
+            "minimum": 0.0,
+            "title": "Added",
+            "type": "integer"
+          },
+          "csv_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Csv Hash",
+            "type": "string"
+          },
+          "disabled": {
+            "minimum": 0.0,
+            "title": "Disabled",
+            "type": "integer"
+          },
+          "resulting_enabled_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Resulting Enabled Counts",
+            "type": "object"
+          },
+          "updated": {
+            "minimum": 0.0,
+            "title": "Updated",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "added",
+          "updated",
+          "disabled",
+          "csv_hash",
+          "resulting_enabled_counts"
+        ],
+        "title": "LinkedInKeywordCsvConfirmV1",
+        "type": "object"
+      },
+      "LinkedInKeywordCsvPreviewRequestV1": {
+        "additionalProperties": false,
+        "properties": {
+          "csv_content": {
+            "maxLength": 2000000,
+            "title": "Csv Content",
+            "type": "string"
+          }
+        },
+        "required": [
+          "csv_content"
+        ],
+        "title": "LinkedInKeywordCsvPreviewRequestV1",
+        "type": "object"
+      },
+      "LinkedInKeywordCsvPreviewV1": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmation_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation Token"
+          },
+          "csv_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Csv Hash",
+            "type": "string"
+          },
+          "diff": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Diff",
+            "type": "array"
+          },
+          "errors": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Errors",
+            "type": "array"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "resulting_enabled_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Resulting Enabled Counts",
+            "type": "object"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          },
+          "warnings": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Warnings",
+            "type": "array"
+          },
+          "workload_impact": {
+            "additionalProperties": true,
+            "title": "Workload Impact",
+            "type": "object"
+          }
+        },
+        "required": [
+          "valid",
+          "csv_hash",
+          "errors",
+          "warnings",
+          "diff",
+          "resulting_enabled_counts",
+          "workload_impact"
+        ],
+        "title": "LinkedInKeywordCsvPreviewV1",
+        "type": "object"
+      },
+      "LinkedInKeywordEntryCreateRequestV1": {
+        "additionalProperties": false,
+        "properties": {
+          "classification_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Classification Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "keyword": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Keyword",
+            "type": "string"
+          },
+          "notes": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Notes",
+            "type": "string"
+          }
+        },
+        "required": [
+          "classification_id",
+          "keyword"
+        ],
+        "title": "LinkedInKeywordEntryCreateRequestV1",
+        "type": "object"
+      },
+      "LinkedInKeywordEntryUpdateRequestV1": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "keyword": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyword"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "title": "LinkedInKeywordEntryUpdateRequestV1",
+        "type": "object"
+      },
+      "LinkedInKeywordEntryV1": {
+        "additionalProperties": false,
+        "properties": {
+          "classification_id": {
+            "title": "Classification Id",
+            "type": "string"
+          },
+          "classification_label": {
+            "title": "Classification Label",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "keyword": {
+            "title": "Keyword",
+            "type": "string"
+          },
+          "last_duplicate_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Duplicate Rate"
+          },
+          "last_new_job_ids": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last New Job Ids"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "normalized_keyword": {
+            "title": "Normalized Keyword",
+            "type": "string"
+          },
+          "notes": {
+            "title": "Notes",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "classification_id",
+          "classification_label",
+          "keyword",
+          "normalized_keyword",
+          "enabled",
+          "notes",
+          "updated_at"
+        ],
+        "title": "LinkedInKeywordEntryV1",
+        "type": "object"
+      },
+      "LinkedInKeywordInlineMutationV1": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "update",
+              "disable",
+              "delete"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "catalog_fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Catalog Fingerprint",
+            "type": "string"
+          },
+          "deleted_entry_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted Entry Id"
+          },
+          "enabled_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Enabled Counts",
+            "type": "object"
+          },
+          "entry": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkedInKeywordEntryV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mutation_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Mutation Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "mutation_hash",
+          "enabled_counts",
+          "catalog_fingerprint"
+        ],
+        "title": "LinkedInKeywordInlineMutationV1",
+        "type": "object"
+      },
+      "LinkedInKeywordPackListV1": {
+        "additionalProperties": false,
+        "properties": {
+          "catalog_fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Catalog Fingerprint",
+            "type": "string"
+          },
+          "catalog_updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Updated At"
+          },
+          "enabled_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Enabled Counts",
+            "type": "object"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LinkedInKeywordEntryV1"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "enabled_counts",
+          "catalog_fingerprint"
+        ],
+        "title": "LinkedInKeywordPackListV1",
+        "type": "object"
+      },
+      "LinkedInQueryTargetParametersV1": {
+        "additionalProperties": false,
+        "properties": {
+          "country_code": {
+            "default": "HK",
+            "enum": [
+              "HK",
+              "SG"
+            ],
+            "title": "Country Code",
+            "type": "string"
+          },
+          "function_code": {
+            "maxLength": 16,
+            "minLength": 1,
+            "pattern": "^[a-z0-9]+$",
+            "title": "Function Code",
+            "type": "string"
+          },
+          "geo_id": {
+            "default": "103291313",
+            "maxLength": 32,
+            "minLength": 1,
+            "pattern": "^[0-9]+$",
+            "title": "Geo Id",
+            "type": "string"
+          },
+          "keyword": {
+            "default": "",
+            "maxLength": 255,
+            "title": "Keyword",
+            "type": "string"
+          },
+          "keyword_catalog_fingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyword Catalog Fingerprint"
+          },
+          "normalized_keyword": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Normalized Keyword"
+          },
+          "time_range": {
+            "anyOf": [
+              {
+                "maxLength": 32,
+                "pattern": "^(?:24h|7d|30d|r[0-9]+)$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Range"
+          }
+        },
+        "required": [
+          "function_code"
+        ],
+        "title": "LinkedInQueryTargetParametersV1",
         "type": "object"
       },
       "ListingBatchBacklogScopeV1": {
@@ -7647,6 +8418,82 @@
         "title": "OfferTodayKeywordCsvPreviewV1",
         "type": "object"
       },
+      "OfferTodayKeywordEntryCreateRequestV1": {
+        "additionalProperties": false,
+        "properties": {
+          "classification_id": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Classification Id",
+            "type": "string"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "keyword": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Keyword",
+            "type": "string"
+          },
+          "notes": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Notes",
+            "type": "string"
+          }
+        },
+        "required": [
+          "classification_id",
+          "keyword"
+        ],
+        "title": "OfferTodayKeywordEntryCreateRequestV1",
+        "type": "object"
+      },
+      "OfferTodayKeywordEntryUpdateRequestV1": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "keyword": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keyword"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "title": "OfferTodayKeywordEntryUpdateRequestV1",
+        "type": "object"
+      },
       "OfferTodayKeywordEntryV1": {
         "additionalProperties": false,
         "properties": {
@@ -7729,6 +8576,67 @@
           "updated_at"
         ],
         "title": "OfferTodayKeywordEntryV1",
+        "type": "object"
+      },
+      "OfferTodayKeywordInlineMutationV1": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "enum": [
+              "add",
+              "update",
+              "disable",
+              "delete"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "catalog_fingerprint": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Catalog Fingerprint",
+            "type": "string"
+          },
+          "deleted_entry_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted Entry Id"
+          },
+          "enabled_counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Enabled Counts",
+            "type": "object"
+          },
+          "entry": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OfferTodayKeywordEntryV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mutation_hash": {
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Mutation Hash",
+            "type": "string"
+          }
+        },
+        "required": [
+          "action",
+          "mutation_hash",
+          "enabled_counts",
+          "catalog_fingerprint"
+        ],
+        "title": "OfferTodayKeywordInlineMutationV1",
         "type": "object"
       },
       "OfferTodayKeywordPackListV1": {
@@ -7853,7 +8761,7 @@
           "detail_settings": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/DetailSettingsV1-Input"
+                "$ref": "#/components/schemas/DetailSettingsV1"
               },
               {
                 "type": "null"
@@ -8004,6 +8912,9 @@
               },
               {
                 "$ref": "#/components/schemas/OfferTodayAdaptiveQueryTargetParametersV1"
+              },
+              {
+                "$ref": "#/components/schemas/LinkedInQueryTargetParametersV1"
               }
             ],
             "title": "Parameters"
@@ -8525,6 +9436,292 @@
           "query_semantics_hash"
         ],
         "title": "SelectedClassificationSnapshotV1",
+        "type": "object"
+      },
+      "SocialHiringLeadItemSchema": {
+        "properties": {
+          "activity_urn": {
+            "title": "Activity Urn",
+            "type": "string"
+          },
+          "auto_promoted": {
+            "default": false,
+            "title": "Auto Promoted",
+            "type": "boolean"
+          },
+          "company_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Name"
+          },
+          "confidence": {
+            "title": "Confidence",
+            "type": "number"
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "employment_type_codes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Employment Type Codes",
+            "type": "array"
+          },
+          "experience_max_years": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experience Max Years"
+          },
+          "experience_min_years": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experience Min Years"
+          },
+          "hiring_contact_evidence": {
+            "$ref": "#/components/schemas/HiringContactEvidenceSchema"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "matched_canonical_employer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Canonical Employer Id"
+          },
+          "matched_company_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Company Id"
+          },
+          "matched_employer_kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "direct",
+                  "agency"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Employer Kind"
+          },
+          "matched_employer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Employer Name"
+          },
+          "operator_edited_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Operator Edited Fields",
+            "type": "array"
+          },
+          "post_id": {
+            "format": "uuid",
+            "title": "Post Id",
+            "type": "string"
+          },
+          "promoted_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promoted Job Id"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Published At"
+          },
+          "reviewed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewed At"
+          },
+          "role_index": {
+            "title": "Role Index",
+            "type": "integer"
+          },
+          "salary_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary Currency"
+          },
+          "salary_max": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary Max"
+          },
+          "salary_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary Min"
+          },
+          "salary_range": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary Range"
+          },
+          "status": {
+            "enum": [
+              "pending_review",
+              "promoted",
+              "dismissed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "post_id",
+          "activity_urn",
+          "provider",
+          "role_index",
+          "status",
+          "confidence",
+          "title",
+          "hiring_contact_evidence",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "SocialHiringLeadItemSchema",
         "type": "object"
       },
       "SourceBacklogScopeV1": {
@@ -10373,7 +11570,7 @@
     },
     "/api/companies/enrichment-runs": {
       "post": {
-        "description": "Create or resume a persisted company enrichment run.",
+        "description": "Create or resume a persisted company enrichment run via Prefect one-way.",
         "operationId": "create_company_enrichment_run_api_companies_enrichment_runs_post",
         "requestBody": {
           "content": {
@@ -12161,6 +13358,7 @@
                     "offertoday",
                     "linkedin",
                     "manual",
+                    "social_post",
                     ""
                   ],
                   "type": "string"
@@ -12887,6 +14085,500 @@
         ]
       }
     },
+    "/api/leads": {
+      "get": {
+        "operationId": "list_leads_api_leads_get",
+        "parameters": [
+          {
+            "description": "Filter leads by triage status",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pending_review",
+                    "promoted",
+                    "dismissed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter leads by triage status",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Filter leads by two-letter country code (e.g. HK, SG)",
+            "in": "query",
+            "name": "country_code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter leads by two-letter country code (e.g. HK, SG)",
+              "title": "Country Code"
+            }
+          },
+          {
+            "description": "Minimum extraction confidence",
+            "in": "query",
+            "name": "min_confidence",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1.0,
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Minimum extraction confidence",
+              "title": "Min Confidence"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Page Size",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadListResponseSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Leads",
+        "tags": [
+          "leads"
+        ]
+      }
+    },
+    "/api/leads/{lead_id}/dismiss": {
+      "post": {
+        "operationId": "dismiss_lead_api_leads__lead_id__dismiss_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lead_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Lead Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/LeadDismissRequestSchema"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadDismissResponseSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dismiss Lead",
+        "tags": [
+          "leads"
+        ]
+      }
+    },
+    "/api/leads/{lead_id}/promote": {
+      "post": {
+        "operationId": "promote_lead_api_leads__lead_id__promote_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lead_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Lead Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/LeadPromoteRequestSchema"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeadPromoteResponseSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Promote Lead",
+        "tags": [
+          "leads"
+        ]
+      }
+    },
+    "/api/linkedin-keyword-packs": {
+      "get": {
+        "operationId": "list_linkedin_keyword_packs_api_linkedin_keyword_packs_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedInKeywordPackListV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Linkedin Keyword Packs",
+        "tags": [
+          "linkedin-keyword-packs"
+        ]
+      }
+    },
+    "/api/linkedin-keyword-packs/csv": {
+      "get": {
+        "operationId": "export_linkedin_keyword_packs_csv_api_linkedin_keyword_packs_csv_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Export Linkedin Keyword Packs Csv",
+        "tags": [
+          "linkedin-keyword-packs"
+        ]
+      }
+    },
+    "/api/linkedin-keyword-packs/csv/confirm": {
+      "post": {
+        "operationId": "confirm_linkedin_keyword_packs_csv_api_linkedin_keyword_packs_csv_confirm_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkedInKeywordCsvConfirmRequestV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedInKeywordCsvConfirmV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm Linkedin Keyword Packs Csv",
+        "tags": [
+          "linkedin-keyword-packs"
+        ]
+      }
+    },
+    "/api/linkedin-keyword-packs/csv/preview": {
+      "post": {
+        "operationId": "preview_linkedin_keyword_packs_csv_api_linkedin_keyword_packs_csv_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkedInKeywordCsvPreviewRequestV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedInKeywordCsvPreviewV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Linkedin Keyword Packs Csv",
+        "tags": [
+          "linkedin-keyword-packs"
+        ]
+      }
+    },
+    "/api/linkedin-keyword-packs/entries": {
+      "post": {
+        "operationId": "create_linkedin_keyword_pack_entry_api_linkedin_keyword_packs_entries_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkedInKeywordEntryCreateRequestV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedInKeywordInlineMutationV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Linkedin Keyword Pack Entry",
+        "tags": [
+          "linkedin-keyword-packs"
+        ]
+      }
+    },
+    "/api/linkedin-keyword-packs/entries/{entry_id}": {
+      "delete": {
+        "operationId": "delete_linkedin_keyword_pack_entry_api_linkedin_keyword_packs_entries__entry_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedInKeywordInlineMutationV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Linkedin Keyword Pack Entry",
+        "tags": [
+          "linkedin-keyword-packs"
+        ]
+      },
+      "patch": {
+        "operationId": "update_linkedin_keyword_pack_entry_api_linkedin_keyword_packs_entries__entry_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LinkedInKeywordEntryUpdateRequestV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedInKeywordInlineMutationV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Linkedin Keyword Pack Entry",
+        "tags": [
+          "linkedin-keyword-packs"
+        ]
+      }
+    },
     "/api/offertoday-keyword-packs": {
       "get": {
         "operationId": "list_keyword_packs_api_offertoday_keyword_packs_get",
@@ -13004,6 +14696,141 @@
           }
         },
         "summary": "Preview Keyword Packs Csv",
+        "tags": [
+          "offertoday-keyword-packs"
+        ]
+      }
+    },
+    "/api/offertoday-keyword-packs/entries": {
+      "post": {
+        "operationId": "create_keyword_pack_entry_api_offertoday_keyword_packs_entries_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfferTodayKeywordEntryCreateRequestV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfferTodayKeywordInlineMutationV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Keyword Pack Entry",
+        "tags": [
+          "offertoday-keyword-packs"
+        ]
+      }
+    },
+    "/api/offertoday-keyword-packs/entries/{entry_id}": {
+      "delete": {
+        "operationId": "delete_keyword_pack_entry_api_offertoday_keyword_packs_entries__entry_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfferTodayKeywordInlineMutationV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Keyword Pack Entry",
+        "tags": [
+          "offertoday-keyword-packs"
+        ]
+      },
+      "patch": {
+        "operationId": "update_keyword_pack_entry_api_offertoday_keyword_packs_entries__entry_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entry_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Entry Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OfferTodayKeywordEntryUpdateRequestV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfferTodayKeywordInlineMutationV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Keyword Pack Entry",
         "tags": [
           "offertoday-keyword-packs"
         ]
@@ -13222,6 +15049,25 @@
           }
         },
         "summary": "Test Ai Settings Profile",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/proxy-policy": {
+      "get": {
+        "operationId": "get_proxy_policy_settings_api_settings_proxy_policy_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Proxy Policy Settings",
         "tags": [
           "settings"
         ]

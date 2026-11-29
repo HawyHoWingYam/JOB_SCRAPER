@@ -223,6 +223,18 @@ class AlternateJobSourceSchema(BaseModel):
     similarity: Optional[float] = None
 
 
+class HiringContactEvidenceSchema(BaseModel):
+    """Structured poster & application-CTA evidence for promoted social_post Jobs (ADR-0013)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    author_name: Optional[str] = None
+    author_headline: Optional[str] = None
+    author_profile_url: Optional[str] = None
+    post_url: Optional[str] = None
+    application_cta: Optional[str] = None
+
+
 class JobSchema(JobCreateSchema):
     """Schema for job response."""
 
@@ -259,6 +271,7 @@ class JobDetailSchema(JobSchema):
     company_website: Optional[str] = None
     origin: str = "source"
     manual_editable: bool = False
+    hiring_contact_evidence: Optional[HiringContactEvidenceSchema] = None
     enrichment_eligibility: Literal[
         "pending", "needs_job_description", "current", "stale"
     ] = "pending"

@@ -4,11 +4,12 @@ from collections.abc import Sequence
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, inspect as sa_inspect, or_, select
 from sqlalchemy.orm import Session, aliased, undefer
 
 from app.job_intelligence.enrichment_evidence import (
     MANUAL_ORIGIN,
+    SOCIAL_POST_ORIGIN,
     source_enrichment_input_fingerprint,
 )
 from app.job_intelligence.product_read_model import JobIntelligenceProductReadModel
@@ -19,6 +20,7 @@ from app.models.related_jobs_snapshot import (
     JobRelatedJobsSnapshot,
     JobRelatedJobsSnapshotItem,
 )
+from app.models.social_hiring import SocialPostJobEvidence
 from app.models.source_job_attributes import JobSourceAttributeProjection
 from app.search.meilisearch_service import MeilisearchSyncService
 from app.services.job_recommendation_service import JobRecommendationService
@@ -92,37 +94,58 @@ class RelatedJobsService:
 
     def recommend_for_job(self, job_id: UUID, *, limit: int = 5) -> dict[str, Any]:
         source_job = aliased(Job)
+        has_social = sa_inspect(self.db.connection()).has_table(
+            SocialPostJobEvidence.__tablename__
+        )
+        stmt = (
+            select(
+                JobRelatedJobsSnapshotItem,
+                Job,
+                Company,
+                source_job,
+                JobRelatedJobsSnapshot.source_evidence_hash,
+                JobSourceAttributeProjection.evidence_hash,
+            )
+            .join(
+                JobRelatedJobsSnapshot,
+                JobRelatedJobsSnapshot.source_job_id
+                == JobRelatedJobsSnapshotItem.source_job_id,
+            )
+            .join(source_job, source_job.id == JobRelatedJobsSnapshot.source_job_id)
+            .outerjoin(ManualJobEvidence, ManualJobEvidence.job_id == source_job.id)
+            .outerjoin(
+                JobSourceAttributeProjection,
+                JobSourceAttributeProjection.job_id == source_job.id,
+            )
+        )
+        if has_social:
+            stmt = stmt.outerjoin(
+                SocialPostJobEvidence,
+                SocialPostJobEvidence.job_id == source_job.id,
+            )
+        evidence_match_clauses = [
+            or_(
+                source_job.source_site != MANUAL_ORIGIN,
+                ManualJobEvidence.evidence_hash
+                == JobRelatedJobsSnapshot.source_evidence_hash,
+            )
+        ]
+        if has_social:
+            evidence_match_clauses.append(
+                or_(
+                    source_job.source_site != SOCIAL_POST_ORIGIN,
+                    SocialPostJobEvidence.evidence_hash
+                    == JobRelatedJobsSnapshot.source_evidence_hash,
+                )
+            )
         rows = tuple(
             self.db.execute(
-                select(
-                    JobRelatedJobsSnapshotItem,
-                    Job,
-                    Company,
-                    source_job,
-                    JobRelatedJobsSnapshot.source_evidence_hash,
-                    JobSourceAttributeProjection.evidence_hash,
-                )
-                .join(
-                    JobRelatedJobsSnapshot,
-                    JobRelatedJobsSnapshot.source_job_id
-                    == JobRelatedJobsSnapshotItem.source_job_id,
-                )
-                .join(source_job, source_job.id == JobRelatedJobsSnapshot.source_job_id)
-                .outerjoin(ManualJobEvidence, ManualJobEvidence.job_id == source_job.id)
-                .outerjoin(
-                    JobSourceAttributeProjection,
-                    JobSourceAttributeProjection.job_id == source_job.id,
-                )
-                .join(Job, Job.id == JobRelatedJobsSnapshotItem.target_job_id)
+                stmt.join(Job, Job.id == JobRelatedJobsSnapshotItem.target_job_id)
                 .join(Company, Company.id == Job.company_id)
                 .where(
                     JobRelatedJobsSnapshotItem.source_job_id == job_id,
                     source_job.is_deleted.is_(False),
-                    or_(
-                        source_job.source_site != "manual",
-                        ManualJobEvidence.evidence_hash
-                        == JobRelatedJobsSnapshot.source_evidence_hash,
-                    ),
+                    *evidence_match_clauses,
                     Job.is_deleted.is_(False),
                 )
                 .order_by(JobRelatedJobsSnapshotItem.position)
@@ -137,7 +160,7 @@ class RelatedJobsService:
         )
         if rows:
             _, _, _, source, saved_hash, attribute_hash = rows[0]
-            if source.source_site != MANUAL_ORIGIN and (
+            if source.source_site not in {MANUAL_ORIGIN, SOCIAL_POST_ORIGIN} and (
                 attribute_hash is None
                 or source_enrichment_input_fingerprint(source, attribute_hash)
                 != saved_hash

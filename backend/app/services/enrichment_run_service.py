@@ -4,12 +4,13 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Dict, Iterable, List, Optional, TypedDict
 
-from sqlalchemy import and_, case, func, or_, text, true
+from sqlalchemy import and_, case, func, inspect as sa_inspect, or_, text, true
 from sqlalchemy.orm import Session, aliased, defer
 
 from app.job_intelligence.enrichment_evidence import (
     JobEnrichmentEvidence,
     MANUAL_ORIGIN,
+    SOCIAL_POST_ORIGIN,
     source_enrichment_input_fingerprint_expression,
 )
 from app.models.crawl_job import CrawlJob
@@ -17,6 +18,7 @@ from app.models.enrichment_run import EnrichmentRun, EnrichmentRunItem
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence
 from app.models.related_jobs_snapshot import JobRelatedJobsSnapshot
+from app.models.social_hiring import SocialPostJobEvidence
 from app.models.source_job_attributes import (
     JobSourceAttributeProjection,
     JobSourceClassificationPath,
@@ -139,10 +141,15 @@ class EnrichmentRunService:
         self.crawl_job_repository = CrawlJobRepository()
         self.prefect_orchestrator = prefect_orchestrator or PrefectOrchestrator()
 
+    def _has_social_post_evidence_table(self) -> bool:
+        return sa_inspect(self.db.connection()).has_table(
+            SocialPostJobEvidence.__tablename__
+        )
+
     def _query_corpus_jobs(self, *entities):
-        # Both evidence tables have one row per Job. Joining them preserves
+        # Evidence tables have at most one row per Job. Joining them preserves
         # cardinality and avoids expensive correlated EXISTS/JIT compilation.
-        return (
+        query = (
             self.db.query(*entities)
             .select_from(Job)
             .outerjoin(
@@ -150,32 +157,57 @@ class EnrichmentRunService:
                 JobSourceAttributeProjection.job_id == Job.id,
             )
             .outerjoin(ManualJobEvidence, ManualJobEvidence.job_id == Job.id)
-            .outerjoin(JobRelatedJobsSnapshot, JobRelatedJobsSnapshot.source_job_id == Job.id)
-            .filter(Job.is_deleted.is_(False))
         )
+        if self._has_social_post_evidence_table():
+            query = query.outerjoin(
+                SocialPostJobEvidence,
+                SocialPostJobEvidence.job_id == Job.id,
+            )
+        return query.outerjoin(
+            JobRelatedJobsSnapshot, JobRelatedJobsSnapshot.source_job_id == Job.id
+        ).filter(Job.is_deleted.is_(False))
 
     def _ai_actionable_predicate(self):
-        return or_(
+        clauses = [
             JobSourceAttributeProjection.job_id.is_not(None),
             and_(
                 func.lower(Job.source_site) == MANUAL_ORIGIN,
                 ManualJobEvidence.job_id.is_not(None),
                 func.length(func.trim(func.coalesce(Job.description, ""))) > 0,
             ),
-        )
+        ]
+        if self._has_social_post_evidence_table():
+            clauses.append(
+                and_(
+                    func.lower(Job.source_site) == SOCIAL_POST_ORIGIN,
+                    SocialPostJobEvidence.job_id.is_not(None),
+                    func.length(func.trim(func.coalesce(Job.description, ""))) > 0,
+                )
+            )
+        return or_(*clauses)
 
     def _pending_evidence_predicate(self):
-        return or_(
+        has_social = self._has_social_post_evidence_table()
+        non_source_origins = (
+            (MANUAL_ORIGIN, SOCIAL_POST_ORIGIN) if has_social else (MANUAL_ORIGIN,)
+        )
+        bind = self.db.get_bind()
+        is_postgresql = bind is not None and bind.dialect.name == "postgresql"
+        source_hash_expr = (
+            source_enrichment_input_fingerprint_expression(
+                JobSourceAttributeProjection.evidence_hash
+            )
+            if is_postgresql
+            else JobSourceAttributeProjection.evidence_hash
+        )
+        clauses = [
             Job.ai_enriched_at.is_(None),
             and_(
-                func.lower(Job.source_site) != MANUAL_ORIGIN,
+                func.lower(Job.source_site).not_in(non_source_origins),
                 JobSourceAttributeProjection.job_id.is_not(None),
                 or_(
                     JobRelatedJobsSnapshot.source_evidence_hash.is_(None),
-                    JobRelatedJobsSnapshot.source_evidence_hash
-                    != source_enrichment_input_fingerprint_expression(
-                        JobSourceAttributeProjection.evidence_hash
-                    ),
+                    JobRelatedJobsSnapshot.source_evidence_hash != source_hash_expr,
                 ),
             ),
             and_(
@@ -187,7 +219,20 @@ class EnrichmentRunService:
                     != ManualJobEvidence.evidence_hash,
                 ),
             ),
-        )
+        ]
+        if has_social:
+            clauses.append(
+                and_(
+                    func.lower(Job.source_site) == SOCIAL_POST_ORIGIN,
+                    SocialPostJobEvidence.job_id.is_not(None),
+                    or_(
+                        SocialPostJobEvidence.enriched_evidence_hash.is_(None),
+                        SocialPostJobEvidence.enriched_evidence_hash
+                        != SocialPostJobEvidence.evidence_hash,
+                    ),
+                )
+            )
+        return or_(*clauses)
 
     def _query_ai_actionable_jobs(self, *entities):
         return self._query_corpus_jobs(*entities).filter(self._ai_actionable_predicate())
@@ -237,7 +282,11 @@ class EnrichmentRunService:
             self._pending_evidence_predicate(),
             ~self._reserved_job_exists(),
         )
-        manual_selected = MANUAL_ORIGIN in normalized.source_sites
+        non_source_selected = tuple(
+            origin
+            for origin in (MANUAL_ORIGIN, SOCIAL_POST_ORIGIN)
+            if origin in normalized.source_sites
+        )
         if normalized.source_sites:
             query = query.filter(
                 func.lower(Job.source_site).in_(normalized.source_sites)
@@ -254,8 +303,8 @@ class EnrichmentRunService:
                 )
             )
             query = query.filter(
-                or_(func.lower(Job.source_site) == MANUAL_ORIGIN, predicate)
-                if manual_selected
+                or_(func.lower(Job.source_site).in_(non_source_selected), predicate)
+                if non_source_selected
                 else predicate
             )
         if normalized.source_subclassification_ids:
@@ -270,8 +319,8 @@ class EnrichmentRunService:
                 )
             )
             query = query.filter(
-                or_(func.lower(Job.source_site) == MANUAL_ORIGIN, predicate)
-                if manual_selected
+                or_(func.lower(Job.source_site).in_(non_source_selected), predicate)
+                if non_source_selected
                 else predicate
             )
         if normalized.source_classification_names:
@@ -279,8 +328,8 @@ class EnrichmentRunService:
                 normalized.source_classification_names
             )
             query = query.filter(
-                or_(func.lower(Job.source_site) == MANUAL_ORIGIN, predicate)
-                if manual_selected
+                or_(func.lower(Job.source_site).in_(non_source_selected), predicate)
+                if non_source_selected
                 else predicate
             )
         if normalized.source_subclassification_names:
@@ -288,8 +337,8 @@ class EnrichmentRunService:
                 normalized.source_subclassification_names
             )
             query = query.filter(
-                or_(func.lower(Job.source_site) == MANUAL_ORIGIN, predicate)
-                if manual_selected
+                or_(func.lower(Job.source_site).in_(non_source_selected), predicate)
+                if non_source_selected
                 else predicate
             )
         return apply_posted_date_filters(
@@ -454,6 +503,15 @@ class EnrichmentRunService:
             ManualJobEvidence.job_id.is_not(None),
             func.length(func.trim(func.coalesce(Job.description, ""))) == 0,
         )
+        if self._has_social_post_evidence_table():
+            missing_description = or_(
+                missing_description,
+                and_(
+                    func.lower(Job.source_site) == SOCIAL_POST_ORIGIN,
+                    SocialPostJobEvidence.job_id.is_not(None),
+                    func.length(func.trim(func.coalesce(Job.description, ""))) == 0,
+                ),
+            )
         return (
             self._query_corpus_jobs(
                 func.count(Job.id).label("total_jobs"),

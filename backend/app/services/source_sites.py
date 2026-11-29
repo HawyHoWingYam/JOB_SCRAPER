@@ -10,12 +10,13 @@ SUPPORTED_SOURCE_SITES: tuple[str, ...] = (
     "linkedin",
 )
 
-# Active crawlable external sources in the current stage (LinkedIn crawler is Stage 5).
+# Active crawlable external sources in the current stage.
 ACTIVE_CRAWL_SOURCE_SITES: tuple[str, ...] = (
     "jobsdb",
     "ctgoodjobs",
     "offertoday",
     "jobstreet_sg",
+    "linkedin",
 )
 
 SOURCE_SITE_CHECK_SQL: str = (
@@ -45,7 +46,7 @@ SOURCE_DEFAULT_MAX_PAGES = {
     "ctgoodjobs": 3,
     "offertoday": 100,
     "jobstreet_sg": 3,
-    "linkedin": 3,
+    "linkedin": 39,
 }
 
 SOURCE_HEADED_RUNTIME_MODES = {

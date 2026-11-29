@@ -565,11 +565,16 @@ def build_job_document(
     governed_skill_codes: Sequence[str] = (),
     source_classification_ids: Sequence[str] = (),
     employment_type_codes: Sequence[str] = (),
+    hiring_contact_evidence: dict[str, Any] | None = None,
     vector: Sequence[float] | None = None,
 ) -> dict[str, Any]:
     """Serialize one PostgreSQL Job row and its governed attributes into a Meilisearch doc."""
     source_site = str(_safe_orm_attr(job, "source_site", None) or "jobsdb").strip().lower()
-    job_origin = "manual_entry" if source_site == "manual" else source_site
+    job_origin = (
+        "manual_entry"
+        if source_site == "manual"
+        else ("social_post" if source_site == "social_post" else source_site)
+    )
     country_code = _extract_country_code(job)
     location_raw = _safe_orm_attr(job, "location", None) or ""
     normalized_loc = normalize_location(
@@ -684,6 +689,20 @@ def build_job_document(
         normalized_monthly_salary_min = computed_projection.normalized_monthly_salary_min
         normalized_monthly_salary_max = computed_projection.normalized_monthly_salary_max
 
+    resolved_contact_evidence = hiring_contact_evidence
+    if resolved_contact_evidence is None and source_site == "social_post":
+        orm_evidence = _safe_orm_attr(job, "social_post_evidence", None)
+        if orm_evidence is not None:
+            resolved_contact_evidence = {
+                "author_name": _safe_orm_attr(orm_evidence, "author_name", None),
+                "author_headline": _safe_orm_attr(orm_evidence, "author_headline", None),
+                "author_profile_url": _safe_orm_attr(
+                    orm_evidence, "author_profile_url", None
+                ),
+                "post_url": _safe_orm_attr(orm_evidence, "post_url", None),
+                "application_cta": _safe_orm_attr(orm_evidence, "application_cta", None),
+            }
+
     doc: dict[str, Any] = {
         "id": encode_meilisearch_doc_id(job.job_id),
         "db_id": str(job.id),
@@ -702,6 +721,7 @@ def build_job_document(
         "country_code": country_code,
         "source_site": source_site,
         "job_origin": job_origin,
+        "hiring_contact_evidence": resolved_contact_evidence,
         "governed_skills": list(dict.fromkeys(str(s) for s in governed_skills if s)),
         "governed_skill_codes": list(
             dict.fromkeys(str(c) for c in governed_skill_codes if c)
@@ -1279,6 +1299,41 @@ class MeilisearchSyncService:
 
         return canonical_by_id, industry_parent_by_code
 
+    def _load_batch_social_contact_evidence_map(
+        self,
+        db: Session,
+        job_ids: Sequence[UUID],
+    ) -> dict[UUID, dict[str, Any]]:
+        evidence_map: dict[UUID, dict[str, Any]] = {}
+        if not job_ids:
+            return evidence_map
+        try:
+            if not inspect(db.connection()).has_table("social_post_job_evidence"):
+                return evidence_map
+        except SQLAlchemyError:
+            return evidence_map
+
+        from app.models.social_hiring import SocialPostJobEvidence
+
+        for row in db.execute(
+            select(
+                SocialPostJobEvidence.job_id,
+                SocialPostJobEvidence.author_name,
+                SocialPostJobEvidence.author_headline,
+                SocialPostJobEvidence.author_profile_url,
+                SocialPostJobEvidence.post_url,
+                SocialPostJobEvidence.application_cta,
+            ).where(SocialPostJobEvidence.job_id.in_(job_ids))
+        ).all():
+            evidence_map[row[0]] = {
+                "author_name": row[1],
+                "author_headline": row[2],
+                "author_profile_url": row[3],
+                "post_url": row[4],
+                "application_cta": row[5],
+            }
+        return evidence_map
+
     def build_documents_for_rows(
         self,
         db: Session,
@@ -1298,6 +1353,7 @@ class MeilisearchSyncService:
         canonical_by_id, industry_parent_by_code = self._load_batch_employer_maps(
             db, rows
         )
+        social_contact_map = self._load_batch_social_contact_evidence_map(db, job_ids)
 
         docs = []
         for idx, (job, company) in enumerate(rows):
@@ -1325,6 +1381,7 @@ class MeilisearchSyncService:
                     governed_skill_codes=skill_codes_map.get(job.id, ()),
                     source_classification_ids=cls_ids_map.get(job.id, ()),
                     employment_type_codes=emp_codes_map.get(job.id, ()),
+                    hiring_contact_evidence=social_contact_map.get(job.id),
                     vector=(vectors[idx] if vectors is not None else None),
                 )
             )

@@ -1,0 +1,646 @@
+"""3-stage Prefect + PydanticAI triage pipeline for LinkedIn Hiring Posts (Stage 5 Surface B)."""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Callable, Sequence
+from typing import Any
+from uuid import UUID
+
+from prefect import flow, task
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.ai.gateway import run_structured_output
+from app.database import SessionLocal
+from app.leads.discovery import (
+    DiscoveredSocialPost,
+    build_post_discovery_provider,
+)
+from app.leads.promotion_service import LeadPromotionService
+from app.models.canonical_employer import CanonicalEmployer
+from app.models.company import Company
+from app.models.social_hiring import SocialHiringLead, SocialHiringPost
+from app.services.ai_runtime_settings_service import AIRuntimeSettingsService
+from app.services.canonical_employer_service import normalize_employer_name
+from app.utils.time import utc_now
+
+logger = logging.getLogger(__name__)
+
+AUTO_PROMOTE_CONFIDENCE_THRESHOLD = 0.90
+
+_OPEN_TO_WORK_RE = re.compile(
+    r"(?:"
+    r"#\s*open[_\s-]*to[_\s-]*work\b"
+    r"|\bopen\s+to\s+work\b"
+    r"|\blooking\s+for\s+(?:my\s+next\s+|new\s+)?(?:role|job|opportunity|opportunities|positions?)\b"
+    r"|\bseeking\s+(?:my\s+next\s+|new\s+)?(?:role|job|opportunity|opportunities)\b"
+    r"|\bi(?:'m|\s+am)\s+(?:actively\s+)?looking\s+for\s+(?:a\s+)?(?:backend|frontend|fullstack|software|data|devops|engineer|developer|role|job)"
+    r")",
+    re.IGNORECASE,
+)
+_EXPLICIT_EMPLOYER_HIRING_RE = re.compile(
+    r"\b(?:we(?:'re|\s+are)\s+hiring|my\s+team\s+is\s+hiring|join\s+our\s+team|hiring\s+for\s+our)\b",
+    re.IGNORECASE,
+)
+
+_OUTBOUND_URL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "jobsdb",
+        re.compile(
+            r"https?://(?:[\w-]+\.)?jobsdb\.com/(?:[a-z]{2}(?:-[a-z]{2})?/)?job/(\d+)[^\s)\"'>]*",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "jobstreet_sg",
+        re.compile(
+            r"https?://(?:[\w-]+\.)?jobstreet\.com(?:\.sg)?/(?:[a-z]{2}(?:-[a-z]{2})?/)?job/(\d+)[^\s)\"'>]*",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "linkedin",
+        re.compile(
+            r"https?://(?:www\.)?linkedin\.com/jobs/view/(?:[^/?#\s]*-)?(\d+)[^\s)\"'>]*",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
+class HiringPostIntentOutput(BaseModel):
+    """Stage (a): Fast PydanticAI intent classifier result."""
+
+    is_hiring_post: bool = Field(
+        description="True only when the post announces at least one open hiring vacancy."
+    )
+    is_job_seeker: bool = Field(
+        default=False,
+        description="True when the author is a candidate looking for a job (#OpenToWork).",
+    )
+    confidence: float = Field(ge=0.0, le=1.0, default=0.5)
+    reason: str = Field(default="")
+
+
+class ExtractedVacancyOutput(BaseModel):
+    """One extracted vacancy from a Social Hiring Post."""
+
+    title: str = Field(min_length=1, max_length=255)
+    company_name: str | None = None
+    location: str | None = None
+    country_code: str | None = None
+    description: str | None = None
+    salary_range: str | None = None
+    salary_min: int | None = None
+    salary_max: int | None = None
+    salary_currency: str | None = None
+    employment_type_codes: list[str] = Field(default_factory=list)
+    experience_min_years: int | None = None
+    experience_max_years: int | None = None
+    application_cta: str | None = None
+    confidence: float = Field(ge=0.0, le=1.0, default=0.5)
+
+
+class HiringPostVacanciesOutput(BaseModel):
+    """Stage (c): Multi-vacancy text + poster-image OCR extraction result."""
+
+    vacancies: list[ExtractedVacancyOutput] = Field(default_factory=list)
+    application_cta: str | None = None
+    poster_notes: str | None = None
+
+
+def is_deterministic_job_seeker_post(raw_text: str | None) -> tuple[bool, str | None]:
+    """Fast-drop obvious #OpenToWork / candidate posts before invoking an LLM."""
+    text = str(raw_text or "").strip()
+    if not text:
+        return False, None
+    if _OPEN_TO_WORK_RE.search(text) and not _EXPLICIT_EMPLOYER_HIRING_RE.search(text):
+        return True, "deterministic_open_to_work"
+    return False, None
+
+
+def extract_outbound_job_urls(text: str | None) -> list[dict[str, str]]:
+    """Detect structured job board URLs (JobsDB, JobStreet SG, LinkedIn Jobs)."""
+    raw = str(text or "")
+    if not raw:
+        return []
+    found: list[dict[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for source_site, pattern in _OUTBOUND_URL_PATTERNS:
+        for match in pattern.finditer(raw):
+            source_job_id = match.group(1)
+            key = (source_site, source_job_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            cleaned_url = match.group(0).rstrip(".,;:!?)]")
+            found.append(
+                {
+                    "source_site": source_site,
+                    "source_job_id": source_job_id,
+                    "url": cleaned_url,
+                }
+            )
+    return found
+
+
+def _build_intent_prompt(post: SocialHiringPost) -> str:
+    return (
+        "Classify whether the following LinkedIn social post announces one or more "
+        "actual open job vacancies from a hiring manager, company, or recruiter.\n"
+        "Reject #OpenToWork job seekers, career advice, celebration posts, and general chatter.\n\n"
+        f"Author: {post.author_name or 'Unknown'}\n"
+        f"Author Headline: {post.author_headline or ''}\n"
+        f"Post URL: {post.post_url}\n"
+        f"Attached Image URLs: {post.image_urls or []}\n"
+        f"Post Text:\n{post.raw_text}\n"
+    )
+
+
+def _build_extraction_prompt(
+    post: SocialHiringPost,
+    *,
+    ocr_text: str | None = None,
+) -> str:
+    parts = [
+        "Extract every distinct open job vacancy announced in this LinkedIn hiring post.",
+        "Return 0..N vacancies. Preserve the exact application call-to-action (DM, email, referral).",
+        "Infer country_code ('HK' or 'SG') when Hong Kong or Singapore is mentioned.",
+        "Do NOT invent salary numbers or experience years not evidenced in the post or poster image.",
+        "",
+        f"Author Name: {post.author_name or ''}",
+        f"Author Headline: {post.author_headline or ''}",
+        f"Author Profile URL: {post.author_profile_url or ''}",
+        f"Post URL: {post.post_url}",
+        f"Post Text:\n{post.raw_text}",
+    ]
+    if post.image_urls:
+        parts.append("\nAttached Poster / JD Image URLs (inspect for roles/details):")
+        for idx, url in enumerate(post.image_urls, start=1):
+            parts.append(f"  {idx}. {url}")
+    if ocr_text and ocr_text.strip():
+        parts.append(f"\nPoster Image OCR Text:\n{ocr_text.strip()}")
+    return "\n".join(parts)
+
+
+class SocialHiringTriageService:
+    """Ingest discovered social posts and execute the 3-stage triage pipeline."""
+
+    def __init__(
+        self,
+        db: Session,
+        *,
+        intent_client: Any = None,
+        extraction_client: Any = None,
+        outbound_router: Callable[[list[dict[str, str]], Session], Any] | None = None,
+        image_ocr_fn: Callable[[list[str]], Any] | None = None,
+    ) -> None:
+        self.db = db
+        self.intent_client = intent_client
+        self.extraction_client = extraction_client
+        self.outbound_router = outbound_router
+        self.image_ocr_fn = image_ocr_fn
+
+    def ingest_discovered_posts(
+        self,
+        posts: Sequence[DiscoveredSocialPost],
+    ) -> list[SocialHiringPost]:
+        """Persist newly discovered posts deduplicated by unique ``activity_urn``."""
+        created: list[SocialHiringPost] = []
+        urns = list(dict.fromkeys(p.activity_urn for p in posts if p.activity_urn))
+        if not urns:
+            return created
+        existing_urns = set(
+            self.db.scalars(
+                select(SocialHiringPost.activity_urn).where(
+                    SocialHiringPost.activity_urn.in_(urns)
+                )
+            ).all()
+        )
+        now = utc_now()
+        for item in posts:
+            if not item.activity_urn or item.activity_urn in existing_urns:
+                continue
+            existing_urns.add(item.activity_urn)
+            row = SocialHiringPost(
+                activity_urn=item.activity_urn,
+                provider=item.provider,
+                post_url=item.post_url,
+                author_name=item.author_name,
+                author_headline=item.author_headline,
+                author_profile_url=item.author_profile_url,
+                raw_text=item.raw_text or "",
+                image_urls=list(item.image_urls or []),
+                outbound_job_urls=extract_outbound_job_urls(item.raw_text),
+                raw_payload=dict(item.raw_payload or {}),
+                triage_status="pending",
+                published_at=item.published_at,
+                discovered_at=now,
+                updated_at=now,
+            )
+            self.db.add(row)
+            created.append(row)
+        if created:
+            self.db.commit()
+            for row in created:
+                self.db.refresh(row)
+        return created
+
+    def _match_employer(
+        self,
+        company_name: str | None,
+    ) -> tuple[Company | None, CanonicalEmployer | None]:
+        cleaned = (company_name or "").strip()
+        if not cleaned:
+            return None, None
+        normalized_key = normalize_employer_name(cleaned)
+        canonical: CanonicalEmployer | None = None
+        if normalized_key:
+            canonical = (
+                self.db.query(CanonicalEmployer)
+                .filter(CanonicalEmployer.normalized_key == normalized_key)
+                .one_or_none()
+            )
+        company: Company | None = None
+        if canonical is not None:
+            company = (
+                self.db.query(Company)
+                .filter(
+                    Company.canonical_employer_id == canonical.id,
+                    Company.is_deleted.is_(False),
+                )
+                .first()
+            )
+        if company is None:
+            company = (
+                self.db.query(Company)
+                .filter(
+                    func.lower(Company.name) == cleaned.lower(),
+                    Company.is_deleted.is_(False),
+                )
+                .first()
+            )
+            if company is not None and canonical is None and company.canonical_employer_id:
+                canonical = self.db.get(CanonicalEmployer, company.canonical_employer_id)
+        return company, canonical
+
+    def _should_auto_promote(self, lead: SocialHiringLead) -> bool:
+        if not AIRuntimeSettingsService(
+            self.db
+        ).is_auto_promote_high_confidence_leads_enabled():
+            return False
+        if float(lead.confidence or 0.0) < AUTO_PROMOTE_CONFIDENCE_THRESHOLD:
+            return False
+        if lead.matched_canonical_employer_id is None:
+            return False
+        employer = self.db.get(CanonicalEmployer, lead.matched_canonical_employer_id)
+        if employer is None:
+            return False
+        # Strictly direct employers ONLY — NEVER recruitment agencies or unknown employers!
+        return str(employer.employer_kind or "").strip().lower() == "direct"
+
+    async def triage_post(self, post_id: UUID) -> dict[str, Any]:
+        """Run stages (a) intent gate, (b) outbound URL router, (c) multi-role extraction,
+        and (d) opt-in high-confidence direct-employer auto-promotion on one post.
+        """
+        post = self.db.get(SocialHiringPost, post_id)
+        if post is None:
+            return {"post_id": str(post_id), "status": "not_found", "leads_created": 0}
+
+        # Stage (a1): deterministic #OpenToWork / candidate fast drop
+        is_seeker, seeker_reason = is_deterministic_job_seeker_post(post.raw_text)
+        if is_seeker:
+            post.triage_status = "dismissed_non_hiring"
+            post.intent_reason = seeker_reason
+            post.updated_at = utc_now()
+            self.db.commit()
+            return {
+                "post_id": str(post.id),
+                "triage_status": post.triage_status,
+                "reason": post.intent_reason,
+                "leads_created": 0,
+                "auto_promoted_count": 0,
+            }
+
+        # Stage (a2): PydanticAI fast intent gate
+        try:
+            intent = await run_structured_output(
+                HiringPostIntentOutput,
+                _build_intent_prompt(post),
+                client=self.intent_client,
+                system_prompt=(
+                    "You are a strict binary classifier for LinkedIn hiring posts. "
+                    "Return valid JSON matching HiringPostIntentOutput."
+                ),
+                max_retries=1,
+            )
+        except Exception as exc:
+            post.triage_status = "failed"
+            post.intent_reason = f"intent_gate_error:{type(exc).__name__}"
+            post.updated_at = utc_now()
+            self.db.commit()
+            raise
+
+        if not intent.is_hiring_post or intent.is_job_seeker:
+            post.triage_status = "dismissed_non_hiring"
+            post.intent_reason = (
+                intent.reason.strip()
+                if intent.reason and intent.reason.strip()
+                else ("job_seeker_post" if intent.is_job_seeker else "non_hiring_post")
+            )
+            post.updated_at = utc_now()
+            self.db.commit()
+            return {
+                "post_id": str(post.id),
+                "triage_status": post.triage_status,
+                "reason": post.intent_reason,
+                "leads_created": 0,
+                "auto_promoted_count": 0,
+            }
+
+        # Stage (b): Outbound job URL detector & router
+        outbound_urls = extract_outbound_job_urls(post.raw_text)
+        post.outbound_job_urls = outbound_urls
+        if outbound_urls:
+            routed_meta: Any = None
+            if self.outbound_router is not None:
+                routed_meta = self.outbound_router(outbound_urls, self.db)
+                if hasattr(routed_meta, "__await__"):
+                    routed_meta = await routed_meta
+            payload = dict(post.raw_payload or {})
+            payload["routed_outbound_urls"] = outbound_urls
+            if routed_meta is not None:
+                payload["outbound_router_result"] = routed_meta
+            post.raw_payload = payload
+            post.triage_status = "routed_outbound"
+            post.intent_reason = intent.reason or "outbound_job_urls_routed"
+            post.updated_at = utc_now()
+            self.db.commit()
+            return {
+                "post_id": str(post.id),
+                "triage_status": post.triage_status,
+                "outbound_job_urls": outbound_urls,
+                "leads_created": 0,
+                "auto_promoted_count": 0,
+            }
+
+        # Stage (c): Multi-vacancy text + optional poster-image OCR extractor
+        ocr_text: str | None = None
+        if post.image_urls and self.image_ocr_fn is not None:
+            maybe_ocr = self.image_ocr_fn(list(post.image_urls))
+            if hasattr(maybe_ocr, "__await__"):
+                maybe_ocr = await maybe_ocr
+            if isinstance(maybe_ocr, str) and maybe_ocr.strip():
+                ocr_text = maybe_ocr.strip()
+
+        try:
+            extraction = await run_structured_output(
+                HiringPostVacanciesOutput,
+                _build_extraction_prompt(post, ocr_text=ocr_text),
+                client=self.extraction_client or self.intent_client,
+                system_prompt=(
+                    "You extract structured job vacancies and hiring contact evidence "
+                    "from LinkedIn hiring posts and attached JD poster images."
+                ),
+                max_retries=2,
+            )
+        except Exception as exc:
+            post.triage_status = "failed"
+            post.intent_reason = f"extraction_error:{type(exc).__name__}"
+            post.updated_at = utc_now()
+            self.db.commit()
+            raise
+
+        created_leads: list[SocialHiringLead] = []
+        existing_indices = set(
+            self.db.scalars(
+                select(SocialHiringLead.role_index).where(
+                    SocialHiringLead.post_id == post.id
+                )
+            ).all()
+        )
+        now = utc_now()
+        for role_index, vacancy in enumerate(extraction.vacancies):
+            if role_index in existing_indices:
+                continue
+            matched_company, matched_canonical = self._match_employer(
+                vacancy.company_name
+            )
+            application_cta = (
+                (vacancy.application_cta or "").strip()
+                or (extraction.application_cta or "").strip()
+                or None
+            )
+            country_code = (
+                vacancy.country_code.strip().upper()
+                if isinstance(vacancy.country_code, str)
+                and len(vacancy.country_code.strip()) == 2
+                else None
+            )
+            lead = SocialHiringLead(
+                post_id=post.id,
+                role_index=role_index,
+                status="pending_review",
+                confidence=float(vacancy.confidence),
+                title=vacancy.title.strip(),
+                company_name=(
+                    vacancy.company_name.strip() if vacancy.company_name else None
+                ),
+                matched_company_id=matched_company.id if matched_company else None,
+                matched_canonical_employer_id=(
+                    matched_canonical.id if matched_canonical else None
+                ),
+                location=vacancy.location.strip() if vacancy.location else None,
+                country_code=country_code,
+                description=(
+                    (vacancy.description or "").strip() or (post.raw_text or "").strip()
+                ),
+                salary_range=(
+                    vacancy.salary_range.strip() if vacancy.salary_range else None
+                ),
+                salary_min=vacancy.salary_min,
+                salary_max=vacancy.salary_max,
+                salary_currency=(
+                    vacancy.salary_currency.strip().upper()
+                    if vacancy.salary_currency
+                    else None
+                ),
+                employment_type_codes=[
+                    str(c).strip().lower()
+                    for c in (vacancy.employment_type_codes or [])
+                    if str(c).strip()
+                ],
+                experience_min_years=vacancy.experience_min_years,
+                experience_max_years=vacancy.experience_max_years,
+                application_cta=application_cta,
+                extracted_payload={
+                    "vacancy": vacancy.model_dump(mode="json"),
+                    "hiring_contact_evidence": {
+                        "author_name": post.author_name,
+                        "author_headline": post.author_headline,
+                        "author_profile_url": post.author_profile_url,
+                        "post_url": post.post_url,
+                        "application_cta": application_cta,
+                    },
+                    "image_urls": list(post.image_urls or []),
+                    "poster_notes": extraction.poster_notes,
+                },
+                operator_edited_fields=[],
+                auto_promoted=False,
+                created_at=now,
+                updated_at=now,
+            )
+            self.db.add(lead)
+            created_leads.append(lead)
+
+        post.triage_status = "extracted"
+        post.intent_reason = intent.reason or "extracted"
+        post.updated_at = utc_now()
+        self.db.commit()
+        for lead in created_leads:
+            self.db.refresh(lead)
+
+        # Stage (d): Opt-in auto-promotion gate (>= 0.90 AND matched direct employer ONLY)
+        auto_promoted_job_ids: list[str] = []
+        promotion_service = LeadPromotionService(self.db)
+        for lead in created_leads:
+            if self._should_auto_promote(lead):
+                result = promotion_service.promote(
+                    lead.id,
+                    overrides=None,
+                    auto_promoted=True,
+                )
+                auto_promoted_job_ids.append(str(result.job.id))
+
+        return {
+            "post_id": str(post.id),
+            "triage_status": post.triage_status,
+            "leads_created": len(created_leads),
+            "lead_ids": [str(lead.id) for lead in created_leads],
+            "auto_promoted_count": len(auto_promoted_job_ids),
+            "auto_promoted_job_ids": auto_promoted_job_ids,
+        }
+
+
+@task(name="discover-linkedin-hiring-posts-task", retries=1, retry_delay_seconds=30)
+async def discover_linkedin_hiring_posts_task(
+    queries: Sequence[str],
+    *,
+    provider: Any = None,
+    provider_name: str | None = None,
+    limit_per_query: int = 20,
+    session_factory: Any = None,
+) -> list[str]:
+    """Discover cookieless LinkedIn hiring posts and persist deduplicated rows."""
+    resolved_provider = provider or build_post_discovery_provider(provider_name)
+    discovered = await resolved_provider.discover(
+        queries,
+        limit_per_query=limit_per_query,
+    )
+    db = (session_factory or SessionLocal)()
+    try:
+        triage_service = SocialHiringTriageService(db)
+        persisted = triage_service.ingest_discovered_posts(discovered)
+        return [str(post.id) for post in persisted]
+    finally:
+        db.close()
+
+
+@task(name="triage-social-hiring-post-task", retries=1, retry_delay_seconds=15)
+async def triage_social_hiring_post_task(
+    post_id: str,
+    *,
+    session_factory: Any = None,
+    intent_client: Any = None,
+    extraction_client: Any = None,
+    outbound_router: Callable[[list[dict[str, str]], Session], Any] | None = None,
+    image_ocr_fn: Callable[[list[str]], Any] | None = None,
+) -> dict[str, Any]:
+    """Run the 3-stage PydanticAI triage pipeline on one persisted SocialHiringPost."""
+    db = (session_factory or SessionLocal)()
+    try:
+        service = SocialHiringTriageService(
+            db,
+            intent_client=intent_client,
+            extraction_client=extraction_client,
+            outbound_router=outbound_router,
+            image_ocr_fn=image_ocr_fn,
+        )
+        return await service.triage_post(UUID(str(post_id)))
+    finally:
+        db.close()
+
+
+@flow(name="linkedin-hiring-posts-triage-flow", log_prints=True)
+async def linkedin_hiring_posts_triage_flow(
+    queries: Sequence[str] = (),
+    *,
+    provider: Any = None,
+    provider_name: str | None = None,
+    limit_per_query: int = 20,
+    post_ids: Sequence[str] | None = None,
+    session_factory: Any = None,
+    intent_client: Any = None,
+    extraction_client: Any = None,
+    outbound_router: Callable[[list[dict[str, str]], Session], Any] | None = None,
+    image_ocr_fn: Callable[[list[str]], Any] | None = None,
+) -> dict[str, Any]:
+    """End-to-end Prefect 3 flow: cookieless discovery -> deduplication -> 3-stage triage."""
+    target_post_ids: list[str] = list(post_ids or [])
+    if queries:
+        discover_fn = getattr(
+            discover_linkedin_hiring_posts_task,
+            "fn",
+            discover_linkedin_hiring_posts_task,
+        )
+        discovered_ids = await discover_fn(
+            queries,
+            provider=provider,
+            provider_name=provider_name,
+            limit_per_query=limit_per_query,
+            session_factory=session_factory,
+        )
+        target_post_ids.extend(discovered_ids)
+
+    triage_fn = getattr(
+        triage_social_hiring_post_task,
+        "fn",
+        triage_social_hiring_post_task,
+    )
+    results: list[dict[str, Any]] = []
+    for pid in dict.fromkeys(target_post_ids):
+        outcome = await triage_fn(
+            pid,
+            session_factory=session_factory,
+            intent_client=intent_client,
+            extraction_client=extraction_client,
+            outbound_router=outbound_router,
+            image_ocr_fn=image_ocr_fn,
+        )
+        results.append(outcome)
+
+    return {
+        "posts_processed": len(results),
+        "leads_created": sum(int(r.get("leads_created") or 0) for r in results),
+        "auto_promoted_count": sum(
+            int(r.get("auto_promoted_count") or 0) for r in results
+        ),
+        "results": results,
+    }
+
+
+__all__ = [
+    "AUTO_PROMOTE_CONFIDENCE_THRESHOLD",
+    "ExtractedVacancyOutput",
+    "HiringPostIntentOutput",
+    "HiringPostVacanciesOutput",
+    "SocialHiringTriageService",
+    "discover_linkedin_hiring_posts_task",
+    "extract_outbound_job_urls",
+    "is_deterministic_job_seeker_post",
+    "linkedin_hiring_posts_triage_flow",
+    "triage_social_hiring_post_task",
+]

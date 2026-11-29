@@ -4,7 +4,7 @@ import json
 import logging
 import uuid
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -565,7 +565,29 @@ class InMemoryProxyHealthService:
         state.last_used_at = now or _utc_now()
         return False
 
-    def record_challenge(self, lease: ProxyLease, *, now: datetime | None = None) -> bool:
+    def count_quarantined(self, *, now: datetime | None = None) -> int:
+        current_time = now or _utc_now()
+        return sum(
+            1
+            for state in self._records.values()
+            if state.quarantine_until is not None and current_time < state.quarantine_until
+        )
+
+    def count_active(self, *, now: datetime | None = None) -> int:
+        current_time = now or _utc_now()
+        return sum(
+            1
+            for state in self._records.values()
+            if state.quarantine_until is None or current_time >= state.quarantine_until
+        )
+
+    def record_challenge(
+        self,
+        lease: ProxyLease,
+        *,
+        now: datetime | None = None,
+        immediate: bool = False,
+    ) -> bool:
         state = self._ensure_state(lease)
         if state is None:
             return False
@@ -578,7 +600,11 @@ class InMemoryProxyHealthService:
         state.score -= 3
         state.recent_outcomes.append("challenge")
         state.last_used_at = current_time
-        if state.consecutive_challenges >= 2 or state.consecutive_block_outcomes >= 2:
+        if (
+            immediate
+            or state.consecutive_challenges >= 2
+            or state.consecutive_block_outcomes >= 2
+        ):
             state.quarantine_until = current_time + timedelta(
                 minutes=self.quarantine_minutes_challenge
             )
@@ -611,6 +637,7 @@ class InMemoryProxyHealthService:
         *,
         status_code: int | None,
         now: datetime | None = None,
+        immediate: bool = False,
     ) -> bool:
         state = self._ensure_state(lease)
         if state is None:
@@ -619,14 +646,15 @@ class InMemoryProxyHealthService:
         state.consecutive_challenges = 0
         state.consecutive_network_failures = 0
         state.last_used_at = current_time
-        if status_code in {403, 429}:
+        if status_code in {403, 429, 999}:
             state.http_403_429_count += 1
             state.consecutive_http_403_429_failures += 1
             state.consecutive_block_outcomes += 1
             state.score -= 3
             state.recent_outcomes.append("http_403_429")
             if (
-                state.consecutive_http_403_429_failures >= 2
+                immediate
+                or state.consecutive_http_403_429_failures >= 2
                 or state.consecutive_block_outcomes >= 2
             ):
                 state.quarantine_until = current_time + timedelta(
@@ -935,11 +963,21 @@ class SourceProxyRuntime:
         if lease is not None:
             self.health_service.record_success(lease, now=self._clock())
 
-    async def report_challenge(self, *, stage: str, lease: ProxyLease | None) -> None:
+    async def report_challenge(
+        self,
+        *,
+        stage: str,
+        lease: ProxyLease | None,
+        immediate: bool = False,
+    ) -> None:
         self._record_metric("proxy_requests_total", stage)
         self._record_metric("proxy_requests_challenge", stage)
         should_quarantine = (
-            self.health_service.record_challenge(lease, now=self._clock())
+            self.health_service.record_challenge(
+                lease,
+                now=self._clock(),
+                immediate=immediate,
+            )
             if lease is not None
             else False
         )
@@ -967,6 +1005,7 @@ class SourceProxyRuntime:
         stage: str,
         lease: ProxyLease | None,
         status_code: int | None,
+        immediate: bool = False,
     ) -> None:
         self._record_metric("proxy_requests_total", stage)
         self._record_metric("proxy_requests_http_fail", stage)
@@ -975,6 +1014,7 @@ class SourceProxyRuntime:
                 lease,
                 status_code=status_code,
                 now=self._clock(),
+                immediate=immediate,
             )
             if lease is not None
             else False
@@ -1399,3 +1439,123 @@ def build_ctgoodjobs_proxy_runtime(
     )
     assert isinstance(runtime, CTGoodJobsProxyRuntime)
     return runtime
+
+
+def _redact_proxy_endpoint_for_summary(proxy_url: str | None) -> str | None:
+    raw = str(proxy_url or "").strip()
+    if not raw:
+        return None
+    redacted = redact_proxy_url(raw)
+    if not redacted:
+        return None
+    try:
+        parsed = urlsplit(redacted)
+    except ValueError:
+        return "***"
+    return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
+
+
+def get_proxy_policy_summary(
+    settings_obj: Any = None,
+    *,
+    runtimes: Mapping[str, SourceProxyRuntime] | None = None,
+    now: datetime | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Return a redacted per-source proxy policy and lease health summary for Stage 6 UI."""
+
+    from app.services.source_sites import ACTIVE_CRAWL_SOURCE_SITES
+
+    cfg = settings if settings_obj is None else settings_obj
+    current_time = now or _utc_now()
+    summary: dict[str, dict[str, Any]] = {}
+
+    for source_site in ACTIVE_CRAWL_SOURCE_SITES:
+        default_mode = DEFAULT_PROXY_MODE_BY_SOURCE.get(source_site, "direct")
+        mode = (
+            str(
+                getattr(cfg, f"{source_site}_proxy_mode", default_mode)
+                or default_mode
+            )
+            .strip()
+            .lower()
+        )
+        allowed_modes = sorted(
+            ALLOWED_PROXY_MODES_BY_SOURCE.get(source_site, frozenset({"direct"}))
+        )
+
+        raw_endpoint: str | None = None
+        if mode == "direct":
+            configured = False
+        elif source_site == "offertoday":
+            raw_endpoint = getattr(cfg, "offertoday_static_proxy_url", None)
+            configured = bool(str(raw_endpoint or "").strip())
+        elif source_site == "ctgoodjobs":
+            ct_enabled = bool(getattr(cfg, "ctgoodjobs_proxy_enabled", False))
+            provider_name = (
+                str(getattr(cfg, "ctgoodjobs_proxy_provider", "static") or "static")
+                .strip()
+                .lower()
+            )
+            if ct_enabled and provider_name in {"pool_api", "proxy_pool"}:
+                raw_endpoint = getattr(cfg, "ctgoodjobs_proxy_pool_api_base_url", None)
+            elif ct_enabled:
+                raw_endpoint = getattr(
+                    cfg, "ctgoodjobs_proxy_static_url", None
+                ) or getattr(cfg, "proxy_residential_gateway_url", None)
+            else:
+                raw_endpoint = getattr(cfg, "proxy_residential_gateway_url", None)
+            configured = bool(str(raw_endpoint or "").strip())
+        else:
+            raw_endpoint = getattr(cfg, f"{source_site}_proxy_url", None) or getattr(
+                cfg, "proxy_residential_gateway_url", None
+            )
+            configured = bool(str(raw_endpoint or "").strip())
+
+        runtime = (
+            runtimes.get(source_site)
+            if runtimes is not None and source_site in runtimes
+            else get_active_source_proxy_runtime(source_site)
+        )
+        active_leases = 0
+        quarantined_leases = 0
+        quarantined_total = 0
+        if runtime is not None:
+            quarantined_leases = runtime.health_service.count_quarantined(
+                now=current_time
+            )
+            quarantined_total = int(
+                runtime.metrics_snapshot().get("proxy_quarantined_total", 0)
+            )
+            if runtime.mode == "sticky_session":
+                sticky = runtime.active_sticky_lease
+                if (
+                    sticky is not None
+                    and not sticky.is_expired(now=current_time)
+                    and not runtime.health_service.is_quarantined(
+                        sticky.identity, now=current_time
+                    )
+                ):
+                    active_leases = 1
+                else:
+                    active_leases = runtime.health_service.count_active(
+                        now=current_time
+                    )
+            else:
+                active_leases = runtime.health_service.count_active(now=current_time)
+
+        summary[source_site] = {
+            "source_site": source_site,
+            "mode": mode,
+            "allowed_modes": allowed_modes,
+            "configured": configured,
+            "endpoint": (
+                _redact_proxy_endpoint_for_summary(raw_endpoint)
+                if configured
+                else None
+            ),
+            "active_lease_count": active_leases,
+            "quarantined_lease_count": quarantined_leases,
+            "quarantined_total": quarantined_total,
+        }
+
+    return summary

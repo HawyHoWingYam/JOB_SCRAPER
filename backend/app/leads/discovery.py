@@ -1,0 +1,740 @@
+"""Cookieless LinkedIn Hiring Posts discovery providers (Stage 5 Surface B).
+
+STRICT COMPLIANCE:
+- Uses ONLY pluggable cookieless discovery APIs (Serper.dev, Brave Search API, Apify
+  cookieless Actors) and standard ``httpx.AsyncClient`` for public ``/posts/`` JSON-LD
+  hydration over ``SourceProxyRuntime("linkedin", mode="rotating_request")``.
+- NEVER uses authenticated cookies, Voyager GraphQL, or authwall/anti-bot bypasses.
+- Cleanly detects HTTP 429, HTTP 999, and ``/authwall`` redirects/markers and
+  quarantines the proxy lease without attempting bypass.
+"""
+
+from __future__ import annotations
+
+import html as html_lib
+import json
+import logging
+import re
+from abc import ABC, abstractmethod
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from typing import Any
+from urllib.parse import unquote
+
+import httpx
+
+from app.config import settings
+from app.scraper.proxy_rotation import SourceProxyRuntime, build_source_proxy_runtime
+
+logger = logging.getLogger(__name__)
+
+SERPER_SEARCH_ENDPOINT = "https://google.serper.dev/search"
+BRAVE_SEARCH_ENDPOINT = "https://api.search.brave.com/res/v1/web/search"
+APIFY_DEFAULT_ACTOR_ID = "apimaestro/linkedin-posts-search-scraper-no-cookies"
+
+_STANDARD_PUBLIC_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/128.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
+_URN_RE = re.compile(r"urn:li:activity:(\d+)", re.IGNORECASE)
+_SLUG_ACTIVITY_RE = re.compile(r"(?:^|[-_/])activity-(\d+)(?:[-_/?#]|$)", re.IGNORECASE)
+_JSON_LD_SCRIPT_RE = re.compile(
+    r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>',
+    re.IGNORECASE | re.DOTALL,
+)
+_META_TAG_RE = re.compile(
+    r'<meta[^>]+(?:property|name)=["\']([^"\']+)["\'][^>]+content=["\']([^"\']*)["\']'
+    r'|<meta[^>]+content=["\']([^"\']*)["\'][^>]+(?:property|name)=["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+
+_AUTHWALL_URL_MARKERS = (
+    "/authwall",
+    "/login",
+    "/uas/login",
+    "/checkpoint/challenge",
+)
+_AUTHWALL_BODY_MARKERS = (
+    "authwall",
+    "session_redirect",
+    "join linkedin to view",
+    "sign in to view",
+    "checkpoint/challenge",
+)
+
+
+class PublicPostFetchBlockedError(RuntimeError):
+    """Raised when a public LinkedIn post request returns 429, 999, or /authwall."""
+
+    def __init__(self, reason: str, *, status_code: int | None = None, url: str = ""):
+        super().__init__(f"LinkedIn public post fetch blocked ({reason}): {url}")
+        self.reason = reason
+        self.status_code = status_code
+        self.url = url
+
+
+@dataclass(frozen=True)
+class DiscoveredSocialPost:
+    """Normalized cookieless social hiring post ready for deduplicated persistence."""
+
+    activity_urn: str
+    provider: str
+    post_url: str
+    author_name: str | None = None
+    author_headline: str | None = None
+    author_profile_url: str | None = None
+    raw_text: str = ""
+    image_urls: list[str] = field(default_factory=list)
+    published_at: datetime | None = None
+    raw_payload: dict[str, Any] = field(default_factory=dict)
+
+
+def extract_activity_urn(value: str | None) -> str | None:
+    """Extract canonical ``urn:li:activity:<id>`` from a URN or LinkedIn post URL."""
+    if not value or not isinstance(value, str):
+        return None
+    decoded = unquote(value.strip())
+    urn_match = _URN_RE.search(decoded)
+    if urn_match:
+        return f"urn:li:activity:{urn_match.group(1)}"
+    slug_match = _SLUG_ACTIVITY_RE.search(decoded)
+    if slug_match:
+        return f"urn:li:activity:{slug_match.group(1)}"
+    return None
+
+
+def is_linkedin_post_blocked(
+    status_code: int,
+    url: str,
+    body: str,
+) -> tuple[bool, str | None]:
+    """Detect LinkedIn rate-limiting (429), anti-bot block (999), or /authwall cleanly."""
+    if status_code == 429:
+        return True, "http_429"
+    if status_code == 999:
+        return True, "http_999"
+    lowered_url = str(url or "").lower()
+    if any(marker in lowered_url for marker in _AUTHWALL_URL_MARKERS):
+        return True, "authwall"
+    lowered_body = str(body or "").lower()
+    if any(marker in lowered_body for marker in _AUTHWALL_BODY_MARKERS):
+        return True, "authwall"
+    return False, None
+
+
+def _parse_iso_datetime(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+    if not isinstance(value, str):
+        return None
+    raw = value.strip()
+    if not raw:
+        return None
+    normalized = raw[:-1] + "+00:00" if raw.endswith("Z") else raw
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
+def _extract_image_urls(raw_images: Any) -> list[str]:
+    urls: list[str] = []
+    if isinstance(raw_images, str):
+        candidates: list[Any] = [raw_images]
+    elif isinstance(raw_images, dict):
+        candidates = [raw_images]
+    elif isinstance(raw_images, list):
+        candidates = raw_images
+    else:
+        candidates = []
+
+    for item in candidates:
+        candidate: str | None = None
+        if isinstance(item, str):
+            candidate = item.strip()
+        elif isinstance(item, dict):
+            raw = item.get("url") or item.get("contentUrl") or item.get("src")
+            if isinstance(raw, str):
+                candidate = raw.strip()
+        if (
+            candidate
+            and candidate.startswith(("http://", "https://"))
+            and candidate not in urls
+        ):
+            urls.append(candidate)
+    return urls
+
+
+def _iter_json_ld_nodes(payload: Any):
+    if isinstance(payload, list):
+        for item in payload:
+            yield from _iter_json_ld_nodes(item)
+    elif isinstance(payload, dict):
+        yield payload
+        graph = payload.get("@graph")
+        if isinstance(graph, list):
+            for node in graph:
+                yield from _iter_json_ld_nodes(node)
+
+
+def parse_linkedin_post_json_ld(
+    html: str,
+    *,
+    fallback_url: str = "",
+) -> dict[str, Any]:
+    """Extract structured post text, author metadata, and images from public JSON-LD."""
+    result: dict[str, Any] = {
+        "post_url": fallback_url,
+        "author_name": None,
+        "author_headline": None,
+        "author_profile_url": None,
+        "raw_text": "",
+        "image_urls": [],
+        "published_at": None,
+    }
+    if not html:
+        return result
+
+    for match in _JSON_LD_SCRIPT_RE.finditer(html):
+        raw_block = match.group(1).strip()
+        if not raw_block:
+            continue
+        try:
+            parsed = json.loads(raw_block)
+        except json.JSONDecodeError:
+            continue
+
+        for node in _iter_json_ld_nodes(parsed):
+            node_type = node.get("@type")
+            types = (
+                {str(t).lower() for t in node_type}
+                if isinstance(node_type, list)
+                else {str(node_type or "").lower()}
+            )
+            if not types.intersection(
+                {"socialmediaposting", "discussionforumposting", "article", "newsarticle"}
+            ) and not any(key in node for key in ("articleBody", "headline", "author")):
+                continue
+
+            body_text = (
+                node.get("articleBody")
+                or node.get("text")
+                or node.get("description")
+                or ""
+            )
+            if isinstance(body_text, str) and body_text.strip() and not result["raw_text"]:
+                result["raw_text"] = html_lib.unescape(body_text).strip()
+
+            author = node.get("author")
+            if isinstance(author, list) and author:
+                author = author[0]
+            if isinstance(author, dict):
+                name = author.get("name")
+                if isinstance(name, str) and name.strip() and not result["author_name"]:
+                    result["author_name"] = html_lib.unescape(name).strip()
+                headline = (
+                    author.get("jobTitle")
+                    or author.get("description")
+                    or author.get("headline")
+                )
+                if (
+                    isinstance(headline, str)
+                    and headline.strip()
+                    and not result["author_headline"]
+                ):
+                    result["author_headline"] = html_lib.unescape(headline).strip()
+                profile_url = author.get("url") or author.get("@id")
+                if (
+                    isinstance(profile_url, str)
+                    and profile_url.startswith(("http://", "https://"))
+                    and not result["author_profile_url"]
+                ):
+                    result["author_profile_url"] = profile_url.strip()
+            elif isinstance(author, str) and author.strip() and not result["author_name"]:
+                result["author_name"] = html_lib.unescape(author).strip()
+
+            node_url = node.get("url") or (
+                node.get("mainEntityOfPage", {}).get("@id")
+                if isinstance(node.get("mainEntityOfPage"), dict)
+                else node.get("mainEntityOfPage")
+            )
+            if isinstance(node_url, str) and node_url.startswith(("http://", "https://")):
+                result["post_url"] = node_url.strip()
+
+            for img_url in _extract_image_urls(node.get("image")):
+                if img_url not in result["image_urls"]:
+                    result["image_urls"].append(img_url)
+
+            if result["published_at"] is None:
+                result["published_at"] = _parse_iso_datetime(
+                    node.get("datePublished") or node.get("dateCreated")
+                )
+
+    # Lightweight OpenGraph metadata fallback for public non-authwall pages
+    meta_values: dict[str, str] = {}
+    for m in _META_TAG_RE.finditer(html):
+        key = (m.group(1) or m.group(4) or "").strip().lower()
+        val = html_lib.unescape(m.group(2) or m.group(3) or "").strip()
+        if key and val and key not in meta_values:
+            meta_values[key] = val
+
+    if not result["raw_text"] and meta_values.get("og:description"):
+        result["raw_text"] = meta_values["og:description"]
+    if not result["image_urls"] and meta_values.get("og:image"):
+        og_image = meta_values["og:image"]
+        if og_image.startswith(("http://", "https://")):
+            result["image_urls"].append(og_image)
+
+    return result
+
+
+class PostDiscoveryProvider(ABC):
+    """Abstract cookieless LinkedIn Hiring Posts discovery provider."""
+
+    provider_name: str = "unknown"
+
+    @abstractmethod
+    async def discover(
+        self,
+        queries: Sequence[str],
+        *,
+        limit_per_query: int = 20,
+    ) -> list[DiscoveredSocialPost]:
+        """Execute search watchlists and return activity-URN-deduplicated posts."""
+
+
+class SerperBraveSerpProvider(PostDiscoveryProvider):
+    """Cookieless SERP discovery via Serper.dev or Brave Search API + public JSON-LD fetch."""
+
+    def __init__(
+        self,
+        *,
+        provider: str | None = None,
+        serper_api_key: str | None = None,
+        brave_search_api_key: str | None = None,
+        proxy_runtime: SourceProxyRuntime | None = None,
+        serp_client: httpx.AsyncClient | None = None,
+        post_http_client: httpx.AsyncClient | None = None,
+        hydrate_public_posts: bool = True,
+        timeout_s: float = 20.0,
+    ) -> None:
+        resolved = (
+            provider or settings.linkedin_posts_discovery_provider or "serper"
+        ).strip().lower()
+        if resolved not in {"serper", "brave"}:
+            raise ValueError(
+                f"SerperBraveSerpProvider requires provider 'serper' or 'brave', got {resolved!r}"
+            )
+        self.provider_name = resolved
+        self.serper_api_key = (
+            serper_api_key if serper_api_key is not None else settings.serper_api_key
+        )
+        self.brave_search_api_key = (
+            brave_search_api_key
+            if brave_search_api_key is not None
+            else settings.brave_search_api_key
+        )
+        self.proxy_runtime = proxy_runtime or build_source_proxy_runtime("linkedin")
+        self._serp_client = serp_client
+        self._post_http_client = post_http_client
+        self.hydrate_public_posts = hydrate_public_posts
+        self.timeout_s = max(float(timeout_s), 1.0)
+
+    @staticmethod
+    def _scope_query(query: str) -> str:
+        cleaned = " ".join(str(query or "").split())
+        if "site:linkedin.com" in cleaned.lower():
+            return cleaned
+        return f"site:linkedin.com/posts {cleaned}".strip()
+
+    async def _search_serper(
+        self,
+        client: httpx.AsyncClient,
+        query: str,
+        *,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        if not self.serper_api_key:
+            raise ValueError("SERPER_API_KEY is required when using serper discovery")
+        response = await client.post(
+            SERPER_SEARCH_ENDPOINT,
+            headers={
+                "X-API-KEY": self.serper_api_key,
+                "Content-Type": "application/json",
+            },
+            json={"q": self._scope_query(query), "num": max(1, min(limit, 50))},
+            timeout=self.timeout_s,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        organic = payload.get("organic") or []
+        return [item for item in organic if isinstance(item, dict)]
+
+    async def _search_brave(
+        self,
+        client: httpx.AsyncClient,
+        query: str,
+        *,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        if not self.brave_search_api_key:
+            raise ValueError(
+                "BRAVE_SEARCH_API_KEY is required when using brave discovery"
+            )
+        response = await client.get(
+            BRAVE_SEARCH_ENDPOINT,
+            headers={
+                "X-Subscription-Token": self.brave_search_api_key,
+                "Accept": "application/json",
+            },
+            params={"q": self._scope_query(query), "count": max(1, min(limit, 20))},
+            timeout=self.timeout_s,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        web = payload.get("web") or {}
+        results = web.get("results") or []
+        return [item for item in results if isinstance(item, dict)]
+
+    async def fetch_public_post_json_ld(
+        self,
+        post_url: str,
+    ) -> tuple[dict[str, Any] | None, str | None]:
+        """Fetch a public LinkedIn ``/posts/`` page via standard ``httpx`` + proxy runtime.
+
+        Returns ``(parsed_json_ld_dict, blocked_reason)``. Never bypasses authwalls.
+        """
+        lease = await self.proxy_runtime.acquire_lease()
+        headers = self.proxy_runtime.merge_request_headers(dict(_STANDARD_PUBLIC_HEADERS))
+
+        try:
+            if self._post_http_client is not None:
+                response = await self._post_http_client.get(
+                    post_url,
+                    headers=headers,
+                    follow_redirects=True,
+                    timeout=self.timeout_s,
+                )
+            else:
+                client_kwargs = self.proxy_runtime.build_httpx_client_kwargs(lease)
+                async with httpx.AsyncClient(
+                    follow_redirects=True,
+                    timeout=self.timeout_s,
+                    **client_kwargs,
+                ) as http_client:
+                    response = await http_client.get(post_url, headers=headers)
+        except httpx.HTTPError as exc:
+            await self.proxy_runtime.report_network_failure(stage="detail", lease=lease)
+            logger.warning(
+                "Public LinkedIn post network error url=%s error=%s",
+                post_url,
+                type(exc).__name__,
+            )
+            return None, f"network_error:{type(exc).__name__}"
+
+        blocked, reason = is_linkedin_post_blocked(
+            response.status_code,
+            str(response.url),
+            response.text,
+        )
+        if blocked:
+            await self.proxy_runtime.report_challenge(stage="detail", lease=lease)
+            logger.info(
+                "Public LinkedIn post blocked cleanly (no bypass): url=%s status=%s reason=%s",
+                post_url,
+                response.status_code,
+                reason,
+            )
+            return None, reason
+
+        if response.status_code >= 400:
+            await self.proxy_runtime.report_http_failure(
+                stage="detail",
+                lease=lease,
+                status_code=response.status_code,
+            )
+            return None, f"http_{response.status_code}"
+
+        await self.proxy_runtime.report_success(stage="detail", lease=lease)
+        return parse_linkedin_post_json_ld(response.text, fallback_url=post_url), None
+
+    async def discover(
+        self,
+        queries: Sequence[str],
+        *,
+        limit_per_query: int = 20,
+    ) -> list[DiscoveredSocialPost]:
+        seen_urns: set[str] = set()
+        discovered: list[DiscoveredSocialPost] = []
+        owns_client = self._serp_client is None
+        client = self._serp_client or httpx.AsyncClient(timeout=self.timeout_s)
+
+        try:
+            for query in queries:
+                cleaned_query = str(query or "").strip()
+                if not cleaned_query:
+                    continue
+                hits = (
+                    await self._search_serper(client, cleaned_query, limit=limit_per_query)
+                    if self.provider_name == "serper"
+                    else await self._search_brave(
+                        client, cleaned_query, limit=limit_per_query
+                    )
+                )
+                for hit in hits:
+                    raw_url = str(hit.get("link") or hit.get("url") or "").strip()
+                    snippet = str(
+                        hit.get("snippet") or hit.get("description") or ""
+                    ).strip()
+                    title = str(hit.get("title") or "").strip()
+                    activity_urn = extract_activity_urn(raw_url) or extract_activity_urn(
+                        snippet
+                    )
+                    if not activity_urn or activity_urn in seen_urns:
+                        continue
+                    seen_urns.add(activity_urn)
+
+                    hydrated: dict[str, Any] | None = None
+                    blocked_reason: str | None = None
+                    if self.hydrate_public_posts and raw_url:
+                        hydrated, blocked_reason = await self.fetch_public_post_json_ld(
+                            raw_url
+                        )
+
+                    raw_text = (
+                        (hydrated.get("raw_text") if hydrated else "")
+                        or snippet
+                        or title
+                    ).strip()
+                    raw_payload: dict[str, Any] = {
+                        "query": cleaned_query,
+                        "serp_hit": hit,
+                    }
+                    if blocked_reason:
+                        raw_payload["hydration_blocked_reason"] = blocked_reason
+
+                    discovered.append(
+                        DiscoveredSocialPost(
+                            activity_urn=activity_urn,
+                            provider=self.provider_name,
+                            post_url=(
+                                (hydrated.get("post_url") if hydrated else None)
+                                or raw_url
+                            ),
+                            author_name=hydrated.get("author_name") if hydrated else None,
+                            author_headline=(
+                                hydrated.get("author_headline") if hydrated else None
+                            ),
+                            author_profile_url=(
+                                hydrated.get("author_profile_url") if hydrated else None
+                            ),
+                            raw_text=raw_text,
+                            image_urls=list(
+                                hydrated.get("image_urls") or []
+                                if hydrated
+                                else []
+                            ),
+                            published_at=(
+                                hydrated.get("published_at")
+                                if hydrated
+                                else _parse_iso_datetime(
+                                    hit.get("date") or hit.get("page_age")
+                                )
+                            ),
+                            raw_payload=raw_payload,
+                        )
+                    )
+        finally:
+            if owns_client:
+                await client.aclose()
+
+        return discovered
+
+
+class ApifyCookielessPostsProvider(PostDiscoveryProvider):
+    """Cookieless LinkedIn Hiring Posts discovery via an Apify Actor dataset run."""
+
+    provider_name = "apify"
+
+    def __init__(
+        self,
+        *,
+        api_token: str | None = None,
+        actor_id: str | None = None,
+        http_client: httpx.AsyncClient | None = None,
+        timeout_s: float = 60.0,
+    ) -> None:
+        self.api_token = api_token if api_token is not None else settings.apify_api_token
+        self.actor_id = (
+            actor_id
+            or settings.apify_linkedin_posts_actor_id
+            or APIFY_DEFAULT_ACTOR_ID
+        )
+        self._http_client = http_client
+        self.timeout_s = max(float(timeout_s), 1.0)
+
+    def _endpoint(self) -> str:
+        actor_slug = self.actor_id.replace("/", "~")
+        return f"https://api.apify.com/v2/acts/{actor_slug}/run-sync-get-dataset-items"
+
+    async def discover(
+        self,
+        queries: Sequence[str],
+        *,
+        limit_per_query: int = 20,
+    ) -> list[DiscoveredSocialPost]:
+        if not self.api_token:
+            raise ValueError("APIFY_API_TOKEN is required when using apify discovery")
+
+        seen_urns: set[str] = set()
+        discovered: list[DiscoveredSocialPost] = []
+        owns_client = self._http_client is None
+        client = self._http_client or httpx.AsyncClient(timeout=self.timeout_s)
+
+        try:
+            for query in queries:
+                cleaned_query = str(query or "").strip()
+                if not cleaned_query:
+                    continue
+                response = await client.post(
+                    self._endpoint(),
+                    headers={
+                        "Authorization": f"Bearer {self.api_token}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "keyword": cleaned_query,
+                        "limit": max(1, min(limit_per_query, 100)),
+                    },
+                    timeout=self.timeout_s,
+                )
+                response.raise_for_status()
+                items = response.json()
+                if not isinstance(items, list):
+                    continue
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    post_url = str(
+                        item.get("url")
+                        or item.get("postUrl")
+                        or item.get("post_url")
+                        or ""
+                    ).strip()
+                    urn_candidate = str(
+                        item.get("activity_urn")
+                        or item.get("activityUrn")
+                        or item.get("urn")
+                        or post_url
+                    ).strip()
+                    activity_urn = extract_activity_urn(urn_candidate)
+                    if not activity_urn or activity_urn in seen_urns:
+                        continue
+                    seen_urns.add(activity_urn)
+
+                    author = item.get("author") if isinstance(item.get("author"), dict) else {}
+                    author_name = (
+                        author.get("name")
+                        or item.get("authorName")
+                        or item.get("author_name")
+                    )
+                    author_headline = (
+                        author.get("headline")
+                        or item.get("authorHeadline")
+                        or item.get("author_headline")
+                    )
+                    author_profile_url = (
+                        author.get("profileUrl")
+                        or author.get("url")
+                        or item.get("authorProfileUrl")
+                        or item.get("author_profile_url")
+                    )
+                    raw_text = str(
+                        item.get("text")
+                        or item.get("commentary")
+                        or item.get("raw_text")
+                        or ""
+                    ).strip()
+                    images = _extract_image_urls(
+                        item.get("imageUrls")
+                        or item.get("image_urls")
+                        or item.get("images")
+                    )
+                    published_at = _parse_iso_datetime(
+                        item.get("publishedAt")
+                        or item.get("postedAt")
+                        or item.get("published_at")
+                    )
+                    canonical_post_url = (
+                        post_url
+                        or f"https://www.linkedin.com/feed/update/{activity_urn}/"
+                    )
+                    discovered.append(
+                        DiscoveredSocialPost(
+                            activity_urn=activity_urn,
+                            provider=self.provider_name,
+                            post_url=canonical_post_url,
+                            author_name=str(author_name).strip() if author_name else None,
+                            author_headline=(
+                                str(author_headline).strip()
+                                if author_headline
+                                else None
+                            ),
+                            author_profile_url=(
+                                str(author_profile_url).strip()
+                                if author_profile_url
+                                else None
+                            ),
+                            raw_text=raw_text,
+                            image_urls=images,
+                            published_at=published_at,
+                            raw_payload={"query": cleaned_query, "item": item},
+                        )
+                    )
+        finally:
+            if owns_client:
+                await client.aclose()
+
+        return discovered
+
+
+def build_post_discovery_provider(
+    provider: str | None = None,
+    **kwargs: Any,
+) -> PostDiscoveryProvider:
+    """Instantiate the configured cookieless LinkedIn post discovery provider."""
+    selected = (
+        provider or settings.linkedin_posts_discovery_provider or "serper"
+    ).strip().lower()
+    if selected in {"serper", "brave"}:
+        return SerperBraveSerpProvider(provider=selected, **kwargs)
+    if selected == "apify":
+        return ApifyCookielessPostsProvider(**kwargs)
+    raise ValueError(
+        f"Unsupported LinkedIn post discovery provider {selected!r}; "
+        "expected 'serper', 'brave', or 'apify'"
+    )
+
+
+__all__ = [
+    "APIFY_DEFAULT_ACTOR_ID",
+    "BRAVE_SEARCH_ENDPOINT",
+    "SERPER_SEARCH_ENDPOINT",
+    "ApifyCookielessPostsProvider",
+    "DiscoveredSocialPost",
+    "PostDiscoveryProvider",
+    "PublicPostFetchBlockedError",
+    "SerperBraveSerpProvider",
+    "build_post_discovery_provider",
+    "extract_activity_urn",
+    "is_linkedin_post_blocked",
+    "parse_linkedin_post_json_ld",
+]

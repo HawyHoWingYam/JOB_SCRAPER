@@ -22,6 +22,7 @@ SourceSiteFilter = Literal[
     "offertoday",
     "linkedin",
     "manual",
+    "social_post",
 ]
 EmployerKindFilter = Literal["direct", "agency"]
 JOB_ORIGIN_LABELS = {
@@ -31,6 +32,7 @@ JOB_ORIGIN_LABELS = {
     "offertoday": "OfferToday",
     "linkedin": "LinkedIn",
     "manual": "Manual Entry",
+    "social_post": "Social Hiring Post",
 }
 ALWAYS_VISIBLE_FACET_SOURCES = frozenset(
     {"jobsdb", "ctgoodjobs", "offertoday", "manual"}

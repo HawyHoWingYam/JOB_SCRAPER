@@ -158,6 +158,13 @@ class Job(Base):
         uselist=False,
         passive_deletes=True,
     )
+    social_post_evidence = relationship(
+        "SocialPostJobEvidence",
+        back_populates="job",
+        cascade="all, delete-orphan",
+        uselist=False,
+        passive_deletes=True,
+    )
 
     @property
     def employment_types(self):

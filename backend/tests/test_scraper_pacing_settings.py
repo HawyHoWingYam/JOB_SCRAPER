@@ -35,6 +35,7 @@ def test_defaults_create_independent_active_crawl_sources(db):
         "ctgoodjobs",
         "offertoday",
         "jobstreet_sg",
+        "linkedin",
     ]
     assert all(
         row.interval_min_seconds == DEFAULT_DETAIL_PACING.interval_min_seconds

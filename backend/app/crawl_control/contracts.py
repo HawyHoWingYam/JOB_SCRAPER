@@ -162,12 +162,41 @@ class OfferTodayAdaptiveQueryTargetParametersV1(FrozenContract):
         return self
 
 
+class LinkedInQueryTargetParametersV1(FrozenContract):
+    function_code: str = Field(
+        min_length=1,
+        max_length=16,
+        pattern=r"^[a-z0-9]+$",
+        strict=True,
+    )
+    geo_id: str = Field(
+        default="103291313",
+        min_length=1,
+        max_length=32,
+        pattern=r"^[0-9]+$",
+        strict=True,
+    )
+    country_code: Literal["HK", "SG"] = "HK"
+    time_range: str | None = Field(
+        default=None,
+        max_length=32,
+        pattern=r"^(?:24h|7d|30d|r[0-9]+)$",
+    )
+    keyword: str = Field(default="", max_length=255, strict=True)
+    normalized_keyword: str | None = Field(default=None, max_length=255)
+    keyword_catalog_fingerprint: str | None = Field(
+        default=None,
+        pattern=SHA256_PATTERN,
+    )
+
+
 QueryTargetParametersV1: TypeAlias = (
     JobsDBQueryTargetParametersV1
     | CTgoodjobsQueryTargetParametersV1
     | OfferTodayQueryTargetParametersV1
     | OfferTodayKeywordQueryTargetParametersV1
     | OfferTodayAdaptiveQueryTargetParametersV1
+    | LinkedInQueryTargetParametersV1
 )
 
 
@@ -189,6 +218,7 @@ class QueryTargetSnapshotV1(FrozenContract):
                 OfferTodayKeywordQueryTargetParametersV1,
                 OfferTodayAdaptiveQueryTargetParametersV1,
             ),
+            "linkedin.job_function": LinkedInQueryTargetParametersV1,
         }.get(self.adapter)
         if expected_parameter_type is None or not isinstance(
             self.parameters, expected_parameter_type

@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Column, DateTime, Integer, String, Text
+from sqlalchemy import Boolean, Column, DateTime, Integer, String, Text, text
 
 from app.database import Base
 
@@ -66,6 +66,13 @@ class AppRuntimeSettings(Base):
     companies_web_search_last_test_error = Column(Text, nullable=True)
     companies_web_search_last_test_latency_ms = Column(Integer, nullable=True)
     companies_web_search_last_test_fingerprint = Column(String(128), nullable=True)
+
+    auto_promote_high_confidence_leads = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
 
     updated_at = Column(
         DateTime,

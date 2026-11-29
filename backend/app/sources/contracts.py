@@ -22,7 +22,9 @@ from app.utils.source_identity import (
     build_compat_job_id,
     derive_source_company_id_from_raw_data,
     normalize_source_site,
+    strip_source_prefix,
 )
+from app.utils.time import utc_now
 
 
 def _normalize_salary_range(value: Any) -> str | None:
@@ -441,3 +443,240 @@ def build_ctgoodjobs_canonical_job(parsed_job: dict[str, Any]) -> CanonicalScrap
         raw_data=dict(parsed_job),
         source_attribute_evidence=parsed_job.get("source_attribute_evidence"),
     )
+
+
+def build_linkedin_canonical_job(
+    parsed_job: Mapping[str, Any],
+    *,
+    source_url: str | None = None,
+    captured_at: datetime | None = None,
+) -> CanonicalScrapedJob:
+    """Build a CanonicalScrapedJob from a parsed LinkedIn guest or JobSpy job payload."""
+
+    from app.job_intelligence.foundation import Provenance
+    from app.job_intelligence.source_attributes.adapters import (
+        LinkedInSourceEvidenceAdapter,
+    )
+    from app.sources.linkedin.constants import (
+        LINKEDIN_JOB_VIEW_BASE_URL,
+        resolve_linkedin_job_function,
+    )
+
+    raw_job_id = str(
+        parsed_job.get("source_job_id") or parsed_job.get("job_id") or ""
+    ).strip()
+    source_job_id = strip_source_prefix(raw_job_id, "linkedin")
+    resolved_url = (
+        str(
+            source_url
+            or parsed_job.get("source_url")
+            or parsed_job.get("canonical_job_url")
+            or ""
+        ).strip()
+        or f"{LINKEDIN_JOB_VIEW_BASE_URL}/{source_job_id}"
+    )
+
+    country_code = (
+        resolve_default_country_code(
+            country_code=parsed_job.get("country_code") or parsed_job.get("country"),
+            source_site="linkedin",
+        )
+        or "HK"
+    )
+    source_industry_label = (
+        str(
+            parsed_job.get("source_industry_label")
+            or parsed_job.get("industry")
+            or parsed_job.get("company_industry")
+            or ""
+        ).strip()
+        or None
+    )
+    raw_job_functions = parsed_job.get("job_functions")
+    if isinstance(raw_job_functions, (list, tuple)):
+        job_functions = [
+            str(item).strip() for item in raw_job_functions if str(item).strip()
+        ]
+    elif isinstance(raw_job_functions, str) and raw_job_functions.strip():
+        job_functions = [raw_job_functions.strip()]
+    else:
+        job_functions = []
+
+    workplace_type = (
+        str(parsed_job.get("workplace_type") or "").strip() or None
+    )
+
+    raw_data = {
+        **dict(parsed_job),
+        "source_site": "linkedin",
+        "source_job_id": source_job_id,
+        "source_url": resolved_url,
+        "canonical_job_url": resolved_url,
+        "country_code": country_code,
+        "source_industry_label": source_industry_label,
+        "job_functions": job_functions,
+        "workplace_type": workplace_type,
+    }
+
+    source_attribute_evidence = parsed_job.get("source_attribute_evidence")
+    if source_attribute_evidence is None:
+        provenance = Provenance(
+            method="source_parser",
+            source_site="linkedin",
+            mapping_id="linkedin-guest-v1",
+            evidence_refs=(
+                {
+                    "kind": "linkedin_job_posting",
+                    "source_job_id": source_job_id,
+                    "source_url": resolved_url,
+                },
+            ),
+            captured_at=captured_at or utc_now(),
+        )
+        source_attribute_evidence = (
+            LinkedInSourceEvidenceAdapter()
+            .extract(raw_data, provenance=provenance)
+            .to_payload()
+        )
+
+    first_fn = None
+    for candidate in job_functions or (
+        [parsed_job.get("function_code")]
+        if parsed_job.get("function_code")
+        else []
+    ):
+        resolved = resolve_linkedin_job_function(str(candidate))
+        if resolved is not None:
+            first_fn = resolved
+            break
+
+    return CanonicalScrapedJob(
+        source_site="linkedin",
+        source_job_id=source_job_id,
+        source_url=resolved_url,
+        title=str(parsed_job.get("title") or "").strip(),
+        description=(
+            parsed_job.get("description")
+            or parsed_job.get("description_html")
+            or None
+        ),
+        company_name=(
+            str(parsed_job.get("company_name") or "").strip() or None
+        ),
+        location=str(parsed_job.get("location") or "").strip() or None,
+        salary_range=_normalize_salary_range(parsed_job.get("salary_range")),
+        employment_type=(
+            str(parsed_job.get("employment_type") or "").strip() or None
+        ),
+        source_classification_id=(
+            first_fn.classification_id if first_fn is not None else None
+        ),
+        source_classification_name=(
+            first_fn.label if first_fn is not None else None
+        ),
+        source_subclassification_id=None,
+        source_subclassification_name=None,
+        posted_date=(
+            str(parsed_job.get("posted_date")).strip()
+            if parsed_job.get("posted_date") is not None
+            else None
+        ),
+        raw_data=raw_data,
+        source_attribute_evidence=source_attribute_evidence,
+    )
+
+
+def build_linkedin_company_data(
+    canonical_job: CanonicalScrapedJob,
+) -> dict[str, Any]:
+    """Build Source-scoped Company upsert dict preserving LinkedIn Source Industry Label."""
+
+    source_company_id = derive_source_company_id_from_raw_data(
+        "linkedin",
+        canonical_job.raw_data,
+    )
+    company_name = str(canonical_job.company_name or "").strip()
+    if not source_company_id:
+        source_company_id = _derive_fallback_source_company_id(
+            source_site="linkedin",
+            company_name=company_name,
+        )
+
+    source_industry_label = None
+    if isinstance(canonical_job.raw_data, Mapping):
+        raw_industry = (
+            canonical_job.raw_data.get("source_industry_label")
+            or canonical_job.raw_data.get("industry")
+            or canonical_job.raw_data.get("company_industry")
+        )
+        if isinstance(raw_industry, str) and raw_industry.strip():
+            source_industry_label = raw_industry.strip()
+
+    return {
+        "source_site": "linkedin",
+        "source_company_id": source_company_id,
+        "company_id": build_compat_company_id("linkedin", source_company_id),
+        "name": company_name,
+        "industry": source_industry_label,
+        "location": canonical_job.location,
+    }
+
+
+def build_linkedin_job_data(
+    canonical_job: CanonicalScrapedJob,
+    company_id: Any,
+) -> dict[str, Any]:
+    """Build normalized LinkedIn Job upsert dict with prefixed ID, HK/SG country, and salary projection."""
+
+    salary_range = _normalize_salary_range(canonical_job.salary_range)
+    salary_min, salary_max, salary_currency = parse_salary_range(
+        salary_range if isinstance(salary_range, str) else None
+    )
+    raw_data = (
+        dict(canonical_job.raw_data)
+        if isinstance(canonical_job.raw_data, Mapping)
+        else {}
+    )
+    resolved_country = (
+        resolve_default_country_code(
+            country_code=raw_data.get("country_code") or raw_data.get("country"),
+            source_site="linkedin",
+        )
+        or "HK"
+    )
+    raw_data.setdefault("source_industry_label", None)
+    raw_data.setdefault("job_functions", [])
+    raw_data.setdefault("workplace_type", None)
+    raw_data["country_code"] = resolved_country
+
+    projection = resolve_effective_salary_and_monthly(
+        salary_label=salary_range if isinstance(salary_range, str) else None,
+        salary_min=salary_min,
+        salary_max=salary_max,
+        salary_currency=salary_currency,
+        country_code=resolved_country,
+        source_site="linkedin",
+    )
+    posted_date = _parse_optional_datetime(canonical_job.posted_date)
+
+    return {
+        "job_id": build_compat_job_id("linkedin", canonical_job.source_job_id),
+        "source_site": "linkedin",
+        "source_job_id": canonical_job.source_job_id,
+        "company_id": company_id,
+        "title": canonical_job.title,
+        "description": canonical_job.description,
+        "salary_range": salary_range,
+        "salary_min": salary_min,
+        "salary_max": salary_max,
+        "salary_currency": salary_currency,
+        "salary_period": projection.salary_period,
+        "effective_salary_currency": projection.effective_salary_currency,
+        "currency_inferred": projection.currency_inferred,
+        "normalized_monthly_salary_min": projection.normalized_monthly_salary_min,
+        "normalized_monthly_salary_max": projection.normalized_monthly_salary_max,
+        "country_code": resolved_country,
+        "location": canonical_job.location,
+        "posted_date": posted_date,
+        "raw_data": raw_data,
+    }

@@ -30,13 +30,23 @@ def resolve_original_job_url(
 ) -> str | None:
     """Resolve a collected Job's URL; Manual Entry has no Source post."""
     source = (source_site or "jobsdb").strip().lower()
-    if source == "manual" or not job_id:
+    if source == "manual":
         return None
     if isinstance(raw_data, str):
         try:
             raw_data = json.loads(raw_data)
         except json.JSONDecodeError:
             raw_data = None
+    if source == "social_post":
+        if isinstance(raw_data, dict):
+            post_url = raw_data.get("post_url")
+            if isinstance(post_url, str) and post_url.startswith(
+                ("http://", "https://")
+            ):
+                return post_url
+        return None
+    if not job_id:
+        return None
     if isinstance(raw_data, dict):
         for key in ("canonical_job_url", "job_url", "url"):
             value = raw_data.get(key)
@@ -48,4 +58,7 @@ def resolve_original_job_url(
         if source != "jobsdb" and job_id.lower().startswith(prefix)
         else job_id
     )
-    return f"{_SOURCE_JOB_BASE_URLS.get(source, _SOURCE_JOB_BASE_URLS['jobsdb'])}/{identity}"
+    base_url = _SOURCE_JOB_BASE_URLS.get(source)
+    if base_url is None:
+        return None
+    return f"{base_url}/{identity}"

@@ -9,6 +9,8 @@ from app.api import (
     health,
     current_taxonomies,
     jobs,
+    leads,
+    linkedin_keyword_packs,
     recommendations,
     offertoday_keyword_packs,
     settings,
@@ -27,6 +29,8 @@ router.include_router(crawl_jobs.router, prefix="/api")
 router.include_router(filters.router, prefix="/api")
 router.include_router(recommendations.router, prefix="/api")
 router.include_router(offertoday_keyword_packs.router, prefix="/api")
+router.include_router(linkedin_keyword_packs.router, prefix="/api")
+router.include_router(leads.router, prefix="/api")
 router.include_router(capabilities.router, prefix="/api")
 router.include_router(settings.router)
 
