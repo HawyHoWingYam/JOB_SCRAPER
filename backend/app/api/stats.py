@@ -1,297 +1,190 @@
-"""
-Statistics API Endpoints
+"""Statistics endpoints backed by ordinary current taxonomy assignments."""
 
-Provides aggregated data for dashboard charts.
-"""
+from typing import Annotated, Any, Dict
 
-from fastapi import APIRouter, Depends
-from sqlalchemy.orm import Session
-from sqlalchemy import desc, func, literal
-from collections import defaultdict
-from typing import List, Dict, Any
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import and_, func, select, true
+from sqlalchemy.orm import Session, aliased
 
 from app.database import get_db
-from app.models.job import Job
-from app.models.job_category import JobCategory
-from app.models.job_domain import JobDomain
-from app.models.job_subcategory import JobSubcategory
-from app.models.skill import Skill
-from app.models.job_skill_mention import JobSkillMention
-from app.models.skill_technology import SkillTechnology
-from app.models.skill_category import SkillCategory
-from app.utils.skill_taxonomy_policy import apply_governed_skill_filters
-from app.schemas.stats import (
-    DashboardCategoryStatsSchema,
-    DashboardCategoryItemSchema,
-    DashboardFallbackBucketSchema,
-    DashboardOtherSpecificCategoriesSchema,
-    DashboardCategorySourceBreakdownSchema,
+from app.models.current_taxonomy import (
+    CurrentJobSkillAssignment,
+    CurrentTaxonomyNodeRecord,
 )
+from app.models.job import Job
+from app.schemas.stats import DashboardSkillStatsSchema
+from app.services.enrichment_run_service import EnrichmentRunService
 
-router = APIRouter(prefix="/api/v1/stats", tags=["stats"])
+
+router = APIRouter(prefix="/api/stats", tags=["stats"])
 
 
 def get_skill_dashboard_bucket(skill_name: str, category_name: str) -> str | None:
-    """Map canonical skill categories into stable dashboard presentation buckets."""
+    """Map current Skills into stable Dashboard presentation buckets."""
     category = str(category_name or "")
     name = str(skill_name or "").lower()
-
-    if category == "Backend":
-        return "Backend"
-    if category == "Database":
-        return "Database"
-    if category == "Frontend":
-        return "Frontend"
-    if category == "Data":
-        return "Data"
-    if category == "Support & Operations":
-        return "Support"
+    if category == "Other":
+        return None
     if category == "DevOps":
-        if any(token in name for token in ("azure", "aws", "kubernetes", "docker", "ci/cd", "microsoft 365")):
+        if any(
+            token in name
+            for token in (
+                "azure",
+                "aws",
+                "kubernetes",
+                "docker",
+                "ci/cd",
+                "microsoft 365",
+                "jenkins",
+                "github actions",
+            )
+        ):
             return "Platform & Cloud"
-        if any(token in name for token in ("linux", "windows server", "windows", "network", "vpn", "active directory")):
+        if any(
+            token in name
+            for token in (
+                "linux",
+                "windows server",
+                "windows",
+                "network",
+                "vpn",
+                "active directory",
+                "unix",
+                "vmware",
+            )
+        ):
             return "Systems & Network"
-        if any(token in name for token in ("firewall", "cybersecurity", "security", "identity")):
+        if any(
+            token in name
+            for token in ("firewall", "cybersecurity", "security", "identity")
+        ):
             return "Security & Identity"
         return "Infrastructure"
+    return category
 
-    return None
+
+def _english_label(node):
+    return node.labels["en"].as_string()
+
+
+def _percentage(numerator: int, denominator: int) -> int:
+    return round((numerator / denominator) * 100) if denominator else 0
+
+
+def _dashboard_job_population_predicate():
+    """Return the shared retained-corpus predicate for Dashboard Job metrics."""
+    return Job.is_deleted.is_(False)
 
 
 @router.get("/overview")
-async def get_overview(db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Get dashboard overview statistics."""
-    total_jobs = db.query(Job).filter(Job.is_deleted == False).count()
-    enriched = db.query(Job).filter(
-        Job.ai_enriched_at.isnot(None),
-        Job.is_deleted == False
-    ).count()
-
+def get_overview(db: Session = Depends(get_db)) -> Dict[str, Any]:
+    queue_counts = EnrichmentRunService(db).get_job_queue_counts()
     return {
-        "total_jobs": total_jobs,
-        "enriched_jobs": enriched,
-        "pending_enrichment": total_jobs - enriched,
+        "total_jobs": queue_counts["total_jobs"],
+        "enriched_jobs": queue_counts["enriched_jobs"],
+        "eligible_enriched_jobs": queue_counts["eligible_enriched_jobs"],
+        "ai_eligible_jobs": queue_counts["ai_eligible_jobs"],
+        "ineligible_jobs": queue_counts["ineligible_jobs"],
+        "pending_enrichment": queue_counts["pending_jobs"],
     }
 
 
-@router.get("/skills")
-async def get_skill_stats(
-    limit: int = 20,
-    category: str = None,
-    db: Session = Depends(get_db)
+@router.get("/skills", response_model=DashboardSkillStatsSchema)
+def get_skill_stats(
+    limit: Annotated[int, Query(ge=1, le=100)] = 20,
+    category: str | None = None,
+    db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Get top skills by frequency using governed canonical skill mentions."""
-    query = db.query(
-        Skill.name,
-        SkillCategory.name.label("category"),
-        func.count(func.distinct(JobSkillMention.job_id)).label("count")
-    ).join(
-        JobSkillMention,
-        JobSkillMention.skill_id == Skill.id,
-    ).join(
-        SkillTechnology,
-        Skill.technology_id == SkillTechnology.id,
-    ).join(
-        SkillCategory,
-        SkillTechnology.category_id == SkillCategory.id,
-    ).filter(
-        JobSkillMention.resolution == "match_existing",
-        JobSkillMention.skill_id.isnot(None),
-    ).group_by(Skill.id, Skill.name, SkillCategory.name)
-
-    query = apply_governed_skill_filters(query)
-
+    skill = aliased(CurrentTaxonomyNodeRecord)
+    technology = aliased(CurrentTaxonomyNodeRecord)
+    skill_category = aliased(CurrentTaxonomyNodeRecord)
+    # Resolve labels once per governed Skill, rather than once per assignment.
+    metadata = (
+        db.query(
+            skill.code.label("code"),
+            _english_label(skill).label("name"),
+            _english_label(skill_category).label("category"),
+        )
+        .select_from(skill)
+        .join(
+            technology,
+            and_(
+                technology.taxonomy == "skill",
+                technology.code == skill.parent_code,
+            ),
+        )
+        .join(
+            skill_category,
+            and_(
+                skill_category.taxonomy == "skill",
+                skill_category.code == technology.parent_code,
+            ),
+        )
+        .filter(
+            skill.taxonomy == "skill",
+            skill.is_active.is_(True),
+            skill.is_assignable.is_(True),
+            technology.is_active.is_(True),
+            skill_category.is_active.is_(True),
+        )
+        .cte("dashboard_skills")
+    )
+    # Reuse the governed population for coverage and ranking. Keep category and
+    # limit out of this relation: coverage describes the entire enriched corpus.
+    governed = (
+        select(Job.id.label("job_id"), CurrentJobSkillAssignment.skill_code.label("code"))
+        .select_from(CurrentJobSkillAssignment)
+        .join(Job, Job.id == CurrentJobSkillAssignment.job_id)
+        .join(metadata, metadata.c.code == CurrentJobSkillAssignment.skill_code)
+        .where(_dashboard_job_population_predicate(), Job.ai_enriched_at.isnot(None))
+        .cte("governed_skills")
+    )
+    counts = select(
+        governed.c.code,
+        # Assignment PK and unique metadata joins preserve one Job/Skill row.
+        # Coverage below still deduplicates Jobs across different Skills.
+        func.count(governed.c.job_id).label("count"),
+    ).group_by(governed.c.code).subquery("skill_counts")
+    ranked = select(metadata, counts.c.count).join(counts, counts.c.code == metadata.c.code)
     if category:
-        query = query.filter(SkillCategory.name == category)
-
-    results = query.order_by(desc("count")).limit(limit).all()
-
+        ranked = ranked.where(metadata.c.category == category)
+    ranked = ranked.order_by(
+        counts.c.count.desc(), metadata.c.code.asc(),
+    ).limit(limit).subquery("ranked_skills")
+    totals = select(
+        select(func.count(Job.id)).where(
+            _dashboard_job_population_predicate(),
+            Job.ai_enriched_at.isnot(None),
+        ).scalar_subquery().label("processed_total"),
+        select(func.count(func.distinct(governed.c.job_id)))
+        .scalar_subquery().label("matched_job_total"),
+    ).subquery("skill_totals")
+    # One statement gives all metrics the same PostgreSQL snapshot. The outer
+    # join retains the totals even when the requested ranking has no rows.
+    results = db.execute(
+        select(totals, ranked)
+        .select_from(totals.outerjoin(ranked, true()))
+        .order_by(ranked.c.count.desc(), ranked.c.code.asc())
+    ).all()
+    processed_total = int(results[0].processed_total or 0)
+    matched_job_total = int(results[0].matched_job_total or 0)
     return {
+        "processed_total": processed_total,
+        "matched_job_total": matched_job_total,
+        "match_coverage": _percentage(matched_job_total, processed_total),
         "skills": [
             {
-                "name": r.name,
-                "category": r.category,
-                "count": r.count,
-                "dashboard_bucket": get_skill_dashboard_bucket(r.name, r.category),
+                "code": row.code,
+                "name": row.name,
+                "category": row.category,
+                "count": int(row.count or 0),
+                "prevalence": _percentage(int(row.count or 0), processed_total),
+                "dashboard_bucket": get_skill_dashboard_bucket(
+                    row.name,
+                    row.category,
+                ),
             }
-            for r in results
-        ]
-    }
-
-
-@router.get("/categories")
-async def get_category_stats(db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
-    """Get job distribution by canonical job taxonomy path."""
-    category_label = (
-        JobDomain.name
-        + literal(" / ")
-        + JobCategory.name
-        + literal(" / ")
-        + JobSubcategory.name
-    ).label("category")
-
-    results = db.query(
-        category_label,
-        func.count(Job.id).label("count")
-    ).outerjoin(
-        JobSubcategory,
-        Job.subcategory_id == JobSubcategory.id,
-    ).outerjoin(
-        JobCategory,
-        JobSubcategory.category_id == JobCategory.id,
-    ).outerjoin(
-        JobDomain,
-        JobCategory.domain_id == JobDomain.id,
-    ).filter(
-        Job.is_deleted.is_(False),
-        Job.subcategory_id.isnot(None),
-        category_label.isnot(None),
-        category_label != "",
-    ).group_by(category_label).order_by(desc("count")).all()
-
-    return [
-        {"category": cat, "count": count}
-        for cat, count in results
-    ]
-
-
-@router.get("/categories/dashboard", response_model=DashboardCategoryStatsSchema)
-async def get_dashboard_category_stats(db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Get dashboard-oriented category stats with explicit fallback diagnostics."""
-    category_label = (
-        JobDomain.name
-        + literal(" / ")
-        + JobCategory.name
-        + literal(" / ")
-        + JobSubcategory.name
-    ).label("category")
-
-    results = db.query(
-        category_label,
-        JobDomain.name.label("domain_name"),
-        JobCategory.name.label("category_name"),
-        JobSubcategory.name.label("subcategory_name"),
-        Job.source_site.label("source_site"),
-        Job.source_subclassification_name.label("source_subclassification_name"),
-        func.count(Job.id).label("count"),
-    ).outerjoin(
-        JobSubcategory,
-        Job.subcategory_id == JobSubcategory.id,
-    ).outerjoin(
-        JobCategory,
-        JobSubcategory.category_id == JobCategory.id,
-    ).outerjoin(
-        JobDomain,
-        JobCategory.domain_id == JobDomain.id,
-    ).filter(
-        Job.is_deleted.is_(False),
-        Job.subcategory_id.isnot(None),
-        category_label.isnot(None),
-        category_label != "",
-    ).group_by(
-        category_label,
-        JobDomain.name,
-        JobCategory.name,
-        JobSubcategory.name,
-        Job.source_site,
-        Job.source_subclassification_name,
-    ).all()
-
-    grouped_specific: dict[str, dict[str, Any]] = defaultdict(lambda: {
-        "count": 0,
-        "path": "",
-        "label": "",
-    })
-    fallback_counts: dict[str, dict[str, Any]] = defaultdict(lambda: {
-        "count": 0,
-        "path": "",
-        "label": "",
-        "source_breakdown": defaultdict(int),
-    })
-
-    for row in results:
-        path = row.category or ""
-        count = int(row.count or 0)
-        domain_name = row.domain_name or ""
-        category_name = row.category_name or ""
-        subcategory_name = row.subcategory_name or ""
-        is_fallback = category_name == "General" or subcategory_name == "General"
-
-        if is_fallback:
-            fallback_entry = fallback_counts[path]
-            fallback_entry["count"] += count
-            fallback_entry["path"] = path
-            fallback_entry["label"] = f"{category_name} / {subcategory_name}"
-            source_key = (row.source_site, row.source_subclassification_name)
-            fallback_entry["source_breakdown"][source_key] += count
-            continue
-
-        specific_entry = grouped_specific[path]
-        specific_entry["count"] += count
-        specific_entry["path"] = path
-        specific_entry["label"] = subcategory_name
-
-    specific_items = sorted(
-        grouped_specific.values(),
-        key=lambda item: (-item["count"], item["label"], item["path"]),
-    )
-    fallback_items = sorted(
-        fallback_counts.values(),
-        key=lambda item: (-item["count"], item["label"], item["path"]),
-    )
-
-    specific_total = sum(item["count"] for item in specific_items)
-    fallback_total = sum(item["count"] for item in fallback_items)
-    categorized_total = specific_total + fallback_total
-    visible_specific_items = specific_items[:6]
-    other_specific_count = sum(item["count"] for item in specific_items[6:])
-    other_specific_bucket_count = max(len(specific_items) - 6, 0)
-
-    top_specific_categories = [
-        DashboardCategoryItemSchema(
-            path=item["path"],
-            label=item["label"],
-            count=item["count"],
-            share_of_specific=round((item["count"] / specific_total) * 100) if specific_total else 0,
-        ).model_dump(mode="json")
-        for item in visible_specific_items
-    ]
-
-    fallback_buckets = [
-        DashboardFallbackBucketSchema(
-            path=item["path"],
-            label=item["label"],
-            count=item["count"],
-            share_of_categorized=round((item["count"] / categorized_total) * 100) if categorized_total else 0,
-            source_breakdown=[
-                DashboardCategorySourceBreakdownSchema(
-                    source_site=source_site,
-                    source_subclassification_name=source_subclassification_name,
-                    count=count,
-                ).model_dump(mode="json")
-                for (source_site, source_subclassification_name), count in sorted(
-                    item["source_breakdown"].items(),
-                    key=lambda entry: (
-                        -entry[1],
-                        str(entry[0][0] or ""),
-                        entry[0][1] is None,
-                        str(entry[0][1] or ""),
-                    ),
-                )
-            ],
-        ).model_dump(mode="json")
-        for item in fallback_items
-    ]
-
-    return {
-        "categorized_total": categorized_total,
-        "specific_total": specific_total,
-        "fallback_total": fallback_total,
-        "top_specific_categories": top_specific_categories,
-        "other_specific_categories": DashboardOtherSpecificCategoriesSchema(
-            count=other_specific_count,
-            bucket_count=other_specific_bucket_count,
-            share_of_specific=round((other_specific_count / specific_total) * 100) if specific_total else 0,
-        ).model_dump(mode="json"),
-        "fallback_buckets": fallback_buckets,
+            for row in results
+            if row.code is not None
+        ],
     }

@@ -1,14 +1,24 @@
 from __future__ import annotations
 
-from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import (
+    CheckConstraint,
+    Column,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 from pgvector.sqlalchemy import Vector
 
 from app.database import Base
+from app.search.embedding_contract import (
+    EMBEDDING_DIMENSIONS,
+    EMBEDDING_DOCUMENT_CONTRACT,
+)
 from app.utils.time import utc_now
-
-EMBEDDING_DIMENSIONS = 384
 
 
 class JobEmbedding(Base):
@@ -27,12 +37,18 @@ class JobEmbedding(Base):
         ForeignKey("jobs.id", ondelete="CASCADE"),
         primary_key=True,
     )
-    embedding_model = Column(String(255), nullable=False)
     embedding_dimensions = Column(Integer, nullable=False, default=EMBEDDING_DIMENSIONS)
-    embedding_version = Column(Integer, nullable=False, default=1)
     document_text = Column(Text, nullable=False)
     document_hash = Column(String(64), nullable=False, index=True)
+    document_contract = Column(
+        String(64),
+        nullable=False,
+        default=EMBEDDING_DOCUMENT_CONTRACT,
+        index=True,
+    )
     embedding = Column(Vector(EMBEDDING_DIMENSIONS), nullable=False)
-    updated_at = Column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+    updated_at = Column(
+        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )
 
     job = relationship("Job")

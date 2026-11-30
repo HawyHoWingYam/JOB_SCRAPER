@@ -3,10 +3,18 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
+from app.search.csv_export import EXPORT_ROW_COUNT_HEADER, JobSearchCsvExport
 
 
 class RetrievalClientError(RuntimeError):
     """Base retrieval proxy error."""
+
+
+def retrieval_api_invalid_response_detail() -> dict[str, str]:
+    return {
+        "code": "retrieval_api_invalid_response",
+        "message": "Retrieval API returned an invalid search response",
+    }
 
 
 class RetrievalClientUnavailableError(RetrievalClientError):
@@ -44,7 +52,7 @@ class RetrievalClient:
                 timeout=self.timeout_s,
                 transport=self.transport,
             ) as client:
-                response = await client.post("/api/v1/internal/jobs/search", json=payload)
+                response = await client.post("/api/internal/jobs/search", json=payload)
         except httpx.RequestError as exc:
             raise RetrievalClientUnavailableError(
                 f"retrieval-api request failed: {exc.__class__.__name__}"
@@ -61,4 +69,41 @@ class RetrievalClient:
                 }
             raise RetrievalClientResponseError(status_code=response.status_code, detail=detail)
 
-        return response.json()
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise RetrievalClientResponseError(
+                status_code=502,
+                detail=retrieval_api_invalid_response_detail(),
+            ) from exc
+
+    async def export_jobs_csv(self, payload: dict[str, Any]) -> JobSearchCsvExport:
+        if not self.base_url:
+            raise RetrievalClientUnavailableError("retrieval_api_url is not configured")
+
+        try:
+            async with httpx.AsyncClient(
+                base_url=self.base_url,
+                timeout=self.timeout_s,
+                transport=self.transport,
+            ) as client:
+                response = await client.post("/api/internal/jobs/search/export", json=payload)
+        except httpx.RequestError as exc:
+            raise RetrievalClientUnavailableError(
+                f"retrieval-api request failed: {exc.__class__.__name__}"
+            ) from exc
+
+        if response.is_error:
+            detail: Any
+            try:
+                detail = response.json()
+            except ValueError:
+                detail = {
+                    "code": "retrieval_api_error",
+                    "message": response.text,
+                }
+            raise RetrievalClientResponseError(status_code=response.status_code, detail=detail)
+
+        raw_count = response.headers.get(EXPORT_ROW_COUNT_HEADER, "")
+        row_count = int(raw_count) if raw_count.isascii() and raw_count.isdigit() else None
+        return JobSearchCsvExport(response.content, row_count)

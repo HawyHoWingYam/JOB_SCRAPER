@@ -1,7 +1,8 @@
-from sqlalchemy import Boolean, Column, DateTime, JSON, String, Text, UUID, UniqueConstraint, text
+from sqlalchemy import Boolean, Column, DateTime, Index, String, Text, UUID, UniqueConstraint, text
 from sqlalchemy.orm import deferred, relationship
 from datetime import datetime
 from app.database import Base
+from app.utils.company_descriptions import COMPANY_DESCRIPTION_WHITESPACE
 from app.utils.source_identity import derive_source_company_id_from_compat, normalize_source_site
 import uuid
 
@@ -22,6 +23,26 @@ class Company(Base):
     __tablename__ = "companies"
     __table_args__ = (
         UniqueConstraint("source_site", "source_company_id", name="uq_companies_source_company_key"),
+        Index(
+            "ix_companies_pending_created",
+            text("created_at DESC"),
+            text("id DESC"),
+            postgresql_where=text(
+                "is_deleted IS FALSE AND "
+                "length(trim(coalesce(ai_description, ''), "
+                f"'{COMPANY_DESCRIPTION_WHITESPACE}')) <= 0"
+            ),
+        ),
+        Index(
+            "ix_companies_ready_created",
+            text("created_at DESC"),
+            text("id DESC"),
+            postgresql_where=text(
+                "is_deleted IS FALSE AND "
+                "length(trim(coalesce(ai_description, ''), "
+                f"'{COMPANY_DESCRIPTION_WHITESPACE}')) > 0"
+            ),
+        ),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
@@ -44,10 +65,11 @@ class Company(Base):
         )
     )
     name = Column(String(255), nullable=False)
+    website = Column(String(2048), nullable=True)
     industry = Column(String(255), nullable=True)
     location = Column(String(255), nullable=True)
     ai_description = Column(Text, nullable=True)
-    extra_data = Column("metadata", JSON, nullable=True)
+    ai_description_updated_at = Column(DateTime(timezone=True), nullable=True)
     is_deleted = Column(Boolean, default=False, index=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

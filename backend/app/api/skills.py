@@ -1,14 +1,19 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
+from app.api.query_limits import POSTGRESQL_MAX_LIMIT
 from app.repositories.skill_repository import SkillRepository
 
 router = APIRouter(prefix="/skills", tags=["skills"])
 
 
 @router.get("/search")
-async def search_skills(q: str, limit: int = 10, db: Session = Depends(get_db)):
+def search_skills(
+    q: str,
+    limit: int = Query(10, ge=0, le=POSTGRESQL_MAX_LIMIT),
+    db: Session = Depends(get_db),
+):
     """Search skills for autocomplete"""
     repo = SkillRepository()
     skills = repo.search_skills(db, q, limit)
@@ -17,7 +22,7 @@ async def search_skills(q: str, limit: int = 10, db: Session = Depends(get_db)):
             {
                 "id": str(s.id),
                 "name": s.name,
-                "category": s.technology.category.name,
+                "category": s.category_name,
             }
             for s in skills
         ]
@@ -25,7 +30,7 @@ async def search_skills(q: str, limit: int = 10, db: Session = Depends(get_db)):
 
 
 @router.get("/categories")
-async def get_skill_categories(db: Session = Depends(get_db)):
+def get_skill_categories(db: Session = Depends(get_db)):
     """Get all skill categories"""
     repo = SkillRepository()
     return {"categories": repo.get_visible_categories(db)}

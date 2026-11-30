@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from importlib import import_module
 import logging
 from typing import Any
 from uuid import UUID
@@ -12,23 +13,31 @@ from app.database import SessionLocal
 from app.logging_config import configure_logging
 from app.messaging.outbox_publisher import OutboxPublisher
 from app.messaging.redis_stream_bus import RedisStreamBus, StreamMessage
-from app.messaging.topics import STREAM_JOB_EMBEDDING, STREAM_JOB_LIFECYCLE
-from app.models import Job, JobEmbedding, JobSkillMention
+from app.messaging.topics import (
+    STREAM_JOB_INTELLIGENCE_PROJECTIONS,
+    STREAM_JOB_LIFECYCLE,
+)
+from app.models import Job, JobEmbedding
 from app.repositories.event_outbox_repository import EventOutboxRepository
 from app.repositories.job_embedding_repository import JobEmbeddingRepository
+from app.search.embedding_contract import EMBEDDING_MODEL_NAME
 from app.services.embedding_document_builder import EmbeddingDocumentBuilder
+from app.services.embedding_indexer import EmbeddingIndexer
+from app.services.current_embedding_document_builder import (
+    CurrentEmbeddingDocumentBuilder,
+    SUPPORTED_CURRENT_EMBEDDING_EVENTS,
+)
+from app.utils.async_work import run_sync_step
 
 try:
-    from sentence_transformers import SentenceTransformer
+    SentenceTransformer = import_module("sentence_transformers").SentenceTransformer
 except Exception:  # pragma: no cover - optional import gate
     SentenceTransformer = None
 
 
-configure_logging(settings.log_level)
+configure_logging(settings.log_level, settings.scraper_log_level)
 logger = logging.getLogger(__name__)
-
-EMBEDDING_MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
-EMBEDDING_VERSION = 1
+_STALE_PENDING_RECLAIM_IDLE_MS = 60_000
 
 
 def _build_default_embedding_model():
@@ -50,8 +59,6 @@ class EmbeddingWorkerService:
         document_builder: EmbeddingDocumentBuilder | None = None,
         event_outbox_repository: EventOutboxRepository | None = None,
         job_embedding_repository: JobEmbeddingRepository | None = None,
-        embedding_model_name: str = EMBEDDING_MODEL_NAME,
-        embedding_version: int = EMBEDDING_VERSION,
     ):
         self.bus = bus or RedisStreamBus()
         self.outbox_publisher = outbox_publisher or OutboxPublisher(stream_bus=self.bus)
@@ -60,28 +67,59 @@ class EmbeddingWorkerService:
         self.session_factory = session_factory or SessionLocal
         self.embedding_model = embedding_model or _build_default_embedding_model()
         self.document_builder = document_builder or EmbeddingDocumentBuilder()
-        self.event_outbox_repository = event_outbox_repository or EventOutboxRepository()
-        self.job_embedding_repository = job_embedding_repository or JobEmbeddingRepository()
-        self.embedding_model_name = embedding_model_name
-        self.embedding_version = embedding_version
+        self.event_outbox_repository = (
+            event_outbox_repository or EventOutboxRepository()
+        )
+        self.job_embedding_repository = (
+            job_embedding_repository or JobEmbeddingRepository()
+        )
+        self.current_document_builder = CurrentEmbeddingDocumentBuilder(
+            document_builder=self.document_builder,
+        )
+        self.embedding_indexer = EmbeddingIndexer(
+            embedding_model=self.embedding_model,
+            event_outbox_repository=self.event_outbox_repository,
+            job_embedding_repository=self.job_embedding_repository,
+        )
         self.bus.ensure_group(STREAM_JOB_LIFECYCLE, self.group_name)
+        self.bus.ensure_group(
+            STREAM_JOB_INTELLIGENCE_PROJECTIONS,
+            self.group_name,
+        )
 
     async def run_once(self) -> int:
-        messages = self.bus.consume_group(
-            STREAM_JOB_LIFECYCLE,
-            self.group_name,
-            self.consumer_name,
-            count=10,
-            block_ms=100,
-        )
-        for message in messages:
-            await self._handle_message(message)
-        return len(messages)
+        consumed: list[tuple[str, Any]] = []
+        for topic, block_ms in (
+            (STREAM_JOB_LIFECYCLE, 100),
+            (STREAM_JOB_INTELLIGENCE_PROJECTIONS, 1),
+        ):
+            messages = await run_sync_step(
+                self.bus.consume_group,
+                topic,
+                self.group_name,
+                self.consumer_name,
+                count=10,
+                block_ms=block_ms,
+                reclaim_idle_ms=_STALE_PENDING_RECLAIM_IDLE_MS,
+            )
+            consumed.extend((topic, message) for message in messages)
+        for topic, message in consumed:
+            await self._handle_message(message, topic=topic)
+        return len(consumed)
 
-    async def _handle_message(self, message: StreamMessage | Any) -> None:
+    async def _handle_message(
+        self,
+        message: StreamMessage | Any,
+        *,
+        topic: str = STREAM_JOB_LIFECYCLE,
+    ) -> None:
+        await run_sync_step(self._process_message, message)
+        await run_sync_step(self.bus.ack, topic, self.group_name, message.message_id)
+
+    def _process_message(self, message: StreamMessage | Any) -> None:
+        """Own the complete current-document transaction, including encoding."""
         event = message.event
-        if event.event_type not in {"job.ingested", "job.enriched"}:
-            self.bus.ack(STREAM_JOB_LIFECYCLE, self.group_name, message.message_id)
+        if event.event_type not in SUPPORTED_CURRENT_EMBEDDING_EVENTS:
             return
 
         db = self.session_factory()
@@ -92,69 +130,55 @@ class EmbeddingWorkerService:
                 db.query(Job)
                 .options(
                     joinedload(Job.company),
-                    joinedload(Job.job_skill_mentions).joinedload(JobSkillMention.skill),
                 )
                 .filter(Job.id == job_id)
+                .with_for_update(of=Job)
                 .one_or_none()
             )
             if job is None:
                 raise ValueError(f"Job not found for embedding: {job_id}")
 
-            document = self.document_builder.build_for_job(job)
-            existing = db.query(JobEmbedding).filter(JobEmbedding.job_id == job.id).one_or_none()
-            if existing is not None and existing.document_hash == document.document_hash:
-                self.bus.ack(STREAM_JOB_LIFECYCLE, self.group_name, message.message_id)
+            document = self.current_document_builder.build_for_job(
+                db,
+                job,
+            )
+            if not document.document_text:
+                db.query(JobEmbedding).filter(JobEmbedding.job_id == job_id).delete(
+                    synchronize_session=False,
+                )
+                db.commit()
                 return
-
-            embedding = self.embedding_model.encode(
-                document.document_text,
-                normalize_embeddings=True,
-            )
-            self.job_embedding_repository.upsert_embedding(
+            result = self.embedding_indexer.index(
                 db,
-                job_id=job.id,
-                embedding_model=self.embedding_model_name,
-                embedding_dimensions=len(list(embedding)),
-                embedding_version=self.embedding_version,
-                document_text=document.document_text,
-                document_hash=document.document_hash,
-                embedding=embedding,
-                auto_commit=False,
+                job_id=job_id,
+                document=document,
+                trigger_event_type=event.event_type,
+                crawl_job_id=payload.get("crawl_job_id"),
             )
-            self.event_outbox_repository.enqueue(
-                db,
-                topic=STREAM_JOB_EMBEDDING,
-                aggregate_type="job",
-                aggregate_id=str(job.id),
-                event_type="job.embedded",
-                payload={
-                    "job_id": str(job.id),
-                    "crawl_job_id": payload.get("crawl_job_id"),
-                    "trigger_event_type": event.event_type,
-                    "document_hash": document.document_hash,
-                    "embedding_model": self.embedding_model_name,
-                    "embedding_version": self.embedding_version,
-                },
-                source_service="embedding-worker",
-                auto_commit=False,
-            )
+            if not result.changed:
+                return
             db.commit()
             self.outbox_publisher.publish_pending_batch(db, limit=100)
         except Exception:
             db.rollback()
-            logger.exception("embedding worker failed for event_id=%s", getattr(event, "event_id", None))
+            logger.exception(
+                "embedding worker failed for event_id=%s",
+                getattr(event, "event_id", None),
+            )
             raise
         finally:
             db.close()
 
-        self.bus.ack(STREAM_JOB_LIFECYCLE, self.group_name, message.message_id)
-
 
 async def main() -> None:
     logger.info("Starting embedding worker")
-    service = EmbeddingWorkerService()
+    service = await run_sync_step(EmbeddingWorkerService)
     while True:
-        processed = await service.run_once()
+        try:
+            processed = await service.run_once()
+        except Exception:
+            logger.exception("Embedding iteration failed; pending events will be retried")
+            processed = 0
         if processed == 0:
             await asyncio.sleep(1.0)
 

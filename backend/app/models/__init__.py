@@ -1,32 +1,104 @@
 from app.models.company import Company
 from app.models.crawl_job import CrawlJob, CrawlJobEvent
+from app.models.crawl_job_execution import CrawlJobExecution
+from app.models.crawl_job_listing import CrawlJobListing
+from app.models.crawl_dispatch_plan import (
+    CrawlDispatchPlan,
+    CrawlDispatchPlanTarget,
+    CrawlDispatchPlanTargetRow,
+)
+from app.models.crawl_run import CrawlRun
 from app.models.event_outbox import EventOutbox
 from app.models.job import Job
+from app.models.manual_job import ManualJobEvidence, ManualJobMutationReceipt
 from app.models.job_embedding import JobEmbedding
-from app.models.schedule import ScrapeSchedule, ScheduleExecution
-from app.models.skill_category import SkillCategory
-from app.models.skill_technology import SkillTechnology
-from app.models.skill import Skill
-from app.models.job_domain import JobDomain
-from app.models.job_category import JobCategory
-from app.models.job_subcategory import JobSubcategory
-from app.models.job_skill import JobSkill
-from app.models.job_skill_mention import JobSkillMention
-from app.models.skill_review_candidate import SkillReviewCandidate
+from app.models.related_jobs_snapshot import (
+    JobRelatedJobsSnapshot,
+    JobRelatedJobsSnapshotItem,
+)
+from app.models.schedule import (
+    AutomationDeleteReview,
+    ScrapeSchedule,
+    ScheduleExecution,
+    SchedulerRuntimeHeartbeat,
+)
 from app.models.enrichment_run import EnrichmentRun, EnrichmentRunItem
 from app.models.company_enrichment_run import (
     CompanyEnrichmentRun,
     CompanyEnrichmentRunItem,
 )
 from app.models.app_runtime_settings import AppRuntimeSettings
+from app.models.scraper_pacing_settings import ScraperPacingSettings
+from app.models.source_classification import SourceClassification
+from app.models.offertoday_coverage import (
+    OfferTodayKeywordCsvReview,
+    OfferTodayKeywordEntry,
+    OfferTodayKeywordMutationLog,
+    OfferTodayTaxonomySnapshot,
+)
+from app.models.current_taxonomy import (
+    CurrentTaxonomyAliasRecord,
+    CurrentJobSkillMention,
+    CurrentJobSkillAssignment,
+    CurrentSkillCandidate,
+    CurrentTaxonomyNodeRecord,
+)
+from app.models.governance import (
+    GovernanceAuditEvent,
+    GovernanceIdempotencyRecord,
+)
+from app.models.source_job_attributes import (
+    EmploymentType,
+    JobEmploymentType,
+    JobSourceAttributeProjection,
+    JobSourceClassificationPath,
+    JobSourceClassificationPathNode,
+    JobSourceEmploymentLabel,
+)
 
 __all__ = [
-    "Company", "CrawlJob", "CrawlJobEvent", "EventOutbox", "Job", "JobEmbedding",
-    "ScrapeSchedule", "ScheduleExecution",
-    "SkillCategory", "SkillTechnology", "Skill",
-    "JobDomain", "JobCategory", "JobSubcategory", "JobSkill", "JobSkillMention",
-    "SkillReviewCandidate",
-    "EnrichmentRun", "EnrichmentRunItem",
-    "CompanyEnrichmentRun", "CompanyEnrichmentRunItem",
+    "Company",
+    "CrawlJob",
+    "CrawlJobEvent",
+    "CrawlJobExecution",
+    "CrawlJobListing",
+    "CrawlDispatchPlan",
+    "CrawlDispatchPlanTarget",
+    "CrawlDispatchPlanTargetRow",
+    "CrawlRun",
+    "EventOutbox",
+    "Job",
+    "ManualJobEvidence",
+    "ManualJobMutationReceipt",
+    "JobEmbedding",
+    "JobRelatedJobsSnapshot",
+    "JobRelatedJobsSnapshotItem",
+    "AutomationDeleteReview",
+    "ScrapeSchedule",
+    "ScheduleExecution",
+    "SchedulerRuntimeHeartbeat",
+    "EnrichmentRun",
+    "EnrichmentRunItem",
+    "CompanyEnrichmentRun",
+    "CompanyEnrichmentRunItem",
     "AppRuntimeSettings",
+    "ScraperPacingSettings",
+    "SourceClassification",
+    "OfferTodayKeywordCsvReview",
+    "OfferTodayKeywordEntry",
+    "OfferTodayKeywordMutationLog",
+    "OfferTodayTaxonomySnapshot",
+    "CurrentTaxonomyAliasRecord",
+    "CurrentJobSkillMention",
+    "CurrentJobSkillAssignment",
+    "CurrentSkillCandidate",
+    "CurrentTaxonomyNodeRecord",
+    "GovernanceAuditEvent",
+    "GovernanceIdempotencyRecord",
+    "EmploymentType",
+    "JobEmploymentType",
+    "JobSourceAttributeProjection",
+    "JobSourceClassificationPath",
+    "JobSourceClassificationPathNode",
+    "JobSourceEmploymentLabel",
 ]

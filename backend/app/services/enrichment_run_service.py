@@ -1,50 +1,130 @@
 import uuid
 import asyncio
-from datetime import timedelta
-import re
-from typing import Dict, Iterable, List, Optional
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Dict, Iterable, List, Optional, TypedDict
 
-from sqlalchemy import and_, func, or_, text
-from sqlalchemy.orm import Session
+from sqlalchemy import and_, case, func, or_, text, true
+from sqlalchemy.orm import Session, aliased, defer
 
+from app.job_intelligence.enrichment_evidence import (
+    JobEnrichmentEvidence,
+    MANUAL_ORIGIN,
+    source_enrichment_input_fingerprint_expression,
+)
 from app.messaging.topics import STREAM_JOB_LIFECYCLE
 from app.models.crawl_job import CrawlJob
 from app.models.enrichment_run import EnrichmentRun, EnrichmentRunItem
 from app.models.event_outbox import EventOutbox
-from app.models.job_skill import JobSkill
-from app.models.job_skill_mention import JobSkillMention
 from app.models.job import Job
-from app.models.skill import Skill
-from app.models.skill_category import SkillCategory
-from app.models.skill_review_candidate import SkillReviewCandidate
-from app.models.skill_technology import SkillTechnology
+from app.models.manual_job import ManualJobEvidence
+from app.models.related_jobs_snapshot import JobRelatedJobsSnapshot
+from app.models.source_job_attributes import (
+    JobSourceAttributeProjection,
+    JobSourceClassificationPath,
+    JobSourceClassificationPathNode,
+)
+from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.repositories.event_outbox_repository import EventOutboxRepository
+from app.search.posted_date_filters import apply_posted_date_filters
 from app.services.ai_runtime_settings_service import AIRuntimeSettingsService
+from app.utils.async_work import await_owned, run_sync_step
 from app.utils.time import utc_now
+from app.workers.event_types import INGEST_ITEM_SETTLED_EVENT_TYPE
 
-ACTIVE_RUN_STATUSES = ("pending", "running")
-_REVIEW_KEY_PATTERN = re.compile(r"[^a-z0-9+#./\-\s]+")
-_LOOKUP_KEY_PATTERN = re.compile(r"[^a-z0-9]+")
-
-
-def _normalize_unicode(value: str) -> str:
-    text_value = str(value or "").strip()
-    for dash in ("\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2212"):
-        text_value = text_value.replace(dash, "-")
-    return re.sub(r"\s+", " ", text_value)
-
-
-def _normalize_lookup_key(value: str) -> str:
-    text_value = _normalize_unicode(value).lower().strip()
-    text_value = _LOOKUP_KEY_PATTERN.sub(" ", text_value)
-    return re.sub(r"\s+", " ", text_value).strip()
+ACTIVE_RUN_STATUSES = ("pending", "running", "stopping")
+TERMINAL_RUN_STATUSES = (
+    "completed",
+    "completed_with_failures",
+    "completed_with_exclusions",
+    "failed",
+    "cancelled",
+)
+RESERVED_RUN_STATUSES = ("waiting", *ACTIVE_RUN_STATUSES)
+ACTIVE_SLOT_LOCK_KEY = "job_scraper:enrichment_run:active_slot"
 
 
-def _normalize_review_candidate_key(value: str) -> str:
-    text_value = _normalize_unicode(value).lower().strip()
-    text_value = _REVIEW_KEY_PATTERN.sub(" ", text_value)
-    text_value = re.sub(r"\s*([+#./-])\s*", r"\1", text_value)
-    return re.sub(r"\s+", " ", text_value).strip()
+@dataclass(frozen=True)
+class CrawlAutoRunAppendResult:
+    run: EnrichmentRun
+    action: str
+    skipped_reason: str | None = None
+
+    @property
+    def id(self):
+        return self.run.id
+
+    def __getattr__(self, name):
+        return getattr(self.run, name)
+
+
+@dataclass(frozen=True)
+class PendingJobFilters:
+    source_sites: tuple[str, ...] = ()
+    source_classification_ids: tuple[str, ...] = ()
+    source_subclassification_ids: tuple[str, ...] = ()
+    source_classification_names: tuple[str, ...] = ()
+    source_subclassification_names: tuple[str, ...] = ()
+    posted_date_from: date | None = None
+    posted_date_to: date | None = None
+
+    @property
+    def has_constraints(self) -> bool:
+        return bool(
+            self.source_sites
+            or self.source_classification_ids
+            or self.source_subclassification_ids
+            or self.source_classification_names
+            or self.source_subclassification_names
+            or self.posted_date_from
+            or self.posted_date_to
+        )
+
+
+class _ExcludedTaxonomyGroup(TypedDict):
+    source_classification_id: str | None
+    source_classification_name: str | None
+    count: int
+    reason: str
+    job_ids: list[str]
+
+
+@dataclass(frozen=True)
+class PendingSelectionReport:
+    """Read-only, preflight-backed snapshot of one pending selection."""
+
+    matching_pending_count: int
+    selected_job_ids: tuple[str, ...]
+    supported_job_ids: tuple[str, ...]
+    excluded_reasons_by_job_id: dict[str, str]
+    excluded_items: tuple[_ExcludedTaxonomyGroup, ...]
+
+    @property
+    def selected_item_count(self) -> int:
+        return len(self.selected_job_ids)
+
+    @property
+    def effective_item_count(self) -> int:
+        return len(self.supported_job_ids)
+
+    @property
+    def excluded_item_count(self) -> int:
+        return len(self.excluded_reasons_by_job_id)
+
+    def to_preview_payload(self) -> dict[str, object]:
+        return {
+            "matching_pending_count": self.matching_pending_count,
+            "selected_item_count": self.selected_item_count,
+            "effective_item_count": self.effective_item_count,
+            "excluded_item_count": self.excluded_item_count,
+            "excluded_items": [dict(item) for item in self.excluded_items],
+        }
+
+
+class ActiveEnrichmentRunError(RuntimeError):
+    def __init__(self, run_id: str):
+        self.run_id = run_id
+        super().__init__(f"Enrichment run {run_id} already owns the active slot")
 
 
 class EnrichmentRunService:
@@ -52,11 +132,360 @@ class EnrichmentRunService:
 
     def __init__(self, db: Session):
         self.db = db
+        self.crawl_job_repository = CrawlJobRepository()
         self.event_outbox_repository = EventOutboxRepository()
+
+    def _query_corpus_jobs(self, *entities):
+        # Both evidence tables have one row per Job. Joining them preserves
+        # cardinality and avoids expensive correlated EXISTS/JIT compilation.
+        return (
+            self.db.query(*entities)
+            .select_from(Job)
+            .outerjoin(
+                JobSourceAttributeProjection,
+                JobSourceAttributeProjection.job_id == Job.id,
+            )
+            .outerjoin(ManualJobEvidence, ManualJobEvidence.job_id == Job.id)
+            .outerjoin(JobRelatedJobsSnapshot, JobRelatedJobsSnapshot.source_job_id == Job.id)
+            .filter(Job.is_deleted.is_(False))
+        )
+
+    def _ai_actionable_predicate(self):
+        return or_(
+            JobSourceAttributeProjection.job_id.is_not(None),
+            and_(
+                func.lower(Job.source_site) == MANUAL_ORIGIN,
+                ManualJobEvidence.job_id.is_not(None),
+                func.length(func.trim(func.coalesce(Job.description, ""))) > 0,
+            ),
+        )
+
+    def _pending_evidence_predicate(self):
+        return or_(
+            Job.ai_enriched_at.is_(None),
+            and_(
+                func.lower(Job.source_site) != MANUAL_ORIGIN,
+                JobSourceAttributeProjection.job_id.is_not(None),
+                or_(
+                    JobRelatedJobsSnapshot.source_evidence_hash.is_(None),
+                    JobRelatedJobsSnapshot.source_evidence_hash
+                    != source_enrichment_input_fingerprint_expression(
+                        JobSourceAttributeProjection.evidence_hash
+                    ),
+                ),
+            ),
+            and_(
+                func.lower(Job.source_site) == MANUAL_ORIGIN,
+                ManualJobEvidence.job_id.is_not(None),
+                or_(
+                    ManualJobEvidence.enriched_evidence_hash.is_(None),
+                    ManualJobEvidence.enriched_evidence_hash
+                    != ManualJobEvidence.evidence_hash,
+                ),
+            ),
+        )
+
+    def _query_ai_actionable_jobs(self, *entities):
+        return self._query_corpus_jobs(*entities).filter(self._ai_actionable_predicate())
+
+    def _acquire_active_slot_lock(self) -> None:
+        if self.db.get_bind().dialect.name == "postgresql":
+            self.db.execute(
+                text("SELECT pg_advisory_xact_lock(hashtext(:lock_key))"),
+                {"lock_key": ACTIVE_SLOT_LOCK_KEY},
+            )
+
+    def get_active_run(
+        self, *, include_job_ids: bool = True
+    ) -> Optional[EnrichmentRun]:
+        query = self.db.query(EnrichmentRun)
+        if not include_job_ids:
+            query = query.options(defer(EnrichmentRun.job_ids, raiseload=True))
+        return (
+            query.filter(EnrichmentRun.status.in_(ACTIVE_RUN_STATUSES))
+            .order_by(EnrichmentRun.created_at.asc(), EnrichmentRun.id.asc())
+            .first()
+        )
+
+    def _require_active_slot(self) -> None:
+        self._acquire_active_slot_lock()
+        active_run = self.get_active_run()
+        if active_run is not None:
+            raise ActiveEnrichmentRunError(active_run.id)
+
+    def _reserved_job_exists(self):
+        return (
+            self.db.query(EnrichmentRunItem.id)
+            .join(EnrichmentRun, EnrichmentRun.id == EnrichmentRunItem.run_id)
+            .filter(
+                EnrichmentRunItem.job_id == Job.id,
+                EnrichmentRun.status.in_(RESERVED_RUN_STATUSES),
+                EnrichmentRunItem.status.in_(("pending", "running")),
+            )
+            .exists()
+        )
+
+    def _query_pending_candidates(
+        self, *entities, filters: PendingJobFilters | None = None
+    ):
+        normalized = filters or PendingJobFilters()
+        query = self._query_ai_actionable_jobs(*entities).filter(
+            self._pending_evidence_predicate(),
+            ~self._reserved_job_exists(),
+        )
+        manual_selected = MANUAL_ORIGIN in normalized.source_sites
+        if normalized.source_sites:
+            query = query.filter(
+                func.lower(Job.source_site).in_(normalized.source_sites)
+            )
+        if normalized.source_classification_ids:
+            predicate = Job.source_classification_paths.any(
+                JobSourceClassificationPath.nodes.any(
+                    and_(
+                        JobSourceClassificationPathNode.source_position == 0,
+                        JobSourceClassificationPathNode.source_classification_id.in_(
+                            normalized.source_classification_ids
+                        ),
+                    )
+                )
+            )
+            query = query.filter(
+                or_(func.lower(Job.source_site) == MANUAL_ORIGIN, predicate)
+                if manual_selected
+                else predicate
+            )
+        if normalized.source_subclassification_ids:
+            predicate = Job.source_classification_paths.any(
+                JobSourceClassificationPath.nodes.any(
+                    and_(
+                        JobSourceClassificationPathNode.source_position > 0,
+                        JobSourceClassificationPathNode.source_classification_id.in_(
+                            normalized.source_subclassification_ids
+                        ),
+                    )
+                )
+            )
+            query = query.filter(
+                or_(func.lower(Job.source_site) == MANUAL_ORIGIN, predicate)
+                if manual_selected
+                else predicate
+            )
+        if normalized.source_classification_names:
+            predicate = func.lower(Job.source_classification_name).in_(
+                normalized.source_classification_names
+            )
+            query = query.filter(
+                or_(func.lower(Job.source_site) == MANUAL_ORIGIN, predicate)
+                if manual_selected
+                else predicate
+            )
+        if normalized.source_subclassification_names:
+            predicate = func.lower(Job.source_subclassification_name).in_(
+                normalized.source_subclassification_names
+            )
+            query = query.filter(
+                or_(func.lower(Job.source_site) == MANUAL_ORIGIN, predicate)
+                if manual_selected
+                else predicate
+            )
+        return apply_posted_date_filters(
+            query,
+            posted_date_from=normalized.posted_date_from,
+            posted_date_to=normalized.posted_date_to,
+        )
+
+    def preview_pending_jobs(
+        self, *, filters: PendingJobFilters, limit: int
+    ) -> dict[str, object]:
+        return self.inspect_pending_selection(
+            filters=filters, limit=limit
+        ).to_preview_payload()
+
+    def count_pending_jobs(
+        self,
+        *,
+        filters: PendingJobFilters | None = None,
+        job_ids: Iterable[str] = (),
+    ) -> int:
+        """Return the current pending population without running taxonomy preflight."""
+        query = self._query_pending_candidates(func.count(Job.id), filters=filters)
+        normalized_job_ids = tuple(str(job_id) for job_id in job_ids if str(job_id))
+        if normalized_job_ids:
+            query = query.filter(Job.id.in_(normalized_job_ids))
+        return int(query.scalar() or 0)
+
+    def inspect_pending_selection(
+        self, *, filters: PendingJobFilters, limit: int
+    ) -> PendingSelectionReport:
+        """Resolve one oldest-first pending slice and its taxonomy preflight."""
+        matching_count = self.count_pending_jobs(filters=filters)
+        selected_jobs = self._select_pending_jobs(filters=filters, limit=limit)
+        supported_jobs, excluded_reasons, excluded_items = self._preflight_jobs(
+            selected_jobs
+        )
+        return PendingSelectionReport(
+            matching_pending_count=matching_count,
+            selected_job_ids=tuple(str(job.id) for job in selected_jobs),
+            supported_job_ids=tuple(str(job.id) for job in supported_jobs),
+            excluded_reasons_by_job_id=dict(excluded_reasons),
+            excluded_items=tuple(excluded_items),
+        )
+
+    def _select_pending_jobs(
+        self,
+        *,
+        filters: PendingJobFilters | None,
+        limit: Optional[int],
+    ) -> list[Job]:
+        query = self._query_pending_candidates(Job, filters=filters).order_by(
+            Job.created_at.asc(), Job.id.asc()
+        )
+        if limit is not None:
+            query = query.limit(limit)
+        return query.all()
+
+    def _preflight_jobs(
+        self,
+        jobs: list[Job],
+    ) -> tuple[list[Job], dict[str, str], list[_ExcludedTaxonomyGroup]]:
+        supported: list[Job] = []
+        excluded_reasons: dict[str, str] = {}
+        grouped: dict[tuple[str | None, str | None, str], _ExcludedTaxonomyGroup] = {}
+        evidence = JobEnrichmentEvidence(self.db)
+        for job in jobs:
+            inspection = evidence.inspect(job)
+            if inspection.supported:
+                supported.append(job)
+                continue
+            reason = inspection.reason or "job_enrichment_not_supported"
+            job_id = str(job.id)
+            excluded_reasons[job_id] = reason
+            key = (
+                job.source_classification_id,
+                job.source_classification_name,
+                reason,
+            )
+            item = grouped.setdefault(
+                key,
+                {
+                    "source_classification_id": job.source_classification_id,
+                    "source_classification_name": job.source_classification_name,
+                    "count": 0,
+                    "reason": reason,
+                    "job_ids": [],
+                },
+            )
+            item["count"] += 1
+            item["job_ids"].append(job_id)
+        return supported, excluded_reasons, list(grouped.values())
+
+    def get_pending_filter_options(self) -> list[dict[str, object]]:
+        candidates = self._query_pending_candidates(
+            Job.id, func.lower(Job.source_site).label("source_site")
+        ).subquery()
+        rows = (
+            self.db.query(
+                candidates.c.source_site,
+                JobSourceClassificationPath.id,
+                JobSourceClassificationPathNode.source_position,
+                JobSourceClassificationPathNode.source_classification_id,
+                JobSourceClassificationPathNode.label,
+            )
+            .select_from(candidates)
+            .outerjoin(
+                JobSourceClassificationPath,
+                JobSourceClassificationPath.job_id == candidates.c.id,
+            )
+            .outerjoin(
+                JobSourceClassificationPathNode,
+                JobSourceClassificationPathNode.path_id
+                == JobSourceClassificationPath.id,
+            )
+            .order_by(
+                candidates.c.source_site.asc(),
+                JobSourceClassificationPath.id.asc(),
+                JobSourceClassificationPathNode.source_position.asc(),
+            )
+            .all()
+        )
+        # Origin belongs to the pending Job, independently of optional paths.
+        # A missing path/node yields a source-only option, including Manual Entry.
+        paths: dict[tuple[str, str | None], dict[str, object]] = {}
+        for source_site, path_id, source_position, classification_id, label in rows:
+            path = paths.setdefault(
+                (source_site, str(path_id) if path_id is not None else None),
+                {"source_site": source_site, "nodes": []},
+            )
+            if source_position is None:
+                continue
+            path["nodes"].append(
+                {
+                    "source_position": int(source_position),
+                    "source_classification_id": classification_id,
+                    "label": label,
+                }
+            )
+        return list(paths.values())
+
+    def _job_queue_counts_query(self):
+        reserved = (
+            self.db.query(EnrichmentRunItem.job_id)
+            .join(EnrichmentRun, EnrichmentRun.id == EnrichmentRunItem.run_id)
+            .filter(
+                EnrichmentRun.status.in_(RESERVED_RUN_STATUSES),
+                EnrichmentRunItem.status.in_(("pending", "running")),
+            )
+            .distinct()
+            .subquery()
+        )
+        actionable = self._ai_actionable_predicate()
+        manual = func.lower(Job.source_site) == MANUAL_ORIGIN
+        pending = and_(
+            actionable,
+            self._pending_evidence_predicate(),
+            reserved.c.job_id.is_(None),
+        )
+        missing_description = and_(
+            manual,
+            ManualJobEvidence.job_id.is_not(None),
+            func.length(func.trim(func.coalesce(Job.description, ""))) == 0,
+        )
+        return (
+            self._query_corpus_jobs(
+                func.count(Job.id).label("total_jobs"),
+                func.count(Job.ai_enriched_at).label("enriched_jobs"),
+                func.count(case((
+                    and_(actionable, Job.ai_enriched_at.is_not(None)), Job.id,
+                ))).label("eligible_enriched_jobs"),
+                func.count(case((actionable, Job.id))).label("ai_eligible_jobs"),
+                func.count(case((pending, Job.id))).label("pending_jobs"),
+                func.count(case((and_(manual, pending), Job.id))).label(
+                    "manual_pending_jobs"
+                ),
+                func.count(case((missing_description, Job.id))).label(
+                    "needs_job_description"
+                ),
+            )
+            .outerjoin(reserved, reserved.c.job_id == Job.id)
+        )
+
+    def get_job_queue_counts(self) -> dict[str, int]:
+        row = self._job_queue_counts_query().one()
+        counts = {key: int(value or 0) for key, value in row._mapping.items()}
+        return {
+            **counts,
+            "ineligible_jobs": max(counts["total_jobs"] - counts["ai_eligible_jobs"], 0),
+        }
 
     def create_post_scrape_run(self, job_ids: List[str]) -> EnrichmentRun:
         """Persist a post-scrape run for internal `jobs.id` UUID values."""
-        return self._create_run(source_type="post_scrape", job_ids=job_ids)
+        self._acquire_active_slot_lock()
+        initial_status = "waiting" if self.get_active_run() is not None else "pending"
+        return self._create_run(
+            source_type="post_scrape",
+            job_ids=job_ids,
+            initial_status=initial_status,
+        )
 
     def _create_run(
         self,
@@ -64,19 +493,43 @@ class EnrichmentRunService:
         job_ids: List[str],
         *,
         trigger_crawl_job_id: str | uuid.UUID | None = None,
+        initial_status: str = "pending",
+        excluded_reasons_by_job_id: dict[str, str] | None = None,
+        run_snapshot: dict[str, object] | None = None,
     ) -> EnrichmentRun:
         """Persist a run and its pending items for internal `jobs.id` UUID values."""
         normalized_job_ids = [str(job_id) for job_id in job_ids]
         item_count = len(normalized_job_ids)
+        excluded_reasons = excluded_reasons_by_job_id or {}
+        excluded_count = sum(
+            1 for job_id in normalized_job_ids if job_id in excluded_reasons
+        )
+        pending_count = item_count - excluded_count
+        effective_status = initial_status
+        if (
+            excluded_count
+            and pending_count == 0
+            and initial_status in {"pending", "waiting"}
+        ):
+            effective_status = "completed_with_exclusions"
+        completed_at = (
+            utc_now() if effective_status == "completed_with_exclusions" else None
+        )
         run = EnrichmentRun(
             source_type=source_type,
-            trigger_crawl_job_id=uuid.UUID(str(trigger_crawl_job_id)) if trigger_crawl_job_id else None,
-            status="pending",
+            trigger_crawl_job_id=uuid.UUID(str(trigger_crawl_job_id))
+            if trigger_crawl_job_id
+            else None,
+            status=effective_status,
             job_ids=normalized_job_ids,
             total_items=item_count,
-            pending_items=item_count,
+            pending_items=pending_count,
             completed_items=0,
             failed_items=0,
+            cancelled_items=0,
+            excluded_items=excluded_count,
+            completed_at=completed_at,
+            run_snapshot=run_snapshot,
         )
         self.db.add(run)
         self.db.flush()
@@ -87,68 +540,45 @@ class EnrichmentRunService:
                     run_id=run.id,
                     job_id=uuid.UUID(job_id),
                     position=position,
-                    status="pending",
+                    status=("excluded" if job_id in excluded_reasons else "pending"),
+                    error_message=excluded_reasons.get(job_id),
                 )
             )
 
         self.db.flush()
         return run
 
-    def create_post_scrape_run_for_batch(self, job_ids: List[str]) -> Optional[EnrichmentRun]:
+    def create_post_scrape_run_for_batch(
+        self, job_ids: List[str]
+    ) -> Optional[EnrichmentRun]:
         """Create a post-scrape run only when the scrape batch persisted rows."""
         if not job_ids:
             return None
 
         return self.create_post_scrape_run(job_ids=job_ids)
 
-    def create_manual_batch_run(self, job_ids: List[str]) -> Optional[EnrichmentRun]:
-        """Create a manually requested run for an explicit job ID batch."""
-        if not job_ids:
-            return None
-        return self._create_run(source_type="manual_batch", job_ids=job_ids)
+    def create_manual_job_run(self, job_id: str) -> EnrichmentRun:
+        """Create the internal run used by the manual-job creation workflow."""
+        self._require_active_slot()
+        return self._create_run(source_type="manual_job_create", job_ids=[job_id])
 
-    def create_manual_single_job_run(self, job_id: str) -> EnrichmentRun:
-        """Create a worker-owned run for a single explicitly requested job."""
-        return self._create_run(source_type="manual_single", job_ids=[job_id])
-
-    def create_manual_query_run(
+    def create_manual_pending_run(
         self,
+        limit: Optional[int] = None,
         *,
-        review_candidate_names: Optional[List[str]] = None,
-        polluted_skill_names: Optional[List[str]] = None,
-        source_subclassification_names: Optional[List[str]] = None,
-        scope: str = "all",
+        filters: PendingJobFilters | None = None,
     ) -> Optional[EnrichmentRun]:
-        """Create a manual run from governance-oriented selectors."""
-        job_ids = self._select_manual_query_job_ids(
-            review_candidate_names=review_candidate_names,
-            polluted_skill_names=polluted_skill_names,
-            source_subclassification_names=source_subclassification_names,
-            scope=scope,
-        )
-        if not job_ids:
+        """Create a manual run from filtered pending unenriched jobs."""
+        self._require_active_slot()
+        selected_jobs = self._select_pending_jobs(filters=filters, limit=limit)
+        if not selected_jobs:
             return None
-        return self._create_run(source_type="manual_query", job_ids=job_ids)
-
-    def create_manual_pending_run(self, limit: Optional[int] = None) -> Optional[EnrichmentRun]:
-        """Create a manual run from globally pending unenriched jobs."""
-        query = (
-            self.db.query(Job.id)
-            .filter(
-                Job.ai_enriched_at.is_(None),
-                Job.is_deleted == False,
-                Job.source_classification_id.isnot(None),
-                Job.source_classification_id != "",
-            )
-            .order_by(Job.created_at.asc(), Job.id.asc())
+        _, excluded_reasons_by_job_id, _ = self._preflight_jobs(selected_jobs)
+        return self._create_run(
+            source_type="manual_pending",
+            job_ids=[str(job.id) for job in selected_jobs],
+            excluded_reasons_by_job_id=excluded_reasons_by_job_id,
         )
-        if limit is not None:
-            query = query.limit(limit)
-
-        job_ids = [str(row.id) for row in query.all()]
-        if not job_ids:
-            return None
-        return self._create_run(source_type="manual_pending", job_ids=job_ids)
 
     def get_crawl_auto_run(self, crawl_job_id: str) -> Optional[EnrichmentRun]:
         crawl_job_uuid = uuid.UUID(str(crawl_job_id))
@@ -165,7 +595,9 @@ class EnrichmentRunService:
             .first()
         )
 
-    def append_job_to_crawl_auto_run(self, *, crawl_job_id: str, job_id: str) -> EnrichmentRun:
+    def append_job_to_crawl_auto_run(
+        self, *, crawl_job_id: str, job_id: str
+    ) -> CrawlAutoRunAppendResult:
         crawl_job_uuid = uuid.UUID(str(crawl_job_id))
         job_uuid = uuid.UUID(str(job_id))
         run = self.get_crawl_auto_run(str(crawl_job_uuid))
@@ -174,12 +606,14 @@ class EnrichmentRunService:
                 source_type="crawl_auto",
                 job_ids=[],
                 trigger_crawl_job_id=crawl_job_uuid,
+                initial_status="waiting",
             )
             run.total_items = 0
             run.pending_items = 0
             run.completed_items = 0
             run.failed_items = 0
             run.job_ids = []
+            run.excluded_items = 0
             self.db.flush()
 
         existing_item = (
@@ -191,10 +625,14 @@ class EnrichmentRunService:
             .first()
         )
         if existing_item is not None:
-            return run
+            return CrawlAutoRunAppendResult(run=run, action="duplicate")
 
-        if run.status != "pending":
-            raise RuntimeError(f"Cannot append job to non-pending crawl auto run {run.id}")
+        if run.status not in {"waiting", "pending"}:
+            return CrawlAutoRunAppendResult(
+                run=run,
+                action="skipped_terminal",
+                skipped_reason=f"run_status={run.status}",
+            )
 
         next_position = len(list(run.job_ids or []))
         run.job_ids = list(run.job_ids or []) + [str(job_uuid)]
@@ -209,9 +647,11 @@ class EnrichmentRunService:
             )
         )
         self.db.flush()
-        return run
+        return CrawlAutoRunAppendResult(run=run, action="added")
 
-    def request_run_execution(self, run_id: str, *, source_service: str = "ai-api") -> bool:
+    def request_run_execution(
+        self, run_id: str, *, source_service: str = "ai-api"
+    ) -> bool:
         run = (
             self.db.query(EnrichmentRun)
             .filter(EnrichmentRun.id == run_id)
@@ -246,155 +686,156 @@ class EnrichmentRunService:
         self.db.flush()
         return True
 
+    def request_ready_pending_runs(
+        self, *, source_service: str = "enrichment-worker"
+    ) -> int:
+        self.promote_next_ready_waiting_run(source_service=source_service)
+        pending_runs = (
+            self.db.query(EnrichmentRun)
+            .filter(EnrichmentRun.status == "pending")
+            .order_by(EnrichmentRun.created_at.asc(), EnrichmentRun.id.asc())
+            .all()
+        )
+        requested_count = 0
+        for run in pending_runs:
+            gate = self.describe_pending_gate(run)
+            if gate is None or gate.get("reason") != "queued_for_execution":
+                continue
+            if self.request_run_execution(run.id, source_service=source_service):
+                requested_count += 1
+        return requested_count
+
+    def promote_next_ready_waiting_run(
+        self,
+        *,
+        source_service: str = "enrichment-worker",
+    ) -> Optional[EnrichmentRun]:
+        """Promote the oldest ready automatic run when the active slot is free."""
+        self._acquire_active_slot_lock()
+        if self.get_active_run() is not None:
+            return None
+
+        waiting_runs = (
+            self.db.query(EnrichmentRun)
+            .filter(EnrichmentRun.status == "waiting")
+            .order_by(EnrichmentRun.created_at.asc(), EnrichmentRun.id.asc())
+            .all()
+        )
+        for run in waiting_runs:
+            gate = self.describe_pending_gate(run)
+            if gate is None or gate.get("reason") != "queued_for_execution":
+                continue
+            run.status = "pending"
+            self.db.flush()
+            self.request_run_execution(run.id, source_service=source_service)
+            return run
+        return None
+
     def request_crawl_auto_run_if_ready(self, crawl_job_id: str) -> bool:
         crawl_job_uuid = uuid.UUID(str(crawl_job_id))
         crawl_job = (
-            self.db.query(CrawlJob)
-            .filter(CrawlJob.id == crawl_job_uuid)
-            .first()
+            self.db.query(CrawlJob).filter(CrawlJob.id == crawl_job_uuid).first()
         )
         run = self.get_crawl_auto_run(str(crawl_job_uuid))
         if crawl_job is None or run is None:
             return False
-        if run.status != "pending" or not run.total_items:
+        gate = self.describe_pending_gate(run, crawl_job=crawl_job)
+        if gate is None:
             return False
-        if crawl_job.status not in {"completed", "failed"}:
+        if gate["reason"] != "queued_for_execution":
             return False
-
-        metrics = dict(crawl_job.metrics or {})
-        items_emitted = int(metrics.get("items_emitted") or 0)
-        ingest_items_seen = int(metrics.get("ingest_items_seen") or 0)
-        if items_emitted <= 0 or ingest_items_seen < items_emitted:
-            return False
-
+        if run.status == "waiting":
+            promoted = self.promote_next_ready_waiting_run()
+            return promoted is not None and promoted.id == run.id
         return self.request_run_execution(run.id, source_service="enrichment-worker")
 
-    def _select_manual_query_job_ids(
+    def describe_pending_gate(
         self,
+        run: EnrichmentRun,
         *,
-        review_candidate_names: Optional[List[str]],
-        polluted_skill_names: Optional[List[str]],
-        source_subclassification_names: Optional[List[str]],
-        scope: str,
-    ) -> list[str]:
-        normalized_review_names = self._normalize_selector_values(
-            review_candidate_names,
-            normalizer=_normalize_review_candidate_key,
-        )
-        normalized_polluted_names = self._normalize_selector_values(
-            polluted_skill_names,
-            normalizer=_normalize_lookup_key,
-        )
-        if not normalized_review_names and not normalized_polluted_names:
-            raise ValueError("At least one query selector is required")
+        crawl_job: CrawlJob | None = None,
+    ) -> Dict[str, object] | None:
+        if (
+            str(run.status or "").lower() not in {"waiting", "pending"}
+            or run.started_at is not None
+        ):
+            return None
 
-        if scope not in {"all", "enriched_only"}:
-            raise ValueError(f"Unsupported query scope: {scope}")
+        if not run.total_items:
+            return {
+                "reason": "queued_for_execution",
+            }
 
-        selected_job_ids: set[uuid.UUID] = set()
-        review_candidate_ids = self._find_review_candidate_ids(normalized_review_names)
-        if review_candidate_ids:
-            selected_job_ids.update(
-                job_id
-                for (job_id,) in (
-                    self.db.query(JobSkillMention.job_id)
-                    .filter(
-                        JobSkillMention.review_candidate_id.in_(review_candidate_ids),
-                        JobSkillMention.resolution == "review_candidate",
-                    )
-                    .all()
-                )
+        if run.source_type != "crawl_auto" or run.trigger_crawl_job_id is None:
+            return {
+                "reason": "queued_for_execution",
+            }
+
+        if (
+            not AIRuntimeSettingsService(self.db)
+            .get_profile_runtime_metadata("jobs")
+            .is_ready
+        ):
+            return {
+                "reason": "waiting_for_ai_runtime",
+            }
+
+        resolved_crawl_job = crawl_job
+        if resolved_crawl_job is None:
+            resolved_crawl_job = (
+                self.db.query(CrawlJob)
+                .filter(CrawlJob.id == run.trigger_crawl_job_id)
+                .first()
             )
 
-        polluted_skill_ids = self._find_polluted_skill_ids(normalized_polluted_names)
-        if polluted_skill_ids:
-            selected_job_ids.update(
-                job_id
-                for (job_id,) in (
-                    self.db.query(JobSkill.job_id)
-                    .filter(JobSkill.skill_id.in_(polluted_skill_ids))
-                    .all()
-                )
-            )
+        if resolved_crawl_job is None:
+            return {
+                "reason": "waiting_for_crawl_completion",
+                "crawl_job_status": "missing",
+            }
 
-        if not selected_job_ids:
-            return []
+        if resolved_crawl_job.status not in {"completed", "failed"}:
+            return {
+                "reason": "waiting_for_crawl_completion",
+                "crawl_job_status": str(resolved_crawl_job.status or "unknown"),
+            }
 
-        query = self.db.query(Job.id).filter(
-            Job.id.in_(selected_job_ids),
-            Job.is_deleted == False,
-            Job.source_classification_id.isnot(None),
-            Job.source_classification_id != "",
+        metrics = dict(resolved_crawl_job.metrics or {})
+        items_emitted = int(metrics.get("items_emitted") or 0)
+        ingest_items_seen = int(metrics.get("ingest_items_seen") or 0)
+        ingest_items_failed = int(metrics.get("ingest_items_failed") or 0)
+        ingest_dead_lettered = int(metrics.get("ingest_dead_lettered") or 0)
+        effective_ingest_items_seen = max(ingest_items_seen, int(run.total_items or 0))
+        ingest_items_settled = effective_ingest_items_seen + max(
+            ingest_items_failed, ingest_dead_lettered
         )
-        if scope == "enriched_only":
-            query = query.filter(Job.ai_enriched_at.isnot(None))
-
-        normalized_subclassification_names = {
-            str(value).strip().lower()
-            for value in (source_subclassification_names or [])
-            if str(value).strip()
-        }
-        if normalized_subclassification_names:
-            query = query.filter(
-                func.lower(Job.source_subclassification_name).in_(
-                    normalized_subclassification_names
-                )
-            )
-
-        return [str(row.id) for row in query.order_by(Job.created_at.asc(), Job.id.asc()).all()]
-
-    def _normalize_selector_values(
-        self,
-        values: Optional[Iterable[str]],
-        *,
-        normalizer,
-    ) -> set[str]:
-        normalized = set()
-        for value in values or []:
-            normalized_value = normalizer(str(value or ""))
-            if normalized_value:
-                normalized.add(normalized_value)
-        return normalized
-
-    def _find_review_candidate_ids(self, normalized_names: set[str]) -> set[uuid.UUID]:
-        if not normalized_names:
-            return set()
+        settled_event_count = self.crawl_job_repository.count_events(
+            self.db,
+            resolved_crawl_job.id,
+            event_types={INGEST_ITEM_SETTLED_EVENT_TYPE},
+        )
+        if settled_event_count > 0:
+            ingest_items_settled = max(ingest_items_settled, int(settled_event_count))
+        if items_emitted > 0 and ingest_items_settled < items_emitted:
+            return {
+                "reason": "waiting_for_ingest_settle",
+                "emitted_items": items_emitted,
+                "settled_items": ingest_items_settled,
+                "crawl_job_status": str(resolved_crawl_job.status or "unknown"),
+            }
 
         return {
-            candidate.id
-            for candidate in self.db.query(
-                SkillReviewCandidate.id,
-                SkillReviewCandidate.normalized_name,
-            ).all()
-            if _normalize_review_candidate_key(candidate.normalized_name or "") in normalized_names
+            "reason": "queued_for_execution",
         }
 
-    def _find_polluted_skill_ids(self, normalized_names: set[str]) -> set[uuid.UUID]:
-        if not normalized_names:
-            return set()
-
-        return {
-            skill.id
-            for skill in (
-                self.db.query(Skill)
-                .join(SkillTechnology, Skill.technology_id == SkillTechnology.id)
-                .join(SkillCategory, SkillTechnology.category_id == SkillCategory.id)
-                .filter(
-                    func.lower(SkillCategory.name) == "other",
-                    func.lower(SkillTechnology.name) == "general",
-                )
-                .all()
-            )
-            if _normalize_lookup_key(skill.name) in normalized_names
-        }
-
-    def get_run(self, run_id: str) -> Optional[EnrichmentRun]:
+    def get_run(
+        self, run_id: str, *, include_job_ids: bool = True
+    ) -> Optional[EnrichmentRun]:
         """Fetch a persisted run by ID."""
-        return (
-            self.db.query(EnrichmentRun)
-            .filter(EnrichmentRun.id == run_id)
-            .first()
-        )
+        query = self.db.query(EnrichmentRun).filter(EnrichmentRun.id == run_id)
+        if not include_job_ids:
+            query = query.options(defer(EnrichmentRun.job_ids, raiseload=True))
+        return query.first()
 
     def claim_run(self, run_id: str) -> Optional[EnrichmentRun]:
         run = (
@@ -421,9 +862,13 @@ class EnrichmentRunService:
         status: Optional[str] = None,
         source_type: Optional[str] = None,
         limit: Optional[int] = None,
+        *,
+        include_job_ids: bool = True,
     ) -> List[EnrichmentRun]:
         """List persisted runs with optional filters."""
         query = self.db.query(EnrichmentRun)
+        if not include_job_ids:
+            query = query.options(defer(EnrichmentRun.job_ids, raiseload=True))
         if status:
             query = query.filter(EnrichmentRun.status == status)
         if source_type:
@@ -436,61 +881,43 @@ class EnrichmentRunService:
             query = query.limit(limit)
         return query.all()
 
-    def list_runs_for_monitor(self) -> List[EnrichmentRun]:
-        """Return the compact run slice needed by the two-card monitor."""
-        ordered_runs = self.db.query(EnrichmentRun).order_by(
-            EnrichmentRun.created_at.desc(),
-            EnrichmentRun.id.desc(),
-        )
-        newest_active_run = (
-            ordered_runs
+    def list_runs_for_monitor(
+        self, *, include_job_ids: bool = True
+    ) -> List[EnrichmentRun]:
+        """Select both monitor slots from one lifecycle snapshot."""
+        active = (
+            self.db.query(EnrichmentRun.id)
             .filter(EnrichmentRun.status.in_(ACTIVE_RUN_STATUSES))
-            .first()
+            .order_by(EnrichmentRun.created_at.asc(), EnrichmentRun.id.asc())
+            .limit(1)
+            .cte("monitor_active")
         )
-        if newest_active_run is not None:
-            previous_run = (
-                self.db.query(EnrichmentRun)
-                .filter(
-                    or_(
-                        EnrichmentRun.created_at > newest_active_run.created_at,
-                        and_(
-                            EnrichmentRun.created_at == newest_active_run.created_at,
-                            EnrichmentRun.id > newest_active_run.id,
-                        ),
-                    )
-                )
-                .order_by(
-                    EnrichmentRun.created_at.asc(),
-                    EnrichmentRun.id.asc(),
-                )
-                .first()
+        active_id = self.db.query(active.c.id).scalar_subquery()
+        terminal_ids = (
+            self.db.query(EnrichmentRun.id)
+            .filter(EnrichmentRun.status.in_(TERMINAL_RUN_STATUSES))
+            .order_by(
+                EnrichmentRun.completed_at.desc(),
+                EnrichmentRun.created_at.desc(),
+                EnrichmentRun.id.desc(),
             )
-            if previous_run is not None:
-                return [previous_run, newest_active_run]
-
-            next_run = (
-                self.db.query(EnrichmentRun)
-                .filter(
-                    or_(
-                        EnrichmentRun.created_at < newest_active_run.created_at,
-                        and_(
-                            EnrichmentRun.created_at == newest_active_run.created_at,
-                            EnrichmentRun.id < newest_active_run.id,
-                        ),
-                    )
-                )
-                .order_by(
-                    EnrichmentRun.created_at.desc(),
-                    EnrichmentRun.id.desc(),
-                )
-                .first()
-            )
-            return [newest_active_run] + ([next_run] if next_run is not None else [])
-
+            .limit(case((active_id.is_not(None), 1), else_=2))
+            .correlate(None)
+        )
+        selected_ids = self.db.query(active.c.id.label("run_id")).union_all(terminal_ids).subquery()
+        query = self.db.query(EnrichmentRun).join(
+            selected_ids, selected_ids.c.run_id == EnrichmentRun.id
+        )
+        if not include_job_ids:
+            query = query.options(defer(EnrichmentRun.job_ids, raiseload=True))
         return (
-            ordered_runs
-            .filter(EnrichmentRun.status.notin_(ACTIVE_RUN_STATUSES))
-            .limit(2)
+            query
+            .order_by(
+                case((EnrichmentRun.id == active_id, 0), else_=1),
+                EnrichmentRun.completed_at.desc(),
+                EnrichmentRun.created_at.desc(),
+                EnrichmentRun.id.desc(),
+            )
             .all()
         )
 
@@ -503,21 +930,104 @@ class EnrichmentRunService:
         query = (
             self.db.query(EnrichmentRunItem)
             .filter(EnrichmentRunItem.run_id == run_id)
-            .order_by(EnrichmentRunItem.position.asc())
+            .order_by(
+                EnrichmentRunItem.position.asc(),
+                EnrichmentRunItem.id.asc(),
+            )
         )
         if status:
             query = query.filter(EnrichmentRunItem.status == status)
         return query.all()
 
-    def mark_run_failed(self, run_id: str, error_message: str) -> Optional[EnrichmentRun]:
+    def list_run_items_or_none(
+        self,
+        run_id: str,
+        status: Optional[str] = None,
+    ) -> Optional[List[EnrichmentRunItem]]:
+        """List items for an existing run in one query, or return None when the run is missing."""
+        join_conditions = [EnrichmentRunItem.run_id == EnrichmentRun.id]
+        if status:
+            join_conditions.append(EnrichmentRunItem.status == status)
+
+        rows = (
+            self.db.query(
+                EnrichmentRun.id.label("run_id"),
+                EnrichmentRunItem,
+            )
+            .select_from(EnrichmentRun)
+            .outerjoin(EnrichmentRunItem, and_(*join_conditions))
+            .filter(EnrichmentRun.id == run_id)
+            .order_by(
+                EnrichmentRunItem.position.asc(),
+                EnrichmentRunItem.id.asc(),
+            )
+            .all()
+        )
+        if not rows:
+            return None
+        return [item for _, item in rows if item is not None]
+
+    def list_run_item_page_or_none(
+        self,
+        run_id: str,
+        *,
+        page: int,
+        page_size: int,
+        status: Optional[str] = None,
+    ) -> Optional[dict]:
+        """Read parent existence, outcome count and a bounded page coherently."""
+        conditions = [EnrichmentRunItem.run_id == run_id]
+        if status:
+            conditions.append(EnrichmentRunItem.status == status)
+        total = (
+            self.db.query(func.count(EnrichmentRunItem.id))
+            .filter(*conditions)
+            .scalar_subquery()
+        )
+        bounded = (
+            self.db.query(EnrichmentRunItem)
+            .filter(*conditions)
+            .order_by(EnrichmentRunItem.position.asc(), EnrichmentRunItem.id.asc())
+            .offset((page - 1) * page_size)
+            .limit(page_size)
+            .subquery()
+        )
+        item = aliased(EnrichmentRunItem, bounded)
+        rows = (
+            self.db.query(EnrichmentRun.id, total.label("total"), item)
+            .select_from(EnrichmentRun)
+            .outerjoin(item, true())
+            .filter(EnrichmentRun.id == run_id)
+            .order_by(item.position.asc(), item.id.asc())
+            .all()
+        )
+        if not rows:
+            return None
+        matched = rows[0].total
+        return {
+            "items": [row[2] for row in rows if row[2] is not None],
+            "total": matched,
+            "page": page,
+            "page_size": page_size,
+            "total_pages": (matched + page_size - 1) // page_size,
+        }
+
+    def mark_run_failed(
+        self, run_id: str, error_message: str
+    ) -> Optional[EnrichmentRun]:
         """Persist a terminal failure state for a run when orchestration aborts."""
         run = self.get_run(run_id)
         if run is None:
             return None
+        if run.status == "stopping":
+            return self._finalize_stopping_run(run, error_message=error_message)
+        if run.status in TERMINAL_RUN_STATUSES:
+            return run
 
         items = self.list_run_items(run_id)
         completed_items = 0
         failed_items = 0
+        excluded_items = 0
         timestamp = utc_now()
         latest_failure_timestamp = timestamp
         running_items = [item for item in items if item.status == "running"]
@@ -535,6 +1045,10 @@ class EnrichmentRunService:
                 if item.completed_at is None:
                     item.completed_at = timestamp
                 failed_items += 1
+                continue
+
+            if item.status == "excluded":
+                excluded_items += 1
         for item in pending_items:
             item.status = "failed"
             item.error_message = error_message
@@ -553,85 +1067,216 @@ class EnrichmentRunService:
             failed_items += 1
             latest_failure_timestamp = failure_timestamp
 
-        run.status = "failed" if completed_items == 0 else "completed_with_failures"
+        if failed_items > 0:
+            run.status = "failed" if completed_items == 0 else "completed_with_failures"
+        elif excluded_items > 0:
+            run.status = "completed_with_exclusions"
+        else:
+            run.status = "failed"
         run.pending_items = 0
         run.completed_items = completed_items
         run.failed_items = failed_items
+        run.cancelled_items = 0
+        run.excluded_items = excluded_items
         if run.started_at is None:
             run.started_at = timestamp
         run.completed_at = latest_failure_timestamp
         run.current_job_title = None
         run.error_message = error_message
+        self._sync_linked_crawl_job_ai_metrics(run)
+        self.db.flush()
+        self.promote_next_ready_waiting_run()
         self.db.flush()
         return run
 
-    def get_overview(self) -> dict:
-        """Return AI enrichment overview counters and last completed run."""
-        total_jobs = self.db.query(Job).filter(Job.is_deleted == False).count()
-        enriched_jobs = (
-            self.db.query(Job)
-            .filter(
-                Job.ai_enriched_at.isnot(None),
-                Job.is_deleted == False,
+    def cancel_run(self, run_id: str, error_message: str) -> Optional[EnrichmentRun]:
+        """Cancel an unclaimed run without converting its items into failed jobs."""
+        run = self.get_run(run_id)
+        if run is None:
+            return None
+
+        items = self.list_run_items(run_id)
+        timestamp = utc_now()
+        completed_items = 0
+        failed_items = 0
+        cancelled_items = 0
+        excluded_items = 0
+
+        for item in items:
+            if item.status == "completed":
+                completed_items += 1
+                continue
+            if item.status == "failed":
+                failed_items += 1
+                continue
+            if item.status == "excluded":
+                excluded_items += 1
+                continue
+
+            item.status = "cancelled"
+            item.error_message = error_message
+            if item.started_at is None:
+                item.started_at = timestamp
+            item.completed_at = timestamp
+            cancelled_items += 1
+
+        run.status = "cancelled"
+        run.pending_items = 0
+        run.completed_items = completed_items
+        run.failed_items = failed_items
+        run.cancelled_items = cancelled_items
+        run.excluded_items = excluded_items
+        if run.started_at is None:
+            run.started_at = timestamp
+        run.completed_at = timestamp
+        run.current_job_title = None
+        run.error_message = error_message
+        self._sync_linked_crawl_job_ai_metrics(run)
+        self.db.flush()
+        self.promote_next_ready_waiting_run()
+        self.db.flush()
+        return run
+
+    def request_stop(self, run_id: str) -> Optional[EnrichmentRun]:
+        run = (
+            self.db.query(EnrichmentRun)
+            .filter(EnrichmentRun.id == run_id)
+            .with_for_update()
+            .one_or_none()
+        )
+        if run is None or run.status in TERMINAL_RUN_STATUSES:
+            return run
+        if run.status in {"waiting", "pending"}:
+            return self.cancel_run(run.id, "Stopped by operator")
+        if run.status == "running":
+            run.status = "stopping"
+            run.stop_requested_at = utc_now()
+            run.error_message = (
+                "Stop requested by operator; in-flight items are finishing"
             )
-            .count()
-        )
-        running_runs = (
-            self.db.query(EnrichmentRun)
-            .filter(EnrichmentRun.status == "running")
-            .count()
-        )
-        active_runs = (
-            self.db.query(EnrichmentRun)
-            .filter(EnrichmentRun.status.in_(ACTIVE_RUN_STATUSES))
-            .count()
-        )
+            self.db.flush()
+        return run
+
+    def _finalize_stopping_run(
+        self,
+        run: EnrichmentRun,
+        *,
+        error_message: str = "Stopped by operator",
+    ) -> EnrichmentRun:
+        items = self.list_run_items(run.id)
+        timestamp = utc_now()
+        for item in items:
+            if item.status != "pending":
+                continue
+            item.status = "cancelled"
+            item.error_message = error_message
+            item.started_at = item.started_at or timestamp
+            item.completed_at = timestamp
+
+        self.db.flush()
+        counts = self._count_items_by_status(run.id)
+        run.status = "cancelled"
+        run.pending_items = 0
+        run.completed_items = counts["completed"]
+        run.failed_items = counts["failed"]
+        run.cancelled_items = counts["cancelled"]
+        run.excluded_items = counts["excluded"]
+        run.completed_at = timestamp
+        run.current_job_title = None
+        run.error_message = error_message
+        self._sync_linked_crawl_job_ai_metrics(run)
+        self.db.flush()
+        self.promote_next_ready_waiting_run()
+        self.db.flush()
+        return run
+
+    def get_overview(self, *, include_job_ids: bool = True) -> dict:
+        """Read counters and the last completed run from one SQL snapshot."""
+        queue = self._job_queue_counts_query().subquery()
+        runs = self.db.query(
+            func.coalesce(
+                func.sum(case((EnrichmentRun.status == "running", 1), else_=0)),
+                0,
+            ).label("running_runs"),
+            func.coalesce(
+                func.sum(
+                    case((EnrichmentRun.status.in_(ACTIVE_RUN_STATUSES), 1), else_=0)
+                ),
+                0,
+            ).label("active_runs"),
+        ).subquery()
         failed_items = (
-            self.db.query(EnrichmentRunItem)
+            self.db.query(func.count(EnrichmentRunItem.id))
             .filter(EnrichmentRunItem.status == "failed")
-            .count()
+            .scalar_subquery()
         )
-        failed_jobs = self._count_current_failed_jobs()
-        last_completed_run = (
-            self.db.query(EnrichmentRun)
+        last_completed_id = (
+            self.db.query(EnrichmentRun.id)
             .filter(
-                EnrichmentRun.status.in_(["completed", "completed_with_failures"])
+                EnrichmentRun.status.in_(
+                    [
+                        "completed",
+                        "completed_with_failures",
+                        "completed_with_exclusions",
+                    ]
+                )
             )
             .order_by(
                 EnrichmentRun.completed_at.desc(),
                 EnrichmentRun.created_at.desc(),
+                EnrichmentRun.id.desc(),
             )
-            .first()
+            .limit(1)
+            .scalar_subquery()
         )
-
+        query = (
+            self.db.query(
+                *queue.c,
+                runs.c.running_runs,
+                runs.c.active_runs,
+                failed_items.label("failed_items"),
+                # Keep the no-failures fast path; PostgreSQL need not execute
+                # the latest-attempt window when there are no failed items.
+                case(
+                    (failed_items > 0, self._current_failed_jobs_query().scalar_subquery()),
+                    else_=0,
+                ).label("failed_jobs"),
+                EnrichmentRun,
+            )
+            .select_from(queue)
+            .join(runs, true())
+            .outerjoin(EnrichmentRun, EnrichmentRun.id == last_completed_id)
+        )
+        if not include_job_ids:
+            query = query.options(defer(EnrichmentRun.job_ids, raiseload=True))
+        row = query.one()
+        counts = {
+            key: int(value or 0)
+            for key, value in row._mapping.items()
+            if key != "EnrichmentRun"
+        }
         return {
-            "total_jobs": total_jobs,
-            "enriched_jobs": enriched_jobs,
-            "pending_jobs": total_jobs - enriched_jobs,
-            "running_runs": running_runs,
-            "active_runs": active_runs,
-            "failed_jobs": failed_jobs,
-            "failed_items": failed_items,
-            "last_completed_run": last_completed_run,
+            **counts,
+            "ineligible_jobs": max(counts["total_jobs"] - counts["ai_eligible_jobs"], 0),
+            "last_completed_run": row.EnrichmentRun,
         }
 
-    def _count_current_failed_jobs(self) -> int:
-        latest_item_per_job = (
-            self.db.query(
-                EnrichmentRunItem.job_id.label("job_id"),
-                EnrichmentRunItem.status.label("status"),
-                func.row_number().over(
-                    partition_by=EnrichmentRunItem.job_id,
-                    order_by=(
-                        EnrichmentRunItem.created_at.desc(),
-                        EnrichmentRunItem.id.desc(),
-                    ),
-                ).label("row_number"),
+    def _current_failed_jobs_query(self):
+        latest_item_per_job = self.db.query(
+            EnrichmentRunItem.job_id.label("job_id"),
+            EnrichmentRunItem.status.label("status"),
+            func.row_number()
+            .over(
+                partition_by=EnrichmentRunItem.job_id,
+                order_by=(
+                    EnrichmentRunItem.created_at.desc(),
+                    EnrichmentRunItem.id.desc(),
+                ),
             )
-            .subquery()
-        )
+            .label("row_number"),
+        ).subquery()
 
-        return int(
+        return (
             self.db.query(func.count())
             .select_from(latest_item_per_job)
             .join(Job, Job.id == latest_item_per_job.c.job_id)
@@ -639,17 +1284,42 @@ class EnrichmentRunService:
                 latest_item_per_job.c.row_number == 1,
                 latest_item_per_job.c.status == "failed",
                 Job.ai_enriched_at.is_(None),
-                Job.is_deleted == False,
+                Job.is_deleted.is_(False),
             )
-            .scalar()
-            or 0
         )
+
+    def _count_current_failed_jobs(self) -> int:
+        return int(self._current_failed_jobs_query().scalar() or 0)
 
     def _compute_in_progress_items(self, run: EnrichmentRun) -> int:
         if run.status not in ACTIVE_RUN_STATUSES:
             return 0
-        in_progress = run.total_items - run.pending_items - run.completed_items - run.failed_items
+        in_progress = (
+            int(run.total_items or 0)
+            - int(run.pending_items or 0)
+            - int(run.completed_items or 0)
+            - int(run.failed_items or 0)
+            - int(run.cancelled_items or 0)
+            - int(run.excluded_items or 0)
+        )
         return max(in_progress, 0)
+
+    def _sync_linked_crawl_job_ai_metrics(self, run: EnrichmentRun) -> None:
+        if run.trigger_crawl_job_id is None:
+            return
+
+        metrics_patch = {
+            "ai_run_id": run.id,
+            "ai_total_items": int(run.total_items or 0),
+            "ai_completed_items": int(run.completed_items or 0),
+            "ai_failed_items": int(run.failed_items or 0),
+        }
+        self.crawl_job_repository.merge_metrics(
+            self.db,
+            crawl_job_id=run.trigger_crawl_job_id,
+            metrics_patch=metrics_patch,
+            auto_commit=False,
+        )
 
     def _serialize_run_progress(self, run_id: str) -> Dict[str, object]:
         run = self.db.query(EnrichmentRun).filter(EnrichmentRun.id == run_id).one()
@@ -658,12 +1328,21 @@ class EnrichmentRunService:
             "pending_items": run.pending_items,
             "completed_items": run.completed_items,
             "failed_items": run.failed_items,
+            "cancelled_items": run.cancelled_items,
+            "excluded_items": run.excluded_items,
             "current_job_title": run.current_job_title,
             "in_progress_items": self._compute_in_progress_items(run),
         }
 
     def _count_items_by_status(self, run_id: str) -> Dict[str, int]:
-        counts = {"pending": 0, "running": 0, "completed": 0, "failed": 0}
+        counts = {
+            "pending": 0,
+            "running": 0,
+            "completed": 0,
+            "failed": 0,
+            "cancelled": 0,
+            "excluded": 0,
+        }
         rows = (
             self.db.query(
                 EnrichmentRunItem.status,
@@ -687,6 +1366,7 @@ class EnrichmentRunService:
             .order_by(
                 EnrichmentRunItem.started_at.desc(),
                 EnrichmentRunItem.position.desc(),
+                EnrichmentRunItem.id.desc(),
             )
             .first()
         )
@@ -707,42 +1387,134 @@ class EnrichmentRunService:
         ).first()
         return row[0] if row else None
 
-    def _update_item_started(self, run_id: str, item_id: str, job_title: Optional[str]) -> Dict[str, object]:
+    def _update_item_started(
+        self,
+        run_id: str,
+        item_id: str,
+        job_title: Optional[str],
+    ) -> Optional[Dict[str, object]]:
         timestamp = utc_now()
-        run = self.db.query(EnrichmentRun).filter(EnrichmentRun.id == run_id).one()
-        item = self.db.query(EnrichmentRunItem).filter(EnrichmentRunItem.id == item_id).one()
+        run = (
+            self.db.query(EnrichmentRun)
+            .filter(EnrichmentRun.id == run_id)
+            .with_for_update()
+            .one()
+        )
+        item = (
+            self.db.query(EnrichmentRunItem)
+            .filter(EnrichmentRunItem.id == item_id)
+            .with_for_update()
+            .one()
+        )
+        if run.status != "running" or item.status != "pending":
+            self.db.commit()
+            return None
 
         item.status = "running"
         item.started_at = item.started_at or timestamp
+        item.attempt_count = int(item.attempt_count or 0) + 1
         run.current_job_title = job_title
         run.error_message = None
+        self.db.flush()
         counts = self._count_items_by_status(run_id)
         run.pending_items = counts["pending"]
         run.completed_items = counts["completed"]
         run.failed_items = counts["failed"]
+        run.cancelled_items = counts["cancelled"]
+        run.excluded_items = counts["excluded"]
         self.db.commit()
         return self._serialize_run_progress(run_id)
 
-    def _update_item_finished(self, run_id: str, item_id: str, result: Dict[str, object]) -> Dict[str, object]:
+    def _update_item_finished(
+        self,
+        run_id: str,
+        item_id: str,
+        result: Dict[str, object],
+    ) -> Optional[Dict[str, object]]:
         timestamp = utc_now()
-        run = self.db.query(EnrichmentRun).filter(EnrichmentRun.id == run_id).one()
-        item = self.db.query(EnrichmentRunItem).filter(EnrichmentRunItem.id == item_id).one()
+        run = (
+            self.db.query(EnrichmentRun)
+            .filter(EnrichmentRun.id == run_id)
+            .with_for_update()
+            .one()
+        )
+        item = (
+            self.db.query(EnrichmentRunItem)
+            .filter(EnrichmentRunItem.id == item_id)
+            .with_for_update()
+            .one()
+        )
+        if run.status not in {"running", "stopping"} or item.status != "running":
+            self.db.commit()
+            return None
 
         if result.get("status") == "success":
             item.status = "completed"
-            item.error_message = None
+            item.error_message = (
+                str(result.get("error")) if result.get("error") else None
+            )
+            item.error_code = result.get("error_code")
             self._enqueue_job_enriched_event(run=run, item=item)
+        elif result.get("status") == "excluded":
+            item.status = "excluded"
+            item.error_message = str(result.get("error") or "job_enrichment_excluded")
+            item.error_code = result.get("error_code")
         else:
             item.status = "failed"
-            item.error_message = str(result.get("error") or "missing result for run item")
+            item.error_message = str(
+                result.get("error") or "missing result for run item"
+            )
+            item.error_code = str(result.get("error_code") or "enrichment_failed")
 
         item.completed_at = timestamp
 
+        self.db.flush()
         counts = self._count_items_by_status(run_id)
         run.completed_items = counts["completed"]
         run.failed_items = counts["failed"]
         run.pending_items = counts["pending"]
+        run.cancelled_items = counts["cancelled"]
+        run.excluded_items = counts["excluded"]
         run.current_job_title = self._resolve_latest_running_job_title(run_id)
+        self._sync_linked_crawl_job_ai_metrics(run)
+        self.db.commit()
+        return self._serialize_run_progress(run_id)
+
+    def _update_item_excluded(
+        self,
+        run_id: str,
+        item_id: str,
+        reason: str,
+    ) -> Optional[Dict[str, object]]:
+        timestamp = utc_now()
+        run = (
+            self.db.query(EnrichmentRun)
+            .filter(EnrichmentRun.id == run_id)
+            .with_for_update()
+            .one()
+        )
+        item = (
+            self.db.query(EnrichmentRunItem)
+            .filter(EnrichmentRunItem.id == item_id)
+            .with_for_update()
+            .one()
+        )
+        if run.status not in {"running", "stopping"} or item.status != "pending":
+            self.db.commit()
+            return None
+
+        item.status = "excluded"
+        item.error_message = reason
+        item.completed_at = timestamp
+        self.db.flush()
+        counts = self._count_items_by_status(run_id)
+        run.completed_items = counts["completed"]
+        run.failed_items = counts["failed"]
+        run.pending_items = counts["pending"]
+        run.cancelled_items = counts["cancelled"]
+        run.excluded_items = counts["excluded"]
+        run.current_job_title = self._resolve_latest_running_job_title(run_id)
+        self._sync_linked_crawl_job_ai_metrics(run)
         self.db.commit()
         return self._serialize_run_progress(run_id)
 
@@ -754,11 +1526,16 @@ class EnrichmentRunService:
         return {
             "run_id": run.id,
             "source_type": run.source_type,
-            "trigger_crawl_job_id": str(run.trigger_crawl_job_id) if run.trigger_crawl_job_id else None,
+            "trigger_crawl_job_id": str(run.trigger_crawl_job_id)
+            if run.trigger_crawl_job_id
+            else None,
             "total_items": int(run.total_items or 0),
+            "excluded_items": int(run.excluded_items or 0),
         }
 
-    def _enqueue_job_enriched_event(self, *, run: EnrichmentRun, item: EnrichmentRunItem) -> None:
+    def _enqueue_job_enriched_event(
+        self, *, run: EnrichmentRun, item: EnrichmentRunItem
+    ) -> None:
         self.event_outbox_repository.enqueue(
             self.db,
             topic=STREAM_JOB_LIFECYCLE,
@@ -769,138 +1546,198 @@ class EnrichmentRunService:
                 "run_id": run.id,
                 "job_id": str(item.job_id),
                 "source_type": run.source_type,
-                "crawl_job_id": str(run.trigger_crawl_job_id) if run.trigger_crawl_job_id else None,
+                "crawl_job_id": str(run.trigger_crawl_job_id)
+                if run.trigger_crawl_job_id
+                else None,
             },
             source_service="enrichment-worker",
             auto_commit=False,
         )
 
-    async def execute_run(self, run_id: str, enrichment_service=None, *, claim: bool = True) -> EnrichmentRun:
-        """Execute a persisted run and update item/run status from enrichment results."""
-        from app.services.ai_enrichment_service import get_ai_enrichment_service
-
-        service = enrichment_service or get_ai_enrichment_service()
-
-        if claim:
-            claimed_run = self.claim_run(run_id)
-            if claimed_run is None:
-                run = self.get_run(run_id)
-                if run is None:
-                    raise ValueError(f"Enrichment run not found: {run_id}")
-                return run
+    def _prepare_execution(self, run_id: str, *, claim: bool):
+        if claim and self.claim_run(run_id) is None:
+            run = self.get_run(run_id)
+            if run is None:
+                raise ValueError(f"Enrichment run not found: {run_id}")
+            return run, None
 
         run = self.db.query(EnrichmentRun).filter(EnrichmentRun.id == run_id).one()
-        items = (
-            self.db.query(EnrichmentRunItem)
-            .filter(EnrichmentRunItem.run_id == run.id)
-            .order_by(EnrichmentRunItem.position.asc())
+        items = tuple(
+            (item_id, job_id)
+            for item_id, job_id in self.db.query(EnrichmentRunItem.id, EnrichmentRunItem.job_id)
+            .filter(EnrichmentRunItem.run_id == run_id, EnrichmentRunItem.status == "pending")
+            .order_by(
+                EnrichmentRunItem.position.asc(),
+                EnrichmentRunItem.id.asc(),
+            )
             .all()
         )
-        if not claim:
-            now = utc_now()
-            run.status = "running"
-            run.started_at = run.started_at or now
-            run.completed_at = None
-            run.error_message = None
-            run.current_job_title = None
-            self.db.commit()
+        if not claim and run.status != "running":
+            return run, None
+        self._sync_linked_crawl_job_ai_metrics(run)
+        self.db.commit()
+        concurrency = min(self._resolve_run_concurrency(), len(items) or 1)
+        return run, (items, concurrency)
 
-        concurrency = self._resolve_run_concurrency()
-        item_queue: asyncio.Queue[EnrichmentRunItem] = asyncio.Queue()
+    def _prepare_item_execution(self, run_id: str, item_id: str, job_id: uuid.UUID) -> bool:
+        job = self.db.get(Job, job_id)
+        if job is None:
+            self._update_item_excluded(run_id, item_id, "JOB_NOT_FOUND")
+            return False
+        inspection = JobEnrichmentEvidence(self.db).inspect(job)
+        if not inspection.supported:
+            self._update_item_excluded(
+                run_id, item_id, inspection.reason or "job_enrichment_not_supported",
+            )
+            return False
+        return self._update_item_started(run_id, item_id, self._get_job_title(job_id)) is not None
+
+    def _fail_execution(self, run_id: str, error_message: str) -> None:
+        self.db.rollback()
+        self.mark_run_failed(run_id, error_message)
+        self.db.commit()
+
+    async def execute_run(
+        self,
+        run_id: str,
+        enrichment_service=None,
+        *,
+        claim: bool = True,
+    ) -> EnrichmentRun:
+        """Execute with sequential run SQL and independently owned item providers."""
+        from app.services.ai_enrichment_service import get_ai_enrichment_service
+
+        session_lock = asyncio.Lock()
+
+        async def db_step(operation, *args, **kwargs):
+            async with session_lock:
+                return await run_sync_step(operation, *args, **kwargs)
+
+        try:
+            existing, context = await db_step(self._prepare_execution, run_id, claim=claim)
+        except asyncio.CancelledError:
+            await db_step(self.db.rollback)
+            raise
+        if context is None:
+            return existing
+        items, concurrency = context
+        service = enrichment_service or get_ai_enrichment_service()
+        item_queue = asyncio.Queue()
         for item in items:
             item_queue.put_nowait(item)
 
-        try:
-            async def worker() -> None:
-                while True:
+        async def worker() -> None:
+            while True:
+                try:
+                    item_id, job_id = item_queue.get_nowait()
+                except asyncio.QueueEmpty:
+                    return
+                try:
+                    if not await db_step(self._prepare_item_execution, run_id, item_id, job_id):
+                        continue
                     try:
-                        item = item_queue.get_nowait()
-                    except asyncio.QueueEmpty:
-                        return
-
-                    job_title = self._get_job_title(item.job_id)
-                    self._update_item_started(run_id, item.id, job_title)
-
-                    try:
-                        result = await service.enrich_job_id(item.job_id)
+                        result = await service.enrich_job_id(job_id)
                     except Exception as exc:
-                        result = {
-                            "job_id": str(item.job_id),
-                            "status": "error",
-                            "error": str(exc),
-                        }
-
-                    self._update_item_finished(run_id, item.id, result)
+                        if getattr(exc, "abort_run", False):
+                            raise
+                        result = {"job_id": str(job_id), "status": "error", "error": str(exc)}
+                    await db_step(self._update_item_finished, run_id, item_id, result)
+                finally:
                     item_queue.task_done()
 
-            workers = [asyncio.create_task(worker()) for _ in range(min(concurrency, len(items) or 1))]
-            await asyncio.gather(*workers)
+        workers = [asyncio.create_task(worker()) for _ in range(concurrency)]
+        group = asyncio.gather(*workers)
+        try:
+            try:
+                # Shield the group so parent cancellation does not cancel children
+                # twice and interrupt their asynchronous cleanup.
+                await asyncio.shield(group)
+            except BaseException:
+                for task in workers:
+                    if not task.done():
+                        task.cancel()
+                await await_owned(asyncio.gather(*workers, return_exceptions=True))
+                if not group.cancelled():
+                    group.exception()
+                raise
+        except asyncio.CancelledError:
+            await db_step(self.db.rollback)
+            raise
         except Exception as exc:
-            timestamp = utc_now()
-            error_message = str(exc)
-            latest_failure_timestamp = timestamp
-            items = (
-                self.db.query(EnrichmentRunItem)
-                .filter(EnrichmentRunItem.run_id == run_id)
-                .order_by(EnrichmentRunItem.position.asc())
-                .all()
-            )
-            running_items = [item for item in items if item.status == "running"]
-            pending_items = [item for item in items if item.status == "pending"]
-
-            for item in pending_items:
-                item.status = "failed"
-                item.error_message = error_message
-                item.started_at = item.started_at or timestamp
-                item.completed_at = timestamp
-
-            for offset, item in enumerate(running_items, start=1):
-                failure_timestamp = timestamp + timedelta(microseconds=offset)
-                item.status = "failed"
-                item.error_message = error_message
-                item.started_at = item.started_at or timestamp
-                item.completed_at = failure_timestamp
-                latest_failure_timestamp = failure_timestamp
-
-            completed_items = sum(item.status == "completed" for item in items)
-            failed_items = sum(item.status == "failed" for item in items)
-
-            run.status = "failed" if completed_items == 0 else "completed_with_failures"
-            run.pending_items = 0
-            run.completed_items = completed_items
-            run.failed_items = failed_items
-            run.completed_at = latest_failure_timestamp
-            run.current_job_title = None
-            run.error_message = error_message
-
-            self.db.commit()
+            await db_step(self._fail_execution, run_id, str(exc))
             raise
 
+        try:
+            return await db_step(self._finalize_execution, run_id)
+        except asyncio.CancelledError:
+            await db_step(self.db.rollback)
+            raise
+
+    def _finalize_execution(self, run_id: str) -> EnrichmentRun:
         self.db.expire_all()
         run = self.db.query(EnrichmentRun).filter(EnrichmentRun.id == run_id).one()
-        completed_items = run.completed_items
-        failed_items = run.failed_items
-        run.status = "completed" if failed_items == 0 else "completed_with_failures"
+        if run.status == "stopping":
+            run = self._finalize_stopping_run(run)
+            self.db.commit()
+            return run
+        if run.status in TERMINAL_RUN_STATUSES:
+            return run
+
+        counts = self._count_items_by_status(run_id)
+        completed_items = counts["completed"]
+        failed_items = counts["failed"]
+        excluded_items = counts["excluded"]
+        if failed_items > 0:
+            run.status = "completed_with_failures"
+        elif excluded_items > 0:
+            run.status = "completed_with_exclusions"
+        else:
+            run.status = "completed"
         run.pending_items = 0
         run.completed_items = completed_items
         run.failed_items = failed_items
+        run.cancelled_items = counts["cancelled"]
+        run.excluded_items = excluded_items
         run.current_job_title = None
-        run.error_message = None if failed_items == 0 else f"{failed_items} item(s) failed"
+        run.error_message = (
+            None if failed_items == 0 else f"{failed_items} item(s) failed"
+        )
         run.completed_at = utc_now()
+        self._sync_linked_crawl_job_ai_metrics(run)
+        self.db.flush()
+        self.promote_next_ready_waiting_run()
         self.db.commit()
         return run
 
-    def create_retry_run_from_failed_items(self, run_id: str) -> EnrichmentRun:
+    def create_retry_run_from_failed_items(
+        self, run_id: str
+    ) -> Optional[EnrichmentRun]:
         """Create a new retry run from failed items in an earlier run."""
-        failed_items = (
-            self.db.query(EnrichmentRunItem)
-            .filter(
-                EnrichmentRunItem.run_id == run_id,
-                EnrichmentRunItem.status == "failed",
+        self._require_active_slot()
+        failed_item_rows = (
+            self.db.query(
+                EnrichmentRun.id.label("run_id"),
+                EnrichmentRunItem,
             )
-            .order_by(EnrichmentRunItem.position.asc())
+            .select_from(EnrichmentRun)
+            .outerjoin(
+                EnrichmentRunItem,
+                and_(
+                    EnrichmentRunItem.run_id == EnrichmentRun.id,
+                    EnrichmentRunItem.status == "failed",
+                ),
+            )
+            .filter(EnrichmentRun.id == run_id)
+            .order_by(
+                EnrichmentRunItem.position.asc(),
+                EnrichmentRunItem.id.asc(),
+            )
             .all()
         )
+        if not failed_item_rows:
+            return None
+
+        failed_items = [item for _, item in failed_item_rows if item is not None]
         if not failed_items:
             raise ValueError(f"Run {run_id} has no failed items to retry")
         return self._create_run(

@@ -32,6 +32,14 @@ export function createEmptyJobBrowserScope() {
   return { layers: [] };
 }
 
+export function normalizeScopeForSubmit(scope) {
+  return {
+    layers: Array.isArray(scope?.layers)
+      ? scope.layers.map(normalizeLayerForSubmit)
+      : [],
+  };
+}
+
 export function normalizeLayerForSubmit(layer) {
   return {
     client_id: layer?.client_id || 'draft',
@@ -60,6 +68,25 @@ export function removeLayerFromScope(scope, clientId) {
   };
 }
 
+export function replaceLayerInScope(scope, clientId, replacementLayer) {
+  return {
+    layers: (scope?.layers || []).map((layer) => (
+      layer.client_id === clientId
+        ? normalizeLayerForSubmit({
+          ...replacementLayer,
+          client_id: clientId,
+        })
+        : normalizeLayerForSubmit(layer)
+    )),
+  };
+}
+
 export function hasPendingLayerChanges(appliedLayer, draftLayer) {
   return JSON.stringify(normalizeLayerForSubmit(appliedLayer)) !== JSON.stringify(normalizeLayerForSubmit(draftLayer));
+}
+
+export function restoredDraftsAreEqual(left, right) {
+  return Boolean(left && right) && left.base === right.base && left.mode === right.mode
+    && !hasPendingLayerChanges(left.layer, right.layer)
+    && JSON.stringify(normalizeScopeForSubmit(left.scope)) === JSON.stringify(normalizeScopeForSubmit(right.scope));
 }

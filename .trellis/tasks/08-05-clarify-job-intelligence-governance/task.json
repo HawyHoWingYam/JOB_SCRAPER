@@ -1,0 +1,29 @@
+{
+  "id": "clarify-job-intelligence-governance",
+  "name": "clarify-job-intelligence-governance",
+  "title": "Clarify Job Intelligence governance workflow",
+  "description": "",
+  "status": "in_progress",
+  "dev_type": null,
+  "scope": null,
+  "package": null,
+  "priority": "P2",
+  "creator": "karashawy",
+  "assignee": "karashawy",
+  "createdAt": "2026-08-05",
+  "completedAt": null,
+  "branch": null,
+  "base_branch": "codex/offertoday-it-coverage-20260702",
+  "worktree_path": null,
+  "commit": null,
+  "pr_url": null,
+  "subtasks": [],
+  "children": [],
+  "parent": null,
+  "relatedFiles": [],
+  "notes": "Partially absorbed by later Job Intelligence work: Company Industry production surfaces/tests and the retired secondary provider/review products were removed, the Skill taxonomy bootstrap was retained, and full PostgreSQL/frontend/E2E regression passed. Keep active until every original governance acceptance criterion is explicitly reconciled; do not recreate retired product surfaces.",
+  "meta": {
+    "github_issue": 55,
+    "github_issue_url": "https://github.com/HawyHoWingYam/JOB_SCRAPER/issues/55"
+  }
+}

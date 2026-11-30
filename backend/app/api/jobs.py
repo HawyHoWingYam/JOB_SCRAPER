@@ -1,38 +1,79 @@
 import re
 import csv
 import html
-import json
 from datetime import date
 from io import StringIO
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy.orm import Session, joinedload
-from sqlalchemy import and_, false, func, not_, or_
-from typing import Optional, List
-from pydantic import BaseModel, ConfigDict
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
+from sqlalchemy.orm import Session, object_session, selectinload
+from sqlalchemy import and_, false, func, not_, or_, select
+from typing import Annotated, Literal, Optional, List
+from fastapi import Header
+from sqlalchemy.exc import IntegrityError
 from app.database import get_db
+from app.utils.async_work import run_sync_step
+from app.job_intelligence.current_taxonomies import (
+    CurrentTaxonomyReadError,
+    CurrentTaxonomyReader,
+)
+from app.job_intelligence.product_read_model import JobIntelligenceProductReadModel
+from app.job_intelligence.read_state import read_job_intelligence_states
+from app.job_intelligence.source_attributes import SourceJobAttributes
 from app.api.job_search_parser import parse_search_expression, SearchExpressionError
 from app.api.job_search_query import apply_parsed_clauses
+from app.api.query_limits import POSTGRESQL_MAX_LIMIT, query_page_offset
 from app.config import settings
 from app.models import Job, Company
-from app.models.skill import Skill
-from app.models.job_skill import JobSkill
-from app.models.job_skill_mention import JobSkillMention
-from app.models import SkillTechnology, SkillCategory, JobSubcategory, JobCategory, JobDomain
-from app.schemas import JobSchema, JobCreateSchema, JobDetailSchema, JobTaxonomySchema
+from app.models.current_taxonomy import CurrentTaxonomyNodeRecord
+from app.search.deterministic_order import apply_deterministic_lexical_order
+from app.search.export_query import prepare_csv_export_query
+from app.search.browser_page_query import prepare_browser_page_query
+from app.search.classification_catalog import source_classification_catalog_query
+from app.search.posted_date_filters import apply_posted_date_filters
+from app.models.source_job_attributes import (
+    EmploymentType,
+    JobEmploymentType,
+    JobSourceClassificationPath,
+)
+from app.schemas import (
+    JobSchema,
+    JobCreateSchema,
+    ManualJobCreateSchema,
+    JobDetailSchema,
+)
+from app.services.job_detail_read_service import compose_current_job_detail
+from app.services.job_search_facets import JobSearchFacets
+from app.services.manual_job_intake import (
+    ManualJobIntake,
+    ManualJobIntakeError,
+)
 from app.schemas.job_search import (
+    JOB_ORIGIN_LABELS,
+    JobSearchFacetsRequestSchema,
     JobSearchRequestSchema,
     JobSearchFiltersSchema,
     JobSearchLayerSchema,
     JobSearchScopeSchema,
     JobSearchLayerSummarySchema,
+    EmploymentTypeOption,
+    FilterOptionsResponse,
+    LocationHierarchyItem,
+    SourceClassificationOption,
+    SourceSiteFilter,
+    JobSearchFacetsSchema,
+    JobSearchResponse,
+    JobWithCompanySchema,
 )
 from app.services.retrieval_client import (
     RetrievalClient,
     RetrievalClientResponseError,
     RetrievalClientUnavailableError,
+    retrieval_api_invalid_response_detail,
 )
 from app.services.retrieval_service import RetrievalService
+from app.utils.job_urls import resolve_original_job_url
 from app.utils.location_normalizer import (
     DISTRICT_TO_REGION,
     REGION_ORDER,
@@ -40,41 +81,55 @@ from app.utils.location_normalizer import (
     SPECIAL_REGION_VALUES,
     normalize_location,
 )
-from app.utils.skill_taxonomy_policy import apply_governed_skill_filters
+
+from app.search.csv_export import (
+    EXPORT_ROW_COUNT_HEADER,
+    JOB_SEARCH_EXPORT_FILENAME,
+    JOB_SEARCH_EXPORT_MAX_ROWS,
+    JobSearchCsvExport,
+)
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
-JOB_SEARCH_EXPORT_MAX_ROWS = 10000
-JOBSDB_BASE_URL = "https://hk.jobsdb.com/job"
-CTGOODJOBS_BASE_URL = "https://jobs.ctgoodjobs.hk/job"
+SOURCE_SITE_LABELS = JOB_ORIGIN_LABELS
+JOB_SEARCH_EXPORT_FIELDNAMES = [
+    "job_id",
+    "original_job_url",
+    "title",
+    "company_name",
+    "location",
+    "employment_type",
+    "posted_date",
+    "expiry_date",
+    "is_expired",
+    "salary_range",
+    "salary_min",
+    "salary_max",
+    "salary_currency",
+    "source_classification_name",
+    "source_subclassification_name",
+    "ai_summary",
+    "experience_level",
+    "experience_min_years",
+    "experience_max_years",
+    "experience_summary",
+    "skills",
+    "company_ai_description",
+    "description_text",
+]
 
 
-# Response schemas for search
-class JobWithCompanySchema(BaseModel):
-    """Job with company name for search results."""
-
-    model_config = ConfigDict(from_attributes=True)
-
-    id: UUID
-    job_id: str
-    title: str
-    description: Optional[str] = None
-    location: Optional[str] = None
-    salary_range: Optional[str] = None
-    employment_type: Optional[str] = None
-    subcategory_id: Optional[UUID] = None
-    job_taxonomy: Optional[JobTaxonomySchema] = None
-    company_name: Optional[str] = None
-    posted_date: Optional[str] = None
-
-class JobSearchResponse(BaseModel):
-    """Paginated job search response."""
-    jobs: List[JobWithCompanySchema]
-    total: int
-    page: int
-    page_size: int
-    total_pages: int
-    applied_scope: Optional[JobSearchScopeSchema] = None
-    layer_summaries: Optional[List[JobSearchLayerSummarySchema]] = None
+def _source_attribute_load_options(*, include_labels: bool = False):
+    options = [
+        selectinload(Job.source_classification_paths).options(
+            selectinload(JobSourceClassificationPath.nodes),
+        ),
+        selectinload(Job.employment_type_assignments).joinedload(
+            JobEmploymentType.employment_type
+        ),
+    ]
+    if include_labels:
+        options.append(selectinload(Job.source_employment_labels))
+    return tuple(options)
 
 
 def _validate_scope_expressions(request: JobSearchRequestSchema) -> None:
@@ -85,24 +140,10 @@ def _validate_scope_expressions(request: JobSearchRequestSchema) -> None:
             raise HTTPException(status_code=422, detail=exc.to_dict()) from exc
 
 
-class LocationHierarchyItem(BaseModel):
-    """Available districts within a normalized region."""
-
-    region: str
-    districts: List[str]
-
-
-class FilterOptionsResponse(BaseModel):
-    """Available filter options."""
-    locations: List[str]
-    regions: List[str]
-    location_hierarchy: List[LocationHierarchyItem]
-    employment_types: List[str]
-    industries: List[str]
-
-
 def _build_location_hierarchy(raw_locations: List[str]) -> List[LocationHierarchyItem]:
-    districts_by_region = {region: set() for region in REGION_ORDER}
+    districts_by_region: dict[str, set[str]] = {
+        region: set() for region in REGION_ORDER
+    }
 
     for raw_location in raw_locations:
         normalized = normalize_location(raw_location)
@@ -137,8 +178,7 @@ def _recognized_non_other_location(column):
     if exact_values:
         clauses.append(column.in_(exact_values))
     clauses.extend(
-        _location_matches_district(column, district)
-        for district in DISTRICT_TO_REGION
+        _location_matches_district(column, district) for district in DISTRICT_TO_REGION
     )
     return or_(*clauses) if clauses else false()
 
@@ -184,21 +224,6 @@ def parse_search_tokens(query: Optional[str]) -> list[str]:
         return []
 
     return [token for token in re.split(r"[\s,]+", query.strip()) if token]
-
-
-def _validate_experience_query_window(
-    experience_years_from: Optional[int],
-    experience_years_to: Optional[int],
-):
-    if (
-        experience_years_from is not None
-        and experience_years_to is not None
-        and experience_years_from > experience_years_to
-    ):
-        raise HTTPException(
-            status_code=422,
-            detail="experience_years_from must be less than or equal to experience_years_to",
-        )
 
 
 def _build_experience_query_window(
@@ -277,38 +302,36 @@ def _experience_windows_overlap_clause(query_window, job_window, job_level_colum
     return and_(*clauses)
 
 
-def _coerce_uuid_list(values: Optional[List[str]]) -> List[UUID]:
-    coerced: List[UUID] = []
+def _normalize_code_list(values: Optional[List[str]]) -> tuple[str, ...]:
+    normalized: list[str] = []
     for raw_value in values or []:
-        if raw_value is None:
+        value = str(raw_value or "").strip()
+        if not value:
             continue
-        try:
-            coerced.append(UUID(str(raw_value)))
-        except (TypeError, ValueError) as exc:
-            raise HTTPException(
-                status_code=422,
-                detail=f"Invalid taxonomy identifier: {raw_value}",
-            ) from exc
-    return coerced
+        if value not in normalized:
+            normalized.append(value)
+    return tuple(normalized)
 
 
 def _apply_structured_filters(query, filters: JobSearchFiltersSchema):
-    _validate_experience_query_window(
-        filters.experience_years_from,
-        filters.experience_years_to,
-    )
-
+    if filters.source_site:
+        query = query.filter(Job.source_site == filters.source_site)
     if filters.location and not filters.region and not filters.district:
         query = query.filter(Job.location.ilike(f"%{filters.location}%"))
-    if filters.employment_type:
-        query = query.filter(Job.employment_type == filters.employment_type)
-    if filters.industry:
-        query = query.filter(Company.industry == filters.industry)
-    if filters.posted_date_from:
-        query = query.filter(func.date(Job.posted_date) >= filters.posted_date_from)
-    if filters.posted_date_to:
-        query = query.filter(func.date(Job.posted_date) <= filters.posted_date_to)
-    if filters.experience_years_from is not None or filters.experience_years_to is not None:
+    query = SourceJobAttributes(query.session).build_filters(
+        query,
+        source_classification_ids=filters.source_classification_ids or [],
+        employment_type_codes=filters.employment_type_codes or [],
+    )
+    query = apply_posted_date_filters(
+        query,
+        posted_date_from=filters.posted_date_from,
+        posted_date_to=filters.posted_date_to,
+    )
+    if (
+        filters.experience_years_from is not None
+        or filters.experience_years_to is not None
+    ):
         query_window = _build_experience_query_window(
             experience_years_from=filters.experience_years_from,
             experience_years_to=filters.experience_years_to,
@@ -325,91 +348,37 @@ def _apply_structured_filters(query, filters: JobSearchFiltersSchema):
             )
         )
 
-    skill_ids = _coerce_uuid_list(filters.skill_ids)
-    technology_ids = _coerce_uuid_list(filters.technology_ids)
-    skill_category_ids = _coerce_uuid_list(filters.skill_category_ids)
-    subcategory_ids = _coerce_uuid_list(filters.subcategory_ids)
-    job_category_ids = _coerce_uuid_list(filters.job_category_ids)
-    domain_ids = _coerce_uuid_list(filters.domain_ids)
-
-    if skill_ids:
-        query = (
-            query.join(
-                JobSkillMention,
-                and_(
-                    JobSkillMention.job_id == Job.id,
-                    JobSkillMention.resolution == "match_existing",
-                    JobSkillMention.skill_id.isnot(None),
-                ),
+    skill_codes = _normalize_code_list(filters.skill_ids)
+    technology_codes = _normalize_code_list(filters.technology_ids)
+    skill_category_codes = _normalize_code_list(filters.skill_category_ids)
+    current_reader = CurrentTaxonomyReader(query.session)
+    selected_skill_codes = skill_codes or technology_codes or skill_category_codes
+    if not selected_skill_codes and filters.skills:
+        selected_skill_codes = tuple(
+            query.session.scalars(
+                select(CurrentTaxonomyNodeRecord.code).where(
+                    CurrentTaxonomyNodeRecord.taxonomy == "skill",
+                    CurrentTaxonomyNodeRecord.level == "skill",
+                    CurrentTaxonomyNodeRecord.is_active.is_(True),
+                    CurrentTaxonomyNodeRecord.labels["en"]
+                    .as_string()
+                    .in_(filters.skills),
+                )
             )
-            .join(Skill, JobSkillMention.skill_id == Skill.id)
-            .join(SkillTechnology, Skill.technology_id == SkillTechnology.id)
-            .join(SkillCategory, SkillTechnology.category_id == SkillCategory.id)
         )
-        query = apply_governed_skill_filters(query).filter(Skill.id.in_(skill_ids)).distinct()
-    elif technology_ids:
-        query = (
-            query.join(
-                JobSkillMention,
-                and_(
-                    JobSkillMention.job_id == Job.id,
-                    JobSkillMention.resolution == "match_existing",
-                    JobSkillMention.skill_id.isnot(None),
-                ),
-            )
-            .join(Skill, JobSkillMention.skill_id == Skill.id)
-            .join(SkillTechnology, Skill.technology_id == SkillTechnology.id)
-            .join(SkillCategory, SkillTechnology.category_id == SkillCategory.id)
-        )
-        query = apply_governed_skill_filters(query).filter(
-            Skill.technology_id.in_(technology_ids)
-        ).distinct()
-    elif skill_category_ids:
-        query = (
-            query.join(
-                JobSkillMention,
-                and_(
-                    JobSkillMention.job_id == Job.id,
-                    JobSkillMention.resolution == "match_existing",
-                    JobSkillMention.skill_id.isnot(None),
-                ),
-            )
-            .join(Skill, JobSkillMention.skill_id == Skill.id)
-            .join(SkillTechnology, Skill.technology_id == SkillTechnology.id)
-            .join(SkillCategory, SkillTechnology.category_id == SkillCategory.id)
-        )
-        query = apply_governed_skill_filters(query).filter(
-            SkillTechnology.category_id.in_(skill_category_ids)
-        ).distinct()
-    elif filters.skills:
-        query = (
-            query.join(
-                JobSkillMention,
-                and_(
-                    JobSkillMention.job_id == Job.id,
-                    JobSkillMention.resolution == "match_existing",
-                    JobSkillMention.skill_id.isnot(None),
-                ),
-            )
-            .join(Skill, JobSkillMention.skill_id == Skill.id)
-            .join(SkillTechnology, Skill.technology_id == SkillTechnology.id)
-            .join(SkillCategory, SkillTechnology.category_id == SkillCategory.id)
-        )
-        query = apply_governed_skill_filters(query).filter(
-            Skill.name.in_(filters.skills)
-        ).distinct()
-
-    if subcategory_ids:
-        query = query.filter(Job.subcategory_id.in_(subcategory_ids))
-    elif job_category_ids:
-        query = query.join(JobSubcategory).filter(JobSubcategory.category_id.in_(job_category_ids))
-    elif domain_ids:
-        query = query.join(JobSubcategory).join(JobCategory).filter(JobCategory.domain_id.in_(domain_ids))
+    if selected_skill_codes or filters.skills:
+        try:
+            query = query.filter(current_reader.job_skill_filter(selected_skill_codes))
+        except CurrentTaxonomyReadError as exc:
+            raise HTTPException(status_code=422, detail=exc.context) from exc
 
     if filters.district:
         query = query.filter(_location_matches_district(Job.location, filters.district))
     if filters.region:
         query = query.filter(_location_matches_region(Job.location, filters.region))
+    if filters.salary_min is not None or filters.salary_max is not None:
+        # These public windows are HKD, not exchange-rate comparisons.
+        query = query.filter(Job.salary_currency == "HKD")
     if filters.salary_min is not None:
         query = query.filter(Job.salary_max >= filters.salary_min)
     if filters.salary_max is not None:
@@ -429,10 +398,12 @@ def _summarize_layer(layer: JobSearchLayerSchema) -> JobSearchLayerSummarySchema
             parts.append(f'Phrase: "{clause.value}"')
 
     filters = layer.structured_filters
-    if filters.industry:
-        parts.append(f"Industry: {filters.industry}")
-    if filters.employment_type:
-        parts.append(f"Job type: {filters.employment_type}")
+    if filters.source_site:
+        parts.append(
+            f"Source: {SOURCE_SITE_LABELS.get(filters.source_site, filters.source_site)}"
+        )
+    if filters.employment_type_codes:
+        parts.append("Employment Types: " + ", ".join(filters.employment_type_codes))
 
     return JobSearchLayerSummarySchema(
         client_id=layer.client_id,
@@ -440,30 +411,41 @@ def _summarize_layer(layer: JobSearchLayerSchema) -> JobSearchLayerSummarySchema
     )
 
 
-def _build_query_from_scope(db: Session, scope: JobSearchScopeSchema):
-    query = db.query(Job, Company).join(
-        Company, Job.company_id == Company.id
-    ).filter(Job.is_deleted.is_(False)).options(
-        joinedload(Job.job_skills).joinedload(JobSkill.skill),
-        joinedload(Job.company),
-        joinedload(Job.subcategory).joinedload(JobSubcategory.category).joinedload(JobCategory.domain),
-    )
-
+def _apply_scope_filters(query, scope: JobSearchScopeSchema):
+    query = query.filter(Job.is_deleted.is_(False))
     for layer in scope.layers:
-        query = apply_parsed_clauses(query, parse_search_expression(layer.text_expression))
+        query = apply_parsed_clauses(
+            query, parse_search_expression(layer.text_expression)
+        )
         query = _apply_structured_filters(query, layer.structured_filters)
 
     return query
 
 
+def _build_query_from_scope(db: Session, scope: JobSearchScopeSchema):
+    query = (
+        db.query(Job, Company)
+        .join(Company, Job.company_id == Company.id)
+        .options(*_source_attribute_load_options())
+    )
+    return _apply_scope_filters(query, scope)
+
+
+def _build_job_id_query_from_scope(db: Session, scope: JobSearchScopeSchema):
+    # Facets consume IDs; the non-null Company FK already guarantees membership.
+    return _apply_scope_filters(db.query(Job.id.label("job_id")), scope)
+
+
 def _build_legacy_scope(
     *,
     q: Optional[str],
+    source_site: Optional[SourceSiteFilter | str],
     location: Optional[str],
     region: Optional[str],
     district: Optional[str],
     employment_type: Optional[str],
-    industry: Optional[str],
+    source_classification_ids: Optional[List[str]],
+    employment_type_codes: Optional[List[str]],
     posted_date_from: Optional[date],
     posted_date_to: Optional[date],
     experience_years_from: Optional[int],
@@ -472,9 +454,6 @@ def _build_legacy_scope(
     skill_ids: Optional[List[str]],
     technology_ids: Optional[List[str]],
     skill_category_ids: Optional[List[str]],
-    subcategory_ids: Optional[List[str]],
-    job_category_ids: Optional[List[str]],
-    domain_ids: Optional[List[str]],
     salary_min: Optional[int],
     salary_max: Optional[int],
 ):
@@ -484,11 +463,13 @@ def _build_legacy_scope(
                 client_id="legacy-root",
                 text_expression=q or "",
                 structured_filters=JobSearchFiltersSchema(
+                    source_site=source_site,
                     location=location,
                     region=region,
                     district=district,
                     employment_type=employment_type,
-                    industry=industry,
+                    source_classification_ids=source_classification_ids,
+                    employment_type_codes=employment_type_codes,
                     posted_date_from=posted_date_from,
                     posted_date_to=posted_date_to,
                     experience_years_from=experience_years_from,
@@ -497,9 +478,6 @@ def _build_legacy_scope(
                     skill_ids=skill_ids,
                     technology_ids=technology_ids,
                     skill_category_ids=skill_category_ids,
-                    subcategory_ids=subcategory_ids,
-                    job_category_ids=job_category_ids,
-                    domain_ids=domain_ids,
                     salary_min=salary_min,
                     salary_max=salary_max,
                 ),
@@ -516,13 +494,23 @@ def _build_search_response(
     applied_scope: Optional[JobSearchScopeSchema] = None,
     layer_summaries: Optional[List[JobSearchLayerSummarySchema]] = None,
     preserve_query_order: bool = False,
+    include_facets: bool = False,
+    facet_scope: Optional[JobSearchScopeSchema] = None,
+    facets_override: Optional[JobSearchFacetsSchema] = None,
 ):
-    offset = (page - 1) * page_size
-    total = query.order_by(None).count()
-    results_query = query
-    if not preserve_query_order:
-        results_query = results_query.order_by(Job.posted_date.desc().nullslast())
-    results = results_query.offset(offset).limit(page_size).all()
+    results, total = execute_search_page(
+        query,
+        page=page,
+        page_size=page_size,
+        preserve_query_order=preserve_query_order,
+    )
+    facets = facets_override
+    if (
+        facets is None
+        and include_facets
+        and (facet_scope is not None or applied_scope is not None)
+    ):
+        facets = JobSearchFacets(query.session).build(facet_scope or applied_scope)
     return _build_search_response_from_results(
         results,
         total=total,
@@ -530,7 +518,36 @@ def _build_search_response(
         page_size=page_size,
         applied_scope=applied_scope,
         layer_summaries=layer_summaries,
+        facets=facets,
+        db=query.session,
     )
+
+
+def execute_search_page(
+    query,
+    *,
+    page: int,
+    page_size: int,
+    preserve_query_order: bool = False,
+):
+    offset = (page - 1) * page_size
+    results_query = prepare_browser_page_query(query)
+    if not preserve_query_order:
+        results_query = apply_deterministic_lexical_order(results_query)
+    windowed_rows = (
+        results_query.add_columns(func.count().over().label("_search_total"))
+        .offset(offset)
+        .limit(page_size)
+        .all()
+    )
+    if windowed_rows:
+        return (
+            [(row[0], row[1]) for row in windowed_rows],
+            int(windowed_rows[0][2]),
+        )
+
+    total = query.order_by(None).count() if offset else 0
+    return [], total
 
 
 def _build_search_response_from_results(
@@ -541,22 +558,49 @@ def _build_search_response_from_results(
     page_size: int,
     applied_scope: Optional[JobSearchScopeSchema] = None,
     layer_summaries: Optional[List[JobSearchLayerSummarySchema]] = None,
+    facets: Optional[JobSearchFacetsSchema] = None,
+    db: Session | None = None,
+    result_kind: Literal["exhaustive", "ranked"] = "exhaustive",
+    result_limit: int | None = None,
+    ranked_candidate_count: int | None = None,
 ):
+    results = list(results)
+    intelligence_states = (
+        read_job_intelligence_states(db, (job.id for job, _company in results))
+        if db is not None
+        else {}
+    )
     jobs = []
     for job, company in results:
-        jobs.append(JobWithCompanySchema(
-            id=job.id,
-            job_id=job.job_id,
-            title=job.title,
-            description=job.description[:200] + "..." if job.description and len(job.description) > 200 else job.description,
-            location=job.location,
-            salary_range=job.salary_range,
-            employment_type=job.employment_type,
-            subcategory_id=job.subcategory_id,
-            job_taxonomy=job.job_taxonomy,
-            company_name=company.name if company else None,
-            posted_date=job.posted_date.isoformat() if job.posted_date else None
-        ))
+        jobs.append(
+            JobWithCompanySchema(
+                id=job.id,
+                job_id=job.job_id,
+                title=job.title,
+                description=job.description[:200] + "..."
+                if job.description and len(job.description) > 200
+                else job.description,
+                location=job.location,
+                salary_range=job.salary_range,
+                salary_min=job.salary_min,
+                salary_max=job.salary_max,
+                salary_currency=job.salary_currency,
+                employment_type=job.employment_type,
+                company_name=company.name if company else None,
+                posted_date=job.posted_date.isoformat() if job.posted_date else None,
+                experience_level=job.experience_level,
+                experience_min_years=job.experience_min_years,
+                experience_max_years=job.experience_max_years,
+                experience_evidence=job.experience_evidence,
+                source_classification_paths=job.source_classification_paths,
+                employment_types=job.employment_types,
+                job_intelligence_freshness=(
+                    intelligence_states[job.id].freshness
+                    if job.id in intelligence_states
+                    else None
+                ),
+            )
+        )
 
     total_pages = (total + page_size - 1) // page_size
     return JobSearchResponse(
@@ -565,47 +609,21 @@ def _build_search_response_from_results(
         page=page,
         page_size=page_size,
         total_pages=total_pages,
+        result_kind=result_kind,
+        result_limit=result_limit,
+        ranked_candidate_count=ranked_candidate_count,
         applied_scope=applied_scope,
         layer_summaries=layer_summaries,
+        facets=facets,
     )
 
 
-def _raw_data_mapping(value) -> dict:
-    if isinstance(value, dict):
-        return value
-    if isinstance(value, str):
-        try:
-            parsed = json.loads(value)
-        except json.JSONDecodeError:
-            return {}
-        return parsed if isinstance(parsed, dict) else {}
-    return {}
-
-
-def _strip_source_prefix(job_id: str, source_site: str) -> str:
-    prefix = f"{source_site}:"
-    return job_id[len(prefix):] if job_id.startswith(prefix) else job_id
-
-
 def _build_original_job_url(job) -> str:
-    original_job_url = getattr(job, "original_job_url", None)
-    if isinstance(original_job_url, str):
-        return original_job_url
-
-    job_id = job.job_id or ""
-    if not job_id:
-        return ""
-
-    source_site = (getattr(job, "source_site", None) or "jobsdb").strip().lower()
-    raw_data = _raw_data_mapping(getattr(job, "raw_data", None))
-    for key in ("canonical_job_url", "job_url", "url"):
-        value = raw_data.get(key)
-        if isinstance(value, str) and value.startswith(("http://", "https://")):
-            return value
-
-    if source_site == "ctgoodjobs":
-        return f"{CTGOODJOBS_BASE_URL}/{_strip_source_prefix(job_id, source_site)}"
-    return f"{JOBSDB_BASE_URL}/{job_id}"
+    return resolve_original_job_url(
+        job_id=job.job_id,
+        source_site=getattr(job, "source_site", None),
+        raw_data=getattr(job, "raw_data", None),
+    ) or ""
 
 
 def _strip_html_text(value: Optional[str]) -> str:
@@ -616,7 +634,23 @@ def _strip_html_text(value: Optional[str]) -> str:
 
 
 def _build_export_rows(query):
-    results = query.order_by(Job.posted_date.desc().nullslast()).all()
+    results = apply_deterministic_lexical_order(prepare_csv_export_query(query)).all()
+    return _build_export_rows_from_results(results, db=query.session)
+
+
+def _build_export_rows_from_results(results, *, db: Session | None = None):
+    results = list(results)
+    if results and db is None:
+        db = object_session(results[0][0])
+    if results and db is None:
+        raise RuntimeError("Job export rows are detached from their Session")
+    job_ids = [job.id for job, _company in results]
+    product_reader = JobIntelligenceProductReadModel(db) if db is not None else None
+    skill_states = (
+        product_reader.get_governed_skill_name_states(job_ids)
+        if product_reader is not None
+        else {}
+    )
     rows = []
     for job, company in results:
         rows.append(
@@ -625,30 +659,76 @@ def _build_export_rows(query):
                 "original_job_url": _build_original_job_url(job),
                 "title": job.title or "",
                 "company_name": company.name if company else "",
-                "company_industry": company.industry if company else "",
                 "location": job.location or "",
                 "employment_type": job.employment_type or "",
                 "posted_date": job.posted_date.isoformat() if job.posted_date else "",
                 "expiry_date": job.expiry_date or "",
-                "is_expired": "" if job.is_expired is None else str(job.is_expired).lower(),
+                "is_expired": ""
+                if job.is_expired is None
+                else str(job.is_expired).lower(),
                 "salary_range": job.salary_range or "",
                 "salary_min": "" if job.salary_min is None else str(job.salary_min),
                 "salary_max": "" if job.salary_max is None else str(job.salary_max),
                 "salary_currency": job.salary_currency or "",
                 "source_classification_name": job.source_classification_name or "",
-                "source_subclassification_name": job.source_subclassification_name or "",
-                "job_taxonomy_path": job.job_taxonomy_path or "",
+                "source_subclassification_name": job.source_subclassification_name
+                or "",
                 "ai_summary": job.ai_summary or "",
                 "experience_level": job.experience_level or "",
-                "experience_min_years": "" if job.experience_min_years is None else str(job.experience_min_years),
-                "experience_max_years": "" if job.experience_max_years is None else str(job.experience_max_years),
+                "experience_min_years": ""
+                if job.experience_min_years is None
+                else str(job.experience_min_years),
+                "experience_max_years": ""
+                if job.experience_max_years is None
+                else str(job.experience_max_years),
                 "experience_summary": job.experience_summary or "",
-                "skills": " | ".join(job.skills),
+                "skills": " | ".join(skill_states[job.id]["governed_skill_names"]),
                 "company_ai_description": company.ai_description if company else "",
                 "description_text": _strip_html_text(job.description),
             }
         )
     return rows
+
+
+def _serialize_export_rows(rows) -> str:
+    buffer = StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=JOB_SEARCH_EXPORT_FIELDNAMES)
+    writer.writeheader()
+    writer.writerows(rows)
+    return buffer.getvalue()
+
+
+def _build_csv_export_response(rows) -> Response:
+    # The earlier count and the materialized rows need not observe one snapshot.
+    _validate_export_row_limit(len(rows))
+    return _csv_export_response(JobSearchCsvExport(_serialize_export_rows(rows), len(rows)))
+
+
+def _csv_export_response(export: JobSearchCsvExport) -> Response:
+    headers = {"Content-Disposition": f'attachment; filename="{JOB_SEARCH_EXPORT_FILENAME}"'}
+    if export.row_count is not None:
+        _validate_export_row_limit(export.row_count)
+        headers[EXPORT_ROW_COUNT_HEADER] = str(export.row_count)
+    return Response(
+        content=export.content,
+        media_type="text/csv",
+        headers=headers,
+    )
+
+
+def _validate_export_row_limit(total: int) -> None:
+    if total > JOB_SEARCH_EXPORT_MAX_ROWS:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "job_search_export_too_large",
+                "message": (
+                    f"Export scope contains {total} rows, exceeding the limit of "
+                    f"{JOB_SEARCH_EXPORT_MAX_ROWS}. Narrow the scope before exporting."
+                ),
+                "details": {"max_rows": JOB_SEARCH_EXPORT_MAX_ROWS, "total": total},
+            },
+        )
 
 
 async def _search_via_retrieval_api(
@@ -658,8 +738,7 @@ async def _search_via_retrieval_api(
 ) -> JobSearchResponse:
     payload = request.model_dump(mode="json")
     payload["layer_summaries"] = [
-        layer_summary.model_dump(mode="json")
-        for layer_summary in layer_summaries
+        layer_summary.model_dump(mode="json") for layer_summary in layer_summaries
     ]
 
     client = RetrievalClient(base_url=settings.retrieval_api_url)
@@ -676,39 +755,96 @@ async def _search_via_retrieval_api(
             },
         ) from exc
 
-    return JobSearchResponse.model_validate(response_payload)
+    try:
+        return JobSearchResponse.model_validate(response_payload)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=retrieval_api_invalid_response_detail(),
+        ) from exc
+
+
+async def _export_via_retrieval_api(request: JobSearchRequestSchema) -> Response:
+    payload = request.model_dump(mode="json")
+
+    client = RetrievalClient(base_url=settings.retrieval_api_url)
+    try:
+        export = await client.export_jobs_csv(payload)
+    except RetrievalClientResponseError as exc:
+        detail = exc.detail
+        if isinstance(detail, dict) and "detail" in detail:
+            detail = detail["detail"]
+        raise HTTPException(status_code=exc.status_code, detail=detail) from exc
+    except RetrievalClientUnavailableError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "retrieval_api_unavailable",
+                "message": str(exc),
+            },
+        ) from exc
+
+    return _csv_export_response(export)
 
 
 @router.get("", response_model=list[JobSchema])
-async def list_jobs(
-    skip: int = Query(0, ge=0),
+def list_jobs(
+    skip: int = Query(0, ge=0, le=POSTGRESQL_MAX_LIMIT),
     limit: int = Query(10, ge=1, le=100),
     db: Session = Depends(get_db),
 ):
     """List all jobs with pagination."""
-    jobs = db.query(Job).filter(Job.is_deleted.is_(False)).offset(skip).limit(limit).all()
-    return jobs
+    jobs_query = (
+        db.query(Job)
+        .options(*_source_attribute_load_options())
+        .filter(Job.is_deleted.is_(False))
+    )
+    return apply_deterministic_lexical_order(jobs_query).offset(skip).limit(limit).all()
 
 
 @router.get("/search", response_model=JobSearchResponse)
-async def search_jobs(
+def search_jobs(
     q: Optional[str] = Query(None, description="Full-text search query"),
+    source_site: Optional[Literal["jobsdb", "ctgoodjobs", "offertoday", "manual", ""]] = Query(
+        None,
+        description="Filter by job source site",
+    ),
     location: Optional[str] = Query(None, description="Filter by location"),
     region: Optional[str] = Query(None, description="Filter by normalized region"),
     district: Optional[str] = Query(None, description="Filter by normalized district"),
-    employment_type: Optional[str] = Query(None, description="Filter by employment type"),
-    industry: Optional[str] = Query(None, description="Filter by industry"),
-    posted_date_from: Optional[date] = Query(None, description="Filter by posted date from"),
-    posted_date_to: Optional[date] = Query(None, description="Filter by posted date to"),
-    experience_years_from: Optional[int] = Query(None, ge=0, description="Filter by minimum required experience years"),
-    experience_years_to: Optional[int] = Query(None, ge=0, description="Filter by maximum required experience years"),
+    employment_type: Optional[str] = Query(
+        None, description="Filter by employment type"
+    ),
+    source_classification_ids: Optional[List[str]] = Query(
+        None,
+        description="Filter by Source Classification identities",
+    ),
+    employment_type_codes: Optional[List[str]] = Query(
+        None,
+        description="Filter by governed Employment Type codes",
+    ),
+    posted_date_from: Optional[date] = Query(
+        None, description="Filter by posted date from"
+    ),
+    posted_date_to: Optional[date] = Query(
+        None, description="Filter by posted date to"
+    ),
+    experience_years_from: Optional[int] = Query(
+        None, ge=0, description="Filter by minimum required experience years"
+    ),
+    experience_years_to: Optional[int] = Query(
+        None, ge=0, description="Filter by maximum required experience years"
+    ),
     skills: Optional[List[str]] = Query(None, description="Filter by skills"),
-    skill_ids: Optional[List[str]] = Query(None, description="Filter by skill IDs (L3)"),
-    technology_ids: Optional[List[str]] = Query(None, description="Filter by technology IDs (L2)"),
-    skill_category_ids: Optional[List[str]] = Query(None, description="Filter by skill category IDs (L1)"),
-    subcategory_ids: Optional[List[str]] = Query(None, description="Filter by job subcategory IDs (L3)"),
-    job_category_ids: Optional[List[str]] = Query(None, description="Filter by job category IDs (L2)"),
-    domain_ids: Optional[List[str]] = Query(None, description="Filter by job domain IDs (L1)"),
+    skill_ids: Optional[List[str]] = Query(
+        None, description="Filter by skill IDs (L3)"
+    ),
+    technology_ids: Optional[List[str]] = Query(
+        None, description="Filter by technology IDs (L2)"
+    ),
+    skill_category_ids: Optional[List[str]] = Query(
+        None, description="Filter by skill category IDs (L1)"
+    ),
     salary_min: Optional[int] = Query(None, ge=0, description="Minimum salary (HKD)"),
     salary_max: Optional[int] = Query(None, ge=0, description="Maximum salary (HKD)"),
     page: int = Query(1, ge=1, description="Page number"),
@@ -716,27 +852,30 @@ async def search_jobs(
     db: Session = Depends(get_db),
 ):
     """Search jobs with filters and pagination."""
-    scope = _build_legacy_scope(
-        q=q,
-        location=location,
-        region=region,
-        district=district,
-        employment_type=employment_type,
-        industry=industry,
-        posted_date_from=posted_date_from,
-        posted_date_to=posted_date_to,
-        experience_years_from=experience_years_from,
-        experience_years_to=experience_years_to,
-        skills=skills,
-        skill_ids=skill_ids,
-        technology_ids=technology_ids,
-        skill_category_ids=skill_category_ids,
-        subcategory_ids=subcategory_ids,
-        job_category_ids=job_category_ids,
-        domain_ids=domain_ids,
-        salary_min=salary_min,
-        salary_max=salary_max,
-    )
+    query_page_offset(page, page_size)
+    try:
+        scope = _build_legacy_scope(
+            q=q,
+            source_site=source_site,
+            location=location,
+            region=region,
+            district=district,
+            employment_type=employment_type,
+            source_classification_ids=source_classification_ids,
+            employment_type_codes=employment_type_codes,
+            posted_date_from=posted_date_from,
+            posted_date_to=posted_date_to,
+            experience_years_from=experience_years_from,
+            experience_years_to=experience_years_to,
+            skills=skills,
+            skill_ids=skill_ids,
+            technology_ids=technology_ids,
+            skill_category_ids=skill_category_ids,
+            salary_min=salary_min,
+            salary_max=salary_max,
+        )
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from exc
     query = _build_query_from_scope(db, scope)
     return _build_search_response(query, page=page, page_size=page_size)
 
@@ -755,10 +894,23 @@ async def search_jobs_post(
             layer_summaries=layer_summaries,
         )
 
-    return RetrievalService(db).search(
-        request,
-        layer_summaries=layer_summaries,
-    )
+    try:
+        return await run_sync_step(
+            RetrievalService(db).search,
+            request,
+            layer_summaries=layer_summaries,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/search/facets", response_model=JobSearchFacetsSchema)
+def search_job_facets(
+    request: JobSearchFacetsRequestSchema,
+    db: Session = Depends(get_db),
+):
+    _validate_scope_expressions(request)
+    return RetrievalService(db).facets(request)
 
 
 @router.post("/search/export")
@@ -767,87 +919,69 @@ async def export_jobs_search_scope(
     db: Session = Depends(get_db),
 ):
     _validate_scope_expressions(request)
+    if request.retrieval_mode != "lexical":
+        return await _export_via_retrieval_api(request)
 
+    return await run_sync_step(_export_lexical_scope, request, db)
+
+
+def _export_lexical_scope(request: JobSearchRequestSchema, db: Session) -> Response:
     query = _build_query_from_scope(db, request.scope)
-    total = query.order_by(None).count()
-    if total > JOB_SEARCH_EXPORT_MAX_ROWS:
-        raise HTTPException(
-            status_code=422,
-            detail={
-                "code": "job_search_export_too_large",
-                "message": (
-                    f"Export scope contains {total} rows, exceeding the limit of "
-                    f"{JOB_SEARCH_EXPORT_MAX_ROWS}. Narrow the scope before exporting."
-                ),
-            },
-        )
 
+    _validate_export_row_limit(query.order_by(None).count())
     rows = _build_export_rows(query)
-    fieldnames = [
-        "job_id",
-        "original_job_url",
-        "title",
-        "company_name",
-        "company_industry",
-        "location",
-        "employment_type",
-        "posted_date",
-        "expiry_date",
-        "is_expired",
-        "salary_range",
-        "salary_min",
-        "salary_max",
-        "salary_currency",
-        "source_classification_name",
-        "source_subclassification_name",
-        "job_taxonomy_path",
-        "ai_summary",
-        "experience_level",
-        "experience_min_years",
-        "experience_max_years",
-        "experience_summary",
-        "skills",
-        "company_ai_description",
-        "description_text",
-    ]
-
-    buffer = StringIO()
-    writer = csv.DictWriter(buffer, fieldnames=fieldnames)
-    writer.writeheader()
-    writer.writerows(rows)
-
-    return Response(
-        content=buffer.getvalue(),
-        media_type="text/csv",
-        headers={
-            "Content-Disposition": 'attachment; filename="job-search-export.csv"',
-        },
-    )
+    return _build_csv_export_response(rows)
 
 
 @router.get("/filters", response_model=FilterOptionsResponse)
-async def get_filter_options(db: Session = Depends(get_db)):
-    """Get available filter options from existing jobs."""
+def get_filter_options(
+    db: Session = Depends(get_db),
+    include_source_classifications: bool = True,
+    include_all_employment_types: bool = False,
+):
+    """Get retained filter metadata or the complete Manual authoring registry."""
     # Get unique locations
-    locations = db.query(Job.location).filter(
-        Job.is_deleted.is_(False),
-        Job.location.isnot(None),
-        Job.location != ""
-    ).distinct().all()
+    locations = (
+        db.query(Job.location)
+        .filter(Job.is_deleted.is_(False), Job.location.isnot(None), Job.location != "")
+        .distinct()
+        .order_by(Job.location.asc())
+        .all()
+    )
 
-    # Get unique employment types
-    employment_types = db.query(Job.employment_type).filter(
-        Job.is_deleted.is_(False),
-        Job.employment_type.isnot(None),
-        Job.employment_type != ""
-    ).distinct().all()
+    employment_type_query = db.query(EmploymentType)
+    if not include_all_employment_types:
+        employment_type_query = employment_type_query.join(
+            JobEmploymentType,
+            JobEmploymentType.employment_type_code == EmploymentType.code,
+        ).join(Job, Job.id == JobEmploymentType.job_id).filter(
+            Job.is_deleted.is_(False)
+        ).distinct()
+    employment_types = employment_type_query.order_by(EmploymentType.sort_order).all()
 
-    # Get unique industries from companies
-    industries = db.query(Company.industry).filter(
-        Company.is_deleted.is_(False),
-        Company.industry.isnot(None),
-        Company.industry != ""
-    ).distinct().all()
+    classification_rows = []
+    if include_source_classifications:
+        classification_rows = source_classification_catalog_query(db).all()
+    source_classifications: list[SourceClassificationOption] = []
+    seen_classification_ids: set[str] = set()
+    current_path_id = None
+    breadcrumb: list[str] = []
+    for row in classification_rows:
+        if row.id != current_path_id:
+            current_path_id = row.id
+            breadcrumb = []
+        breadcrumb.append(row.label)
+        if row.source_classification_id in seen_classification_ids:
+            continue
+        seen_classification_ids.add(row.source_classification_id)
+        source_classifications.append(
+            SourceClassificationOption(
+                id=row.source_classification_id,
+                label=row.label,
+                source=row.source_site,
+                path=" / ".join(breadcrumb),
+            )
+        )
 
     raw_locations = [loc[0] for loc in locations if loc[0]]
 
@@ -855,41 +989,133 @@ async def get_filter_options(db: Session = Depends(get_db)):
         locations=raw_locations,
         regions=REGION_ORDER,
         location_hierarchy=_build_location_hierarchy(raw_locations),
-        employment_types=[et[0] for et in employment_types if et[0]],
-        industries=[ind[0] for ind in industries if ind[0]]
+        employment_types=[
+            EmploymentTypeOption(
+                code=item.code,
+                label=item.label,
+                order=item.sort_order,
+            )
+            for item in employment_types
+        ],
+        source_classifications=source_classifications,
+        industries=[],
     )
 
 
 @router.get("/{job_id}", response_model=JobDetailSchema)
-async def get_job(job_id: UUID, db: Session = Depends(get_db)):
+def get_job(job_id: UUID, db: Session = Depends(get_db)):
     """Get a specific job by ID."""
-    job = (
-        db.query(Job)
-        .options(
-            joinedload(Job.company),
-            joinedload(Job.job_skill_mentions)
-            .joinedload(JobSkillMention.skill)
-            .joinedload(Skill.technology)
-            .joinedload(SkillTechnology.category),
-            joinedload(Job.subcategory).joinedload(JobSubcategory.category).joinedload(JobCategory.domain),
-        )
-        .filter(Job.id == job_id, Job.is_deleted.is_(False))
-        .first()
-    )
+    job = db.query(Job).filter(Job.id == job_id, Job.is_deleted.is_(False)).first()
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    return job
+    return compose_current_job_detail(db, job)
 
 
-@router.post("", response_model=JobSchema)
-async def create_job(job: JobCreateSchema, db: Session = Depends(get_db)):
-    """Create a new job."""
-    existing = db.query(Job).filter(Job.job_id == job.job_id).first()
-    if existing:
-        raise HTTPException(status_code=400, detail="Job already exists")
+@router.post("", response_model=JobSchema, deprecated=True)
+async def create_job(
+    _job: JobCreateSchema,
+    _db: Session = Depends(get_db),
+):
+    """Reject the retired collected-Job bypass; use source ingestion or manual."""
+    raise HTTPException(
+        status_code=410,
+        detail={
+            "code": "COLLECTED_JOB_CREATE_RETIRED",
+            "message": (
+                "Collected Jobs must be written through a source ingestion path; "
+                "use POST /api/jobs/manual for manually entered Jobs."
+            ),
+        },
+    )
 
-    db_job = Job(**job.dict())
-    db.add(db_job)
-    db.commit()
-    db.refresh(db_job)
-    return db_job
+
+@router.post("/manual", response_model=JobDetailSchema)
+def create_manual_job(
+    job_data: ManualJobCreateSchema,
+    idempotency_key: Annotated[
+        str,
+        Header(alias="Idempotency-Key", min_length=1, max_length=255),
+    ],
+    db: Session = Depends(get_db),
+):
+    """Atomically persist one Manual Job without starting AI work."""
+    return _execute_manual_job_mutation(
+        db,
+        job_data,
+        idempotency_key=idempotency_key,
+        command_kind="create",
+    )
+
+
+@router.patch("/manual/{job_id}", response_model=JobDetailSchema)
+def update_manual_job(
+    job_id: UUID,
+    job_data: ManualJobCreateSchema,
+    idempotency_key: Annotated[
+        str,
+        Header(alias="Idempotency-Key", min_length=1, max_length=255),
+    ],
+    db: Session = Depends(get_db),
+):
+    """Update operator-authored fields on one Manual Job."""
+    return _execute_manual_job_mutation(
+        db,
+        job_data,
+        idempotency_key=idempotency_key,
+        command_kind="update",
+        job_id=job_id,
+    )
+
+
+def _execute_manual_job_mutation(
+    db: Session,
+    job_data: ManualJobCreateSchema,
+    *,
+    idempotency_key: str,
+    command_kind: Literal["create", "update"],
+    job_id: UUID | None = None,
+) -> JobDetailSchema:
+    service = ManualJobIntake(db)
+    try:
+        result = (
+            service.create(job_data, idempotency_key=idempotency_key)
+            if command_kind == "create"
+            else service.update(
+                job_id,
+                job_data,
+                idempotency_key=idempotency_key,
+            )
+        )
+        db.commit()
+    except ManualJobIntakeError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    except IntegrityError as exc:
+        db.rollback()
+        try:
+            result = service.replay(
+                job_data,
+                idempotency_key=idempotency_key,
+                command_kind=command_kind,
+                job_id=str(job_id) if job_id is not None else None,
+            )
+        except ManualJobIntakeError as replay_exc:
+            raise HTTPException(
+                status_code=replay_exc.status_code,
+                detail=replay_exc.detail,
+            ) from replay_exc
+        if result is None:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "manual_job_write_conflict",
+                    "message": "Manual Job could not be persisted due to a conflict",
+                },
+            ) from exc
+
+    job = (
+        db.query(Job).filter(Job.id == result.job.id, Job.is_deleted.is_(False)).first()
+    )
+    if job is None:
+        raise HTTPException(status_code=500, detail="Created Manual Job was not found")
+    return compose_current_job_detail(db, job)

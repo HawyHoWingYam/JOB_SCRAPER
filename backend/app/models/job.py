@@ -4,6 +4,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Integer,
+    Index,
     JSON,
     String,
     Text,
@@ -14,14 +15,11 @@ from sqlalchemy import (
 from sqlalchemy.orm import deferred, relationship
 from datetime import datetime, UTC
 import json
-from typing import Any, List, Optional
+from typing import Any, Optional
 from app.database import Base
-from app.utils.skill_taxonomy_policy import is_governed_visible_skill_instance
 from app.utils.source_identity import derive_source_job_id, normalize_source_site
+from app.utils.job_urls import resolve_original_job_url
 import uuid
-
-JOBSDB_BASE_URL = "https://hk.jobsdb.com/job"
-CTGOODJOBS_BASE_URL = "https://jobs.ctgoodjobs.hk/job"
 
 
 def _default_source_site(context) -> str:
@@ -40,6 +38,17 @@ class Job(Base):
     __tablename__ = "jobs"
     __table_args__ = (
         UniqueConstraint("source_site", "source_job_id", name="uq_jobs_source_job_key"),
+        Index(
+            "ix_jobs_description_trgm",
+            "description",
+            postgresql_using="gin",
+            postgresql_ops={"description": "gin_trgm_ops"},
+        ),
+        Index(
+            "ix_jobs_posted_date_active",
+            "posted_date",
+            postgresql_where=text("is_deleted IS FALSE"),
+        ),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, index=True)
@@ -64,10 +73,11 @@ class Job(Base):
             index=True,
         )
     )
-    company_id = Column(UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False, index=True)
+    company_id = Column(
+        UUID(as_uuid=True), ForeignKey("companies.id"), nullable=False, index=True
+    )
     title = Column(String(255), nullable=False, index=True)
     description = Column(Text, nullable=True)
-    subcategory_id = Column(UUID(as_uuid=True), ForeignKey("job_subcategories.id"), nullable=True, index=True)
     source_classification_id = Column(String(50), nullable=True, index=True)
     source_classification_name = Column(String(255), nullable=True, index=True)
     source_subclassification_id = Column(String(50), nullable=True, index=True)
@@ -86,11 +96,10 @@ class Job(Base):
     salary_range = Column(String(255), nullable=True)
     salary_min = Column(Integer, nullable=True, index=True)
     salary_max = Column(Integer, nullable=True, index=True)
-    salary_currency = Column(String(10), default='HKD', nullable=True)
-    location = Column(String(255), nullable=True)
+    salary_currency = Column(String(10), default="HKD", nullable=True)
+    location = Column(Text, nullable=True)
     employment_type = Column(String(100), nullable=True)
     raw_data = Column(JSON, nullable=True)
-    search_vector = Column(String, nullable=True)
     posted_date = Column(DateTime, nullable=True)
     is_deleted = Column(Boolean, default=False, index=True)
     created_at = Column(DateTime, default=datetime.utcnow, index=True)
@@ -98,75 +107,50 @@ class Job(Base):
 
     # Relationships
     company = relationship("Company", back_populates="jobs")
-    subcategory = relationship("JobSubcategory", back_populates="jobs")
-    job_skills = relationship("JobSkill", back_populates="job", cascade="all, delete-orphan")
-    job_skill_mentions = relationship(
-        "JobSkillMention",
+    source_attribute_projection = relationship(
+        "JobSourceAttributeProjection",
         back_populates="job",
         cascade="all, delete-orphan",
+        uselist=False,
+        passive_deletes=True,
+    )
+    source_classification_paths = relationship(
+        "JobSourceClassificationPath",
+        back_populates="job",
+        cascade="all, delete-orphan",
+        order_by="JobSourceClassificationPath.source_order",
+        passive_deletes=True,
+    )
+    source_employment_labels = relationship(
+        "JobSourceEmploymentLabel",
+        back_populates="job",
+        cascade="all, delete-orphan",
+        order_by="JobSourceEmploymentLabel.source_order",
+        passive_deletes=True,
+    )
+    employment_type_assignments = relationship(
+        "JobEmploymentType",
+        back_populates="job",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    manual_evidence = relationship(
+        "ManualJobEvidence",
+        back_populates="job",
+        cascade="all, delete-orphan",
+        uselist=False,
+        passive_deletes=True,
     )
 
     @property
-    def skills_list(self) -> List[str]:
-        """Return governed canonical skills derived from match-existing mentions."""
-        names: list[str] = []
-        seen: set[str] = set()
-
-        mentions = sorted(
-            self.job_skill_mentions,
-            key=lambda mention: (
-                mention.created_at or datetime.min,
-                mention.raw_name or "",
-                str(mention.id),
-            ),
-        )
-        for mention in mentions:
-            if mention.resolution != "match_existing" or mention.skill is None:
-                continue
-            if not is_governed_visible_skill_instance(mention.skill):
-                continue
-            if mention.skill.name in seen:
-                continue
-            seen.add(mention.skill.name)
-            names.append(mention.skill.name)
-
-        return names
-
-    @property
-    def skills(self) -> List[str]:
-        """Expose relational skills through the API without a legacy column."""
-        return self.skills_list
-
-    @property
-    def provisional_skills_list(self) -> List[str]:
-        """Return deduped unresolved technical terms for secondary display."""
-        names: list[str] = []
-        seen: set[str] = set()
-
-        mentions = sorted(
-            self.job_skill_mentions,
-            key=lambda mention: (
-                mention.created_at or datetime.min,
-                mention.raw_name or "",
-                str(mention.id),
-            ),
-        )
-        for mention in mentions:
-            if mention.resolution != "review_candidate":
-                continue
-
-            display_name = str(mention.raw_name or mention.normalized_name or "").strip()
-            key = str(mention.normalized_name or display_name).strip().lower()
-            if not display_name or not key or key in seen:
-                continue
-            seen.add(key)
-            names.append(display_name)
-
-        return names
-
-    @property
-    def provisional_skills(self) -> List[str]:
-        return self.provisional_skills_list
+    def employment_types(self):
+        return [
+            assignment.employment_type
+            for assignment in sorted(
+                self.employment_type_assignments,
+                key=lambda item: item.employment_type.sort_order,
+            )
+        ]
 
     @property
     def company_name(self) -> Optional[str]:
@@ -174,38 +158,8 @@ class Job(Base):
         return self.company.name if self.company else None
 
     @property
-    def company_industry(self) -> Optional[str]:
-        return self.company.industry if self.company else None
-
-    @property
     def company_ai_description(self) -> Optional[str]:
         return self.company.ai_description if self.company else None
-
-    @property
-    def job_taxonomy(self) -> Optional[dict[str, Any]]:
-        subcategory = self.subcategory
-        if subcategory is None or subcategory.category is None or subcategory.category.domain is None:
-            return None
-
-        category = subcategory.category
-        domain = category.domain
-        return {
-            "domain_id": domain.id,
-            "domain_name": domain.name,
-            "category_id": category.id,
-            "category_name": category.name,
-            "subcategory_id": subcategory.id,
-            "subcategory_name": subcategory.name,
-            "path": f"{domain.name} / {category.name} / {subcategory.name}",
-        }
-
-    @property
-    def job_taxonomy_path(self) -> Optional[str]:
-        taxonomy = self.job_taxonomy
-        if taxonomy is None:
-            return None
-        path = taxonomy.get("path")
-        return str(path) if path else None
 
     def _raw_data_mapping(self) -> Optional[dict[str, Any]]:
         value: Any = self.raw_data
@@ -232,10 +186,6 @@ class Job(Base):
             if normalized in {"false", "0", "no"}:
                 return False
         return None
-
-    def _strip_source_prefix(self, job_id: str, source_site: str) -> str:
-        prefix = f"{source_site}:"
-        return job_id[len(prefix):] if job_id.startswith(prefix) else job_id
 
     @property
     def experience_evidence(self) -> Optional[list[str]]:
@@ -266,7 +216,7 @@ class Job(Base):
         if raw_data is None:
             return None
         value = raw_data.get("expiry_date")
-        if value:
+        if isinstance(value, str) and value:
             return value
         expires_at = raw_data.get("expiresAt")
         if isinstance(expires_at, dict):
@@ -302,21 +252,9 @@ class Job(Base):
 
     @property
     def original_job_url(self) -> Optional[str]:
-        job_id = self.job_id or ""
-        if not job_id:
-            return None
-
-        raw_data = self._raw_data_mapping() or {}
-        for key in ("canonical_job_url", "job_url", "url"):
-            value = raw_data.get(key)
-            if isinstance(value, str) and value.startswith(("http://", "https://")):
-                return value
-
-        source_site = (self.source_site or "jobsdb").strip().lower()
-        if source_site == "ctgoodjobs":
-            raw_job_id = self._strip_source_prefix(job_id, source_site)
-            return f"{CTGOODJOBS_BASE_URL}/{raw_job_id}"
-        return f"{JOBSDB_BASE_URL}/{job_id}"
+        return resolve_original_job_url(
+            job_id=self.job_id, source_site=self.source_site, raw_data=self.raw_data,
+        )
 
     def __repr__(self):
         return f"<Job(id={self.id}, title={self.title})>"

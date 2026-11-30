@@ -1,0 +1,1180 @@
+{
+  "postgresql": "PostgreSQL 15.18 (Debian 15.18-1.pgdg12+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+  "retained_companies": 4237,
+  "before": {
+    "companies": {
+      "rows": 4237,
+      "digest": "4831d26276276741c0e15cd62e842a81"
+    },
+    "company_enrichment_runs": {
+      "rows": 0,
+      "digest": "d41d8cd98f00b204e9800998ecf8427e"
+    },
+    "company_enrichment_run_items": {
+      "rows": 0,
+      "digest": "d41d8cd98f00b204e9800998ecf8427e"
+    },
+    "app_runtime_settings": {
+      "rows": 1,
+      "digest": "29d250c4c91213e51def01652b214ebd"
+    },
+    "event_outbox": {
+      "rows": 22793,
+      "digest": "7784b72f1b39c702affce243670cae0e"
+    }
+  },
+  "after": {
+    "companies": {
+      "rows": 4237,
+      "digest": "4831d26276276741c0e15cd62e842a81"
+    },
+    "company_enrichment_runs": {
+      "rows": 0,
+      "digest": "d41d8cd98f00b204e9800998ecf8427e"
+    },
+    "company_enrichment_run_items": {
+      "rows": 0,
+      "digest": "d41d8cd98f00b204e9800998ecf8427e"
+    },
+    "app_runtime_settings": {
+      "rows": 1,
+      "digest": "29d250c4c91213e51def01652b214ebd"
+    },
+    "event_outbox": {
+      "rows": 22793,
+      "digest": "7784b72f1b39c702affce243670cae0e"
+    }
+  },
+  "exact_rows_unchanged": true,
+  "indexes": [
+    {
+      "tablename": "companies",
+      "indexname": "companies_pkey",
+      "indexdef": "CREATE UNIQUE INDEX companies_pkey ON public.companies USING btree (id)"
+    },
+    {
+      "tablename": "companies",
+      "indexname": "ix_companies_company_id",
+      "indexdef": "CREATE UNIQUE INDEX ix_companies_company_id ON public.companies USING btree (company_id)"
+    },
+    {
+      "tablename": "companies",
+      "indexname": "ix_companies_created_at",
+      "indexdef": "CREATE INDEX ix_companies_created_at ON public.companies USING btree (created_at)"
+    },
+    {
+      "tablename": "companies",
+      "indexname": "ix_companies_id",
+      "indexdef": "CREATE INDEX ix_companies_id ON public.companies USING btree (id)"
+    },
+    {
+      "tablename": "companies",
+      "indexname": "ix_companies_is_deleted",
+      "indexdef": "CREATE INDEX ix_companies_is_deleted ON public.companies USING btree (is_deleted)"
+    },
+    {
+      "tablename": "companies",
+      "indexname": "ix_companies_source_company_id",
+      "indexdef": "CREATE INDEX ix_companies_source_company_id ON public.companies USING btree (source_company_id)"
+    },
+    {
+      "tablename": "companies",
+      "indexname": "ix_companies_source_site",
+      "indexdef": "CREATE INDEX ix_companies_source_site ON public.companies USING btree (source_site)"
+    },
+    {
+      "tablename": "companies",
+      "indexname": "uq_companies_source_company_key",
+      "indexdef": "CREATE UNIQUE INDEX uq_companies_source_company_key ON public.companies USING btree (source_site, source_company_id)"
+    },
+    {
+      "tablename": "company_enrichment_run_items",
+      "indexname": "company_enrichment_run_items_pkey",
+      "indexdef": "CREATE UNIQUE INDEX company_enrichment_run_items_pkey ON public.company_enrichment_run_items USING btree (id)"
+    },
+    {
+      "tablename": "company_enrichment_run_items",
+      "indexname": "ix_company_enrichment_run_items_company_id",
+      "indexdef": "CREATE INDEX ix_company_enrichment_run_items_company_id ON public.company_enrichment_run_items USING btree (company_id)"
+    },
+    {
+      "tablename": "company_enrichment_run_items",
+      "indexname": "ix_company_enrichment_run_items_created_at",
+      "indexdef": "CREATE INDEX ix_company_enrichment_run_items_created_at ON public.company_enrichment_run_items USING btree (created_at)"
+    },
+    {
+      "tablename": "company_enrichment_run_items",
+      "indexname": "ix_company_enrichment_run_items_run_id",
+      "indexdef": "CREATE INDEX ix_company_enrichment_run_items_run_id ON public.company_enrichment_run_items USING btree (run_id)"
+    },
+    {
+      "tablename": "company_enrichment_runs",
+      "indexname": "company_enrichment_runs_pkey",
+      "indexdef": "CREATE UNIQUE INDEX company_enrichment_runs_pkey ON public.company_enrichment_runs USING btree (id)"
+    },
+    {
+      "tablename": "company_enrichment_runs",
+      "indexname": "ix_company_enrichment_runs_created_at",
+      "indexdef": "CREATE INDEX ix_company_enrichment_runs_created_at ON public.company_enrichment_runs USING btree (created_at)"
+    },
+    {
+      "tablename": "company_enrichment_runs",
+      "indexname": "ix_company_enrichment_runs_status",
+      "indexdef": "CREATE INDEX ix_company_enrichment_runs_status ON public.company_enrichment_runs USING btree (status)"
+    }
+  ],
+  "cases": [
+    {
+      "case": "all_25",
+      "status": 200,
+      "measured_rounds": 6,
+      "query_count": 2,
+      "http_ms_median": 8.654437493532896,
+      "http_ms_max": 8.948999922722578,
+      "sql_ms_median": 6.2263954896479845,
+      "response_digest": "cb09950d93610951fc3784488a6365ed9a92c1997612bf6da8a57d884a2c4dad",
+      "plans": [
+        {
+          "planning_ms": 0.03,
+          "execution_ms": 5.975,
+          "plan": {
+            "Node Type": "Limit",
+            "Actual Rows": 25,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 258,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Sort",
+                "Actual Rows": 25,
+                "Actual Loops": 1,
+                "Sort Method": "top-N heapsort",
+                "Sort Space Used": 45,
+                "Shared Hit Blocks": 258,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": [
+                  {
+                    "Node Type": "Seq Scan",
+                    "Relation Name": "companies",
+                    "Actual Rows": 4237,
+                    "Actual Loops": 1,
+                    "Rows Removed by Filter": 0,
+                    "Shared Hit Blocks": 258,
+                    "Shared Read Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": []
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "planning_ms": 0.022,
+          "execution_ms": 0.479,
+          "plan": {
+            "Node Type": "Aggregate",
+            "Actual Rows": 1,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 82,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Index Only Scan",
+                "Relation Name": "companies",
+                "Index Name": "ix_companies_is_deleted",
+                "Actual Rows": 4237,
+                "Actual Loops": 1,
+                "Shared Hit Blocks": 82,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": []
+              }
+            ]
+          }
+        }
+      ],
+      "total": 4237,
+      "page": 1,
+      "page_size": 25,
+      "total_pages": 170,
+      "item_count": 25,
+      "live_http_ms_median": 11.108709033578634,
+      "live_http_ms_max": 34.56975007429719
+    },
+    {
+      "case": "all_100",
+      "status": 200,
+      "measured_rounds": 6,
+      "query_count": 2,
+      "http_ms_median": 10.836479486897588,
+      "http_ms_max": 11.88966678455472,
+      "sql_ms_median": 6.931271171197295,
+      "response_digest": "30ecbc14097132fb45ec5e5778e21418ea06bb167da1ae53a1594f5515fcd98b",
+      "plans": [
+        {
+          "planning_ms": 0.032,
+          "execution_ms": 6.497,
+          "plan": {
+            "Node Type": "Limit",
+            "Actual Rows": 100,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 258,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Sort",
+                "Actual Rows": 100,
+                "Actual Loops": 1,
+                "Sort Method": "top-N heapsort",
+                "Sort Space Used": 88,
+                "Shared Hit Blocks": 258,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": [
+                  {
+                    "Node Type": "Seq Scan",
+                    "Relation Name": "companies",
+                    "Actual Rows": 4237,
+                    "Actual Loops": 1,
+                    "Rows Removed by Filter": 0,
+                    "Shared Hit Blocks": 258,
+                    "Shared Read Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": []
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "planning_ms": 0.022,
+          "execution_ms": 0.465,
+          "plan": {
+            "Node Type": "Aggregate",
+            "Actual Rows": 1,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 82,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Index Only Scan",
+                "Relation Name": "companies",
+                "Index Name": "ix_companies_is_deleted",
+                "Actual Rows": 4237,
+                "Actual Loops": 1,
+                "Shared Hit Blocks": 82,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": []
+              }
+            ]
+          }
+        }
+      ],
+      "total": 4237,
+      "page": 1,
+      "page_size": 100,
+      "total_pages": 43,
+      "item_count": 100,
+      "live_http_ms_median": 13.419457711279392,
+      "live_http_ms_max": 14.343166258186102
+    },
+    {
+      "case": "pending_25",
+      "status": 200,
+      "measured_rounds": 6,
+      "query_count": 2,
+      "http_ms_median": 12.483645929023623,
+      "http_ms_max": 12.573417276144028,
+      "sql_ms_median": 9.987958474084735,
+      "response_digest": "4a6281e36266c5f1a6b26d4a58bed15c7cf42d36c5e6008de8a82f3b274417ee",
+      "plans": [
+        {
+          "planning_ms": 0.03,
+          "execution_ms": 4.98,
+          "plan": {
+            "Node Type": "Limit",
+            "Actual Rows": 25,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 258,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Sort",
+                "Actual Rows": 25,
+                "Actual Loops": 1,
+                "Sort Method": "top-N heapsort",
+                "Sort Space Used": 32,
+                "Shared Hit Blocks": 258,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": [
+                  {
+                    "Node Type": "Seq Scan",
+                    "Relation Name": "companies",
+                    "Actual Rows": 777,
+                    "Actual Loops": 1,
+                    "Rows Removed by Filter": 3460,
+                    "Shared Hit Blocks": 258,
+                    "Shared Read Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": []
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "planning_ms": 0.023,
+          "execution_ms": 4.704,
+          "plan": {
+            "Node Type": "Aggregate",
+            "Actual Rows": 1,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 258,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Seq Scan",
+                "Relation Name": "companies",
+                "Actual Rows": 777,
+                "Actual Loops": 1,
+                "Rows Removed by Filter": 3460,
+                "Shared Hit Blocks": 258,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": []
+              }
+            ]
+          }
+        }
+      ],
+      "total": 777,
+      "page": 1,
+      "page_size": 25,
+      "total_pages": 32,
+      "item_count": 25
+    },
+    {
+      "case": "pending_100",
+      "status": 200,
+      "measured_rounds": 6,
+      "query_count": 2,
+      "http_ms_median": 13.89681315049529,
+      "http_ms_max": 16.55408414080739,
+      "sql_ms_median": 10.284728836268187,
+      "response_digest": "f03b73a0a34e38dc4b253dd9b67f475e7ff6b854faf66585b38ad7d13f558ad1",
+      "plans": [
+        {
+          "planning_ms": 0.076,
+          "execution_ms": 6.163,
+          "plan": {
+            "Node Type": "Limit",
+            "Actual Rows": 100,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 258,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Sort",
+                "Actual Rows": 100,
+                "Actual Loops": 1,
+                "Sort Method": "top-N heapsort",
+                "Sort Space Used": 54,
+                "Shared Hit Blocks": 258,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": [
+                  {
+                    "Node Type": "Seq Scan",
+                    "Relation Name": "companies",
+                    "Actual Rows": 777,
+                    "Actual Loops": 1,
+                    "Rows Removed by Filter": 3460,
+                    "Shared Hit Blocks": 258,
+                    "Shared Read Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": []
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "planning_ms": 0.054,
+          "execution_ms": 5.042,
+          "plan": {
+            "Node Type": "Aggregate",
+            "Actual Rows": 1,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 258,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Seq Scan",
+                "Relation Name": "companies",
+                "Actual Rows": 777,
+                "Actual Loops": 1,
+                "Rows Removed by Filter": 3460,
+                "Shared Hit Blocks": 258,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": []
+              }
+            ]
+          }
+        }
+      ],
+      "total": 777,
+      "page": 1,
+      "page_size": 100,
+      "total_pages": 8,
+      "item_count": 100
+    },
+    {
+      "case": "ready_25",
+      "status": 200,
+      "measured_rounds": 6,
+      "query_count": 2,
+      "http_ms_median": 19.288103794679046,
+      "http_ms_max": 29.399958439171314,
+      "sql_ms_median": 16.089770710095763,
+      "response_digest": "4e39a3a6bd3b98c70036c1b5a689343e6262d4a3ceda215aa5dc487b854ab6fd",
+      "plans": [
+        {
+          "planning_ms": 0.038,
+          "execution_ms": 10.37,
+          "plan": {
+            "Node Type": "Limit",
+            "Actual Rows": 25,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 258,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Sort",
+                "Actual Rows": 25,
+                "Actual Loops": 1,
+                "Sort Method": "top-N heapsort",
+                "Sort Space Used": 55,
+                "Shared Hit Blocks": 258,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": [
+                  {
+                    "Node Type": "Seq Scan",
+                    "Relation Name": "companies",
+                    "Actual Rows": 3460,
+                    "Actual Loops": 1,
+                    "Rows Removed by Filter": 777,
+                    "Shared Hit Blocks": 258,
+                    "Shared Read Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": []
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "planning_ms": 0.032,
+          "execution_ms": 4.98,
+          "plan": {
+            "Node Type": "Aggregate",
+            "Actual Rows": 1,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 258,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Seq Scan",
+                "Relation Name": "companies",
+                "Actual Rows": 3460,
+                "Actual Loops": 1,
+                "Rows Removed by Filter": 777,
+                "Shared Hit Blocks": 258,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": []
+              }
+            ]
+          }
+        }
+      ],
+      "total": 3460,
+      "page": 1,
+      "page_size": 25,
+      "total_pages": 139,
+      "item_count": 25
+    },
+    {
+      "case": "ready_100",
+      "status": 200,
+      "measured_rounds": 6,
+      "query_count": 2,
+      "http_ms_median": 19.767354009673,
+      "http_ms_max": 20.08141716942191,
+      "sql_ms_median": 15.627958346158266,
+      "response_digest": "7dc2572c0470ffb8863d28ac22bab1f3447366a6a5b566d27c8cdb5f9a6b3b07",
+      "plans": [
+        {
+          "planning_ms": 0.046,
+          "execution_ms": 10.542,
+          "plan": {
+            "Node Type": "Limit",
+            "Actual Rows": 100,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 258,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Sort",
+                "Actual Rows": 100,
+                "Actual Loops": 1,
+                "Sort Method": "top-N heapsort",
+                "Sort Space Used": 142,
+                "Shared Hit Blocks": 258,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": [
+                  {
+                    "Node Type": "Seq Scan",
+                    "Relation Name": "companies",
+                    "Actual Rows": 3460,
+                    "Actual Loops": 1,
+                    "Rows Removed by Filter": 777,
+                    "Shared Hit Blocks": 258,
+                    "Shared Read Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": []
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "planning_ms": 0.025,
+          "execution_ms": 4.972,
+          "plan": {
+            "Node Type": "Aggregate",
+            "Actual Rows": 1,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 258,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Seq Scan",
+                "Relation Name": "companies",
+                "Actual Rows": 3460,
+                "Actual Loops": 1,
+                "Rows Removed by Filter": 777,
+                "Shared Hit Blocks": 258,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": []
+              }
+            ]
+          }
+        }
+      ],
+      "total": 3460,
+      "page": 1,
+      "page_size": 100,
+      "total_pages": 35,
+      "item_count": 100
+    },
+    {
+      "case": "all_page2",
+      "status": 200,
+      "measured_rounds": 6,
+      "query_count": 2,
+      "http_ms_median": 8.792020380496979,
+      "http_ms_max": 9.31733287870884,
+      "sql_ms_median": 6.397417047992349,
+      "response_digest": "9bd5710759ffd7a2814761ae6b53ad9c93c6e853a43a7eadeff5d9e23af58c16",
+      "plans": [
+        {
+          "planning_ms": 0.028,
+          "execution_ms": 6.111,
+          "plan": {
+            "Node Type": "Limit",
+            "Actual Rows": 25,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 258,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Sort",
+                "Actual Rows": 50,
+                "Actual Loops": 1,
+                "Sort Method": "top-N heapsort",
+                "Sort Space Used": 59,
+                "Shared Hit Blocks": 258,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": [
+                  {
+                    "Node Type": "Seq Scan",
+                    "Relation Name": "companies",
+                    "Actual Rows": 4237,
+                    "Actual Loops": 1,
+                    "Rows Removed by Filter": 0,
+                    "Shared Hit Blocks": 258,
+                    "Shared Read Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": []
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "planning_ms": 0.021,
+          "execution_ms": 0.462,
+          "plan": {
+            "Node Type": "Aggregate",
+            "Actual Rows": 1,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 82,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Index Only Scan",
+                "Relation Name": "companies",
+                "Index Name": "ix_companies_is_deleted",
+                "Actual Rows": 4237,
+                "Actual Loops": 1,
+                "Shared Hit Blocks": 82,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": []
+              }
+            ]
+          }
+        }
+      ],
+      "total": 4237,
+      "page": 2,
+      "page_size": 25,
+      "total_pages": 170,
+      "item_count": 25
+    },
+    {
+      "case": "all_last",
+      "status": 200,
+      "measured_rounds": 6,
+      "query_count": 1,
+      "http_ms_median": 11.423479299992323,
+      "http_ms_max": 11.766834184527397,
+      "sql_ms_median": 9.20906220562756,
+      "response_digest": "27769f19f628e1207fd7895db958515574da2adbbc5f364a472bab772c2122b4",
+      "plans": [
+        {
+          "planning_ms": 0.041,
+          "execution_ms": 9.521,
+          "plan": {
+            "Node Type": "Limit",
+            "Actual Rows": 12,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 258,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Sort",
+                "Actual Rows": 4237,
+                "Actual Loops": 1,
+                "Sort Method": "quicksort",
+                "Sort Space Used": 3062,
+                "Shared Hit Blocks": 258,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": [
+                  {
+                    "Node Type": "Seq Scan",
+                    "Relation Name": "companies",
+                    "Actual Rows": 4237,
+                    "Actual Loops": 1,
+                    "Rows Removed by Filter": 0,
+                    "Shared Hit Blocks": 258,
+                    "Shared Read Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": []
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "total": 4237,
+      "page": 170,
+      "page_size": 25,
+      "total_pages": 170,
+      "item_count": 12,
+      "live_http_ms_median": 14.499000273644924,
+      "live_http_ms_max": 14.63499991223216
+    },
+    {
+      "case": "all_past_last",
+      "status": 200,
+      "measured_rounds": 6,
+      "query_count": 2,
+      "http_ms_median": 13.428270583972335,
+      "http_ms_max": 14.025916811078787,
+      "sql_ms_median": 10.746292071416974,
+      "response_digest": "af935c911edb9c0203629cb84b86a862afd2c14978e286d4c6ba4469ab5a6efd",
+      "plans": [
+        {
+          "planning_ms": 0.032,
+          "execution_ms": 10.661,
+          "plan": {
+            "Node Type": "Limit",
+            "Actual Rows": 0,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 258,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Sort",
+                "Actual Rows": 4237,
+                "Actual Loops": 1,
+                "Sort Method": "quicksort",
+                "Sort Space Used": 3062,
+                "Shared Hit Blocks": 258,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": [
+                  {
+                    "Node Type": "Seq Scan",
+                    "Relation Name": "companies",
+                    "Actual Rows": 4237,
+                    "Actual Loops": 1,
+                    "Rows Removed by Filter": 0,
+                    "Shared Hit Blocks": 258,
+                    "Shared Read Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": []
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "planning_ms": 0.06,
+          "execution_ms": 0.646,
+          "plan": {
+            "Node Type": "Aggregate",
+            "Actual Rows": 1,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 82,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Index Only Scan",
+                "Relation Name": "companies",
+                "Index Name": "ix_companies_is_deleted",
+                "Actual Rows": 4237,
+                "Actual Loops": 1,
+                "Shared Hit Blocks": 82,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": []
+              }
+            ]
+          }
+        }
+      ],
+      "total": 4237,
+      "page": 171,
+      "page_size": 25,
+      "total_pages": 170,
+      "item_count": 0,
+      "live_http_ms_median": 17.408916261047125,
+      "live_http_ms_max": 18.391666002571583
+    },
+    {
+      "case": "name_search",
+      "status": 200,
+      "measured_rounds": 6,
+      "query_count": 1,
+      "http_ms_median": 5.3440420888364315,
+      "http_ms_max": 5.591625347733498,
+      "sql_ms_median": 2.9586453456431627,
+      "response_digest": "f5a1011269be8d27997ff1915bcde9edd2a40cb763ef1c54d6a875f16bf00837",
+      "plans": [
+        {
+          "planning_ms": 0.172,
+          "execution_ms": 2.63,
+          "plan": {
+            "Node Type": "Limit",
+            "Actual Rows": 5,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 258,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Sort",
+                "Actual Rows": 5,
+                "Actual Loops": 1,
+                "Sort Method": "quicksort",
+                "Sort Space Used": 28,
+                "Shared Hit Blocks": 258,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": [
+                  {
+                    "Node Type": "Seq Scan",
+                    "Relation Name": "companies",
+                    "Actual Rows": 5,
+                    "Actual Loops": 1,
+                    "Rows Removed by Filter": 4232,
+                    "Shared Hit Blocks": 258,
+                    "Shared Read Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": []
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "total": 5,
+      "page": 1,
+      "page_size": 25,
+      "total_pages": 1,
+      "item_count": 5,
+      "live_http_ms_median": 5.453958176076412,
+      "live_http_ms_max": 5.664875265210867
+    },
+    {
+      "case": "empty_search",
+      "status": 200,
+      "measured_rounds": 6,
+      "query_count": 1,
+      "http_ms_median": 5.917875561863184,
+      "http_ms_max": 6.397957913577557,
+      "sql_ms_median": 3.466208465397358,
+      "response_digest": "d08bbf59753a95e0b6ed4a171fa3148523eb1d12aebbaa0e3a4a946ee815d524",
+      "plans": [
+        {
+          "planning_ms": 0.19,
+          "execution_ms": 3.071,
+          "plan": {
+            "Node Type": "Limit",
+            "Actual Rows": 0,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 258,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Sort",
+                "Actual Rows": 0,
+                "Actual Loops": 1,
+                "Sort Method": "quicksort",
+                "Sort Space Used": 25,
+                "Shared Hit Blocks": 258,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": [
+                  {
+                    "Node Type": "Seq Scan",
+                    "Relation Name": "companies",
+                    "Actual Rows": 0,
+                    "Actual Loops": 1,
+                    "Rows Removed by Filter": 4237,
+                    "Shared Hit Blocks": 258,
+                    "Shared Read Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": []
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "total": 0,
+      "page": 1,
+      "page_size": 25,
+      "total_pages": 0,
+      "item_count": 0
+    },
+    {
+      "case": "detail",
+      "status": 200,
+      "measured_rounds": 6,
+      "query_count": 1,
+      "http_ms_median": 2.397416392341256,
+      "http_ms_max": 2.7262913063168526,
+      "sql_ms_median": 0.19454117864370346,
+      "response_digest": "1e86e0cdaeadf079bc767407c4453404a1cd5b2836b7e8fb22ce47bbe1344928",
+      "plans": [
+        {
+          "planning_ms": 0.038,
+          "execution_ms": 0.014,
+          "plan": {
+            "Node Type": "Limit",
+            "Actual Rows": 1,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 3,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Index Scan",
+                "Relation Name": "companies",
+                "Index Name": "ix_companies_id",
+                "Actual Rows": 1,
+                "Actual Loops": 1,
+                "Rows Removed by Filter": 0,
+                "Shared Hit Blocks": 3,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": []
+              }
+            ]
+          }
+        }
+      ],
+      "live_http_ms_median": 2.1088747307658195,
+      "live_http_ms_max": 5.279624834656715
+    },
+    {
+      "case": "current_run_empty",
+      "status": 200,
+      "measured_rounds": 6,
+      "query_count": 1,
+      "http_ms_median": 1.9669374451041222,
+      "http_ms_max": 2.271832898259163,
+      "sql_ms_median": 0.21587428636848927,
+      "response_digest": "74234e98afe7498fb5daf1f36ac2d78acc339464f950703b8c019892f982b90b",
+      "plans": [
+        {
+          "planning_ms": 0.029,
+          "execution_ms": 0.009,
+          "plan": {
+            "Node Type": "Limit",
+            "Actual Rows": 0,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 0,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Sort",
+                "Actual Rows": 0,
+                "Actual Loops": 1,
+                "Sort Method": "quicksort",
+                "Sort Space Used": 25,
+                "Shared Hit Blocks": 0,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": [
+                  {
+                    "Node Type": "Seq Scan",
+                    "Relation Name": "company_enrichment_runs",
+                    "Actual Rows": 0,
+                    "Actual Loops": 1,
+                    "Rows Removed by Filter": 0,
+                    "Shared Hit Blocks": 0,
+                    "Shared Read Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": []
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "live_http_ms_median": 2.0367088727653027,
+      "live_http_ms_max": 2.787291072309017
+    },
+    {
+      "case": "missing_run",
+      "status": 404,
+      "measured_rounds": 6,
+      "query_count": 1,
+      "http_ms_median": 1.698979176580906,
+      "http_ms_max": 2.0512500777840614,
+      "sql_ms_median": 0.13872911222279072,
+      "response_digest": "d7beb04f08f66f311fc0ced0f84f4eeb5119e20604e68eb4fe84ebb8c35a3352",
+      "plans": [
+        {
+          "planning_ms": 0.018,
+          "execution_ms": 0.006,
+          "plan": {
+            "Node Type": "Limit",
+            "Actual Rows": 0,
+            "Actual Loops": 1,
+            "Shared Hit Blocks": 2,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Index Scan",
+                "Relation Name": "company_enrichment_runs",
+                "Index Name": "company_enrichment_runs_pkey",
+                "Actual Rows": 0,
+                "Actual Loops": 1,
+                "Shared Hit Blocks": 2,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": []
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "case": "missing_items",
+      "status": 404,
+      "measured_rounds": 6,
+      "query_count": 1,
+      "http_ms_median": 1.999166328459978,
+      "http_ms_max": 2.2503752261400223,
+      "sql_ms_median": 0.19064568914473057,
+      "response_digest": "d7beb04f08f66f311fc0ced0f84f4eeb5119e20604e68eb4fe84ebb8c35a3352",
+      "plans": [
+        {
+          "planning_ms": 0.051,
+          "execution_ms": 0.013,
+          "plan": {
+            "Node Type": "Sort",
+            "Actual Rows": 0,
+            "Actual Loops": 1,
+            "Sort Method": "quicksort",
+            "Sort Space Used": 25,
+            "Shared Hit Blocks": 2,
+            "Shared Read Blocks": 0,
+            "Temp Read Blocks": 0,
+            "Temp Written Blocks": 0,
+            "Plans": [
+              {
+                "Node Type": "Nested Loop",
+                "Actual Rows": 0,
+                "Actual Loops": 1,
+                "Shared Hit Blocks": 2,
+                "Shared Read Blocks": 0,
+                "Temp Read Blocks": 0,
+                "Temp Written Blocks": 0,
+                "Plans": [
+                  {
+                    "Node Type": "Index Only Scan",
+                    "Relation Name": "company_enrichment_runs",
+                    "Index Name": "company_enrichment_runs_pkey",
+                    "Actual Rows": 0,
+                    "Actual Loops": 1,
+                    "Shared Hit Blocks": 2,
+                    "Shared Read Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": []
+                  },
+                  {
+                    "Node Type": "Index Scan",
+                    "Relation Name": "company_enrichment_run_items",
+                    "Index Name": "ix_company_enrichment_run_items_run_id",
+                    "Actual Rows": 0,
+                    "Actual Loops": 0,
+                    "Shared Hit Blocks": 0,
+                    "Shared Read Blocks": 0,
+                    "Temp Read Blocks": 0,
+                    "Temp Written Blocks": 0,
+                    "Plans": []
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

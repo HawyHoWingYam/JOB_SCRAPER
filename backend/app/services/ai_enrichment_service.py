@@ -4,26 +4,29 @@ AI Enrichment Service
 Orchestrates unified job insight enrichment with batch processing.
 """
 
-import logging
 import asyncio
 import json
-from typing import Optional, List, Dict, Any
+import logging
+from typing import Any, Callable, Dict, List, Optional
 from uuid import UUID
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, undefer
 
-from app.ai.job_insight_extractor import get_job_insight_extractor
-from app.ai.llm_client import LLMUpstreamError, LLMResponseFormatError
-from app.config import settings
+from app.ai.job_insight_extractor import JobInsightExtractor, get_job_insight_extractor
+from app.ai.llm_client import LLMResponseFormatError, LLMUpstreamError, get_llm_status
+from app.job_intelligence.current_taxonomies.enrichment import (
+    CurrentSkillEnrichment,
+)
+from app.job_intelligence.enrichment_evidence import (
+    JobEnrichmentEvidence,
+    JobEnrichmentInput,
+)
 from app.models.job import Job
-from app.models import JobSubcategory, Skill, SkillReviewCandidate
 from app.database import SessionLocal
-from app.repositories.job_skill_mention_repository import JobSkillMentionRepository
-from app.repositories.job_skill_repository import JobSkillRepository
-from app.services.job_category_normalizer import JobCategoryNormalizer
+from app.services.job_recommendation_service import JobRecommendationService
 from app.services.job_role_mode import resolve_job_role_mode
-from app.services.skill_normalizer import SkillNormalizer
-from app.services.taxonomy_visibility_service import get_taxonomy_visibility_service
+from app.services.related_jobs_service import RelatedJobsService
+from app.utils.async_work import run_sync_step
 from app.utils.time import utc_now
 
 logger = logging.getLogger(__name__)
@@ -33,204 +36,39 @@ class AIEnrichmentService:
     """Orchestrates AI enrichment for jobs."""
 
     def __init__(self):
-        self.settings = settings
         self.insight_extractor = get_job_insight_extractor()
-        self.visibility_service = get_taxonomy_visibility_service()
         self.batch_size = 10
 
     async def enrich_job(self, job: Job, db: Session) -> Dict[str, Any]:
-        """Enrich a single job with one AI insight request."""
-        results = {"job_id": str(job.id), "status": "success"}
-
+        """Enrich one Job; callers must give this invocation exclusive Session use."""
         try:
-            skill_normalizer = SkillNormalizer(db)
-            job_category_normalizer = JobCategoryNormalizer(db)
-            role_mode = resolve_job_role_mode(
-                title=job.title,
-                source_subclassification_name=job.source_subclassification_name or "",
-                source_classification_name=job.source_classification_name or "",
+            job_id = await run_sync_step(lambda: str(job.id))
+        except asyncio.CancelledError:
+            await run_sync_step(db.rollback)
+            raise
+        results: Dict[str, Any] = {"job_id": job_id, "status": "success"}
+        try:
+            prepared = await run_sync_step(self._prepare_job, job, db, results)
+            if prepared is None:
+                return results
+            enrichment_input, inputs = prepared
+            extract_with_runtime = getattr(self.insight_extractor, "extract_with_runtime", None)
+            if callable(extract_with_runtime):
+                captured = await extract_with_runtime(**inputs)
+                insight, llm_status = captured.insight, captured.runtime_status
+            else:
+                # Keep extract-only adapters compatible. Capture their existing
+                # status seam before generation rather than relabeling afterwards.
+                llm_status = dict(await run_sync_step(get_llm_status, "jobs"))
+                insight = await self.insight_extractor.extract(**inputs)
+            await run_sync_step(
+                self._publish_job, job, db, results, enrichment_input, inputs, insight, llm_status,
             )
-            category_candidates = job_category_normalizer.get_taxonomy_candidate_slice(
-                source_classification_id=job.source_classification_id,
-                source_classification_name=job.source_classification_name,
-                source_subclassification_name=job.source_subclassification_name,
-            )
-            category_candidates["conservative_mode"] = (
-                self.settings.job_classification_conservative_mode
-            )
-            category_candidates["cross_domain_min_confidence"] = (
-                self.settings.job_classification_cross_domain_min_confidence
-            )
-            skill_candidates = skill_normalizer.get_taxonomy_candidate_slice(
-                job.title,
-                description=job.description or "",
-                source_subclassification_name=job.source_subclassification_name,
-                role_mode=role_mode,
-            )
-            insight = await self.insight_extractor.extract(
-                title=job.title,
-                description=job.description or "",
-                taxonomy_candidates=category_candidates,
-                skill_taxonomy_candidates=skill_candidates,
-            )
-
-            classification = insight.get("classification") or {}
-            results["classification"] = classification
-            extracted_skills = insight.get("skills") or []
-            results["skills"] = {
-                "skills": extracted_skills,
-                "confidence": insight.get("confidence"),
-            }
-
-            previous_subcategory_id = job.subcategory_id
-            subcategory_id = job_category_normalizer.resolve_taxonomy_decision(
-                classification,
-                source_classification_id=job.source_classification_id,
-                source_classification_name=job.source_classification_name,
-                source_subclassification_name=job.source_subclassification_name,
-                conservative_mode=self.settings.job_classification_conservative_mode,
-                cross_domain_min_confidence=(
-                    self.settings.job_classification_cross_domain_min_confidence
-                ),
-            )
-            job.subcategory_id = subcategory_id
-            job.ai_enriched_at = utc_now()
-
-            job.ai_summary = insight.get("summary")
-
-            experience = insight.get("experience") or {}
-            if not isinstance(experience, dict):
-                experience = {}
-            job.experience_level = experience.get("experience_level") or "not_specified"
-            job.experience_min_years = experience.get("experience_min_years")
-            job.experience_max_years = experience.get("experience_max_years")
-            job.experience_summary = experience.get("summary")
-            job.experience_evidence = experience.get("evidence")
-
-            subcategory = db.query(JobSubcategory).filter_by(id=subcategory_id).first()
-            if subcategory is not None:
-                self.visibility_service.record_job_taxonomy_usage(
-                    subcategory,
-                    is_distinct_job=previous_subcategory_id != subcategory_id,
-                )
-
-            # Update relational tables
-            mention_repo = JobSkillMentionRepository()
-            job_skill_repo = JobSkillRepository()
-            existing_skill_ids = {
-                job_skill.skill_id
-                for job_skill in job_skill_repo.get_job_skills(db, job.id)
-            }
-            previous_mentions = mention_repo.get_mentions_for_job(db, job.id)
-            affected_candidate_ids = {
-                mention.review_candidate_id
-                for mention in previous_mentions
-                if mention.review_candidate_id is not None
-            }
-            mention_repo.delete_mentions_for_job(db, job.id)
-            current_matched_skill_ids = set()
-
-            for extracted_skill in extracted_skills:
-                decision = skill_normalizer.resolve_extracted_skill(
-                    extracted_skill,
-                    role_mode=role_mode,
-                )
-                action = decision.get("action")
-                raw_name = ""
-                if isinstance(extracted_skill, dict):
-                    raw_name = str(
-                        extracted_skill.get("name")
-                        or extracted_skill.get("skill")
-                        or extracted_skill.get("raw_name")
-                        or extracted_skill.get("normalized_name")
-                        or ""
-                    ).strip()
-                elif isinstance(extracted_skill, str):
-                    raw_name = extracted_skill.strip()
-
-                if action == "generic_tag":
-                    generic_tag = str(decision.get("generic_tag") or "").strip()
-                    mention_repo.create_mention(
-                        db,
-                        job_id=job.id,
-                        raw_name=raw_name or generic_tag,
-                        normalized_name=generic_tag,
-                        resolution="generic_tag",
-                        generic_tag=generic_tag,
-                        confidence=insight.get("confidence"),
-                    )
-                    continue
-
-                if action == "review_candidate":
-                    candidate = skill_normalizer.register_review_candidate(
-                        raw_name=str(decision.get("raw_name") or ""),
-                        normalized_name=str(decision.get("normalized_name") or ""),
-                        job_id=job.id,
-                        suggested_category=decision.get("suggested_category"),
-                        suggested_technology=decision.get("suggested_technology"),
-                        description=job.description or "",
-                        source_subclassification_name=job.source_subclassification_name,
-                    )
-                    mention_repo.create_mention(
-                        db,
-                        job_id=job.id,
-                        raw_name=raw_name or str(decision.get("raw_name") or ""),
-                        normalized_name=candidate.normalized_name,
-                        resolution="review_candidate",
-                        review_candidate_id=candidate.id,
-                        confidence=insight.get("confidence"),
-                    )
-                    affected_candidate_ids.add(candidate.id)
-                    continue
-
-                if action != "match_existing":
-                    continue
-
-                skill_id = decision["skill_id"]
-                current_matched_skill_ids.add(skill_id)
-                skill = db.query(Skill).filter_by(id=skill_id).first()
-                mention_repo.create_mention(
-                    db,
-                    job_id=job.id,
-                    raw_name=raw_name or str(decision.get("skill_name") or ""),
-                    normalized_name=str(decision.get("skill_name") or ""),
-                    resolution="match_existing",
-                    skill_id=skill_id,
-                    confidence=insight.get("confidence"),
-                )
-
-                job_skill_repo.create_job_skill(
-                    db,
-                    job_id=job.id,
-                    skill_id=skill_id,
-                    source="ai",
-                    confidence=insight.get("confidence"),
-                )
-
-                if skill is not None:
-                    self.visibility_service.record_skill_usage(
-                        skill,
-                        is_distinct_job=skill_id not in existing_skill_ids,
-                    )
-                existing_skill_ids.add(skill_id)
-
-            job_skill_repo.delete_obsolete_job_skills(
-                db,
-                job.id,
-                keep_skill_ids=current_matched_skill_ids,
-                source="ai",
-            )
-            for candidate_id in affected_candidate_ids:
-                candidate = db.query(SkillReviewCandidate).filter_by(id=candidate_id).first()
-                if candidate is None:
-                    continue
-                candidate.occurrence_count = mention_repo.count_jobs_for_review_candidate(
-                    db, candidate_id
-                )
-            db.commit()
 
         except LLMUpstreamError as e:
-            logger.error(f"Enrichment upstream failure for job {job.id}: {e}")
+            logger.error(
+                f"Enrichment upstream failure for job {results['job_id']}: {e}"
+            )
             results["status"] = "error"
             error_text = str(e)
             if isinstance(e, LLMResponseFormatError):
@@ -251,19 +89,237 @@ class AIEnrichmentService:
                 if normalized_preview:
                     error_text = f"{error_text} Normalized raw response preview: {normalized_preview}"
             results["error"] = error_text
-            db.rollback()
+            await run_sync_step(db.rollback)
+        except asyncio.CancelledError:
+            await run_sync_step(db.rollback)
+            raise
         except Exception as e:
-            logger.error(f"Enrichment failed for job {job.id}: {e}")
+            logger.error(f"Enrichment failed for job {results['job_id']}: {e}")
             results["status"] = "error"
             results["error"] = str(e)
-            db.rollback()
+            await run_sync_step(db.rollback)
 
         return results
+
+    def _prepare_job(
+        self, job: Job, db: Session, results: Dict[str, Any],
+    ) -> tuple[JobEnrichmentInput, dict[str, Any]] | None:
+        """Capture complete plain input and release the read transaction."""
+        if not self._refresh_job_for_update(
+            job, db, job_id=UUID(results["job_id"])
+        ):
+            db.rollback()
+            results.update(self._changed_evidence_result(results["job_id"]))
+            return None
+        inspection = JobEnrichmentEvidence(db).inspect(job)
+        if not inspection.supported or job.is_deleted:
+            db.rollback()
+            results.update({
+                "job_id": results["job_id"],
+                "status": "excluded",
+                "error": inspection.reason or "job_enrichment_not_supported",
+                "error_code": inspection.reason or "job_enrichment_not_supported",
+            })
+            return None
+        enrichment_input = inspection.enrichment_input
+        assert enrichment_input is not None
+        role_mode = resolve_job_role_mode(
+            title=job.title,
+            source_subclassification_name=job.source_subclassification_name or "",
+            source_classification_name=job.source_classification_name or "",
+        )
+        skill_candidates = CurrentSkillEnrichment(db).build_skill_prompt(
+            role_mode=role_mode,
+        )
+        related_jobs_candidates = JobRecommendationService(db).recommend_for_job(
+            job.id,
+            limit=10,
+        )
+        title = job.title
+        description = job.description or ""
+        # Release the read lock before the provider so Source repair and
+        # Manual intake can commit while generation is in flight.
+        db.rollback()
+        inputs = {
+            "title": title,
+            "description": description,
+            "skill_taxonomy_candidates": skill_candidates,
+            "related_jobs_candidates": related_jobs_candidates,
+        }
+        return enrichment_input, inputs
+
+    def _publish_job(
+        self, job: Job, db: Session, results: Dict[str, Any],
+        enrichment_input: JobEnrichmentInput, inputs: dict[str, Any],
+        insight: Dict[str, Any], llm_status: Dict[str, Any],
+    ) -> None:
+        """Validate, fence and publish the complete response in one transaction."""
+        skill_candidates = inputs["skill_taxonomy_candidates"]
+        related_jobs_candidates = inputs["related_jobs_candidates"]
+        # The service validates again so injected/test extractors cannot bypass
+        # the transaction boundary's strict pre-mutation contract.
+        JobInsightExtractor().validate_result(
+            insight,
+            skill_taxonomy_candidates=skill_candidates,
+            related_jobs_candidates=related_jobs_candidates,
+        )
+
+        # Writers take the same lock. Keep it through the single publication
+        # commit so comparison cannot race with a newer Source/Manual write.
+        present = self._refresh_job_for_update(
+            job, db, job_id=UUID(results["job_id"])
+        )
+        current_input = (
+            JobEnrichmentEvidence(db).inspect(job).enrichment_input
+            if present
+            else None
+        )
+        if (
+            not present
+            or job.is_deleted
+            or current_input is None
+            or current_input.origin != enrichment_input.origin
+            or current_input.input_fingerprint != enrichment_input.input_fingerprint
+            or current_input.operator_authored_fields
+            != enrichment_input.operator_authored_fields
+        ):
+            db.rollback()
+            results.update(self._changed_evidence_result(results["job_id"]))
+            return
+
+        extracted_skills = insight.get("skills") or []
+        results["skills"] = {
+            "skills": extracted_skills,
+            "confidence": insight.get("confidence"),
+        }
+
+        model_provenance = self._model_provenance(llm_status)
+        job.ai_enriched_at = utc_now()
+
+        job.ai_summary = insight.get("summary")
+
+        experience = insight.get("experience") or {}
+        if not isinstance(experience, dict):
+            experience = {}
+        job.experience_level = experience.get("experience_level") or "not_specified"
+        operator_fields = enrichment_input.operator_authored_fields
+        extracted_min = experience.get("experience_min_years")
+        extracted_max = experience.get("experience_max_years")
+        if "experience_min_years" not in operator_fields:
+            job.experience_min_years = extracted_min
+        if "experience_max_years" not in operator_fields:
+            job.experience_max_years = extracted_max
+        job.experience_summary = experience.get("summary")
+        job.experience_evidence = self._experience_evidence(
+            experience.get("evidence"),
+            extracted_min=extracted_min,
+            extracted_max=extracted_max,
+            job=job,
+            operator_fields=operator_fields,
+        )
+
+        raw_confidence = insight.get("confidence")
+        confidence = (
+            float(raw_confidence)
+            if isinstance(raw_confidence, (int, float))
+            else None
+        )
+        results["skill_projection"] = CurrentSkillEnrichment(db).replace_job_skills(
+            job_id=job.id,
+            extracted_skills=extracted_skills,
+            confidence=confidence,
+            provenance={
+                "method": "constrained-ai-extraction",
+                "model": model_provenance,
+                "job_evidence_hash": enrichment_input.input_fingerprint,
+            },
+            source="ai-extraction",
+        )
+        related_jobs = insight.get("related_jobs") or []
+        RelatedJobsService(db).replace_snapshot(
+            source_job_id=job.id,
+            source_evidence_hash=enrichment_input.input_fingerprint,
+            model_provenance=model_provenance,
+            selections=related_jobs,
+        )
+        results["related_jobs"] = related_jobs
+        if enrichment_input.origin == "manual" and job.manual_evidence is not None:
+            job.manual_evidence.enriched_evidence_hash = (
+                enrichment_input.evidence.evidence_hash
+            )
+        db.commit()
+
+    @staticmethod
+    def _refresh_job_for_update(job: Job, db: Session, *, job_id: UUID) -> bool:
+        current = (
+            db.query(Job)
+            .options(undefer(Job.source_site), undefer(Job.source_job_id))
+            .filter(Job.id == job_id)
+            .populate_existing()
+            .with_for_update(of=Job)
+            .one_or_none()
+        )
+        if current is None:
+            return False
+        db.expire(job, ["manual_evidence", "employment_type_assignments"])
+        return True
+
+    @staticmethod
+    def _changed_evidence_result(job_id: str) -> Dict[str, Any]:
+        return {
+            "job_id": job_id,
+            "status": "error",
+            "error_code": "job_evidence_changed",
+            "error": "Job facts changed during AI generation. Retry to use the current facts.",
+        }
+
+    @staticmethod
+    def _experience_evidence(
+        raw_evidence: object,
+        *,
+        extracted_min: object,
+        extracted_max: object,
+        job: Job,
+        operator_fields: frozenset[str],
+    ) -> list[str] | None:
+        if isinstance(raw_evidence, list):
+            evidence = [str(item) for item in raw_evidence if str(item).strip()]
+        elif raw_evidence is None:
+            evidence = []
+        else:
+            evidence = [str(raw_evidence)]
+
+        conflicts: list[str] = []
+        for field, extracted in (
+            ("experience_min_years", extracted_min),
+            ("experience_max_years", extracted_max),
+        ):
+            if (
+                field in operator_fields
+                and extracted is not None
+                and extracted != getattr(job, field)
+            ):
+                conflicts.append(
+                    f"AI suggested {field}={extracted}; operator-authored value preserved"
+                )
+        return [*evidence, *conflicts] or None
+
+    @staticmethod
+    def _model_provenance(llm_status: Dict[str, Any]) -> dict[str, object]:
+        values = {
+            "provider": llm_status.get("active_provider"),
+            "name": llm_status.get("active_model"),
+        }
+        return {
+            key: value.strip()
+            for key, value in values.items()
+            if isinstance(value, str) and value.strip()
+        }
 
     async def enrich_batch(
         self,
         job_ids: List[UUID],
-        on_progress: Optional[callable] = None
+        on_progress: Optional[Callable[[int, int], None]] = None,
     ) -> Dict[str, Any]:
         """Backward-compatible alias for enriching an explicit set of job IDs."""
         return await self.enrich_job_ids(job_ids, on_progress)
@@ -271,15 +327,20 @@ class AIEnrichmentService:
     async def enrich_job_ids(
         self,
         job_ids: List[UUID],
-        on_progress: Optional[callable] = None
+        on_progress: Optional[Callable[[int, int], None]] = None,
     ) -> Dict[str, Any]:
         """Enrich multiple jobs by ID."""
         db = SessionLocal()
-        results = {"total": len(job_ids), "success": 0, "failed": 0, "jobs": []}
+        results: Dict[str, Any] = {
+            "total": len(job_ids),
+            "success": 0,
+            "failed": 0,
+            "jobs": [],
+        }
 
         try:
             for i, job_id in enumerate(job_ids):
-                job = db.query(Job).filter(Job.id == job_id).first()
+                job = await run_sync_step(self._load_job, db, job_id)
                 if job:
                     result = await self.enrich_job(job, db)
                     results["jobs"].append(result)
@@ -295,7 +356,7 @@ class AIEnrichmentService:
                 await asyncio.sleep(0.5)
 
         finally:
-            db.close()
+            await run_sync_step(db.close)
 
         return results
 
@@ -303,7 +364,7 @@ class AIEnrichmentService:
         """Enrich a single job by ID using an isolated DB session."""
         db = SessionLocal()
         try:
-            job = db.query(Job).filter(Job.id == job_id).first()
+            job = await run_sync_step(self._load_job, db, job_id)
             if job is None:
                 return {
                     "job_id": str(job_id),
@@ -312,31 +373,44 @@ class AIEnrichmentService:
                 }
             return await self.enrich_job(job, db)
         finally:
-            db.close()
+            await run_sync_step(db.close)
 
     async def enrich_unenriched(
         self,
         limit: int = 100,
-        on_progress: Optional[callable] = None
+        on_progress: Optional[Callable[[int, int], None]] = None,
     ) -> Dict[str, Any]:
         """Enrich jobs that haven't been processed yet."""
         db = SessionLocal()
 
         try:
-            jobs = db.query(Job).filter(
-                Job.ai_enriched_at.is_(None),
-                Job.is_deleted.is_(False),
-                Job.source_classification_id.isnot(None),
-                Job.source_classification_id != "",
-            ).limit(limit).all()
-
-            job_ids = [job.id for job in jobs]
+            job_ids = await run_sync_step(self._load_unenriched_ids, db, limit)
         finally:
-            db.close()
+            await run_sync_step(db.close)
 
         return await self.enrich_batch(job_ids, on_progress)
 
+    @staticmethod
+    def _load_job(db: Session, job_id: UUID) -> Job | None:
+        return db.query(Job).filter(Job.id == job_id).first()
+
+    @staticmethod
+    def _load_unenriched_ids(db: Session, limit: int) -> List[UUID]:
+        jobs = (
+            db.query(Job)
+            .filter(
+                Job.ai_enriched_at.is_(None),
+                Job.is_deleted.is_(False),
+                Job.source_attribute_projection.has(),
+            )
+            .limit(limit)
+            .all()
+        )
+        return [job.id for job in jobs]
+
+
 _service: Optional[AIEnrichmentService] = None
+
 
 def get_ai_enrichment_service() -> AIEnrichmentService:
     """Get singleton AIEnrichmentService instance."""

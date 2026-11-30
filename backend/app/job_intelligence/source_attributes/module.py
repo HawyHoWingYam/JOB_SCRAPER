@@ -1,0 +1,448 @@
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass
+from uuid import UUID, uuid4
+
+from sqlalchemy import Connection, select
+from sqlalchemy.orm import Session, joinedload
+
+from app.job_intelligence.foundation import normalized_content_hash
+from app.job_intelligence.source_attributes.contracts import (
+    EmploymentTypeView,
+    ProjectionResult,
+    SourceClassificationNodeView,
+    SourceClassificationPathView,
+    SourceEmploymentLabelView,
+    SourceJobAttributeEvidence,
+    SourceJobAttributesView,
+)
+from app.models.job import Job
+from app.models.source_job_attributes import (
+    EmploymentType,
+    JobEmploymentType,
+    JobSourceAttributeProjection,
+    JobSourceClassificationPath,
+    JobSourceClassificationPathNode,
+    JobSourceEmploymentLabel,
+)
+from app.repositories.event_outbox_repository import EventOutboxRepository
+
+
+EMPLOYMENT_TYPE_SEEDS = (
+    ("full_time", "Full-time", 1),
+    ("part_time", "Part-time", 2),
+    ("permanent", "Permanent", 3),
+    ("contract", "Contract", 4),
+    ("temporary", "Temporary", 5),
+    ("internship", "Internship", 6),
+    ("freelance", "Freelance", 7),
+)
+
+
+class EmploymentTypeRegistryError(RuntimeError):
+    """Raised when the governed Employment Type registry cannot converge."""
+
+
+@dataclass(frozen=True, slots=True)
+class EmploymentTypeRegistrySyncResult:
+    inserted_codes: tuple[str, ...]
+    updated_codes: tuple[str, ...]
+    unchanged_codes: tuple[str, ...]
+    unknown_codes: tuple[str, ...]
+
+
+def reconcile_employment_type_registry(
+    connection: Connection,
+    *,
+    allow_unknown_codes: bool = True,
+) -> EmploymentTypeRegistrySyncResult:
+    """Converge governed rows without committing the caller's transaction."""
+
+    table = EmploymentType.__table__
+    canonical = {
+        code: {"code": code, "label": label, "sort_order": sort_order}
+        for code, label, sort_order in EMPLOYMENT_TYPE_SEEDS
+    }
+    rows = {
+        row["code"]: dict(row)
+        for row in connection.execute(
+            select(table.c.code, table.c.label, table.c.sort_order).with_for_update()
+        ).mappings()
+    }
+    unknown_codes = tuple(sorted(set(rows) - set(canonical)))
+    if unknown_codes and not allow_unknown_codes:
+        raise EmploymentTypeRegistryError(
+            "Employment Type registry contains unknown codes: "
+            + ", ".join(unknown_codes)
+        )
+
+    canonical_labels = {item["label"] for item in canonical.values()}
+    canonical_orders = {item["sort_order"] for item in canonical.values()}
+    blocking_unknown_codes = tuple(
+        code
+        for code in unknown_codes
+        if rows[code]["label"] in canonical_labels
+        or rows[code]["sort_order"] in canonical_orders
+    )
+    if blocking_unknown_codes:
+        raise EmploymentTypeRegistryError(
+            "Unknown Employment Type rows occupy canonical labels or ordering: "
+            + ", ".join(blocking_unknown_codes)
+        )
+
+    inserted_codes = tuple(code for code in canonical if code not in rows)
+    updated_codes = tuple(
+        code
+        for code, expected in canonical.items()
+        if code in rows
+        and (
+            rows[code]["label"] != expected["label"]
+            or rows[code]["sort_order"] != expected["sort_order"]
+        )
+    )
+    unchanged_codes = tuple(
+        code
+        for code, expected in canonical.items()
+        if code in rows
+        and rows[code]["label"] == expected["label"]
+        and rows[code]["sort_order"] == expected["sort_order"]
+    )
+
+    if updated_codes:
+        occupied_labels = {row["label"] for row in rows.values()}
+        occupied_orders = {row["sort_order"] for row in rows.values()}
+        next_temporary_order = max((*occupied_orders, *canonical_orders), default=0) + 1
+        token = uuid4().hex[:12]
+        for index, code in enumerate(updated_codes):
+            temporary_label = f"__registry_sync_{token}_{index}"
+            while temporary_label in occupied_labels:
+                token = uuid4().hex[:12]
+                temporary_label = f"__registry_sync_{token}_{index}"
+            while next_temporary_order in occupied_orders:
+                next_temporary_order += 1
+            connection.execute(
+                table.update()
+                .where(table.c.code == code)
+                .values(
+                    label=temporary_label,
+                    sort_order=next_temporary_order,
+                )
+            )
+            occupied_labels.add(temporary_label)
+            occupied_orders.add(next_temporary_order)
+            next_temporary_order += 1
+
+    if inserted_codes:
+        connection.execute(
+            table.insert(),
+            [canonical[code] for code in inserted_codes],
+        )
+    for code in updated_codes:
+        connection.execute(
+            table.update().where(table.c.code == code).values(**canonical[code])
+        )
+
+    verified_rows = {
+        row["code"]: dict(row)
+        for row in connection.execute(
+            select(table.c.code, table.c.label, table.c.sort_order)
+        ).mappings()
+    }
+    mismatched_codes = tuple(
+        code for code, expected in canonical.items() if verified_rows.get(code) != expected
+    )
+    if mismatched_codes:
+        raise EmploymentTypeRegistryError(
+            "Employment Type registry did not converge: "
+            + ", ".join(mismatched_codes)
+        )
+
+    return EmploymentTypeRegistrySyncResult(
+        inserted_codes=inserted_codes,
+        updated_codes=updated_codes,
+        unchanged_codes=unchanged_codes,
+        unknown_codes=unknown_codes,
+    )
+
+
+class SourceJobAttributes:
+    def __init__(
+        self,
+        db: Session,
+        *,
+        outbox_repository: EventOutboxRepository | None = None,
+    ) -> None:
+        self.db = db
+        self.outbox_repository = outbox_repository or EventOutboxRepository()
+
+    def project(
+        self,
+        job_id: UUID,
+        evidence: SourceJobAttributeEvidence,
+    ) -> ProjectionResult:
+        job = (
+            self.db.query(Job).filter(Job.id == job_id).with_for_update().one_or_none()
+        )
+        if job is None:
+            raise ValueError(f"Job {job_id} does not exist")
+        if job.source_site != evidence.source_site:
+            raise ValueError(
+                "Source Job Attribute evidence Source does not match its Job"
+            )
+        self._validate_evidence(evidence)
+
+        evidence_hash = normalized_content_hash(evidence.to_payload())
+        projection = self.db.get(JobSourceAttributeProjection, job_id)
+        if projection is not None and projection.evidence_hash == evidence_hash:
+            view = self.get(job_id)
+            return ProjectionResult(
+                changed=False,
+                view=view,
+            )
+
+        if projection is None:
+            projection = JobSourceAttributeProjection(
+                job_id=job_id,
+                source_site=evidence.source_site,
+                evidence_hash=evidence_hash,
+            )
+            self.db.add(projection)
+        else:
+            projection.evidence_hash = evidence_hash
+            self._delete_current_projection(job_id)
+
+        for path_evidence in evidence.classification_paths:
+            path = JobSourceClassificationPath(
+                id=uuid4(),
+                job_id=job_id,
+                source_site=evidence.source_site,
+                source_order=path_evidence.source_order,
+                path_fingerprint=normalized_content_hash(
+                    [node.source_classification_id for node in path_evidence.nodes]
+                ),
+                is_primary=path_evidence.source_declared_primary,
+                primary_basis=path_evidence.primary_basis,
+                provenance=path_evidence.provenance.to_payload(),
+                captured_at=path_evidence.provenance.captured_at,
+            )
+            path.nodes = [
+                JobSourceClassificationPathNode(
+                    id=uuid4(),
+                    source_site=evidence.source_site,
+                    source_position=node.source_position,
+                    native_depth=node.native_depth,
+                    source_classification_id=node.source_classification_id,
+                    native_id=node.native_id,
+                    label=node.label,
+                )
+                for node in path_evidence.nodes
+            ]
+            self.db.add(path)
+
+        evidence_by_type: dict[str, list[UUID]] = defaultdict(list)
+        provenance_by_type: dict[str, dict] = {}
+        for label_evidence in evidence.employment_labels:
+            label_id = uuid4()
+            label = JobSourceEmploymentLabel(
+                id=label_id,
+                job_id=job_id,
+                source_site=evidence.source_site,
+                source_order=label_evidence.source_order,
+                raw_code=label_evidence.raw_code,
+                raw_label=label_evidence.raw_label,
+                normalized_lookup_key=label_evidence.normalized_lookup_key,
+                mapped_type_code=label_evidence.mapped_type_code,
+                mapping_id=label_evidence.mapping_id,
+                provenance=label_evidence.provenance.to_payload(),
+                captured_at=label_evidence.provenance.captured_at,
+            )
+            self.db.add(label)
+            if label_evidence.mapped_type_code is not None:
+                evidence_by_type[label_evidence.mapped_type_code].append(label_id)
+                provenance_by_type[
+                    label_evidence.mapped_type_code
+                ] = label_evidence.provenance.to_payload()
+
+        for type_code, evidence_ids in evidence_by_type.items():
+            self.db.add(
+                JobEmploymentType(
+                    job_id=job_id,
+                    employment_type_code=type_code,
+                    evidence_label_ids=[str(item) for item in evidence_ids],
+                    provenance=provenance_by_type[type_code],
+                )
+            )
+
+        self.outbox_repository.enqueue(
+            self.db,
+            topic="job-intelligence-projections",
+            aggregate_type="job",
+            aggregate_id=str(job_id),
+            event_type="job.source_attributes_changed",
+            source_service="source-job-attributes",
+            payload={
+                "job_id": str(job_id),
+                "source_site": evidence.source_site,
+                "evidence_hash": evidence_hash,
+            },
+            auto_commit=False,
+        )
+        self.db.flush()
+        view = self.get(job_id)
+        return ProjectionResult(
+            changed=True,
+            view=view,
+        )
+
+    def get(self, job_id: UUID) -> SourceJobAttributesView:
+        projection = self.db.get(
+            JobSourceAttributeProjection, job_id, populate_existing=True,
+        )
+        if projection is None:
+            raise ValueError(f"Job {job_id} has no Source Job Attributes")
+
+        paths = (
+            self.db.query(JobSourceClassificationPath)
+            .options(joinedload(JobSourceClassificationPath.nodes))
+            .filter(JobSourceClassificationPath.job_id == job_id)
+            .order_by(JobSourceClassificationPath.source_order)
+            .all()
+        )
+        labels = (
+            self.db.query(JobSourceEmploymentLabel)
+            .filter(JobSourceEmploymentLabel.job_id == job_id)
+            .order_by(JobSourceEmploymentLabel.source_order)
+            .all()
+        )
+        employment_types = (
+            self.db.query(EmploymentType)
+            .join(
+                JobEmploymentType,
+                JobEmploymentType.employment_type_code == EmploymentType.code,
+            )
+            .filter(JobEmploymentType.job_id == job_id)
+            .order_by(EmploymentType.sort_order)
+            .all()
+        )
+        return SourceJobAttributesView(
+            job_id=job_id,
+            source_site=projection.source_site,
+            evidence_hash=projection.evidence_hash,
+            source_classification_paths=tuple(self._path_view(path) for path in paths),
+            employment_types=tuple(
+                EmploymentTypeView(
+                    code=item.code,
+                    label=item.label,
+                    sort_order=item.sort_order,
+                )
+                for item in employment_types
+            ),
+            source_employment_labels=tuple(
+                SourceEmploymentLabelView(
+                    id=label.id,
+                    source_order=label.source_order,
+                    raw_code=label.raw_code,
+                    raw_label=label.raw_label,
+                    normalized_lookup_key=label.normalized_lookup_key,
+                    mapped_type_code=label.mapped_type_code,
+                    mapping_id=label.mapping_id,
+                    provenance=label.provenance,
+                )
+                for label in labels
+            ),
+        )
+
+    def build_filters(
+        self,
+        query,
+        *,
+        source_classification_ids: list[str] | tuple[str, ...] = (),
+        employment_type_codes: list[str] | tuple[str, ...] = (),
+    ):
+        classification_ids = tuple(
+            dict.fromkeys(
+                str(value).strip()
+                for value in source_classification_ids
+                if str(value).strip()
+            )
+        )
+        type_codes = tuple(
+            dict.fromkeys(
+                str(value).strip()
+                for value in employment_type_codes
+                if str(value).strip()
+            )
+        )
+        if classification_ids:
+            query = query.filter(
+                Job.source_classification_paths.any(
+                    JobSourceClassificationPath.nodes.any(
+                        JobSourceClassificationPathNode.source_classification_id.in_(
+                            classification_ids
+                        )
+                    )
+                )
+            )
+        if type_codes:
+            query = query.filter(
+                Job.employment_type_assignments.any(
+                    JobEmploymentType.employment_type_code.in_(type_codes)
+                )
+            )
+        return query
+
+    def _delete_current_projection(self, job_id: UUID) -> None:
+        self.db.query(JobSourceClassificationPath).filter(
+            JobSourceClassificationPath.job_id == job_id
+        ).delete(synchronize_session=False)
+        self.db.query(JobSourceEmploymentLabel).filter(
+            JobSourceEmploymentLabel.job_id == job_id
+        ).delete(synchronize_session=False)
+        self.db.query(JobEmploymentType).filter(
+            JobEmploymentType.job_id == job_id
+        ).delete(synchronize_session=False)
+
+    @staticmethod
+    def _validate_evidence(evidence: SourceJobAttributeEvidence) -> None:
+        primary_paths = 0
+        source_prefix = f"{evidence.source_site}:"
+        for path in evidence.classification_paths:
+            if path.source_declared_primary:
+                primary_paths += 1
+                if not str(path.primary_basis or "").strip():
+                    raise ValueError("Primary path requires a non-empty basis")
+            elif path.primary_basis is not None:
+                raise ValueError("Non-primary path must not provide a primary basis")
+            for node in path.nodes:
+                if not node.source_classification_id.startswith(source_prefix) or len(
+                    node.source_classification_id
+                ) == len(source_prefix):
+                    raise ValueError(
+                        "Classification node identity does not belong to "
+                        f"{evidence.source_site}"
+                    )
+        if primary_paths > 1:
+            raise ValueError("Source Job Attribute evidence has multiple Primary paths")
+
+    def _path_view(
+        self,
+        path: JobSourceClassificationPath,
+    ) -> SourceClassificationPathView:
+        return SourceClassificationPathView(
+            id=path.id,
+            source_order=path.source_order,
+            nodes=tuple(
+                SourceClassificationNodeView(
+                    source_position=node.source_position,
+                    native_depth=node.native_depth,
+                    source_classification_id=node.source_classification_id,
+                    native_id=node.native_id,
+                    label=node.label,
+                )
+                for node in path.nodes
+            ),
+            is_primary=path.is_primary,
+            primary_basis=path.primary_basis,
+            provenance=path.provenance,
+        )

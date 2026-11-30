@@ -1,0 +1,338 @@
+{
+  "job_filters": {
+    "locations": [
+      "Central"
+    ],
+    "regions": [
+      "Hong Kong Island"
+    ],
+    "location_hierarchy": [
+      {
+        "region": "Hong Kong Island",
+        "districts": [
+          "Central and Western"
+        ]
+      }
+    ],
+    "employment_types": [
+      {
+        "code": "full_time",
+        "label": "Full-time",
+        "order": 10
+      },
+      {
+        "code": "permanent",
+        "label": "Permanent",
+        "order": 30
+      }
+    ],
+    "source_classifications": [
+      {
+        "id": "jobsdb:6281",
+        "label": "Information Technology",
+        "source": "jobsdb",
+        "path": "Information Technology"
+      },
+      {
+        "id": "jobsdb:6287",
+        "label": "Developers and Programmers",
+        "source": "jobsdb",
+        "path": "Information Technology / Developers and Programmers"
+      }
+    ],
+    "industries": [
+      "Legacy Software evidence"
+    ]
+  },
+  "job_search": {
+    "jobs": [
+      {
+        "id": "40000000-0000-0000-0000-000000000010",
+        "job_id": "fixture-job-1",
+        "title": "Platform Engineer",
+        "description": "Build platform services.",
+        "location": "Hong Kong",
+        "salary_range": null,
+        "employment_type": "Legacy Contract",
+        "subcategory_id": "41000000-0000-0000-0000-000000000013",
+        "company_name": "Fixture Company",
+        "posted_date": "2026-07-18T08:00:00Z",
+        "source_classification_paths": [],
+        "employment_types": [
+          {
+            "code": "full_time",
+            "label": "Full-time",
+            "sort_order": 1
+          },
+          {
+            "code": "permanent",
+            "label": "Permanent",
+            "sort_order": 3
+          }
+        ],
+        "salary_min": null,
+        "salary_max": null,
+        "salary_currency": null
+      },
+      {
+        "id": "40000000-0000-0000-0000-000000000020",
+        "job_id": "fixture-job-2",
+        "title": "Evidence Analyst",
+        "description": null,
+        "location": "Kowloon",
+        "salary_range": null,
+        "employment_type": "Legacy Full-time",
+        "subcategory_id": null,
+        "company_name": "Review Company",
+        "posted_date": null,
+        "source_classification_paths": [],
+        "employment_types": [],
+        "salary_min": null,
+        "salary_max": null,
+        "salary_currency": null
+      },
+      {
+        "id": "40000000-0000-0000-0000-000000000030",
+        "job_id": "fixture-job-3",
+        "title": "Operations Coordinator",
+        "description": null,
+        "location": null,
+        "salary_range": null,
+        "employment_type": "Legacy Temporary",
+        "subcategory_id": "43000000-0000-0000-0000-000000000013",
+        "company_name": "Legacy Company",
+        "posted_date": null,
+        "source_classification_paths": [],
+        "employment_types": [],
+        "salary_min": null,
+        "salary_max": null,
+        "salary_currency": null
+      }
+    ],
+    "total": 3,
+    "export_max_rows": 10000,
+    "page": 1,
+    "page_size": 24,
+    "total_pages": 1,
+    "applied_scope": {
+      "layers": []
+    },
+    "layer_summaries": []
+  },
+  "companies": [
+    {
+      "company_id": "fixture-company-1",
+      "name": "Fixture Company",
+      "website": "https://fixture.example.com",
+      "industry": "Legacy evidence only",
+      "location": "Central",
+      "ai_description": "Builds governed platform products.",
+      "ai_description_updated_at": "2026-07-19T08:00:00Z",
+      "id": "30000000-0000-0000-0000-000000000010",
+      "created_at": "2026-07-18T08:00:00Z",
+      "updated_at": "2026-07-19T08:00:00Z"
+    },
+    {
+      "company_id": "fixture-company-2",
+      "name": "Review Company",
+      "website": null,
+      "industry": "Legacy Retail evidence",
+      "location": "Kowloon",
+      "ai_description": null,
+      "ai_description_updated_at": null,
+      "id": "30000000-0000-0000-0000-000000000020",
+      "created_at": "2026-07-18T08:00:00Z",
+      "updated_at": "2026-07-19T08:00:00Z"
+    },
+    {
+      "company_id": "fixture-company-3",
+      "name": "Unavailable Company",
+      "website": null,
+      "industry": "Legacy Manufacturing evidence",
+      "location": null,
+      "ai_description": null,
+      "ai_description_updated_at": null,
+      "id": "30000000-0000-0000-0000-000000000030",
+      "created_at": "2026-07-18T08:00:00Z",
+      "updated_at": "2026-07-19T08:00:00Z"
+    }
+  ],
+  "job_detail": {
+    "job_id": "fixture-job-1",
+    "company_id": "30000000-0000-0000-0000-000000000010",
+    "title": "Platform Engineer",
+    "description": "Build platform services.",
+    "subcategory_id": null,
+    "source_classification_id": null,
+    "source_classification_name": null,
+    "source_subclassification_id": null,
+    "source_subclassification_name": null,
+    "ai_summary": null,
+    "salary_range": null,
+    "salary_min": null,
+    "salary_max": null,
+    "salary_currency": "HKD",
+    "location": "Hong Kong",
+    "employment_type": null,
+    "posted_date": "2026-07-18T08:00:00Z",
+    "id": "40000000-0000-0000-0000-000000000010",
+    "created_at": "2026-07-18T08:05:00Z",
+    "updated_at": "2026-07-18T08:05:00Z",
+    "source_classification_paths": [
+      {
+        "id": "50000000-0000-0000-0000-000000000010",
+        "source_site": "jobsdb",
+        "source_order": 0,
+        "nodes": [
+          {
+            "source_position": 0,
+            "native_depth": 0,
+            "source_classification_id": "jobsdb:6281",
+            "native_id": "6281",
+            "label": "Information Technology"
+          },
+          {
+            "source_position": 1,
+            "native_depth": 1,
+            "source_classification_id": "jobsdb:6287",
+            "native_id": "6287",
+            "label": "Developers and Programmers"
+          }
+        ],
+        "is_primary": false,
+        "primary_basis": null,
+        "provenance": {
+          "method": "jobsdb-listing-payload",
+          "source_site": "jobsdb",
+          "captured_at": "2026-07-18T08:00:00Z"
+        }
+      }
+    ],
+    "employment_types": [
+      {
+        "code": "full_time",
+        "label": "Full-time",
+        "sort_order": 1
+      },
+      {
+        "code": "permanent",
+        "label": "Permanent",
+        "sort_order": 3
+      }
+    ],
+    "original_job_url": "https://hk.jobsdb.com/job/fixture-job-1",
+    "company_name": "Fixture Company",
+    "company_ai_description": null,
+    "company_website": "https://fixture.example.com",
+    "origin": "jobsdb",
+    "manual_editable": false,
+    "enrichment_eligibility": "pending",
+    "job_intelligence_freshness": "not_enriched",
+    "ai_enriched_at": null,
+    "experience_min_years": null,
+    "experience_max_years": null,
+    "experience_level": null,
+    "experience_summary": null,
+    "experience_evidence": null,
+    "expiry_date": null,
+    "is_expired": false,
+    "skills": [
+      "Python"
+    ],
+    "source_employment_labels": [
+      {
+        "id": "60000000-0000-0000-0000-000000000010",
+        "source_site": "jobsdb",
+        "source_order": 0,
+        "raw_code": null,
+        "raw_label": "Full-time",
+        "normalized_lookup_key": "full-time",
+        "mapped_type_code": "full_time",
+        "mapping_id": "jobsdb-label-v1:full-time",
+        "provenance": {
+          "method": "jobsdb-listing-payload",
+          "source_site": "jobsdb"
+        }
+      },
+      {
+        "id": "60000000-0000-0000-0000-000000000011",
+        "source_site": "jobsdb",
+        "source_order": 1,
+        "raw_code": null,
+        "raw_label": "Permanent",
+        "normalized_lookup_key": "permanent",
+        "mapped_type_code": "permanent",
+        "mapping_id": "jobsdb-label-v1:permanent",
+        "provenance": {
+          "method": "jobsdb-listing-payload",
+          "source_site": "jobsdb"
+        }
+      }
+    ],
+    "skill_state": {
+      "job_id": "40000000-0000-0000-0000-000000000010",
+      "skills": [
+        {
+          "code": "python",
+          "name": "Python",
+          "source": "ai-extraction",
+          "confidence": 0.9,
+          "provenance": {
+            "method": "ai-extraction"
+          },
+          "mention_count": 1
+        }
+      ]
+    },
+    "job_intelligence_availability": {
+      "source_attributes": {
+        "available": true,
+        "unavailable_code": null
+      },
+      "skills": {
+        "available": true,
+        "unavailable_code": null
+      }
+    }
+  },
+  "job_recommendations": {
+    "source_job_id": "40000000-0000-0000-0000-000000000010",
+    "recommendations": [
+      {
+        "id": "40000000-0000-0000-0000-000000000040",
+        "job_id": "fixture-related-job-1",
+        "title": "Related Platform Engineer",
+        "company_name": "Related Fixture Company",
+        "location": "Hong Kong",
+        "employment_types": [
+          {
+            "code": "full_time",
+            "label": "Full-time",
+            "sort_order": 1
+          },
+          {
+            "code": "permanent",
+            "label": "Permanent",
+            "sort_order": 3
+          }
+        ],
+        "posted_date": "2026-07-19T08:00:00+00:00",
+        "job_intelligence_availability": {
+          "source_attributes": {
+            "available": true,
+            "unavailable_code": null
+          },
+          "skills": {
+            "available": true,
+            "unavailable_code": null
+          }
+        },
+        "semantic_score": 0.97,
+        "skill_overlap_score": 1.0,
+        "freshness_score": 1.0,
+        "combined_score": 0.976,
+        "origin": "jobsdb"
+      }
+    ]
+  }
+}

@@ -1,12 +1,25 @@
+import { normalizeSourceSite } from '../utils/jobSourceSite';
+import { MIN_CALENDAR_DATE, MAX_CALENDAR_DATE, parseCalendarDate } from '../utils/calendarDate';
+
 const EMPTY_QUERY = {
   search_query: '',
+  source_site: '',
+  location: '',
+  region: '',
+  district: '',
+  source_classification_ids: [],
   employment_type: '',
-  subcategory_ids: [],
-  industry: '',
+  employment_type_codes: [],
+  skill_ids: [],
+  skills: [],
+  technology_ids: [],
+  skill_category_ids: [],
   posted_date_from: '',
   posted_date_to: '',
   experience_years_from: '',
   experience_years_to: '',
+  salary_min: '',
+  salary_max: '',
 };
 
 function normalizeValue(value) {
@@ -76,61 +89,60 @@ export function normalizeQueryForSubmit(query) {
     ...createEmptyJobBrowserQuery(),
     ...query,
     search_query: normalizeDraftKeyword(query?.search_query || ''),
+    source_site: normalizeSourceSite(query?.source_site),
+    location: normalizeValue(query?.location),
+    region: normalizeValue(query?.region),
+    district: normalizeValue(query?.district),
+    source_classification_ids: normalizeIdArray(
+      query?.source_classification_ids,
+    ),
     employment_type: normalizeValue(query?.employment_type),
-    subcategory_ids: normalizeIdArray(query?.subcategory_ids),
-    industry: normalizeValue(query?.industry),
+    employment_type_codes: normalizeIdArray(query?.employment_type_codes),
+    skill_ids: normalizeIdArray(query?.skill_ids),
+    skills: normalizeIdArray(query?.skills),
+    technology_ids: normalizeIdArray(query?.technology_ids),
+    skill_category_ids: normalizeIdArray(query?.skill_category_ids),
     posted_date_from: normalizeValue(query?.posted_date_from),
     posted_date_to: normalizeValue(query?.posted_date_to),
     experience_years_from: normalizeNumericString(query?.experience_years_from),
     experience_years_to: normalizeNumericString(query?.experience_years_to),
+    salary_min: normalizeNumericString(query?.salary_min),
+    salary_max: normalizeNumericString(query?.salary_max),
   };
+}
+
+function queryValuesAreEqual(left, right) {
+  return Array.isArray(left) || Array.isArray(right)
+    ? JSON.stringify(left || []) === JSON.stringify(right || [])
+    : left === right;
 }
 
 export function queriesAreEqual(left, right) {
   const normalizedLeft = normalizeQueryForSubmit(left || {});
   const normalizedRight = normalizeQueryForSubmit(right || {});
 
-  return Object.keys(EMPTY_QUERY).every((key) => {
-    if (Array.isArray(normalizedLeft[key]) || Array.isArray(normalizedRight[key])) {
-      return JSON.stringify(normalizedLeft[key] || []) === JSON.stringify(normalizedRight[key] || []);
-    }
-    return normalizedLeft[key] === normalizedRight[key];
-  });
+  return Object.keys(EMPTY_QUERY).every(key => (
+    queryValuesAreEqual(normalizedLeft[key], normalizedRight[key])
+  ));
 }
 
 export function countPendingQueryChanges(appliedQuery, draftQuery) {
   const applied = normalizeQueryForSubmit(appliedQuery || {});
   const draft = normalizeQueryForSubmit(draftQuery || {});
-  let count = 0;
+  const changedFields = new Set(Object.keys(EMPTY_QUERY).filter(key => (
+    !queryValuesAreEqual(applied[key], draft[key])
+  )));
 
-  if (applied.search_query !== draft.search_query) {
-    count += 1;
-  }
-  if (applied.employment_type !== draft.employment_type) {
-    count += 1;
-  }
-  if (JSON.stringify(applied.subcategory_ids) !== JSON.stringify(draft.subcategory_ids)) {
-    count += 1;
-  }
-  if (applied.industry !== draft.industry) {
-    count += 1;
-  }
-  if (
-    applied.posted_date_from !== draft.posted_date_from ||
-    applied.posted_date_to !== draft.posted_date_to
-  ) {
-    count += 1;
+  // Each range is one logical change, including zero-valued endpoints.
+  for (const [from, to] of [
+    ['posted_date_from', 'posted_date_to'],
+    ['experience_years_from', 'experience_years_to'],
+    ['salary_min', 'salary_max'],
+  ]) {
+    if (changedFields.has(from) && changedFields.has(to)) changedFields.delete(to);
   }
 
-  if (
-    applied.experience_years_from !== draft.experience_years_from ||
-    applied.experience_years_to !== draft.experience_years_to
-  ) {
-    // Treat the experience range as one logical change, similar to the posting window.
-    count += 1;
-  }
-
-  return count;
+  return changedFields.size;
 }
 
 export function getDatePresetForQuery(query) {
@@ -228,32 +240,60 @@ export function getDatePresetRange(preset, referenceDate = new Date()) {
   };
 }
 
-export function getDateValidationError(query) {
+export function getDateValidationDetails(query) {
   const normalized = normalizeQueryForSubmit(query || {});
+
+  const invalidDateFields = ['posted_date_from', 'posted_date_to'].filter(field => (
+    normalized[field] && !parseCalendarDate(normalized[field])
+  ));
+  if (invalidDateFields.length > 0) {
+    return {
+      message: `Posting dates must be valid calendar dates from ${MIN_CALENDAR_DATE} to ${MAX_CALENDAR_DATE}.`,
+      fields: invalidDateFields,
+    };
+  }
 
   if (
     normalized.posted_date_from &&
     normalized.posted_date_to &&
     normalized.posted_date_from > normalized.posted_date_to
   ) {
-    return 'Date from must be on or before date to.';
+    return {
+      message: 'Date from must be on or before date to.',
+      fields: ['posted_date_from', 'posted_date_to'],
+    };
+  }
+
+  const invalidExperienceFields = [
+    normalized.experience_years_from && !isNonNegativeIntegerString(normalized.experience_years_from)
+      ? 'experience_years_from' : null,
+    normalized.experience_years_to && !isNonNegativeIntegerString(normalized.experience_years_to)
+      ? 'experience_years_to' : null,
+  ].filter(Boolean);
+  if (invalidExperienceFields.length > 0) {
+    return {
+      message: 'Experience filters must use whole numbers greater than or equal to 0.',
+      fields: invalidExperienceFields,
+    };
   }
 
   if (
-    (normalized.experience_years_from && !isNonNegativeIntegerString(normalized.experience_years_from)) ||
-    (normalized.experience_years_to && !isNonNegativeIntegerString(normalized.experience_years_to))
+    normalized.experience_years_from && normalized.experience_years_to
   ) {
-    return 'Experience filters must use whole numbers greater than or equal to 0.';
-  }
-
-  if (normalized.experience_years_from && normalized.experience_years_to) {
     const fromYears = Number(normalized.experience_years_from);
     const toYears = Number(normalized.experience_years_to);
 
     if (Number.isFinite(fromYears) && Number.isFinite(toYears) && fromYears > toYears) {
-      return 'Experience from must be on or before experience to.';
+      return {
+        message: 'Experience from must be on or before experience to.',
+        fields: ['experience_years_from', 'experience_years_to'],
+      };
     }
   }
 
-  return '';
+  return { message: '', fields: [] };
+}
+
+export function getDateValidationError(query) {
+  return getDateValidationDetails(query).message;
 }

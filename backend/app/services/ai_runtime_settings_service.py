@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 from typing import Any, Optional
 from urllib.parse import urlparse
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import (
@@ -16,10 +17,14 @@ from app.config import (
 )
 from app.database import SessionLocal
 from app.models.app_runtime_settings import AppRuntimeSettings
+from app.services.ai_provider_catalog import CUSTOM_API_FORMAT_OPTIONS
 from app.utils.time import utc_now
 
 RUNTIME_SCOPES = ("jobs", "companies")
 PROFILE_TEST_STATUSES = ("untested", "passed", "failed")
+CUSTOM_API_FORMAT_VALUES = {
+    str(option["value"]) for option in CUSTOM_API_FORMAT_OPTIONS
+}
 SECRET_FIELD_NAMES = {
     "anthropic_api_key",
     "gemini_api_key",
@@ -39,7 +44,12 @@ URL_FIELD_NAMES = {
 PROVIDER_REQUIRED_FIELDS = {
     "anthropic": ("anthropic_api_key", "anthropic_model"),
     "claude": ("anthropic_api_key", "anthropic_model"),
-    "custom": ("custom_api_key", "custom_model", "custom_base_url", "custom_api_format"),
+    "custom": (
+        "custom_api_key",
+        "custom_model",
+        "custom_base_url",
+        "custom_api_format",
+    ),
     "gemini": ("gemini_api_key", "gemini_model"),
     "zhipu": ("zhipu_api_key",),
     "mock": tuple(),
@@ -48,6 +58,7 @@ PERSISTED_FIELD_NAMES = (
     "llm_provider",
     "company_llm_provider",
     "ai_enrichment_run_concurrency",
+    "company_ai_enrichment_run_concurrency",
     "anthropic_api_key",
     "anthropic_model",
     "anthropic_base_url",
@@ -84,6 +95,11 @@ PERSISTED_FIELD_NAMES = (
     "companies_last_test_latency_ms",
     "companies_last_test_fingerprint",
     "companies_last_successful_test_fingerprint",
+    "companies_web_search_last_test_status",
+    "companies_web_search_last_tested_at",
+    "companies_web_search_last_test_error",
+    "companies_web_search_last_test_latency_ms",
+    "companies_web_search_last_test_fingerprint",
 )
 PROFILE_FIELD_NAME_MAP = {
     "jobs": {
@@ -168,6 +184,13 @@ class ProfileRuntimeMetadata:
     last_successful_test_fingerprint: Optional[str]
     requires_test: bool
     is_ready: bool
+    web_search_last_test_status: str
+    web_search_last_tested_at: Optional[str]
+    web_search_last_test_error: Optional[str]
+    web_search_last_test_latency_ms: Optional[int]
+    web_search_last_test_fingerprint: Optional[str]
+    web_search_available: bool
+    web_search_reason: Optional[str]
 
 
 @dataclass(frozen=True)
@@ -210,11 +233,28 @@ class AIRuntimeSettingsService:
         self.db = db
 
     def get_or_create(self) -> AppRuntimeSettings:
-        row = self.db.query(AppRuntimeSettings).filter(AppRuntimeSettings.id == 1).one_or_none()
+        row = (
+            self.db.query(AppRuntimeSettings)
+            .filter(AppRuntimeSettings.id == 1)
+            .one_or_none()
+        )
         if row is None:
-            row = AppRuntimeSettings(id=1)
-            self.db.add(row)
-            self.db.flush()
+            # Establish the savepoint before recovery so a pre-savepoint flush
+            # failure remains the caller's error, not an initialization race.
+            savepoint = self.db.begin_nested()
+            try:
+                with savepoint:
+                    row = AppRuntimeSettings(id=1)
+                    self.db.add(row)
+                    self.db.flush()
+            except IntegrityError:
+                row = (
+                    self.db.query(AppRuntimeSettings)
+                    .filter(AppRuntimeSettings.id == 1)
+                    .one_or_none()
+                )
+                if row is None:
+                    raise
         return row
 
     def update_settings(self, payload: dict[str, Any]) -> AppRuntimeSettings:
@@ -252,19 +292,69 @@ class AIRuntimeSettingsService:
         values = self._row_values(row)
         effective = self._build_effective_settings(values, scope)
         test_fields = PROFILE_TEST_FIELD_MAP[scope]
-        configured_provider = (effective.llm_provider or None)
+        configured_provider = effective.llm_provider or None
         config_fingerprint = self.build_config_fingerprint(scope, values)
         last_status = values.get(test_fields["status"]) or "untested"
         last_successful = values.get(test_fields["success_fingerprint"])
-        requires_test = bool(configured_provider) and config_fingerprint != last_successful
-        is_ready = bool(configured_provider) and not requires_test and last_status == "passed"
+        requires_test = (
+            bool(configured_provider) and config_fingerprint != last_successful
+        )
+        is_ready = (
+            bool(configured_provider) and not requires_test and last_status == "passed"
+        )
         tested_at = values.get(test_fields["tested_at"])
+        web_search_status = "not_applicable"
+        web_search_tested_at = None
+        web_search_error = None
+        web_search_latency_ms = None
+        web_search_fingerprint = None
+        web_search_available = False
+        web_search_reason: Optional[
+            str
+        ] = "Web Search is available only for Company Enrichment."
+        if scope == "companies":
+            web_search_status = (
+                values.get("companies_web_search_last_test_status") or "untested"
+            )
+            raw_web_search_tested_at = values.get("companies_web_search_last_tested_at")
+            web_search_tested_at = (
+                raw_web_search_tested_at.isoformat()
+                if raw_web_search_tested_at
+                else None
+            )
+            web_search_error = values.get("companies_web_search_last_test_error")
+            web_search_latency_ms = values.get(
+                "companies_web_search_last_test_latency_ms"
+            )
+            web_search_fingerprint = values.get(
+                "companies_web_search_last_test_fingerprint"
+            )
+            fingerprint_matches = bool(
+                config_fingerprint and web_search_fingerprint == config_fingerprint
+            )
+            web_search_available = bool(
+                is_ready and web_search_status == "passed" and fingerprint_matches
+            )
+            if web_search_available:
+                web_search_reason = None
+            elif not is_ready:
+                web_search_reason = "Test the Company profile successfully first."
+            elif not fingerprint_matches:
+                web_search_reason = (
+                    "Test the current Company profile to verify Web Search support."
+                )
+            else:
+                web_search_reason = web_search_error or (
+                    "The configured Company provider did not pass the Web Search probe."
+                )
 
         return ProfileRuntimeMetadata(
             scope=scope,
             configured_provider=configured_provider,
             config_fingerprint=config_fingerprint,
-            last_test_status=last_status if last_status in PROFILE_TEST_STATUSES else "untested",
+            last_test_status=last_status
+            if last_status in PROFILE_TEST_STATUSES
+            else "untested",
             last_tested_at=tested_at.isoformat() if tested_at else None,
             last_test_error=values.get(test_fields["error"]),
             last_test_provider=values.get(test_fields["provider"]),
@@ -274,13 +364,26 @@ class AIRuntimeSettingsService:
             last_successful_test_fingerprint=last_successful,
             requires_test=requires_test,
             is_ready=is_ready,
+            web_search_last_test_status=web_search_status,
+            web_search_last_tested_at=web_search_tested_at,
+            web_search_last_test_error=web_search_error,
+            web_search_last_test_latency_ms=web_search_latency_ms,
+            web_search_last_test_fingerprint=web_search_fingerprint,
+            web_search_available=web_search_available,
+            web_search_reason=web_search_reason,
         )
 
     def ensure_profile_runtime_ready(self, scope: str) -> EffectiveAIRuntimeSettings:
-        effective = self.get_effective_settings(scope)
-        metadata = self.get_profile_runtime_metadata(scope)
+        self._ensure_valid_scope(scope)
+        row = self.get_or_create()
+        effective = self._build_effective_settings(self._row_values(row), scope)
+        metadata = self.get_profile_runtime_metadata(scope, row)
         if not metadata.configured_provider:
-            raise ProfileRuntimeNotReadyError(scope, f"{scope} profile is not configured", code="profile_not_configured")
+            raise ProfileRuntimeNotReadyError(
+                scope,
+                f"{scope} profile is not configured",
+                code="profile_not_configured",
+            )
         if metadata.requires_test:
             raise ProfileRuntimeNotReadyError(
                 scope,
@@ -304,7 +407,11 @@ class AIRuntimeSettingsService:
         provider = (effective.llm_provider or "").strip().lower()
         spec = PROVIDER_REGISTRY.get(provider)
         if spec is None:
-            raise LLMProfileNotReadyError(scope, f"Unsupported LLM provider: {provider}", code="unsupported_provider")
+            raise LLMProfileNotReadyError(
+                scope,
+                f"Unsupported LLM provider: {provider}",
+                code="unsupported_provider",
+            )
         missing = [
             field_name
             for field_name in PROVIDER_REQUIRED_FIELDS.get(provider, tuple())
@@ -350,6 +457,28 @@ class AIRuntimeSettingsService:
         self.db.refresh(row)
         return row
 
+    def record_company_web_search_test_result(
+        self,
+        *,
+        status: str,
+        latency_ms: Optional[int],
+        config_fingerprint: Optional[str],
+        error_message: Optional[str],
+    ) -> AppRuntimeSettings:
+        if status not in {"passed", "failed", "unsupported"}:
+            raise ValueError(f"Unsupported Web Search test status '{status}'")
+
+        row = self.get_or_create()
+        row.companies_web_search_last_test_status = status
+        row.companies_web_search_last_tested_at = utc_now()
+        row.companies_web_search_last_test_error = error_message
+        row.companies_web_search_last_test_latency_ms = latency_ms
+        row.companies_web_search_last_test_fingerprint = config_fingerprint
+        self.db.add(row)
+        self.db.flush()
+        self.db.refresh(row)
+        return row
+
     def serialize_persisted_config(
         self,
         row: Optional[AppRuntimeSettings] = None,
@@ -360,6 +489,9 @@ class AIRuntimeSettingsService:
             "llm_provider": values["llm_provider"],
             "company_llm_provider": values["company_llm_provider"],
             "ai_enrichment_run_concurrency": values["ai_enrichment_run_concurrency"],
+            "company_ai_enrichment_run_concurrency": values[
+                "company_ai_enrichment_run_concurrency"
+            ],
             "anthropic": {
                 "model": values["anthropic_model"],
                 "base_url": values["anthropic_base_url"],
@@ -384,7 +516,9 @@ class AIRuntimeSettingsService:
             },
             "company_anthropic": {
                 "has_api_key": bool(values["company_anthropic_api_key"]),
-                "api_key_preview": self._mask_secret(values["company_anthropic_api_key"]),
+                "api_key_preview": self._mask_secret(
+                    values["company_anthropic_api_key"]
+                ),
                 "model": values["company_anthropic_model"],
                 "base_url": values["company_anthropic_base_url"],
             },
@@ -412,7 +546,10 @@ class AIRuntimeSettingsService:
         return {
             "llm_provider": job_effective.llm_provider,
             "company_llm_provider": company_effective.llm_provider,
-            "ai_enrichment_run_concurrency": self.get_effective_concurrency(),
+            "ai_enrichment_run_concurrency": self.get_effective_concurrency("jobs"),
+            "company_ai_enrichment_run_concurrency": self.get_effective_concurrency(
+                "companies"
+            ),
             "anthropic": {
                 "model": job_effective.anthropic_model,
                 "base_url": job_effective.anthropic_base_url,
@@ -433,7 +570,9 @@ class AIRuntimeSettingsService:
             },
             "company_anthropic": {
                 "has_api_key": bool(company_effective.anthropic_api_key),
-                "api_key_preview": self._mask_secret(company_effective.anthropic_api_key),
+                "api_key_preview": self._mask_secret(
+                    company_effective.anthropic_api_key
+                ),
                 "model": company_effective.anthropic_model,
                 "base_url": company_effective.anthropic_base_url,
             },
@@ -455,18 +594,35 @@ class AIRuntimeSettingsService:
             },
         }
 
-    def get_effective_concurrency(self) -> int:
+    def get_effective_concurrency(self, scope: str = "jobs") -> int:
+        self._ensure_valid_scope(scope)
         row = self.get_or_create()
-        candidate = getattr(row, "ai_enrichment_run_concurrency", None)
-        if candidate is None:
-            candidate = getattr(settings, "ai_enrichment_run_concurrency", None)
+        if scope == "companies":
+            candidate = getattr(row, "company_ai_enrichment_run_concurrency", None)
+            if candidate is None:
+                candidate = getattr(
+                    settings, "company_ai_enrichment_run_concurrency", None
+                )
+            if candidate is None:
+                candidate = getattr(row, "ai_enrichment_run_concurrency", None)
+            if candidate is None:
+                candidate = getattr(settings, "ai_enrichment_run_concurrency", None)
+        else:
+            candidate = getattr(row, "ai_enrichment_run_concurrency", None)
+            if candidate is None:
+                candidate = getattr(settings, "ai_enrichment_run_concurrency", None)
         try:
-            value = int(candidate)
+            value = int(candidate if candidate is not None else 0)
         except (TypeError, ValueError):
             value = AI_ENRICHMENT_RUN_CONCURRENCY_MIN
-        return max(AI_ENRICHMENT_RUN_CONCURRENCY_MIN, min(value, AI_ENRICHMENT_RUN_CONCURRENCY_MAX))
+        return max(
+            AI_ENRICHMENT_RUN_CONCURRENCY_MIN,
+            min(value, AI_ENRICHMENT_RUN_CONCURRENCY_MAX),
+        )
 
-    def build_config_fingerprint(self, scope: str, values: dict[str, Any]) -> Optional[str]:
+    def build_config_fingerprint(
+        self, scope: str, values: dict[str, Any]
+    ) -> Optional[str]:
         self._ensure_valid_scope(scope)
         effective = self._build_effective_settings(values, scope)
         provider = (effective.llm_provider or "").strip().lower()
@@ -476,21 +632,35 @@ class AIRuntimeSettingsService:
         payload = {
             "scope": scope,
             "llm_provider": provider,
-            "anthropic_api_key": self._normalize_secret_value(effective.anthropic_api_key),
-            "anthropic_model": self._normalize_optional_string(effective.anthropic_model),
-            "anthropic_base_url": self._normalize_optional_string(effective.anthropic_base_url),
+            "anthropic_api_key": self._normalize_secret_value(
+                effective.anthropic_api_key
+            ),
+            "anthropic_model": self._normalize_optional_string(
+                effective.anthropic_model
+            ),
+            "anthropic_base_url": self._normalize_optional_string(
+                effective.anthropic_base_url
+            ),
             "gemini_api_key": self._normalize_secret_value(effective.gemini_api_key),
             "gemini_model": self._normalize_optional_string(effective.gemini_model),
             "custom_api_key": self._normalize_secret_value(effective.custom_api_key),
             "custom_model": self._normalize_optional_string(effective.custom_model),
-            "custom_base_url": self._normalize_optional_string(effective.custom_base_url),
-            "custom_api_format": self._normalize_optional_string(effective.custom_api_format),
+            "custom_base_url": self._normalize_optional_string(
+                effective.custom_base_url
+            ),
+            "custom_api_format": self._normalize_optional_string(
+                effective.custom_api_format
+            ),
             "zhipu_api_key": self._normalize_secret_value(effective.zhipu_api_key),
         }
-        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode(
+            "utf-8"
+        )
         return f"{scope}:{hashlib.sha256(encoded).hexdigest()}"
 
-    def draft_profile_values_from_payload(self, scope: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def draft_profile_values_from_payload(
+        self, scope: str, payload: dict[str, Any]
+    ) -> dict[str, Any]:
         self._ensure_valid_scope(scope)
         row = self.get_or_create()
         candidate = self._row_values(row)
@@ -505,11 +675,15 @@ class AIRuntimeSettingsService:
             if effective_field_name not in payload:
                 continue
             if persisted_field_name in SECRET_FIELD_NAMES:
-                normalized_secret = self._normalize_secret_update(payload.get(effective_field_name))
+                normalized_secret = self._normalize_secret_update(
+                    payload.get(effective_field_name)
+                )
                 if normalized_secret is not None:
                     candidate[persisted_field_name] = normalized_secret
                 continue
-            candidate[persisted_field_name] = self._normalize_optional_string(payload.get(effective_field_name))
+            candidate[persisted_field_name] = self._normalize_optional_string(
+                payload.get(effective_field_name)
+            )
 
         return candidate
 
@@ -531,44 +705,74 @@ class AIRuntimeSettingsService:
                     candidate[field_name] = normalized_secret
                 continue
 
-            if field_name == "ai_enrichment_run_concurrency":
+            if field_name in {
+                "ai_enrichment_run_concurrency",
+                "company_ai_enrichment_run_concurrency",
+            }:
                 candidate[field_name] = value
                 continue
 
-            candidate[field_name] = value if field_name.endswith("_tested_at") else self._normalize_optional_string(value)
+            candidate[field_name] = (
+                value
+                if field_name.endswith("_tested_at")
+                else self._normalize_optional_string(value)
+            )
 
         return candidate
 
     def _validate_candidate(self, candidate: dict[str, Any]) -> None:
         errors: list[dict[str, Any]] = []
 
-        concurrency_value = candidate.get("ai_enrichment_run_concurrency")
-        effective_concurrency = concurrency_value
-        if effective_concurrency is None:
-            effective_concurrency = getattr(settings, "ai_enrichment_run_concurrency", None)
-        try:
-            effective_concurrency = int(effective_concurrency)
-        except (TypeError, ValueError):
-            effective_concurrency = None
+        concurrency_specs = (
+            (
+                "ai_enrichment_run_concurrency",
+                getattr(settings, "ai_enrichment_run_concurrency", None),
+            ),
+            (
+                "company_ai_enrichment_run_concurrency",
+                (
+                    candidate.get("ai_enrichment_run_concurrency")
+                    if candidate.get("ai_enrichment_run_concurrency") is not None
+                    else getattr(
+                        settings, "company_ai_enrichment_run_concurrency", None
+                    )
+                    if getattr(settings, "company_ai_enrichment_run_concurrency", None)
+                    is not None
+                    else getattr(settings, "ai_enrichment_run_concurrency", None)
+                ),
+            ),
+        )
+        for field_name, fallback_value in concurrency_specs:
+            raw_concurrency = candidate.get(field_name)
+            if raw_concurrency is None:
+                raw_concurrency = fallback_value
+            try:
+                effective_concurrency: Optional[int] = int(
+                    raw_concurrency if raw_concurrency is not None else 0
+                )
+            except (TypeError, ValueError):
+                effective_concurrency = None
 
-        if (
-            effective_concurrency is None
-            or effective_concurrency < AI_ENRICHMENT_RUN_CONCURRENCY_MIN
-            or effective_concurrency > AI_ENRICHMENT_RUN_CONCURRENCY_MAX
-        ):
-            errors.append(
-                {
-                    "loc": ["ai_enrichment_run_concurrency"],
-                    "msg": (
-                        f"Concurrency must be between "
-                        f"{AI_ENRICHMENT_RUN_CONCURRENCY_MIN} and {AI_ENRICHMENT_RUN_CONCURRENCY_MAX}"
-                    ),
-                    "type": "value_error.concurrency",
-                }
-            )
+            if (
+                effective_concurrency is None
+                or effective_concurrency < AI_ENRICHMENT_RUN_CONCURRENCY_MIN
+                or effective_concurrency > AI_ENRICHMENT_RUN_CONCURRENCY_MAX
+            ):
+                errors.append(
+                    {
+                        "loc": [field_name],
+                        "msg": (
+                            f"Concurrency must be between "
+                            f"{AI_ENRICHMENT_RUN_CONCURRENCY_MIN} and {AI_ENRICHMENT_RUN_CONCURRENCY_MAX}"
+                        ),
+                        "type": "value_error.concurrency",
+                    }
+                )
 
         for field_name in URL_FIELD_NAMES:
-            if candidate.get(field_name) and not self._is_valid_url(candidate[field_name]):
+            if candidate.get(field_name) and not self._is_valid_url(
+                candidate[field_name]
+            ):
                 errors.append(
                     {
                         "loc": [field_name],
@@ -583,7 +787,9 @@ class AIRuntimeSettingsService:
         if errors:
             raise RuntimeSettingsValidationError(errors)
 
-    def _validate_profile(self, candidate: dict[str, Any], scope: str) -> list[dict[str, Any]]:
+    def _validate_profile(
+        self, candidate: dict[str, Any], scope: str
+    ) -> list[dict[str, Any]]:
         effective = self._build_effective_settings(candidate, scope)
         provider = (effective.llm_provider or "").strip().lower()
         provider_field = "llm_provider" if scope == "jobs" else "company_llm_provider"
@@ -613,6 +819,21 @@ class AIRuntimeSettingsService:
                     }
                 )
 
+        if (
+            provider == "custom"
+            and effective.custom_api_format not in CUSTOM_API_FORMAT_VALUES
+        ):
+            errors.append(
+                {
+                    "loc": [self._validation_loc_for_field(scope, "custom_api_format")],
+                    "msg": (
+                        "Unsupported custom API format "
+                        f"'{effective.custom_api_format}'"
+                    ),
+                    "type": "value_error.custom_api_format",
+                }
+            )
+
         return errors
 
     def _build_effective_settings(
@@ -622,27 +843,55 @@ class AIRuntimeSettingsService:
     ) -> EffectiveAIRuntimeSettings:
         self._ensure_valid_scope(scope)
         field_map = PROFILE_FIELD_NAME_MAP[scope]
-        provider = self._normalize_optional_string(persisted_values.get(field_map["llm_provider"]))
+        provider = self._normalize_optional_string(
+            persisted_values.get(field_map["llm_provider"])
+        )
 
         return EffectiveAIRuntimeSettings(
             llm_provider=(provider.lower() if provider else None),
-            ai_enrichment_run_concurrency=self.get_effective_concurrency(),
-            anthropic_api_key=self._normalize_optional_string(persisted_values.get(field_map["anthropic_api_key"])),
-            anthropic_model=self._normalize_optional_string(persisted_values.get(field_map["anthropic_model"])),
-            anthropic_base_url=self._normalize_optional_string(persisted_values.get(field_map["anthropic_base_url"])),
-            gemini_api_key=self._normalize_optional_string(persisted_values.get(field_map["gemini_api_key"])),
-            gemini_model=self._normalize_optional_string(persisted_values.get(field_map["gemini_model"])),
-            custom_api_key=self._normalize_optional_string(persisted_values.get(field_map["custom_api_key"])),
-            custom_model=self._normalize_optional_string(persisted_values.get(field_map["custom_model"])),
-            custom_base_url=self._normalize_optional_string(persisted_values.get(field_map["custom_base_url"])),
-            custom_api_format=self._normalize_optional_string(persisted_values.get(field_map["custom_api_format"])),
-            zhipu_api_key=self._normalize_optional_string(persisted_values.get(field_map["zhipu_api_key"])),
+            ai_enrichment_run_concurrency=self.get_effective_concurrency(scope),
+            anthropic_api_key=self._normalize_optional_string(
+                persisted_values.get(field_map["anthropic_api_key"])
+            ),
+            anthropic_model=self._normalize_optional_string(
+                persisted_values.get(field_map["anthropic_model"])
+            ),
+            anthropic_base_url=self._normalize_optional_string(
+                persisted_values.get(field_map["anthropic_base_url"])
+            ),
+            gemini_api_key=self._normalize_optional_string(
+                persisted_values.get(field_map["gemini_api_key"])
+            ),
+            gemini_model=self._normalize_optional_string(
+                persisted_values.get(field_map["gemini_model"])
+            ),
+            custom_api_key=self._normalize_optional_string(
+                persisted_values.get(field_map["custom_api_key"])
+            ),
+            custom_model=self._normalize_optional_string(
+                persisted_values.get(field_map["custom_model"])
+            ),
+            custom_base_url=self._normalize_optional_string(
+                persisted_values.get(field_map["custom_base_url"])
+            ),
+            custom_api_format=self._normalize_optional_string(
+                persisted_values.get(field_map["custom_api_format"])
+            ),
+            zhipu_api_key=self._normalize_optional_string(
+                persisted_values.get(field_map["zhipu_api_key"])
+            ),
         )
 
-    def _validate_effective_settings(self, scope: str, effective: EffectiveAIRuntimeSettings) -> None:
+    def _validate_effective_settings(
+        self, scope: str, effective: EffectiveAIRuntimeSettings
+    ) -> None:
         provider = (effective.llm_provider or "").strip().lower()
         if not provider:
-            raise ProfileRuntimeNotReadyError(scope, f"{scope} profile is not configured", code="profile_not_configured")
+            raise ProfileRuntimeNotReadyError(
+                scope,
+                f"{scope} profile is not configured",
+                code="profile_not_configured",
+            )
         if provider not in SUPPORTED_LLM_PROVIDERS:
             raise ProfileRuntimeNotReadyError(
                 scope,
@@ -661,6 +910,18 @@ class AIRuntimeSettingsService:
                 f"{scope} profile is missing required settings: {', '.join(missing)}",
                 code="profile_missing_settings",
             )
+        if (
+            provider == "custom"
+            and effective.custom_api_format not in CUSTOM_API_FORMAT_VALUES
+        ):
+            raise ProfileRuntimeNotReadyError(
+                scope,
+                (
+                    f"{scope} profile has unsupported custom API format "
+                    f"'{effective.custom_api_format}'"
+                ),
+                code="profile_invalid_custom_api_format",
+            )
 
     @staticmethod
     def _validation_loc_for_field(scope: str, field_name: str) -> str:
@@ -672,7 +933,9 @@ class AIRuntimeSettingsService:
 
     @staticmethod
     def _row_values(row: AppRuntimeSettings) -> dict[str, Any]:
-        return {field_name: getattr(row, field_name) for field_name in PERSISTED_FIELD_NAMES}
+        return {
+            field_name: getattr(row, field_name) for field_name in PERSISTED_FIELD_NAMES
+        }
 
     @staticmethod
     def _normalize_secret_update(value: Any) -> Optional[str]:

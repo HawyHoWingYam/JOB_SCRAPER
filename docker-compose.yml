@@ -5,9 +5,9 @@ services:
     environment:
       POSTGRES_DB: jobsdb
       POSTGRES_USER: admin
-      POSTGRES_PASSWORD: dev_password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev_password}
     ports:
-      - "5433:5432"
+      - "127.0.0.1:5433:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./database/init:/docker-entrypoint-initdb.d
@@ -23,7 +23,7 @@ services:
     image: redis:7-alpine
     container_name: redis-mq
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     command: redis-server --appendonly yes
@@ -35,20 +35,38 @@ services:
     networks:
       - jobsdb-network
 
+  db-bootstrap:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.worker
+    command: python /app/scripts/bootstrap_db.py
+    environment:
+      DATABASE_URL: postgresql://admin:${POSTGRES_PASSWORD:-dev_password}@postgres-db:5432/jobsdb
+    depends_on:
+      postgres-db:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - jobsdb-network
+
   backend-api:
     build:
       context: ./backend
       dockerfile: Dockerfile.dev
     container_name: backend-api
+    command: python -m app.main
     ports:
-      - "8000:8000"
-      - "5678:5678"
+      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:5678:5678"
     volumes:
       - ./backend:/app
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     environment:
-      DATABASE_URL: postgresql://admin:dev_password@postgres-db:5432/jobsdb
+      DATABASE_URL: postgresql://admin:${POSTGRES_PASSWORD:-dev_password}@postgres-db:5432/jobsdb
       REDIS_URL: redis://redis-mq:6379/0
       RETRIEVAL_API_URL: http://retrieval-api:8000
+      RECOMMENDATION_API_URL: http://recommendation-api:8000
       CUSTOM_API_KEY: ${CUSTOM_API_KEY:-}
       CUSTOM_BASE_URL: ${CUSTOM_BASE_URL:-https://api.deepseek.com/anthropic}
       CUSTOM_API_FORMAT: ${CUSTOM_API_FORMAT:-anthropic}
@@ -62,14 +80,22 @@ services:
       LLM_PROVIDER: ${LLM_PROVIDER:-custom}
       GOOGLE_API_KEY: ${GOOGLE_API_KEY:-}
       GOOGLE_CSE_ID: ${GOOGLE_CSE_ID:-}
+      JOBSDB_HEADED_BROWSER_CHANNEL: ${JOBSDB_HEADED_BROWSER_CHANNEL:-chromium}
+      JOBSDB_HEADED_BROWSER_USER_DATA_DIR: ${JOBSDB_HEADED_BROWSER_USER_DATA_DIR:-/app/.host_browser_profiles/chromium}
+      OFFERTODAY_HEADED_BROWSER_CHANNEL: ${OFFERTODAY_HEADED_BROWSER_CHANNEL:-chromium}
+      MANUAL_ACTION_CDP_HOST: ${MANUAL_ACTION_CDP_HOST:-host.docker.internal}
       DEBUG: "true"
+      UVICORN_RELOAD: "false"
       LOG_LEVEL: INFO
-      CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+      CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174,http://localhost:3000,http://127.0.0.1:3000
+      SCRAPYD_URL: http://scrapyd:6800
     depends_on:
       postgres-db:
         condition: service_healthy
       redis-mq:
         condition: service_healthy
+      db-bootstrap:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
@@ -84,8 +110,9 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile.worker
+    command: python -m app.workers.run_scheduler_worker
     environment:
-      DATABASE_URL: postgresql://admin:dev_password@postgres-db:5432/jobsdb
+      DATABASE_URL: postgresql://admin:${POSTGRES_PASSWORD:-dev_password}@postgres-db:5432/jobsdb
       REDIS_URL: redis://redis-mq:6379/0
       WORKER_NAME: scheduler-worker
     depends_on:
@@ -93,25 +120,8 @@ services:
         condition: service_healthy
       redis-mq:
         condition: service_healthy
-    networks:
-      - jobsdb-network
-
-  crawl-worker:
-    profiles:
-      - workers
-    build:
-      context: ./backend
-      dockerfile: Dockerfile.worker
-    command: python -m app.workers.run_crawl_worker
-    environment:
-      DATABASE_URL: postgresql://admin:dev_password@postgres-db:5432/jobsdb
-      REDIS_URL: redis://redis-mq:6379/0
-      WORKER_NAME: crawl-worker
-    depends_on:
-      postgres-db:
-        condition: service_healthy
-      redis-mq:
-        condition: service_healthy
+      db-bootstrap:
+        condition: service_completed_successfully
     networks:
       - jobsdb-network
 
@@ -123,7 +133,7 @@ services:
       dockerfile: Dockerfile.worker
     command: python -m app.workers.run_ingest_worker
     environment:
-      DATABASE_URL: postgresql://admin:dev_password@postgres-db:5432/jobsdb
+      DATABASE_URL: postgresql://admin:${POSTGRES_PASSWORD:-dev_password}@postgres-db:5432/jobsdb
       REDIS_URL: redis://redis-mq:6379/0
       WORKER_NAME: ingest-worker
     depends_on:
@@ -131,6 +141,8 @@ services:
         condition: service_healthy
       redis-mq:
         condition: service_healthy
+      db-bootstrap:
+        condition: service_completed_successfully
     networks:
       - jobsdb-network
 
@@ -142,14 +154,27 @@ services:
       dockerfile: Dockerfile.worker
     command: python -m app.workers.run_enrichment_worker
     environment:
-      DATABASE_URL: postgresql://admin:dev_password@postgres-db:5432/jobsdb
+      DATABASE_URL: postgresql://admin:${POSTGRES_PASSWORD:-dev_password}@postgres-db:5432/jobsdb
       REDIS_URL: redis://redis-mq:6379/0
       WORKER_NAME: enrichment-worker
+      CUSTOM_API_KEY: ${CUSTOM_API_KEY:-}
+      CUSTOM_BASE_URL: ${CUSTOM_BASE_URL:-https://api.deepseek.com/anthropic}
+      CUSTOM_API_FORMAT: ${CUSTOM_API_FORMAT:-anthropic}
+      CUSTOM_MODEL: ${CUSTOM_MODEL:-deepseek-v4-flash}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.5-flash}
+      ZHIPU_API_KEY: ${ZHIPU_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      ANTHROPIC_MODEL: ${ANTHROPIC_MODEL:-claude-sonnet-4-5}
+      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:-}
+      LLM_PROVIDER: ${LLM_PROVIDER:-custom}
     depends_on:
       postgres-db:
         condition: service_healthy
       redis-mq:
         condition: service_healthy
+      db-bootstrap:
+        condition: service_completed_successfully
     networks:
       - jobsdb-network
 
@@ -161,7 +186,7 @@ services:
       dockerfile: Dockerfile.ml
     command: python -m app.workers.run_embedding_worker
     environment:
-      DATABASE_URL: postgresql://admin:dev_password@postgres-db:5432/jobsdb
+      DATABASE_URL: postgresql://admin:${POSTGRES_PASSWORD:-dev_password}@postgres-db:5432/jobsdb
       REDIS_URL: redis://redis-mq:6379/0
       WORKER_NAME: embedding-worker
     depends_on:
@@ -169,6 +194,8 @@ services:
         condition: service_healthy
       redis-mq:
         condition: service_healthy
+      db-bootstrap:
+        condition: service_completed_successfully
     networks:
       - jobsdb-network
 
@@ -178,16 +205,19 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile.ml
-    command: uvicorn app.retrieval_main:app --host 0.0.0.0 --port 8000
+    command: python -m app.retrieval_main
     environment:
-      DATABASE_URL: postgresql://admin:dev_password@postgres-db:5432/jobsdb
+      DATABASE_URL: postgresql://admin:${POSTGRES_PASSWORD:-dev_password}@postgres-db:5432/jobsdb
       REDIS_URL: redis://redis-mq:6379/0
       WORKER_NAME: retrieval-api
+      UVICORN_RELOAD: "false"
     depends_on:
       postgres-db:
         condition: service_healthy
       redis-mq:
         condition: service_healthy
+      db-bootstrap:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
@@ -202,15 +232,43 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile.worker
+    command: python -m app.recommendation_main
     environment:
-      DATABASE_URL: postgresql://admin:dev_password@postgres-db:5432/jobsdb
+      DATABASE_URL: postgresql://admin:${POSTGRES_PASSWORD:-dev_password}@postgres-db:5432/jobsdb
       REDIS_URL: redis://redis-mq:6379/0
       WORKER_NAME: recommendation-api
+      UVICORN_RELOAD: "false"
     depends_on:
       postgres-db:
         condition: service_healthy
       redis-mq:
         condition: service_healthy
+      db-bootstrap:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - jobsdb-network
+
+  scrapyd:
+    build:
+      context: ./backend/scrapy_project
+      dockerfile: Dockerfile.scrapyd
+    container_name: scrapyd
+    ports:
+      - "127.0.0.1:6800:6800"
+    volumes:
+      - scrapyd_data:/var/lib/scrapyd
+    environment:
+      SCRAPYD_PROJECT: job_scraper_spiders
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:6800/daemonstatus.json')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     networks:
       - jobsdb-network
 
@@ -220,7 +278,7 @@ services:
       dockerfile: Dockerfile.dev
     container_name: frontend-ui
     ports:
-      - "5173:5173"
+      - "127.0.0.1:3000:5173"
     volumes:
       - ./frontend:/app
       - frontend_node_modules:/app/node_modules
@@ -243,6 +301,7 @@ services:
 volumes:
   pg_data:
   redis_data:
+  scrapyd_data:
   frontend_node_modules:
 
 networks:

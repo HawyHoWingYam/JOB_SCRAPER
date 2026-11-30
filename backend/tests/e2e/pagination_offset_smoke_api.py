@@ -1,0 +1,47 @@
+"""Real public offset boundaries and Browser recovery over owned PostgreSQL."""
+
+from contextlib import asynccontextmanager
+
+from sqlalchemy.engine import make_url
+
+
+def create_app():
+    from app.config import settings
+
+    if not (make_url(settings.database_url).database or "").endswith("_test"):
+        raise RuntimeError("Offset smoke API requires a dedicated *_test database")
+    from app.api.internal_recommendations import get_similar_jobs_internal
+    from app.database import SessionLocal, engine
+    from scripts.bootstrap_db import bootstrap_database
+    from tests.test_pagination_offset_validation import app_for_pages, seed_offsets, snapshot
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        bootstrap_database(db_engine=engine)
+        with SessionLocal() as db:
+            seed_offsets(db)
+            db.commit()
+        try:
+            yield
+        finally:
+            engine.dispose()
+
+    app = app_for_pages()
+    app.router.lifespan_context = lifespan
+    app.add_api_route("/api/jobs/{job_id}/similar", get_similar_jobs_internal, methods=["GET"])
+
+    @app.get("/api/capabilities")
+    def capabilities():
+        return {"search": {"semantic": {"available": False}, "hybrid": {"available": False}},
+                "recommendations": {"similar_jobs": {"available": True}}}
+
+    @app.get("/api/test/offset-state")
+    def state():
+        with SessionLocal() as db:
+            return snapshot(db)
+
+    @app.get("/health")
+    def health():
+        return {"service": "pagination-offset-smoke-api"}
+
+    return app

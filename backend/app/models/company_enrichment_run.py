@@ -1,7 +1,20 @@
 from datetime import datetime
 import uuid
 
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, String, Text, Uuid
+from sqlalchemy import (
+    Boolean,
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    Uuid,
+    desc,
+    false,
+    text,
+)
 from sqlalchemy.orm import relationship
 
 from app.database import Base
@@ -18,6 +31,14 @@ class CompanyEnrichmentRun(Base):
     pending_items = Column(Integer, nullable=False)
     completed_items = Column(Integer, nullable=False, default=0)
     failed_items = Column(Integer, nullable=False, default=0)
+    mode = Column(String(32), nullable=False, default="generate_missing")
+    requested_limit = Column(Integer, nullable=False)
+    web_search_enabled = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=false(),
+    )
     started_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
     current_company_name = Column(String(255), nullable=True)
@@ -28,7 +49,7 @@ class CompanyEnrichmentRun(Base):
         "CompanyEnrichmentRunItem",
         back_populates="run",
         cascade="all, delete-orphan",
-        order_by="CompanyEnrichmentRunItem.position",
+        order_by="CompanyEnrichmentRunItem.position, CompanyEnrichmentRunItem.id",
     )
 
 
@@ -36,6 +57,24 @@ class CompanyEnrichmentRunItem(Base):
     """Tracks each company inside a persisted company enrichment run."""
 
     __tablename__ = "company_enrichment_run_items"
+    __table_args__ = (
+        Index(
+            "ix_company_enrichment_run_items_run_position",
+            "run_id",
+            "position",
+            "id",
+            postgresql_include=("company_id",),
+        ),
+        Index(
+            "ix_company_enrichment_run_items_running_identity",
+            "run_id",
+            desc("started_at"),
+            desc("position"),
+            desc("id"),
+            postgresql_include=("company_id",),
+            postgresql_where=text("status = 'running'"),
+        ),
+    )
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     run_id = Column(

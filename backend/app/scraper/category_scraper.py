@@ -6,14 +6,49 @@ Phase 1 of the two-phase scraping approach.
 """
 
 import asyncio
+from collections.abc import Awaitable, Callable
+import logging
 import random
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional
 
 import httpx
 
 from app.config import settings
-from app.scraper.categories import JOBSDB_CATEGORIES, get_category_name
+from app.scraper.access_block import classify_public_access_evidence
+from app.scraper.categories import JOBSDB_CATEGORIES, get_category_by_id, get_category_name
+from app.scraper.log_events import build_scrape_log_event
+from app.scraper.manual_action import build_session_recovery_manual_action
+from app.sources.jobsdb.request import build_jobsdb_search_params
 from app.utils.time import utc_now
+
+logger = logging.getLogger(__name__)
+
+ListingPageSink = Callable[..., Awaitable[None]]
+ListingPageStartSink = Callable[..., Awaitable[None]]
+JOBSDB_RETRYABLE_TRANSPORT_ERRORS = (
+    httpx.TimeoutException,
+    httpx.NetworkError,
+    httpx.RemoteProtocolError,
+    httpx.ProxyError,
+)
+
+
+class JobsDBListingPaginationInconsistentError(RuntimeError):
+    """JobsDB advertised listing work but yielded no Job identities."""
+
+    def __init__(
+        self,
+        *,
+        total_count: int,
+        total_pages: int,
+        pages_scraped: int,
+    ) -> None:
+        super().__init__(
+            "JobsDB listing pagination inconsistent: "
+            f"total_count={total_count} "
+            f"total_pages={total_pages} "
+            f"pages_scraped={pages_scraped}"
+        )
 
 
 class CategoryListScraper:
@@ -22,7 +57,7 @@ class CategoryListScraper:
     BASE_URL = "https://hk.jobsdb.com/api/jobsearch/v5/search"
     PAGE_SIZE = 32  # Max allowed by API
 
-    def __init__(self):
+    def __init__(self, *, before_request=None, sleep=None):
         self.headers = {
             "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
             "Accept": "application/json",
@@ -30,6 +65,9 @@ class CategoryListScraper:
         }
         self.min_delay = getattr(settings, 'scrape_min_delay', 2.0)
         self.max_delay = getattr(settings, 'scrape_max_delay', 5.0)
+        self.before_request = before_request
+        self.sleep = sleep or asyncio.sleep
+        self.reuse_first_page = False
 
     async def fetch_page(
         self,
@@ -38,36 +76,119 @@ class CategoryListScraper:
         client: Optional[httpx.AsyncClient] = None
     ) -> Dict[str, Any]:
         """Fetch a single page of job listings for a category."""
-        params = {
-            "siteKey": "HK-Main",
-            "sourcesystem": "houston",
-            "classification": classification_id,
-            "pageSize": self.PAGE_SIZE,
-            "page": page,
-            "locale": "en-HK",
-        }
+        params = build_jobsdb_search_params(
+            classification_id,
+            page=page,
+            page_size=self.PAGE_SIZE,
+        )
 
         should_close = client is None
         if client is None:
             client = httpx.AsyncClient(timeout=30.0)
 
         try:
-            response = await client.get(
-                self.BASE_URL,
-                params=params,
-                headers=self.headers,
+            max_retries = max(int(settings.scraper_max_retries), 0)
+            for attempt in range(1, max_retries + 2):
+                try:
+                    response = await client.get(
+                        self.BASE_URL,
+                        params=params,
+                        headers=self.headers,
+                    )
+                    break
+                except JOBSDB_RETRYABLE_TRANSPORT_ERRORS as exc:
+                    if attempt > max_retries:
+                        raise
+                    delay = float(2 ** (attempt - 1))
+                    logger.warning(
+                        build_scrape_log_event(
+                            "SCRAPE_LISTING_PAGE_RETRY",
+                            source="jobsdb",
+                            category_id=classification_id,
+                            current_page=page,
+                            attempt=attempt,
+                            max_attempts=max_retries + 1,
+                            delay_seconds=delay,
+                            error_type=type(exc).__name__,
+                        )
+                    )
+                    await self.sleep(delay)
+            content_type = str(response.headers.get("content-type") or "").lower()
+            access_text = (
+                ""
+                if 200 <= response.status_code < 300
+                and "application/json" in content_type
+                else response.text[:65536]
             )
+            access_evidence = classify_public_access_evidence(
+                status_code=response.status_code,
+                final_url=str(response.url),
+                text=access_text,
+                headers=response.headers,
+            )
+            if access_evidence is not None:
+                raise build_session_recovery_manual_action(
+                    source_site="jobsdb",
+                    stage="category_page",
+                    blocked_url=self._build_category_page_url(
+                        classification_id,
+                        page=page,
+                    ),
+                    referer=settings.jobsdb_base_url,
+                    classification=access_evidence.classification,
+                    evidence=access_evidence.to_payload(),
+                )
             response.raise_for_status()
-            return response.json()
+            try:
+                return response.json()
+            except ValueError as exc:
+                if self._looks_like_interstitial_response(response):
+                    raise build_session_recovery_manual_action(
+                        source_site="jobsdb",
+                        stage="category_page",
+                        blocked_url=self._build_category_page_url(classification_id, page=page),
+                        referer=settings.jobsdb_base_url,
+                        classification="waf_challenge",
+                        evidence={
+                            "status_code": response.status_code,
+                            "final_url": str(response.url),
+                            "reason": "non_json_interstitial",
+                        },
+                    ) from exc
+                raise
         finally:
             if should_close:
                 await client.aclose()
+
+    def _looks_like_interstitial_response(self, response: httpx.Response) -> bool:
+        content_type = str(response.headers.get("content-type") or "").lower()
+        if "application/json" in content_type:
+            return False
+
+        lowered = str(getattr(response, "text", "") or "").lower()
+        return (
+            "just a moment" in lowered
+            or "cf-challenge" in lowered
+            or "challenges.cloudflare.com" in lowered
+        )
+
+    def _build_category_page_url(self, classification_id: int, *, page: int) -> str:
+        category = get_category_by_id(int(classification_id))
+        if category is None:
+            return settings.jobsdb_base_url
+
+        base_url = f"{settings.jobsdb_base_url}/jobs-in-{category.slug}"
+        if int(page or 1) > 1:
+            return f"{base_url}?page={int(page)}"
+        return base_url
 
     async def scrape_category(
         self,
         classification_id: int,
         max_pages: Optional[int] = None,
-        on_progress: Optional[callable] = None,
+        on_progress: Optional[Callable[[int, int, int], None]] = None,
+        page_sink: ListingPageSink | None = None,
+        on_page_start: ListingPageStartSink | None = None,
     ) -> Dict[str, Any]:
         """
         Scrape all job IDs from a category.
@@ -83,11 +204,25 @@ class CategoryListScraper:
         job_ids: List[str] = []
         page = 1
         total_count = 0
+        pages_scraped = 0
         category_name = get_category_name(classification_id) or f"Category {classification_id}"
+        logger.info(
+            build_scrape_log_event(
+                "SCRAPE_LISTING_START",
+                source="jobsdb",
+                category_id=classification_id,
+                max_pages=max_pages,
+            )
+        )
 
+        before_request = self.before_request
+        effective_sleep = self.sleep
         async with httpx.AsyncClient(timeout=30.0) as client:
             # First request to get total count
+            if before_request is not None:
+                before_request()
             result = await self.fetch_page(classification_id, page, client)
+            first_page_result = result
             total_count = result.get("totalCount", 0)
 
             if total_count == 0:
@@ -106,8 +241,29 @@ class CategoryListScraper:
 
             # Start from last page and iterate backwards
             page = total_pages
-            result = await self.fetch_page(classification_id, page, client)
+            if on_page_start is not None:
+                await on_page_start(
+                    category_id=classification_id,
+                    category_name=category_name,
+                    page=page,
+                    total_pages=total_pages,
+                )
+            if page == 1 and self.reuse_first_page:
+                result = first_page_result
+            else:
+                if before_request is not None:
+                    before_request()
+                result = await self.fetch_page(classification_id, page, client)
             jobs = result.get("data", [])
+            if page_sink is not None:
+                await page_sink(
+                    category_id=classification_id,
+                    category_name=category_name,
+                    page=page,
+                    total_pages=total_pages,
+                    jobs=list(jobs),
+                )
+            pages_scraped += 1
             job_ids.extend([job["id"] for job in jobs])
 
             if on_progress:
@@ -119,10 +275,32 @@ class CategoryListScraper:
 
                 # Rate limiting
                 delay = random.uniform(self.min_delay, self.max_delay)
-                await asyncio.sleep(delay)
+                await effective_sleep(delay)
 
-                result = await self.fetch_page(classification_id, page, client)
+                if on_page_start is not None:
+                    await on_page_start(
+                        category_id=classification_id,
+                        category_name=category_name,
+                        page=page,
+                        total_pages=total_pages,
+                    )
+                if page == 1 and self.reuse_first_page:
+                    result = first_page_result
+                else:
+                    if before_request is not None:
+                        before_request()
+                    result = await self.fetch_page(classification_id, page, client)
                 jobs = result.get("data", [])
+
+                if page_sink is not None:
+                    await page_sink(
+                        category_id=classification_id,
+                        category_name=category_name,
+                        page=page,
+                        total_pages=total_pages,
+                        jobs=list(jobs),
+                    )
+                pages_scraped += 1
 
                 if not jobs:
                     break
@@ -132,12 +310,46 @@ class CategoryListScraper:
                 if on_progress:
                     on_progress(page, total_pages, len(job_ids))
 
+            # JobsDB's totalCount can drift between requests. When an inflated
+            # tail becomes empty, the reverse walk exits before reaching the
+            # already-fetched first page. Preserve that confirmed first-page
+            # work without spending another request-budget claim.
+            if page > 1 and self.reuse_first_page:
+                page = 1
+                if on_page_start is not None:
+                    await on_page_start(
+                        category_id=classification_id,
+                        category_name=category_name,
+                        page=page,
+                        total_pages=total_pages,
+                    )
+                jobs = first_page_result.get("data", [])
+                if page_sink is not None:
+                    await page_sink(
+                        category_id=classification_id,
+                        category_name=category_name,
+                        page=page,
+                        total_pages=total_pages,
+                        jobs=list(jobs),
+                    )
+                pages_scraped += 1
+                job_ids.extend([job["id"] for job in jobs])
+                if on_progress:
+                    on_progress(page, total_pages, len(job_ids))
+
+        if total_count > 0 and not job_ids:
+            raise JobsDBListingPaginationInconsistentError(
+                total_count=total_count,
+                total_pages=total_pages,
+                pages_scraped=pages_scraped,
+            )
+
         return {
             "classification_id": classification_id,
             "category_name": category_name,
             "job_ids": job_ids,
             "total_count": total_count,
-            "pages_scraped": page,
+            "pages_scraped": pages_scraped,
             "scraped_at": utc_now().isoformat(),
         }
 

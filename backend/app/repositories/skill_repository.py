@@ -1,61 +1,104 @@
-from typing import List, Tuple
-from sqlalchemy.orm import Session
-from sqlalchemy import and_, func
+from dataclasses import dataclass
 
-from app.models.skill import Skill
-from app.models.skill_technology import SkillTechnology
-from app.models.skill_category import SkillCategory
-from app.utils.skill_taxonomy_policy import (
-    apply_governed_skill_category_filters,
-    apply_governed_skill_filters,
+from sqlalchemy import exists, or_, select
+from sqlalchemy.orm import Session
+
+from app.models.current_taxonomy import (
+    CurrentTaxonomyAliasRecord,
+    CurrentTaxonomyNodeRecord,
 )
 
 
+@dataclass(frozen=True)
+class CurrentSkillSearchResult:
+    id: str
+    name: str
+    category_name: str
+
+
+def _label(labels: dict[str, str]) -> str:
+    return str(
+        labels.get("en") or labels.get("zh_HK") or next(iter(labels.values()), "")
+    )
+
+
 class SkillRepository:
-    def get_or_create_skill(self, db: Session, *, technology_id, name: str) -> Tuple[Skill, bool]:
-        """Get or create a canonical skill under one technology."""
-        skill = db.query(Skill).filter(
-            and_(
-                Skill.technology_id == technology_id,
-                func.lower(Skill.name) == name.lower(),
+    @staticmethod
+    def _tree(db: Session):
+        from app.job_intelligence.current_taxonomies.read_model import (
+            CurrentTaxonomyReader,
+        )
+
+        return CurrentTaxonomyReader(db).get_tree("skill").nodes
+
+    def get_or_create_skill(self, *_args, **_kwargs):
+        raise RuntimeError(
+            "Direct Skill creation is unavailable; new Skills are created by "
+            "automatic candidate processing"
+        )
+
+    def search_skills(
+        self,
+        db: Session,
+        query: str,
+        limit: int = 10,
+    ) -> list[CurrentSkillSearchResult]:
+        pattern = f"%{query.strip()}%"
+        rows = db.scalars(
+            select(CurrentTaxonomyNodeRecord)
+            .where(
+                CurrentTaxonomyNodeRecord.taxonomy == "skill",
+                CurrentTaxonomyNodeRecord.level == "skill",
+                CurrentTaxonomyNodeRecord.is_active.is_(True),
+                CurrentTaxonomyNodeRecord.is_assignable.is_(True),
+                or_(
+                    CurrentTaxonomyNodeRecord.labels["en"]
+                    .as_string()
+                    .ilike(pattern),
+                    exists().where(
+                        CurrentTaxonomyAliasRecord.taxonomy
+                        == CurrentTaxonomyNodeRecord.taxonomy,
+                        CurrentTaxonomyAliasRecord.node_code
+                        == CurrentTaxonomyNodeRecord.code,
+                        CurrentTaxonomyAliasRecord.alias.ilike(pattern),
+                    ),
+                ),
             )
-        ).first()
-        if skill:
-            return skill, False
-
-        skill = Skill(name=name, technology_id=technology_id)
-        db.add(skill)
-        db.flush()
-        return skill, True
-
-    def search_skills(self, db: Session, query: str, limit: int = 10) -> List[Skill]:
-        """Search skills for autocomplete"""
-        search_query = (
-            db.query(Skill)
-            .join(SkillTechnology, Skill.technology_id == SkillTechnology.id)
-            .join(SkillCategory, SkillTechnology.category_id == SkillCategory.id)
-            .filter(Skill.name.ilike(f"%{query}%"))
+            .order_by(
+                CurrentTaxonomyNodeRecord.sort_order,
+                CurrentTaxonomyNodeRecord.code,
+            )
+            .limit(limit)
         )
+        tree = self._tree(db)
+        by_code = {node.code: node for node in tree}
+        results: list[CurrentSkillSearchResult] = []
+        for row in rows:
+            technology = by_code.get(row.parent_code or "")
+            category = by_code.get(technology.parent_code or "") if technology else None
+            results.append(
+                CurrentSkillSearchResult(
+                    id=row.code,
+                    name=_label(dict(row.labels)),
+                    category_name=_label(category.labels) if category else "",
+                )
+            )
+        return results
 
-        search_query = apply_governed_skill_filters(search_query)
+    def get_skills_by_category(
+        self,
+        db: Session,
+        category: str,
+    ) -> list[CurrentSkillSearchResult]:
+        return [
+            skill
+            for skill in self.search_skills(db, "", limit=10_000)
+            if skill.category_name == category
+        ]
 
-        return search_query.order_by(Skill.popularity.desc(), Skill.name.asc()).limit(limit).all()
-
-    def get_skills_by_category(self, db: Session, category: str) -> List[Skill]:
-        """Get skills by category"""
-        skills_query = (
-            db.query(Skill)
-            .join(SkillTechnology, Skill.technology_id == SkillTechnology.id)
-            .join(SkillCategory, SkillTechnology.category_id == SkillCategory.id)
-            .filter(SkillCategory.name == category)
-        )
-
-        skills_query = apply_governed_skill_filters(skills_query)
-
-        return skills_query.order_by(Skill.popularity.desc(), Skill.name.asc()).all()
-
-    def get_visible_categories(self, db: Session) -> List[str]:
-        """Get governed skill categories suitable for user-facing filters."""
-        query = db.query(SkillCategory.name).distinct()
-        query = apply_governed_skill_category_filters(query)
-        return [row[0] for row in query.order_by(SkillCategory.name.asc()).all()]
+    def get_visible_categories(self, db: Session) -> list[str]:
+        return [
+            _label(node.labels)
+            for node in self._tree(db)
+            if node.level == "category"
+        ]

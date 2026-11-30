@@ -1,178 +1,318 @@
-import sys
-from pathlib import Path
+from __future__ import annotations
+
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
-BACKEND_ROOT = Path(__file__).resolve().parents[1]
-if str(BACKEND_ROOT) not in sys.path:
-    sys.path.insert(0, str(BACKEND_ROOT))
-
-import app.ai.llm_client as llm_client_module
-from app.ai.llm_client import AnthropicClient
+from app.ai import llm_client
 
 
-class FakeMessages:
-    async def create(self, **_kwargs):
-        return SimpleNamespace(
-            content=[
-                SimpleNamespace(type="thinking", thinking="internal reasoning"),
-                SimpleNamespace(type="text", text="hello Hawy"),
-            ]
+class _FakeAsyncClient:
+    def __init__(self, recorder: dict, response_payload: dict, *, timeout: float):
+        self.recorder = recorder
+        self.response_payload = response_payload
+        self.recorder["timeout"] = timeout
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, _exc_type, _exc, _traceback):
+        return None
+
+    async def post(self, url: str, *, headers: dict, json: dict):
+        self.recorder["post_count"] = self.recorder.get("post_count", 0) + 1
+        self.recorder["url"] = url
+        self.recorder["headers"] = headers
+        self.recorder["json"] = json
+        return httpx.Response(
+            200,
+            json=self.response_payload,
+            headers={"x-request-id": "request-1"},
+            request=httpx.Request("POST", url),
         )
 
 
-class RecordingMessages:
-    def __init__(self, responses):
-        self._responses = list(responses)
-        self.calls = []
+def _fake_httpx(monkeypatch, response_payload: dict):
+    recorder: dict = {}
 
-    async def create(self, **kwargs):
-        self.calls.append(kwargs)
-        return self._responses.pop(0)
+    def async_client(*, timeout: float):
+        return _FakeAsyncClient(recorder, response_payload, timeout=timeout)
 
-
-class FakeAnthropicSdk:
-    messages = FakeMessages()
-
-
-@pytest.mark.asyncio
-async def test_anthropic_generate_skips_non_text_blocks_before_text():
-    client = AnthropicClient("test-key", "test-model")
-    client._get_client = lambda: FakeAnthropicSdk()
-
-    result = await client.generate("Say hello")
-
-    assert result == "hello Hawy"
-
-
-@pytest.mark.asyncio
-async def test_anthropic_generate_honors_max_tokens_override():
-    messages = RecordingMessages(
-        [
-            SimpleNamespace(
-                content=[SimpleNamespace(type="text", text='{"ok":true}')]
-            )
-        ]
+    monkeypatch.setattr(
+        llm_client,
+        "_import_httpx",
+        lambda: SimpleNamespace(AsyncClient=async_client),
     )
-    client = AnthropicClient("test-key", "test-model")
-    client._get_client = lambda: SimpleNamespace(messages=messages)
-
-    await client.generate("Return JSON", max_tokens=2048)
-
-    assert messages.calls[0]["max_tokens"] == 2048
+    return recorder
 
 
 @pytest.mark.asyncio
-async def test_anthropic_generate_json_retries_after_empty_response():
-    messages = RecordingMessages(
-        [
-            SimpleNamespace(content=[]),
-            SimpleNamespace(
-                content=[SimpleNamespace(type="text", text='{"ok":true}')]
-            ),
-        ]
+async def test_chat_completions_generate_json_uses_verified_ordinary_contract(
+    monkeypatch,
+):
+    recorder = _fake_httpx(
+        monkeypatch,
+        {
+            "choices": [
+                {"message": {"content": '{"status":"ok","count":3}'}}
+            ]
+        },
     )
-    client = AnthropicClient("test-key", "test-model")
-    client._get_client = lambda: SimpleNamespace(messages=messages)
+    client = llm_client.OpenAIChatCompletionsClient(
+        "secret-key", "grok-4.5", "https://relay.example/v1/"
+    )
 
     result = await client.generate_json("Return JSON")
 
-    assert result == {"ok": True}
-    assert len(messages.calls) == 2
-    assert messages.calls[0]["max_tokens"] == 4096
-    assert messages.calls[1]["max_tokens"] == 4096
+    assert result == {"status": "ok", "count": 3}
+    assert recorder["url"] == "https://relay.example/v1/chat/completions"
+    assert recorder["timeout"] == 120.0
+    assert recorder["json"]["model"] == "grok-4.5"
+    assert recorder["json"]["max_tokens"] == 4096
+    assert recorder["json"]["messages"][0]["role"] == "user"
+    assert "tools" not in recorder["json"]
 
 
-def test_get_llm_client_raises_when_runtime_settings_resolution_fails(monkeypatch):
-    llm_client_module.reset_client()
-    try:
-        monkeypatch.setattr(
-            llm_client_module,
-            "get_effective_runtime_settings",
-            lambda: (_ for _ in ()).throw(RuntimeError("settings table missing")),
-        )
-
-        with pytest.raises(llm_client_module.LLMProfileNotReadyError) as exc_info:
-            llm_client_module.get_llm_client()
-
-        status = llm_client_module.get_llm_status()
-        assert status["configured_provider"] == "unknown"
-        assert status["active_provider"] in {"", None}
-        assert status["is_degraded"] is True
-        assert "runtime settings resolution failed" in status["degradation_reason"].lower()
-        assert "settings table missing" in status["degradation_reason"]
-        assert exc_info.value.code == "runtime_settings_resolution_failed"
-    finally:
-        llm_client_module.reset_client()
-
-
-def test_get_llm_client_caches_per_scope_and_tracks_independent_status(monkeypatch):
-    llm_client_module.reset_client()
-    try:
-        job_effective = llm_client_module.EffectiveAIRuntimeSettings(
-            llm_provider="gemini",
-            ai_enrichment_run_concurrency=10,
-            anthropic_api_key=None,
-            anthropic_model="claude-sonnet-4-5",
-            anthropic_base_url=None,
-            gemini_api_key="gemini-secret",
-            gemini_model="gemini-jobs",
-            custom_api_key=None,
-            custom_model="custom-model",
-            custom_base_url=None,
-            custom_api_format="anthropic",
-            zhipu_api_key=None,
-        )
-        company_effective = llm_client_module.EffectiveAIRuntimeSettings(
-            llm_provider="anthropic",
-            ai_enrichment_run_concurrency=10,
-            anthropic_api_key="anthropic-secret",
-            anthropic_model="claude-sonnet-4-5",
-            anthropic_base_url="https://api.anthropic.com",
-            gemini_api_key=None,
-            gemini_model="gemini-company",
-            custom_api_key=None,
-            custom_model="custom-model",
-            custom_base_url=None,
-            custom_api_format="anthropic",
-            zhipu_api_key=None,
-        )
-        monkeypatch.setattr(
-            llm_client_module,
-            "_load_profile_metadata",
-            lambda scope="jobs": type(
-                "Meta",
-                (),
+@pytest.mark.asyncio
+async def test_chat_client_routes_explicit_web_search_to_typed_responses(
+    monkeypatch,
+):
+    recorder = _fake_httpx(
+        monkeypatch,
+        {
+            "output": [
+                {"type": "reasoning"},
+                {"type": "web_search_call", "status": "completed"},
                 {
-                    "is_ready": True,
-                    "requires_test": False,
-                    "last_test_status": "passed",
-                    "last_tested_at": None,
-                    "last_test_error": None,
-                    "last_test_fingerprint": f"{scope}:fingerprint",
-                    "last_successful_test_fingerprint": f"{scope}:fingerprint",
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": "Verified description"}],
                 },
-            )(),
-        )
-        monkeypatch.setattr(
-            llm_client_module,
-            "get_effective_runtime_settings",
-            lambda scope="jobs": company_effective if scope == "companies" else job_effective,
+            ]
+        },
+    )
+    client = llm_client.OpenAIChatCompletionsClient(
+        "secret-key", "grok-4.5", "https://relay.example/v1"
+    )
+
+    result = await client.generate("Describe the company", web_search=True)
+
+    assert result == "Verified description"
+    assert recorder["url"] == "https://relay.example/v1/responses"
+    assert recorder["timeout"] == 180.0
+    assert recorder["json"]["tools"] == [{"type": "web_search"}]
+    assert recorder["json"]["reasoning"] == {"effort": "low"}
+    assert recorder["json"]["max_output_tokens"] == 4096
+
+
+@pytest.mark.asyncio
+async def test_web_search_probe_requires_search_call_and_final_message(monkeypatch):
+    _fake_httpx(
+        monkeypatch,
+        {
+            "output": [
+                {
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": "No search used"}],
+                }
+            ]
+        },
+    )
+    client = llm_client.OpenAIResponsesClient(
+        "secret-key", "grok-4.5", "https://relay.example/v1"
+    )
+
+    with pytest.raises(
+        llm_client.LLMResponseShapeError,
+        match="no web_search_call item",
+    ):
+        await client.probe_web_search("Probe")
+
+
+@pytest.mark.asyncio
+async def test_chat_missing_final_content_returns_bounded_sanitized_shape_error(
+    monkeypatch,
+):
+    _fake_httpx(monkeypatch, {})
+    client = llm_client.OpenAIChatCompletionsClient(
+        "secret-key", "grok-4.5", "https://relay.example/v1"
+    )
+
+    with pytest.raises(llm_client.LLMResponseShapeError) as raised:
+        await client.generate("private job prompt")
+
+    message = str(raised.value)
+    assert "Raw response preview: {}" in message
+    assert "body_sha256=" in message
+    assert "secret-key" not in message
+    assert "private job prompt" not in message
+
+
+def test_custom_client_factory_keeps_existing_formats_and_adds_chat():
+    runtime = SimpleNamespace(
+        custom_api_key="key",
+        custom_model="grok-4.5",
+        custom_base_url="https://relay.example/v1",
+        custom_api_format="openai_chat_completions",
+    )
+
+    assert isinstance(
+        llm_client._build_custom_client(runtime),
+        llm_client.OpenAIChatCompletionsClient,
+    )
+
+    runtime.custom_api_format = "openai_responses"
+    assert isinstance(
+        llm_client._build_custom_client(runtime),
+        llm_client.OpenAIResponsesClient,
+    )
+
+
+def test_raw_response_preview_exposes_shape_but_not_provider_content():
+    raw_response = '{"error":{"message":"echoed private job description"}}'
+
+    error = llm_client.LLMResponseShapeError(
+        provider_name="custom",
+        detail="missing output",
+        raw_response=raw_response,
+    )
+
+    assert "keys=['error']" in str(error)
+    assert "echoed private job description" not in str(error)
+
+
+def test_json_format_error_exposes_shape_and_hash_but_not_model_content():
+    private_text = "private job description from the provider"
+
+    with pytest.raises(llm_client.LLMResponseFormatError) as raised:
+        llm_client.MockClient()._extract_json(
+            private_text,
+            provider_name="custom",
+            raw_response=private_text,
         )
 
-        job_client = llm_client_module.get_llm_client()
-        company_client = llm_client_module.get_llm_client("companies")
-        job_status = llm_client_module.get_llm_status()
-        company_status = llm_client_module.get_llm_status("companies")
+    message = str(raised.value)
+    assert "<non-json body length=" in message
+    assert "body_sha256=" in message
+    assert private_text not in message
 
-        assert type(job_client).__name__ == "GeminiClient"
-        assert type(company_client).__name__ == "AnthropicClient"
-        assert job_status["configured_provider"] == "gemini"
-        assert job_status["active_provider"] == "gemini"
-        assert job_status["active_model"] == "gemini-jobs"
-        assert company_status["configured_provider"] == "anthropic"
-        assert company_status["active_provider"] == "anthropic"
-        assert company_status["active_model"] == "claude-sonnet-4-5"
-    finally:
-        llm_client_module.reset_client()
+
+@pytest.mark.asyncio
+async def test_transient_exception_details_are_not_logged_or_returned(
+    monkeypatch,
+    caplog,
+):
+    leaked_detail = "secret-key private job prompt echoed provider body"
+
+    class FailingClient:
+        def __init__(self, *, timeout):
+            self.timeout = timeout
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, _exc_type, _exc, _traceback):
+            return None
+
+        async def post(self, _url: str, *, headers: dict, json: dict):
+            raise httpx.ReadError(leaked_detail)
+
+    monkeypatch.setattr(
+        llm_client,
+        "_import_httpx",
+        lambda: SimpleNamespace(AsyncClient=FailingClient),
+    )
+    monkeypatch.setattr(llm_client.asyncio, "sleep", lambda _delay: _AsyncNoop())
+    client = llm_client.OpenAIChatCompletionsClient(
+        "secret-key", "grok-4.5", "https://relay.example/v1"
+    )
+
+    with pytest.raises(llm_client.LLMUpstreamError) as raised:
+        await client.generate("private job prompt")
+
+    combined = f"{raised.value}\n{caplog.text}"
+    assert "error_type=ReadError" in combined
+    assert leaked_detail not in combined
+    assert "private job prompt" not in combined
+    assert "secret-key" not in combined
+
+
+def test_responses_rejects_non_object_and_incomplete_sse_envelopes():
+    client = llm_client.OpenAIResponsesClient(
+        "secret-key", "grok-4.5", "https://relay.example/v1"
+    )
+
+    with pytest.raises(llm_client.LLMResponseShapeError, match="not a JSON object"):
+        client._extract_response_text("[]")
+
+    with pytest.raises(llm_client.LLMResponseShapeError, match="malformed SSE event"):
+        client._extract_response_text(
+            'data: {"type":"response.output_text.delta","delta":"partial"}\n'
+            "data: {truncated"
+        )
+
+    with pytest.raises(llm_client.LLMResponseShapeError, match="missing terminal"):
+        client._extract_response_text(
+            'data: {"type":"response.output_text.delta","delta":"partial"}'
+        )
+
+
+@pytest.mark.asyncio
+async def test_truncated_json_output_fails_without_retry(monkeypatch):
+    recorder = _fake_httpx(
+        monkeypatch,
+        {"choices": [{"message": {"content": '{"status":'}}]},
+    )
+    client = llm_client.OpenAIChatCompletionsClient(
+        "secret-key", "grok-4.5", "https://relay.example/v1"
+    )
+
+    with pytest.raises(llm_client.LLMResponseFormatError):
+        await client.generate_json("Return JSON")
+
+    assert recorder["post_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_incomplete_read_retries_once_then_succeeds(monkeypatch):
+    recorder = {"post_count": 0}
+
+    class SequencedClient:
+        def __init__(self, *, timeout):
+            recorder["timeout"] = timeout
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, _exc_type, _exc, _traceback):
+            return None
+
+        async def post(self, url: str, *, headers: dict, json: dict):
+            recorder["post_count"] += 1
+            if recorder["post_count"] == 1:
+                raise httpx.ReadError("peer closed connection without complete body")
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"content": "Recovered"}}]},
+                request=httpx.Request("POST", url),
+            )
+
+    monkeypatch.setattr(
+        llm_client,
+        "_import_httpx",
+        lambda: SimpleNamespace(AsyncClient=SequencedClient),
+    )
+    monkeypatch.setattr(llm_client.asyncio, "sleep", lambda _delay: _AsyncNoop())
+    client = llm_client.OpenAIChatCompletionsClient(
+        "secret-key", "grok-4.5", "https://relay.example/v1"
+    )
+
+    assert await client.generate("Hello") == "Recovered"
+    assert recorder["post_count"] == 2
+
+
+class _AsyncNoop:
+    def __await__(self):
+        if False:
+            yield None
+        return None

@@ -33,10 +33,15 @@
     ".net core": ".NET",
     ".net framework": ".NET",
     "uat": "User Acceptance Testing",
-    "vue3": "Vue 3",
-    "vue 3": "Vue 3",
+    "vue3": "Vue.js",
+    "vue 3": "Vue.js",
     "pci dss": "PCI DSS",
     "pci-dss": "PCI DSS"
+  },
+  "generic_aliases": {
+    "項目管理": "Project Management",
+    "銷售": "Sales",
+    "客戶服務": "Customer Service"
   },
   "generic_terms": [
     "Project Management",
@@ -68,7 +73,6 @@
     "Cisco",
     "DNS",
     "ITIL",
-    "Jira",
     "macOS",
     "SD-WAN",
     "Prompt Engineering",

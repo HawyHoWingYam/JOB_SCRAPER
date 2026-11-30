@@ -1,0 +1,409 @@
+"""Actual PostgreSQL responsiveness and ownership for Company generation."""
+
+import asyncio
+import os
+from threading import Event, Lock, get_ident
+from uuid import UUID
+
+from fastapi import FastAPI
+import httpx
+import pytest
+from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.orm import sessionmaker
+
+from app.api import companies as companies_api
+from app.database import Base, get_db
+from app.models import Company, CompanyEnrichmentRun, CompanyEnrichmentRunItem
+from app.models.app_runtime_settings import AppRuntimeSettings
+from app.services import company_enrichment_service
+from app.services.company_enrichment_service import CompanyEnrichmentService
+from app.services.company_enrichment_run_service import CompanyEnrichmentRunService
+
+
+@pytest.fixture
+def database(monkeypatch):
+    database_url = os.getenv("JOB_INTELLIGENCE_TEST_DATABASE_URL")
+    if not database_url:
+        pytest.skip("JOB_INTELLIGENCE_TEST_DATABASE_URL is not configured")
+    if not (make_url(database_url).database or "").endswith("_test"):
+        pytest.fail("Company dispatch requires a dedicated *_test database")
+    engine = create_engine(database_url)
+    assert not inspect(engine).get_table_names(), "Requires an empty owned schema"
+    with engine.begin() as connection:
+        connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+        connection.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine)
+    monkeypatch.setattr(company_enrichment_service, "SessionLocal", factory)
+    monkeypatch.setattr(companies_api, "SessionLocal", factory)
+    monkeypatch.setattr(companies_api, "ensure_profile_runtime_ready", lambda _scope: None)
+    with factory() as db:
+        company = Company(company_id="dispatch", source_site="manual",
+                          source_company_id="dispatch", name="Dispatch Company")
+        db.add_all([company, AppRuntimeSettings(company_ai_enrichment_run_concurrency=2)])
+        db.commit()
+        identity = str(company.id)
+
+    class LLM:
+        async def generate(self, _prompt, **options):
+            assert get_ident() == loop_thread[0]
+            assert options == {"web_search": False}
+            return "A factual generated Company description."
+
+    loop_thread = [None]
+    monkeypatch.setattr(company_enrichment_service, "get_llm_client", lambda _scope: LLM())
+    app = FastAPI()
+    app.include_router(companies_api.router, prefix="/api")
+
+    def dependency():
+        with factory() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = dependency
+
+    @app.get("/api/test/ping")
+    async def ping():
+        return {"thread": get_ident()}
+
+    try:
+        yield engine, factory, app, identity, loop_thread
+    finally:
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+def matches_phase(phase, statement, parameters):
+    sql = statement.lower().lstrip()
+    if phase == "claim":
+        return sql.startswith("select") and "for update" in sql
+    if phase == "prompt":
+        return sql.startswith("select") and "from jobs" in sql
+    if phase == "publish":
+        return sql.startswith("update companies ")
+    if phase in {"start", "finish"}:
+        return (sql.startswith("update company_enrichment_run_items ")
+                and parameters.get("status") == ("running" if phase == "start" else "completed"))
+    return (sql.startswith("update company_enrichment_runs ")
+            and parameters.get("status") == "completed")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["claim", "prompt", "publish", "start", "finish", "final"])
+async def test_actual_company_run_sql_leaves_loop_and_reads_available(database, phase):
+    engine, factory, app, identity, loop_thread = database
+    loop_thread[0] = get_ident()
+    with factory() as db:
+        run = CompanyEnrichmentRunService(db).create_pending_run(requested_limit=1)
+        db.commit()
+        run_id = run.id
+    entered, release, expired = Event(), Event(), Event()
+    threads = []
+
+    def hold(_connection, _cursor, statement, parameters, _context, _many):
+        if not entered.is_set() and matches_phase(phase, statement, parameters):
+            threads.append(get_ident())
+            entered.set()
+            if not release.wait(0.6):
+                expired.set()
+
+    event.listen(engine, "before_cursor_execute", hold)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://owned") as client:
+        pending = asyncio.create_task(companies_api._run_persisted_company_enrichment(run_id))
+        try:
+            assert await asyncio.to_thread(entered.wait, 2), phase
+            assert (await client.get("/api/test/ping")).json() == {"thread": loop_thread[0]}
+            listing = await client.get("/api/companies", params={"status": "all"})
+            assert listing.status_code == 200 and listing.json()["total"] == 1
+            assert not expired.is_set(), "Company SQL blocked the loop until hold expiry"
+            assert threads == [threads[0]] and threads[0] != loop_thread[0]
+            assert not pending.done()
+        finally:
+            release.set()
+            await pending
+            event.remove(engine, "before_cursor_execute", hold)
+        saved = (await client.get(f"/api/companies/{identity}")).json()
+        assert saved["ai_description"] == "A factual generated Company description."
+        assert saved["ai_description_updated_at"] is not None
+        result = (await client.get(f"/api/companies/enrichment-runs/{run_id}")).json()
+        assert result["status"] == "completed"
+        assert (result["completed_items"], result["failed_items"], result["pending_items"]) == (1, 0, 0)
+        with factory() as db:
+            assert db.get(Company, UUID(identity)).ai_description == saved["ai_description"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["claim", "prompt", "publish", "start", "finish", "final"])
+async def test_cancel_drains_complete_sql_phase_before_session_close(database, monkeypatch, phase):
+    engine, factory, _app, _identity, loop_thread = database
+    loop_thread[0] = get_ident()
+    with factory() as db:
+        run = CompanyEnrichmentRunService(db).create_pending_run(requested_limit=1)
+        db.commit()
+        run_id = run.id
+    entered, release, finished = Event(), Event(), Event()
+    held_session = [None]
+    order = []
+    session_type = factory.class_
+    original_close = session_type.close
+
+    def began(session, _transaction, connection):
+        connection.info["dispatch_session"] = id(session)
+
+    def hold(connection, _cursor, statement, parameters, _context, _many):
+        if not entered.is_set() and matches_phase(phase, statement, parameters):
+            assert get_ident() != loop_thread[0]
+            held_session[0] = connection.info["dispatch_session"]
+            order.append("sql-entered")
+            entered.set()
+            assert release.wait(3), "Owned SQL hold expired"
+
+    def close(session):
+        if id(session) == held_session[0]:
+            assert finished.is_set(), "Session closed before complete worker phase"
+            order.append("close")
+        return original_close(session)
+
+    cls, method = {
+        "claim": (CompanyEnrichmentRunService, "_prepare_execution"),
+        "start": (CompanyEnrichmentRunService, "_update_item_started"),
+        "finish": (CompanyEnrichmentRunService, "_update_item_finished"),
+        "final": (CompanyEnrichmentRunService, "_finalize_execution"),
+        "prompt": (CompanyEnrichmentService, "_prepare_company_prompt"),
+        "publish": (CompanyEnrichmentService, "_publish_description"),
+    }[phase]
+    original = getattr(cls, method)
+
+    def complete(self, *args, **kwargs):
+        result = original(self, *args, **kwargs)
+        session = self.db if isinstance(self, CompanyEnrichmentRunService) else args[1]
+        if id(session) == held_session[0]:
+            order.append("phase-finished")
+            finished.set()
+        return result
+
+    monkeypatch.setattr(cls, method, complete)
+    monkeypatch.setattr(session_type, "close", close)
+    event.listen(session_type, "after_begin", began)
+    event.listen(engine, "before_cursor_execute", hold)
+    pending = asyncio.create_task(companies_api._run_persisted_company_enrichment(run_id))
+    try:
+        assert await asyncio.to_thread(entered.wait, 2)
+        pending.cancel()
+        await asyncio.sleep(0.02)
+        pending.cancel()
+        await asyncio.sleep(0.02)
+        assert not pending.done() and not finished.is_set()
+    finally:
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        event.remove(engine, "before_cursor_execute", hold)
+        event.remove(session_type, "after_begin", began)
+    assert order == ["sql-entered", "phase-finished", "close"]
+    with factory() as db:
+        item = db.query(CompanyEnrichmentRunItem).filter_by(run_id=run_id).one()
+        if phase in {"claim", "prompt", "start", "publish"}:
+            assert item.status != "completed"
+        assert db.get(CompanyEnrichmentRun, run_id).status == ("completed" if phase == "final" else "running")
+
+
+@pytest.mark.asyncio
+async def test_parallel_providers_keep_run_session_sql_sequential(database, monkeypatch):
+    engine, factory, _app, _identity, loop_thread = database
+    loop_thread[0] = get_ident()
+    with factory() as db:
+        db.add(Company(company_id="second", source_site="manual", source_company_id="second", name="Second"))
+        db.commit()
+        run = CompanyEnrichmentRunService(db).create_pending_run(requested_limit=2)
+        db.commit()
+        run_id = run.id
+    both_started = asyncio.Event()
+    provider_release = asyncio.Event()
+    calls, canceled = [], []
+
+    class LLM:
+        async def generate(self, prompt, **_options):
+            assert get_ident() == loop_thread[0]
+            calls.append(prompt)
+            if len(calls) == 2:
+                both_started.set()
+            try:
+                await provider_release.wait()
+            except asyncio.CancelledError:
+                canceled.append(prompt)
+                raise
+            return "A concurrently generated Company description."
+
+    monkeypatch.setattr(company_enrichment_service, "get_llm_client", lambda _scope: LLM())
+    run_session = factory()
+    active, threads = set(), set()
+    lock = Lock()
+
+    def before(connection, _cursor, _statement, _params, _context, _many):
+        if connection.info.get("dispatch_session") == id(run_session):
+            with lock:
+                assert not active, "Run Session SQL overlaps between workers"
+                active.add(get_ident())
+                threads.add(get_ident())
+
+    def after(connection, _cursor, _statement, _params, _context, _many):
+        if connection.info.get("dispatch_session") == id(run_session):
+            with lock:
+                active.remove(get_ident())
+
+    def began(session, _transaction, connection):
+        connection.info["dispatch_session"] = id(session)
+
+    event.listen(factory.class_, "after_begin", began)
+    event.listen(engine, "before_cursor_execute", before)
+    event.listen(engine, "after_cursor_execute", after)
+    pending = asyncio.create_task(CompanyEnrichmentRunService(run_session).execute_run(run_id))
+    try:
+        await asyncio.wait_for(both_started.wait(), 2)
+        assert not pending.done() and len(calls) == 2
+        assert threads and loop_thread[0] not in threads and not active
+    finally:
+        provider_release.set()
+        result = await pending
+        event.remove(engine, "before_cursor_execute", before)
+        event.remove(engine, "after_cursor_execute", after)
+        event.remove(factory.class_, "after_begin", began)
+        run_session.close()
+    assert result.status == "completed" and result.completed_items == 2
+    assert not canceled
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["cancel", "transition"])
+async def test_run_drains_sibling_providers_before_teardown(database, monkeypatch, failure):
+    _engine, factory, _app, _identity, loop_thread = database
+    loop_thread[0] = get_ident()
+    with factory() as db:
+        db.add(Company(company_id="sibling", source_site="manual", source_company_id="sibling", name="Sibling"))
+        db.commit()
+        run = CompanyEnrichmentRunService(db).create_pending_run(requested_limit=2)
+        db.commit()
+        run_id = run.id
+    both = asyncio.Event()
+    release_first = asyncio.Event()
+    calls, exited = [], []
+
+    class LLM:
+        async def generate(self, _prompt, **_options):
+            index = len(calls)
+            calls.append(index)
+            if len(calls) == 2:
+                both.set()
+            try:
+                if index == 0:
+                    await release_first.wait()
+                    return "A saved first Company description."
+                await asyncio.Event().wait()
+            finally:
+                exited.append(index)
+
+    monkeypatch.setattr(company_enrichment_service, "get_llm_client", lambda _scope: LLM())
+    if failure == "transition":
+        def failed_transition(*_args, **_kwargs):
+            raise RuntimeError("controlled failed transition")
+        monkeypatch.setattr(CompanyEnrichmentRunService, "_update_item_finished", failed_transition)
+    original_close = factory.class_.close
+
+    def close(session):
+        # Default item Sessions also close; the wrapper run Session closes last.
+        if session is owned[0]:
+            assert sorted(exited) == [0, 1]
+        return original_close(session)
+
+    owned = [factory()]
+    monkeypatch.setattr(factory.class_, "close", close)
+    monkeypatch.setattr(companies_api, "SessionLocal", lambda: owned[0])
+    pending = asyncio.create_task(companies_api._run_persisted_company_enrichment(run_id))
+    try:
+        await asyncio.wait_for(both.wait(), 2)
+        if failure == "cancel":
+            pending.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await pending
+        else:
+            release_first.set()
+            await asyncio.wait_for(pending, 2)
+    finally:
+        if not pending.done():
+            pending.cancel()
+            await asyncio.gather(pending, return_exceptions=True)
+    assert sorted(exited) == [0, 1]
+    with factory() as db:
+        run = db.get(CompanyEnrichmentRun, run_id)
+        assert run.completed_items == 0
+        assert run.status == ("running" if failure == "cancel" else "failed")
+        assert run.failed_items == (0 if failure == "cancel" else 2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("batch", [False, True])
+@pytest.mark.parametrize("phase", ["select", "prompt", "publish"])
+async def test_legacy_http_generation_sql_leaves_loop_available(database, batch, phase):
+    engine, _factory, app, identity, loop_thread = database
+    loop_thread[0] = get_ident()
+    entered, release, expired = Event(), Event(), Event()
+    threads = []
+
+    def hold(_connection, _cursor, statement, _parameters, _context, _many):
+        sql = statement.lower().lstrip()
+        match = ((phase == "select" and sql.startswith("select") and "from companies" in sql)
+                 or (phase == "prompt" and sql.startswith("select") and "from jobs" in sql)
+                 or (phase == "publish" and sql.startswith("update companies ")))
+        if match and not entered.is_set():
+            threads.append(get_ident())
+            entered.set()
+            if not release.wait(0.6):
+                expired.set()
+
+    event.listen(engine, "before_cursor_execute", hold)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://owned") as client:
+        request = (client.post("/api/companies/enrich-descriptions", json={"company_ids": [identity]})
+                   if batch else client.post(f"/api/companies/{identity}/enrich-description"))
+        pending = asyncio.create_task(request)
+        try:
+            assert await asyncio.to_thread(entered.wait, 2)
+            assert (await client.get("/api/test/ping")).json() == {"thread": loop_thread[0]}
+            assert threads[0] != loop_thread[0] and not expired.is_set() and not pending.done()
+        finally:
+            release.set()
+            result = await pending
+            event.remove(engine, "before_cursor_execute", hold)
+        assert result.status_code == 200
+        payload = result.json()
+        if batch:
+            assert payload["processed_count"] == 1
+            payload = payload["companies"][0]
+        assert payload == {"company_id": identity, "ai_description": "A factual generated Company description."}
+
+
+@pytest.mark.asyncio
+async def test_failed_batch_rolls_back_previously_staged_description(database, monkeypatch):
+    _engine, factory, app, identity, loop_thread = database
+    loop_thread[0] = get_ident()
+    with factory() as db:
+        company = Company(company_id="batch-failure", source_site="manual",
+                          source_company_id="batch-failure", name="Batch Failure")
+        db.add(company)
+        db.commit()
+        second = str(company.id)
+
+    class LLM:
+        async def generate(self, prompt, **_options):
+            if "Batch Failure" in prompt:
+                raise RuntimeError("controlled provider failure")
+            return "First staged Company description."
+
+    monkeypatch.setattr(company_enrichment_service, "get_llm_client", lambda _scope: LLM())
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+                                 base_url="http://owned") as client:
+        result = await client.post("/api/companies/enrich-descriptions", json={"company_ids": [identity, second]})
+        assert result.status_code == 500
+    with factory() as db:
+        for company in db.query(Company).all():
+            assert company.ai_description is None and company.ai_description_updated_at is None

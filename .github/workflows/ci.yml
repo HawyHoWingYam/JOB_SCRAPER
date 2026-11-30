@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master, "codex/**"]
+  pull_request:
+
+jobs:
+  backend:
+    name: Backend Lint & Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+      - name: Install backend dependencies
+        run: |
+          if [ -f pyproject.toml ]; then
+            uv sync --all-groups
+          else
+            uv venv .venv
+            uv pip install --python .venv/bin/python -r requirements-dev.txt
+          fi
+      - name: Ruff check
+        run: .venv/bin/python -m ruff check app tests
+      - name: Pytest collection & unit suite
+        run: .venv/bin/python -m pytest -q -m "not integration and not e2e" tests
+
+  frontend:
+    name: Frontend Lint, Test & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Unit tests
+        run: npm test
+      - name: Build
+        run: npm run build

@@ -1,15 +1,12 @@
-from fastapi import APIRouter
+from typing import Any
 
-from app.api import companies, crawl_jobs, filters, health, jobs, settings
 
-router = APIRouter()
+def __getattr__(name: str) -> Any:
+    if name != "router":
+        raise AttributeError(name)
 
-# Include route modules
-router.include_router(health.router)
-router.include_router(jobs.router, prefix="/api/v1")
-router.include_router(companies.router, prefix="/api/v1")
-router.include_router(crawl_jobs.router, prefix="/api/v1")
-router.include_router(filters.router, prefix="/api/v1")
-router.include_router(settings.router)
+    from app.api.root_router import router
+
+    return router
 
 __all__ = ["router"]

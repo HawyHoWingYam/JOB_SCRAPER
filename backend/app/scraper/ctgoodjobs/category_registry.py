@@ -15,6 +15,21 @@ from typing import Any
 
 CTGOODJOBS_BASE_URL = "https://jobs.ctgoodjobs.hk"
 
+_STATIC_CTGOODJOBS_CATEGORY_SNAPSHOT: list[dict[str, str]] = [
+    {"id": "001", "name": "Accounting / Auditing", "slug": "accounting-auditing"},
+    {"id": "007", "name": "Banking / Finance", "slug": "banking-finance"},
+    {"id": "015", "name": "Engineering", "slug": "engineering"},
+    {"id": "018", "name": "Hotel / Catering / Club", "slug": "hotel-catering-club"},
+    {"id": "021", "name": "Information Technology", "slug": "information-technology"},
+    {"id": "022", "name": "Insurance", "slug": "insurance"},
+    {"id": "026", "name": "Marketing / Public Relations", "slug": "marketing-public-relations"},
+    {"id": "027", "name": "Medical / Pharmaceutical", "slug": "medical-pharmaceutical"},
+    {"id": "032", "name": "Property", "slug": "property"},
+    {"id": "037", "name": "Merchandising / Purchasing / Trading / Retail", "slug": "merchandising-purchasing-trading-retail"},
+    {"id": "039", "name": "Social Services", "slug": "social-services"},
+    {"id": "048", "name": "Administration", "slug": "administration"},
+]
+
 
 @dataclass(frozen=True)
 class CategoryMapping:
@@ -38,6 +53,31 @@ class CTGoodJobsCategory:
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def get_static_ctgoodjobs_categories() -> list["CTGoodJobsCategory"]:
+    categories: list[CTGoodJobsCategory] = []
+    for item in _STATIC_CTGOODJOBS_CATEGORY_SNAPSHOT:
+        source_id = f"ctgoodjobs:{item['id']}"
+        mapping = CTGOODJOBS_CATEGORY_MAPPINGS.get(
+            source_id,
+            CategoryMapping("General", "taxonomy_debt", "Static fallback snapshot"),
+        )
+        categories.append(
+            CTGoodJobsCategory(
+                source_site="ctgoodjobs",
+                source_classification_id=source_id,
+                ctgoodjobs_id=item["id"],
+                name=item["name"],
+                slug=item["slug"],
+                url=f"{CTGOODJOBS_BASE_URL}/jobs/jobs-in-{item['slug']}",
+                child_count=0,
+                proposed_internal_domain=mapping.proposed_internal_domain,
+                mapping_status=mapping.mapping_status,
+                mapping_notes="Static fallback snapshot",
+            )
+        )
+    return categories
 
 
 CTGOODJOBS_CATEGORY_MAPPINGS: dict[str, CategoryMapping] = {
@@ -172,6 +212,49 @@ def _find_jobcats_container(payload: Any) -> dict[str, Any] | None:
     return None
 
 
+def _extract_json_array_after_marker(payload_text: str, marker: str) -> list[dict[str, Any]] | None:
+    start = payload_text.find(marker)
+    if start < 0:
+        return None
+
+    bracket_start = payload_text.find("[", start)
+    if bracket_start < 0:
+        return None
+
+    depth = 0
+    in_string = False
+    escape = False
+    for index in range(bracket_start, len(payload_text)):
+        char = payload_text[index]
+        if in_string:
+            if escape:
+                escape = False
+                continue
+            if char == "\\":
+                escape = True
+                continue
+            if char == '"':
+                in_string = False
+            continue
+
+        if char == '"':
+            in_string = True
+            continue
+        if char == "[":
+            depth += 1
+            continue
+        if char == "]":
+            depth -= 1
+            if depth == 0:
+                snippet = payload_text[bracket_start : index + 1]
+                try:
+                    parsed = json.loads(snippet)
+                except json.JSONDecodeError:
+                    return None
+                return parsed if isinstance(parsed, list) else None
+    return None
+
+
 def parse_category_registry(page_html: str) -> list[CTGoodJobsCategory]:
     """Parse the CTgoodjobs /jobs registry page into top-level categories."""
 
@@ -181,14 +264,11 @@ def parse_category_registry(page_html: str) -> list[CTGoodJobsCategory]:
     for match in _NEXT_F_PUSH_PATTERN.finditer(page_html):
         payload_text = _decode_rendered_text(match.group("payload"))
         payload_obj = _decode_next_f_payload_json(payload_text)
-        if payload_obj is None:
-            continue
-
-        container = _find_jobcats_container(payload_obj)
-        if container is None:
-            continue
-
-        jobcats = container.get("jobcats")
+        container = _find_jobcats_container(payload_obj) if payload_obj is not None else None
+        if container is not None:
+            jobcats = container.get("jobcats")
+        else:
+            jobcats = _extract_json_array_after_marker(payload_text, '"jobcats"')
         if not isinstance(jobcats, list):
             continue
 

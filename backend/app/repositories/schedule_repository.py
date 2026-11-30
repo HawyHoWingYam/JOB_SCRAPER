@@ -1,56 +1,21 @@
-"""
-Schedule Repository - Data access layer for Schedule entities.
+"""Persistence helpers for current Automations and their executions."""
 
-Handles schedule and execution CRUD operations.
-"""
-
-import logging
-from typing import Optional, List
+from typing import Optional
 from sqlalchemy.orm import Session
-from sqlalchemy import desc
 from uuid import UUID
 
 from app.models.schedule import ScrapeSchedule, ScheduleExecution
-from app.schemas.schedule import normalize_source_site
 from app.utils.time import utc_now
-
-logger = logging.getLogger(__name__)
 
 
 class ScheduleRepository:
-    """Repository for Schedule database operations."""
+    """Repository operations shared by current Automation services."""
 
-    SUPPORTED_SOURCE_SITES = {"jobsdb", "ctgoodjobs"}
-
-    def _normalize_source_site_and_activation(self, schedule_data: dict) -> dict:
-        """Force unsupported source sites inactive during the transitional phase."""
-        normalized = dict(schedule_data)
-        raw_source_site = normalized.get("source_site")
-        source_site = normalize_source_site(raw_source_site)
-        normalized["source_site"] = source_site
-        if source_site not in self.SUPPORTED_SOURCE_SITES:
-            normalized["is_active"] = False
-        return normalized
-
-    # ============== Schedule Operations ==============
-
-    def get_all_schedules(
-        self, db: Session, skip: int = 0, limit: int = 100
-    ) -> List[ScrapeSchedule]:
-        """Get all schedules with pagination."""
-        return (
-            db.query(ScrapeSchedule)
-            .order_by(desc(ScrapeSchedule.created_at))
-            .offset(skip)
-            .limit(limit)
-            .all()
-        )
-
-    def get_active_schedules(self, db: Session) -> List[ScrapeSchedule]:
+    def get_active_schedules(self, db: Session) -> list[ScrapeSchedule]:
         """Get all active schedules."""
         return (
             db.query(ScrapeSchedule)
-            .filter(ScrapeSchedule.is_active == True)
+            .filter(ScrapeSchedule.lifecycle_state == "active")
             .all()
         )
 
@@ -60,104 +25,16 @@ class ScheduleRepository:
         """Get schedule by ID."""
         return db.query(ScrapeSchedule).filter(ScrapeSchedule.id == schedule_id).first()
 
-    def create_schedule(
-        self, db: Session, schedule_data: dict
-    ) -> ScrapeSchedule:
-        """Create a new schedule."""
-        try:
-            schedule_data = dict(schedule_data)
-            schedule_data.setdefault("source_site", "jobsdb")
-            schedule_data = self._normalize_source_site_and_activation(schedule_data)
-            schedule = ScrapeSchedule(**schedule_data)
-            db.add(schedule)
-            db.commit()
-            db.refresh(schedule)
-            logger.info(f"Created schedule: {schedule.name}")
-            return schedule
-        except Exception as e:
-            db.rollback()
-            logger.error(f"Error creating schedule: {e}")
-            raise
-
-    def update_schedule(
-        self, db: Session, schedule_id: UUID, update_data: dict
-    ) -> Optional[ScrapeSchedule]:
-        """Update an existing schedule."""
-        try:
-            schedule = self.get_schedule_by_id(db, schedule_id)
-            if not schedule:
-                return None
-
-            update_data = dict(update_data)
-            # Explicit null should not mutate the existing source_site.
-            if update_data.get("source_site") is None:
-                update_data.pop("source_site", None)
-
-            update_data = self._normalize_source_site_and_activation(
-                {"source_site": getattr(schedule, "source_site", "jobsdb"), **update_data}
-            )
-
-            for key, value in update_data.items():
-                if hasattr(schedule, key) and (value is not None or key == "category_ids"):
-                    setattr(schedule, key, value)
-
-            db.commit()
-            db.refresh(schedule)
-            logger.info(f"Updated schedule: {schedule.name}")
-            return schedule
-        except Exception as e:
-            db.rollback()
-            logger.error(f"Error updating schedule {schedule_id}: {e}")
-            raise
-
-    def delete_schedule(self, db: Session, schedule_id: UUID) -> bool:
-        """Delete a schedule."""
-        try:
-            schedule = self.get_schedule_by_id(db, schedule_id)
-            if not schedule:
-                return False
-
-            db.delete(schedule)
-            db.commit()
-            logger.info(f"Deleted schedule: {schedule_id}")
-            return True
-        except Exception as e:
-            db.rollback()
-            logger.error(f"Error deleting schedule {schedule_id}: {e}")
-            raise
-
-    def toggle_schedule(
+    def get_schedule_by_id_for_update(
         self, db: Session, schedule_id: UUID
     ) -> Optional[ScrapeSchedule]:
-        """Toggle schedule active status."""
-        schedule = self.get_schedule_by_id(db, schedule_id)
-        if not schedule:
-            return None
-
-        if normalize_source_site(getattr(schedule, "source_site", "jobsdb")) not in self.SUPPORTED_SOURCE_SITES:
-            schedule.is_active = False
-        else:
-            schedule.is_active = not schedule.is_active
-        db.commit()
-        db.refresh(schedule)
-        return schedule
-
-    def count_schedules(self, db: Session) -> int:
-        """Count total schedules."""
-        return db.query(ScrapeSchedule).count()
-
-    # ============== Execution Operations ==============
-
-    def get_executions(
-        self, db: Session, schedule_id: UUID, limit: int = 20
-    ) -> List[ScheduleExecution]:
-        """Get execution history for a schedule."""
+        """Lock one schedule so lifecycle validation fences dispatch."""
         return (
-            db.query(ScheduleExecution)
-            .filter(ScheduleExecution.schedule_id == schedule_id)
-            .order_by(desc(ScheduleExecution.started_at))
-            .limit(limit)
-            .all()
+            db.query(ScrapeSchedule)
+            .filter(ScrapeSchedule.id == schedule_id)
+            .populate_existing()
+            .with_for_update()
+            .one_or_none()
         )
 
     def create_execution(
@@ -166,12 +43,36 @@ class ScheduleRepository:
         schedule_id: UUID,
         status: str = "pending",
         crawl_job_id: UUID | None = None,
+        automation_id_snapshot: UUID | None = None,
+        automation_snapshot: dict | None = None,
+        dispatch_plan_id: UUID | None = None,
+        dispatch_plan_fingerprint: str | None = None,
         auto_commit: bool = True,
     ) -> ScheduleExecution:
         """Create a new execution record."""
+        if (dispatch_plan_id is None) != (dispatch_plan_fingerprint is None):
+            raise ValueError(
+                "Schedule Execution Dispatch Plan ID and fingerprint "
+                "must be supplied together"
+            )
+        if (
+            dispatch_plan_fingerprint is not None
+            and len(dispatch_plan_fingerprint) != 64
+        ):
+            raise ValueError(
+                "Schedule Execution Dispatch Plan fingerprint must be SHA-256"
+            )
         execution = ScheduleExecution(
             schedule_id=schedule_id,
             crawl_job_id=crawl_job_id,
+            automation_id_snapshot=automation_id_snapshot,
+            automation_snapshot=(
+                dict(automation_snapshot)
+                if automation_snapshot is not None
+                else None
+            ),
+            dispatch_plan_id=dispatch_plan_id,
+            dispatch_plan_fingerprint=dispatch_plan_fingerprint,
             status=status,
             started_at=utc_now(),
         )

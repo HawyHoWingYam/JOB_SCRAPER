@@ -1,0 +1,76 @@
+import { normalizeSourceSite } from './utils/jobSourceSite';
+
+export const VALID_APP_VIEWS = new Set([
+  'dashboard',
+  'jobs',
+  'add-job',
+  'companies',
+  'ai',
+  'offertoday-keywords',
+  'settings',
+  'scheduler',
+  'crawl-tasks',
+]);
+
+const JOB_ROUTE_FILTER_KEYS = {
+  skillIds: 'skill_ids',
+  sourceSite: 'source_site',
+};
+const MAX_JOB_ROUTE_IDS = 20;
+const STABLE_CODE_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;
+
+function normalizeStableCodes(values) {
+  const normalized = [];
+  for (const rawValue of values || []) {
+    const value = String(rawValue || '').trim();
+    if (!STABLE_CODE_PATTERN.test(value) || normalized.includes(value)) {
+      continue;
+    }
+    normalized.push(value);
+    if (normalized.length === MAX_JOB_ROUTE_IDS) break;
+  }
+  return normalized;
+}
+
+export function resolveAppView(hash = window.location.hash) {
+  const normalized = String(hash || '')
+    .replace(/^#/, '')
+    .trim()
+    .toLowerCase();
+  const topLevelView = normalized.split(/[/?]/, 1)[0];
+  return VALID_APP_VIEWS.has(topLevelView) ? topLevelView : 'dashboard';
+}
+
+export function hashForView(view) {
+  return `#${VALID_APP_VIEWS.has(view) ? view : 'dashboard'}`;
+}
+
+export function parseJobsRoute(hash = window.location.hash) {
+  const rawHash = String(hash || '').replace(/^#/, '');
+  const [rawView, rawQuery = ''] = rawHash.split('?', 2);
+  if (rawView.trim().toLowerCase() !== 'jobs') {
+    return { skillIds: [], sourceSite: '' };
+  }
+
+  const searchParams = new URLSearchParams(rawQuery);
+  return {
+    skillIds: normalizeStableCodes(
+      searchParams.getAll(JOB_ROUTE_FILTER_KEYS.skillIds),
+    ),
+    sourceSite: normalizeSourceSite(searchParams.get(JOB_ROUTE_FILTER_KEYS.sourceSite)),
+  };
+}
+
+export function hashForJobsRoute({
+  skillIds = [],
+  sourceSite = '',
+} = {}) {
+  const searchParams = new URLSearchParams();
+  for (const code of normalizeStableCodes(skillIds)) {
+    searchParams.append(JOB_ROUTE_FILTER_KEYS.skillIds, code);
+  }
+  const normalizedSourceSite = normalizeSourceSite(sourceSite);
+  if (normalizedSourceSite) searchParams.set(JOB_ROUTE_FILTER_KEYS.sourceSite, normalizedSourceSite);
+  const query = searchParams.toString();
+  return query ? `#jobs?${query}` : '#jobs';
+}

@@ -7,7 +7,10 @@ Handles data transformation, validation, and field mapping.
 import logging
 import re
 from typing import Dict, Any, List, Optional, Tuple
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+
+from app.utils.salary_currency import salary_currency_evidence
 
 logger = logging.getLogger(__name__)
 
@@ -27,16 +30,49 @@ def parse_listing_date(date_string: Optional[str]) -> Optional[datetime]:
     """
     Parse listing date string to datetime object.
 
-    Handles ISO format dates from JobsDB API.
+    Handles ISO format dates from JobsDB API and Chinese relative dates from OfferToday.
+
+    OfferToday formats:
+    - "\u767c\u5e03\u65bc3\u500b\u6708\u524d" (published 3 months ago)
+    - "\u66f4\u65b0\u65bc3\u500b\u6708\u524d" (updated 3 months ago)
+    - "\u767c\u5e03\u65bc06-15" (published on Jun 15)
+    - "\u66f4\u65b0\u65bc06-24" (updated on Jun 24)
 
     Args:
-        date_string: ISO format date string (e.g., "2026-02-04T10:30:00Z")
+        date_string: Date string to parse
 
     Returns:
         datetime object or None if parsing fails
     """
     if not date_string:
         return None
+
+    # Try OfferToday Chinese relative date formats first
+    if "\u6708" in date_string:  # contains "月"
+        # e.g., "發布於3個月前", "更新於近3個月"
+        m = re.search(r"(\d+)\u500b\u6708", date_string)  # "X個月"
+        if m:
+            months = int(m.group(1))
+            now = datetime.now(timezone.utc)
+            is_nearly = "\u8fd1" in date_string  # "近" — nearly
+            days = int(months * 30 * 0.85) if is_nearly else months * 30
+            return datetime(now.year, now.month, now.day) - timedelta(days=days)
+        return None
+
+    # Try OfferToday short date formats: "發布於06-15", "更新於06-24"
+    short_m = re.search(r"(\d{2})-(\d{2})$", date_string)
+    if short_m:
+        month = int(short_m.group(1))
+        day = int(short_m.group(2))
+        now = datetime.now(timezone.utc)
+        year = now.year
+        # If the parsed date is in the future relative to current month, use previous year
+        if month > now.month:
+            year = now.year - 1
+        try:
+            return datetime(year, month, day)
+        except ValueError:
+            return None
 
     try:
         # Handle ISO format with Z suffix
@@ -70,71 +106,75 @@ def join_work_types(work_types: Optional[List[str]]) -> Optional[str]:
         return None
 
 
-def parse_salary_range(salary_label: Optional[str]) -> Tuple[Optional[int], Optional[int], str]:
+def parse_salary_range(salary_label: Optional[str]) -> Tuple[Optional[int], Optional[int], Optional[str]]:
     """
     Parse salary label string into min, max, and currency.
 
     Handles formats:
     - "HK$30,000 - HK$40,000"
     - "HK$30K - HK$40K"
+    - "HK$25.5K - HK$30K"
     - "HK$30,000 - HK$40,000 per month"
     - "Negotiable"
     - None or empty
 
     Args:
-        salary_label: Raw salary string from JobsDB
+        salary_label: Raw salary string from a collected Source
 
     Returns:
-        Tuple of (salary_min, salary_max, currency)
+        Tuple of (salary_min, salary_max, explicitly evidenced currency).
+        Unknown currency stays None; mixed currencies have no comparable bounds.
+        Original units remain in the label, without pay-period conversion.
+        Numeric bounds require complete, exact stored-integer amount evidence.
     """
     if not salary_label:
-        return None, None, 'HKD'
-
-    # Default currency
-    currency = 'HKD'
+        return None, None, None
 
     # Clean the string
     salary_str = salary_label.strip()
+    currencies = salary_currency_evidence(salary_str)
+    if len(currencies) > 1:
+        return None, None, None
+    currency = next(iter(currencies), None)
 
     # Check for non-numeric salary labels
     if salary_str.lower() in ['negotiable', 'competitive', 'not specified', '']:
         return None, None, currency
 
-    try:
-        # Pattern for HK$ amounts with optional K suffix
-        # Matches: HK$30,000 or HK$30K or $30,000
-        pattern = r'(?:HK)?\$\s*([\d,]+)\s*([Kk])?'
-        matches = re.findall(pattern, salary_str)
-
-        if len(matches) >= 2:
-            # Range format: min - max
-            min_val = _parse_salary_value(matches[0][0], matches[0][1])
-            max_val = _parse_salary_value(matches[1][0], matches[1][1])
-            return min_val, max_val, currency
-        elif len(matches) == 1:
-            # Single value
-            val = _parse_salary_value(matches[0][0], matches[0][1])
-            return val, val, currency
-
-    except Exception as e:
-        logger.warning(f"Failed to parse salary '{salary_label}': {e}")
-
-    return None, None, currency
+    # Consume complete monetary tokens; never accept 25 as the prefix of 25.5K.
+    matches = list(re.finditer(r'\$\s*([+-]?[\d.,]+)(?:\s*([Kk]))?(?![A-Za-z\d_.,])', salary_str))
+    if not 1 <= len(matches) <= 2 or len(matches) != salary_str.count('$'):
+        return None, None, currency
+    values = [_parse_salary_value(match[1], match[2]) for match in matches]
+    if any(value is None for value in values):
+        return None, None, currency
+    if len(matches) == 2:
+        separator = salary_str[matches[0].end():matches[1].start()]
+        if not re.fullmatch(r'\s*(?:[-–—]|to|至)\s*(?:[A-Za-z]{1,4}\s*)?', separator, re.IGNORECASE):
+            return None, None, currency
+        if values[0] > values[1]:
+            return None, None, currency
+        return values[0], values[1], currency
+    # An unsupported second range endpoint is not evidence of an exact salary.
+    if re.match(r'\s*(?:[-–—]|to\b|至)',
+                salary_str[matches[0].end():], re.IGNORECASE):
+        return None, None, currency
+    return values[0], values[0], currency
 
 
 def _parse_salary_value(amount_str: str, suffix: Optional[str]) -> Optional[int]:
-    """Parse a single salary value."""
+    """Return an exact nonnegative amount representable by the stored Integer."""
     try:
-        # Remove commas
-        amount = amount_str.replace(',', '')
-        value = int(amount)
-
-        # Handle K suffix (multiply by 1000)
-        if suffix and suffix.lower() == 'k':
-            value *= 1000
-
-        return value
-    except (ValueError, TypeError):
+        if not re.fullmatch(r'[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?', amount_str):
+            return None
+        numerator, denominator = Decimal(amount_str.replace(',', '')).as_integer_ratio()
+        if suffix:
+            if suffix.lower() != 'k':
+                return None
+            numerator *= 1000
+        value, remainder = divmod(numerator, denominator)
+        return value if remainder == 0 and 0 <= value <= 2147483647 else None
+    except (InvalidOperation, ValueError, TypeError):
         return None
 
 
@@ -148,7 +188,7 @@ def map_scraped_company_to_db(scraped_job: Dict[str, Any]) -> Dict[str, Any]:
         scraped_job: Transformed job data from REST API or detail scraper
 
     Returns:
-        Company data dict with keys: company_id, name, industry, location, extra_data
+        Company data dict with keys: company_id, name, industry, location
     """
     try:
         # Handle both list API and detail scraper formats
@@ -162,14 +202,7 @@ def map_scraped_company_to_db(scraped_job: Dict[str, Any]) -> Dict[str, Any]:
                 scraped_job.get("advertiser", {}).get("name") or
                 "Unknown Company"
             ),
-            "industry": scraped_job.get("classification_name") or scraped_job.get("classification"),
             "location": scraped_job.get("location"),
-            "extra_data": {
-                "logo_url": scraped_job.get("logo_url"),
-                "advertiser_name": scraped_job.get("advertiser_name"),
-                "bullet_points": scraped_job.get("bullet_points") or scraped_job.get("bullets"),
-                "work_arrangements": scraped_job.get("work_arrangements"),
-            },
         }
         return company_data
     except Exception as e:
@@ -241,7 +274,7 @@ def map_scraped_job_to_db(
 def map_source_scraped_company_to_db(scraped_job: Dict[str, Any]) -> Dict[str, Any]:
     """Source-aware wrapper for company mapping.
 
-    JobsDB behavior must remain unchanged; CTgoodjobs may populate alternate keys.
+    Source job classifications are never Company Industry evidence.
     """
     company_data = map_scraped_company_to_db(scraped_job)
     source_site = scraped_job.get("source_site")
@@ -249,10 +282,6 @@ def map_source_scraped_company_to_db(scraped_job: Dict[str, Any]) -> Dict[str, A
         company_data["source_site"] = "ctgoodjobs"
         company_data["source_company_id"] = str(scraped_job.get("company_id") or "").strip() or None
         company_data["company_id"] = _namespace_ctgoodjobs_id(company_data.get("company_id"))
-        if not company_data.get("industry"):
-            industry = scraped_job.get("source_classification_name")
-            if isinstance(industry, str) and industry.strip():
-                company_data["industry"] = industry.strip()
     return company_data
 
 
@@ -291,6 +320,8 @@ def map_ctgoodjobs_scraped_job_to_db(scraped_job: Dict[str, Any], company_id: st
     salary_currency = scraped_job.get("salary_currency")
     if not isinstance(salary_currency, str) or not salary_currency.strip():
         salary_currency = parsed_salary_currency
+    else:
+        salary_currency = salary_currency.strip().upper()
 
     description = (
         scraped_job.get("description_html")

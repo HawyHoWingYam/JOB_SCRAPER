@@ -58,27 +58,61 @@ docker-compose.override.yml
 *.sqlite3
 pg_data/
 redis_data/
+database/backups/*.dump
 
 # Logs
 *.log
 logs/
+frontend/.vite-*.out
 
 # OS
 .DS_Store
 Thumbs.db
+__MACOSX/
+._*
 
-# Testing
+# Testing & Playwright binary artifacts
 .pytest_cache/
 .coverage
 htmlcov/
+*.trace.zip
+.trellis/tasks/archive/**/*.trace.zip
+.trellis/tasks/archive/**/*.zip
+.trellis/tasks/archive/**/*.tar.gz
+.trellis/tasks/archive/**/*.tgz
+.trellis/tasks/archive/**/*.json.gz
+.trellis/tasks/archive/**/*.gz
+.trellis/tasks/archive/**/*.png
+.trellis/tasks/archive/**/*.jpg
+.trellis/tasks/archive/**/*.jpeg
+.trellis/tasks/archive/**/*.webp
+.trellis/tasks/archive/**/*.webm
+.trellis/tasks/archive/**/*.mp4
+.trellis/tasks/archive/**/*.har
+.trellis/tasks/archive/**/*.pdf
 
 # Local runtime/session artifacts
 runtime/
 backend/runtime/
 .playwright-mcp/
 .superpowers/brainstorm/
+.firecrawl/
+.serena/
+backend/.host_browser_profiles/
+backend/.host_worker_venv/
+backend/.manual-action-venv*/
+.trellis/hooks.local.json
+.trellis/tasks/archive/
 
 # Misc
 .claude/
 *.bak
 *.tmp
+.reasonix/*
+
+# OfferToday auth session (contains login token — never commit)
+**/offertoday_auth_state*.json
+
+# Temporary report outputs (keep docs/adr/ and docs/runbooks/ tracked)
+docs/reports/*.tmp
+.backups/

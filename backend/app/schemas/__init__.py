@@ -1,5 +1,14 @@
-from app.schemas.company import CompanySchema, CompanyCreateSchema
-from app.schemas.job import JobSchema, JobCreateSchema, JobDetailSchema, JobTaxonomySchema
+from app.schemas.company import CompanyCreateSchema, CompanyProductSchema, CompanySchema
+from app.schemas.job import (
+    JobSchema,
+    JobCreateSchema,
+    ManualJobCreateSchema,
+    JobDetailSchema,
+)
+from app.schemas.recommendations import (
+    JobRecommendationSchema,
+    JobRecommendationsResponse,
+)
 from app.schemas.job_search import (
     SearchClauseSchema,
     JobSearchFiltersSchema,
@@ -9,31 +18,25 @@ from app.schemas.job_search import (
     JobSearchLayerSummarySchema,
     JobSearchErrorSchema,
 )
-from app.schemas.schedule import (
-    ScheduleSchema,
-    ScheduleCreateSchema,
-    ScheduleUpdateSchema,
-    ExecutionSchema,
-    ScheduleWithExecutionsSchema,
-    ScheduleListResponse,
-    ExecutionListResponse,
-    ScheduleToggleResponse,
-)
 from app.schemas.stats import (
-    DashboardCategoryStatsSchema,
-    DashboardCategoryItemSchema,
-    DashboardCategorySourceBreakdownSchema,
-    DashboardFallbackBucketSchema,
-    DashboardOtherSpecificCategoriesSchema,
+    DashboardSkillItemSchema,
+    DashboardSkillStatsSchema,
+)
+from app.schemas.job_intelligence import (
+    GovernanceAuditEventSchema,
+    GovernanceAuditPageSchema,
 )
 
 __all__ = [
     "CompanySchema",
     "CompanyCreateSchema",
+    "CompanyProductSchema",
     "JobSchema",
     "JobCreateSchema",
+    "ManualJobCreateSchema",
     "JobDetailSchema",
-    "JobTaxonomySchema",
+    "JobRecommendationSchema",
+    "JobRecommendationsResponse",
     "SearchClauseSchema",
     "JobSearchFiltersSchema",
     "JobSearchLayerSchema",
@@ -41,17 +44,8 @@ __all__ = [
     "JobSearchRequestSchema",
     "JobSearchLayerSummarySchema",
     "JobSearchErrorSchema",
-    "ScheduleSchema",
-    "ScheduleCreateSchema",
-    "ScheduleUpdateSchema",
-    "ExecutionSchema",
-    "ScheduleWithExecutionsSchema",
-    "ScheduleListResponse",
-    "ExecutionListResponse",
-    "ScheduleToggleResponse",
-    "DashboardCategoryStatsSchema",
-    "DashboardCategoryItemSchema",
-    "DashboardCategorySourceBreakdownSchema",
-    "DashboardFallbackBucketSchema",
-    "DashboardOtherSpecificCategoriesSchema",
+    "DashboardSkillItemSchema",
+    "DashboardSkillStatsSchema",
+    "GovernanceAuditEventSchema",
+    "GovernanceAuditPageSchema",
 ]

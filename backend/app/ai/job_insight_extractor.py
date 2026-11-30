@@ -2,42 +2,44 @@
 Job Insight Extractor
 
 Unified extractor that requests a single JSON payload from the LLM containing:
-- source-bounded taxonomy classification guidance
 - skill taxonomy candidate guidance
 - a concise summary
 - explicit experience extraction fields
+- a ranking over frozen Related Jobs candidates
 """
 
 from __future__ import annotations
 
 import logging
+import json
 import re
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
-from app.ai.llm_client import LLMUpstreamError, get_llm_client
+from starlette.concurrency import run_in_threadpool
+
+from app.ai.llm_client import LLMUpstreamError, resolve_current_llm_runtime
 
 logger = logging.getLogger(__name__)
+
+
+class JobInsightValidationError(ValueError):
+    """The provider returned JSON that violates the unified Job contract."""
+
+
+@dataclass(frozen=True)
+class CapturedJobInsight:
+    """One generation and the runtime selected before awaiting its provider."""
+
+    insight: Dict[str, Any]
+    runtime_status: Dict[str, Any]
 
 
 INSIGHT_PROMPT = """You are a careful job-posting analyst.
 
 You MUST return JSON only, matching the schema at the end of this prompt.
 
-**1) Source-Bounded Taxonomy Guidance**
-Source classification (strong prior):
-- L1 source category: __SOURCE_CLASSIFICATION_NAME__
-- Source subcategory: __SOURCE_SUBCLASSIFICATION_NAME__
-
-Allowed taxonomy boundary:
-__TAXONOMY_CONTEXT__
-
-Rules:
-- `classification.source_path_decision` MUST be the safest valid L1/L2/L3 path inside the allowed boundary.
-- Prefer existing taxonomy nodes. Use `create_new` only when the candidate slice clearly does not fit.
-- Use the provided default path when ambiguous.
-- Keep `classification.reasoning` brief and concrete.
-
-**2) Skill Taxonomy Candidate Guidance**
+**1) Skill Taxonomy Candidate Guidance**
 Use this candidate slice to prefer matching existing skills and naming consistently.
 Existing categories:
 __EXISTING_CATEGORIES__
@@ -67,16 +69,21 @@ Rules:
 - Exclude soft skills.
 - Normalize common abbreviations (e.g., JS -> JavaScript, K8s -> Kubernetes).
 - Prefer `match_existing` only for concrete tools, platforms, frameworks, and technologies.
-- If a term appears in the review-only list, mark it as `kind=technical` and `resolution=unresolved`.
+- If a term appears in the review-only list, use `disposition=unresolved`.
 - If a term appears in the suppressed list, do not emit it as a skill unless the posting clearly names a concrete product/tool instead.
 - Do not force broad infrastructure, architecture, platform, or discipline terms into an existing skill.
-- Use `kind=generic` with `resolution=drop` only for non-technical process/collaboration terms.
+- Use exactly one disposition for every emitted term:
+  - `match_existing`: an exact active Skill from the supplied list; put its stable code in `existing_skill`.
+  - `unresolved`: an evidenced technical term that cannot be mapped safely.
+  - `generic`: a broad activity or workplace concept that is not a governed Skill.
+  - `rejected`: unsupported, incidental, or otherwise insufficient evidence.
+- Never create or propose a new governed Skill.
 
-**3) Summary Instructions**
+**2) Summary Instructions**
 Write a concise 2-3 sentence summary. Focus on responsibilities, impact, and the core requirements.
 Do not mention the taxonomy or that you are an AI.
 
-**4) Experience Extraction Rules (explicit fields required)**
+**3) Experience Extraction Rules (explicit fields required)**
 Extract experience into:
 - `experience_level`: one of
   - not_specified
@@ -108,46 +115,28 @@ Rules:
 - `summary` should be a short user-facing sentence.
 - `evidence` should contain 0-3 short supporting snippets from the posting.
 
+**4) Related Jobs Ranking**
+Select zero to five Jobs only from this frozen candidate list:
+__RELATED_JOBS_CANDIDATES__
+
+Rules:
+- Use the exact candidate `id` as `job_id`.
+- Never invent a Job ID or repeat one.
+- Return the most relevant Jobs first.
+- Give one concise reason grounded in the role and requirements.
+- If there are no suitable candidates, return an empty list.
+
 Job Title: __TITLE__
 Job Description (first 2000 chars):
 __DESCRIPTION__
 
 Respond with JSON only (no markdown, no extra keys):
 {{
-  "classification": {{
-    "confidence": 0.0,
-    "reasoning": "",
-    "source_path_decision": {{
-      "domain": "",
-      "category": "",
-      "subcategory": "",
-      "resolution": "match_existing|fallback_default_path|create_new"
-    }},
-    "final_taxonomy_decision": {{
-      "domain": "",
-      "category": "",
-      "subcategory": "",
-      "resolution": "match_existing|fallback_default_path|create_new"
-    }},
-    "taxonomy_decision": {{
-      "domain": "",
-      "category": "",
-      "subcategory": "",
-      "resolution": "match_existing|fallback_default_path|create_new"
-    }},
-    "compatibility_category": "",
-    "cross_domain": false,
-    "cross_domain_confidence": 1.0,
-    "cross_domain_reason": ""
-  }},
   "summary": "",
   "skills": [
     {
       "name": "",
-      "kind": "technical|generic|reject",
-      "resolution": "match_existing|create_new|unresolved|drop",
-      "category": "",
-      "technology": "",
+      "disposition": "match_existing|unresolved|generic|rejected",
       "existing_skill": "",
       "evidence": ""
     }
@@ -159,13 +148,23 @@ Respond with JSON only (no markdown, no extra keys):
     "summary": null,
     "evidence": []
   }},
+  "related_jobs": [
+    {
+      "job_id": "",
+      "reason": ""
+    }
+  ],
   "confidence": 0.0
 }}
-""".replace("{{", "{").replace("}}", "}")
+""".replace(
+    "{{", "{"
+).replace(
+    "}}", "}"
+)
 
 
 class JobInsightExtractor:
-    """Unified extractor that returns classification, skills, summary, and experience."""
+    """Unified extractor that returns the complete current Job insight."""
 
     _DESCRIPTION_CONTEXT_LIMIT = 3200
     _DESCRIPTION_PREFIX_CHARS = 1200
@@ -188,6 +187,14 @@ class JobInsightExtractor:
         "director_level",
         "executive_level",
     }
+    _ALLOWED_SKILL_DISPOSITIONS = {
+        "match_existing",
+        "unresolved",
+        "generic",
+        "rejected",
+    }
+    _RELATED_JOB_LIMIT = 5
+    _RELATED_JOB_REASON_LIMIT = 300
 
     def __init__(self):
         self.llm = None
@@ -197,20 +204,11 @@ class JobInsightExtractor:
         *,
         title: str,
         description: str,
-        taxonomy_candidates: Optional[Dict[str, Any]] = None,
         skill_taxonomy_candidates: Optional[Dict[str, Any]] = None,
+        related_jobs_candidates: Optional[List[Dict[str, Any]]] = None,
     ) -> str:
-        taxonomy_candidates = taxonomy_candidates or {}
         skill_taxonomy_candidates = skill_taxonomy_candidates or {}
         replacements = {
-            "__SOURCE_CLASSIFICATION_NAME__": taxonomy_candidates.get(
-                "source_classification_name", "Unknown"
-            ),
-            "__SOURCE_SUBCLASSIFICATION_NAME__": (
-                taxonomy_candidates.get("source_subclassification_name", "Unknown")
-                or "Unknown"
-            ),
-            "__TAXONOMY_CONTEXT__": self._format_taxonomy_context(taxonomy_candidates),
             "__EXISTING_CATEGORIES__": self._format_candidates(
                 skill_taxonomy_candidates.get("existing_categories", [])
             ),
@@ -226,13 +224,18 @@ class JobInsightExtractor:
             "__SUPPRESSED_REVIEW_TERMS__": self._format_candidates(
                 skill_taxonomy_candidates.get("suppressed_review_terms", [])
             ),
-            "__ROLE_MODE__": str(skill_taxonomy_candidates.get("role_mode") or "technical_heavy"),
+            "__ROLE_MODE__": str(
+                skill_taxonomy_candidates.get("role_mode") or "technical_heavy"
+            ),
             "__ROLE_MODE_GUIDANCE__": str(
                 skill_taxonomy_candidates.get("role_mode_guidance")
                 or "No additional role-specific guidance."
             ),
             "__TITLE__": title,
             "__DESCRIPTION__": self._build_description_context(description),
+            "__RELATED_JOBS_CANDIDATES__": self._format_related_jobs_candidates(
+                related_jobs_candidates or []
+            ),
         }
 
         prompt = INSIGHT_PROMPT
@@ -292,126 +295,222 @@ class JobInsightExtractor:
         *,
         title: str,
         description: str,
-        taxonomy_candidates: Optional[Dict[str, Any]] = None,
         skill_taxonomy_candidates: Optional[Dict[str, Any]] = None,
+        related_jobs_candidates: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
-        """
-        Make exactly one LLM JSON request and return a normalized payload with safe defaults.
+        """Make one validated JSON request, preserving the plain insight shape."""
+        client, _runtime = await self._resolve_runtime()
+        return await self._extract(
+            client,
+            title=title,
+            description=description,
+            skill_taxonomy_candidates=skill_taxonomy_candidates,
+            related_jobs_candidates=related_jobs_candidates,
+        )
 
-        Return shape:
-        - classification: dict (may be empty)
-        - summary: str | None
-        - skills: list[dict]
-        - experience: {experience_level, experience_min_years, experience_max_years, summary, evidence}
-        """
+    async def extract_with_runtime(
+        self,
+        *,
+        title: str,
+        description: str,
+        skill_taxonomy_candidates: Optional[Dict[str, Any]] = None,
+        related_jobs_candidates: Optional[List[Dict[str, Any]]] = None,
+    ) -> CapturedJobInsight:
+        client, runtime = await self._resolve_runtime()
+        insight = await self._extract(
+            client,
+            title=title,
+            description=description,
+            skill_taxonomy_candidates=skill_taxonomy_candidates,
+            related_jobs_candidates=related_jobs_candidates,
+        )
+        return CapturedJobInsight(insight=insight, runtime_status=runtime)
+
+    async def _extract(
+        self,
+        client,
+        *,
+        title: str,
+        description: str,
+        skill_taxonomy_candidates: Optional[Dict[str, Any]],
+        related_jobs_candidates: Optional[List[Dict[str, Any]]],
+    ) -> Dict[str, Any]:
         prompt = self.build_prompt(
             title=title,
             description=description,
-            taxonomy_candidates=taxonomy_candidates,
             skill_taxonomy_candidates=skill_taxonomy_candidates,
+            related_jobs_candidates=related_jobs_candidates,
         )
 
         result: Dict[str, Any]
         try:
-            result = await self._get_llm().generate_json(prompt)
+            result = await client.generate_json(prompt)
         except LLMUpstreamError:
             raise
         except Exception as exc:
             logger.error("Unified insight extraction failed for '%s': %s", title, exc)
             raise
 
-        classification = result.get("classification")
-        classification = self._normalize_classification(
-            classification,
-            taxonomy_candidates,
+        self.validate_result(
+            result,
+            skill_taxonomy_candidates=skill_taxonomy_candidates or {},
+            related_jobs_candidates=related_jobs_candidates or [],
         )
-
         summary = result.get("summary")
-        if not isinstance(summary, str):
-            summary = None
+        assert isinstance(summary, str)
+        summary = summary.strip()
 
         skills = self._normalize_skills(result.get("skills"))
         experience = self._normalize_experience(result.get("experience"))
+        related_jobs = self._normalize_related_jobs(result.get("related_jobs"))
 
         return {
-            "classification": classification,
             "summary": summary,
             "skills": skills,
             "experience": experience,
+            "related_jobs": related_jobs,
             "confidence": self._coerce_confidence(result.get("confidence")),
         }
 
-    def _get_llm(self):
-        if self.llm is None:
-            self.llm = get_llm_client()
-        return self.llm
+    async def _resolve_runtime(self):
+        client = self.llm
+        if client is not None:
+            # Explicit overrides do not imply a configured factory provider.
+            return client, {"active_model": getattr(client, "model", None)}
+        # The resolver owns synchronous SQL and its own session. Capture client
+        # and provenance together before awaiting the provider on this loop.
+        return await run_in_threadpool(resolve_current_llm_runtime)
 
-    def _format_taxonomy_context(self, taxonomy_candidates: Dict[str, Any]) -> str:
-        if not taxonomy_candidates:
-            return (
-                "Allowed domains:\n- Unknown\n"
-                "Allowed categories:\n- Unknown\n"
-                "Allowed subcategories:\n- Unknown\n"
-                "Default path:\n- Unknown / Unknown / Unknown\n"
-                "Do not leave the allowed domain boundary."
+    def validate_result(
+        self,
+        result: object,
+        *,
+        skill_taxonomy_candidates: Dict[str, Any],
+        related_jobs_candidates: List[Dict[str, Any]],
+    ) -> None:
+        if not isinstance(result, dict):
+            raise JobInsightValidationError("Job insight response must be an object")
+        required = {"summary", "skills", "experience", "related_jobs"}
+        missing = sorted(required.difference(result))
+        if missing:
+            raise JobInsightValidationError(
+                f"Job insight response is missing required sections: {', '.join(missing)}"
+            )
+        if not isinstance(result["summary"], str) or not result["summary"].strip():
+            raise JobInsightValidationError("summary must be a non-empty string")
+        if not isinstance(result["skills"], list):
+            raise JobInsightValidationError("skills must be a list")
+        if not isinstance(result["experience"], dict):
+            raise JobInsightValidationError("experience must be an object")
+        if not isinstance(result["related_jobs"], list):
+            raise JobInsightValidationError("related_jobs must be a list")
+
+        experience = result["experience"]
+        experience_fields = {
+            "experience_level",
+            "experience_min_years",
+            "experience_max_years",
+            "summary",
+            "evidence",
+        }
+        missing_experience = sorted(experience_fields.difference(experience))
+        if missing_experience:
+            raise JobInsightValidationError(
+                "experience is missing required fields: "
+                + ", ".join(missing_experience)
+            )
+        level = experience["experience_level"]
+        if level not in self._ALLOWED_EXPERIENCE_LEVELS:
+            raise JobInsightValidationError("experience.experience_level is invalid")
+        for field_name in ("experience_min_years", "experience_max_years"):
+            value = experience[field_name]
+            if value is not None and (
+                isinstance(value, bool) or not isinstance(value, int) or value < 0
+            ):
+                raise JobInsightValidationError(
+                    f"experience.{field_name} must be a non-negative integer or null"
+                )
+        minimum = experience["experience_min_years"]
+        maximum = experience["experience_max_years"]
+        if minimum is not None and maximum is not None and maximum < minimum:
+            raise JobInsightValidationError(
+                "experience.experience_max_years cannot be below the minimum"
+            )
+        if experience["summary"] is not None and not isinstance(
+            experience["summary"], str
+        ):
+            raise JobInsightValidationError(
+                "experience.summary must be a string or null"
+            )
+        evidence = experience["evidence"]
+        if (
+            not isinstance(evidence, list)
+            or len(evidence) > 3
+            or any(not isinstance(item, str) for item in evidence)
+        ):
+            raise JobInsightValidationError(
+                "experience.evidence must be a list of at most three strings"
             )
 
-        default_path = taxonomy_candidates.get("default_path") or [
-            "Unknown",
-            "Unknown",
-            "Unknown",
-        ]
-        return (
-            f"Allowed domains:\n{self._format_candidates(taxonomy_candidates.get('allowed_domains', []))}\n"
-            f"Allowed categories:\n{self._format_candidates(taxonomy_candidates.get('allowed_categories', []))}\n"
-            f"Allowed subcategories:\n{self._format_candidates(taxonomy_candidates.get('allowed_subcategories', []))}\n"
-            f"Default path:\n- {' / '.join(default_path)}\n"
-            "Do not leave the allowed domain boundary."
-        )
+        allowed_skill_codes = {
+            str(code).strip()
+            for code in skill_taxonomy_candidates.get("assignable_skill_codes", [])
+            if str(code).strip()
+        }
 
-    def _normalize_classification(
-        self,
-        classification: Any,
-        taxonomy_candidates: Optional[Dict[str, Any]],
-    ) -> Dict[str, Any]:
-        if not isinstance(classification, dict):
-            return self._default_classification(taxonomy_candidates)
+        for index, raw in enumerate(result["skills"]):
+            if not isinstance(raw, dict):
+                raise JobInsightValidationError(f"skills[{index}] must be an object")
+            name = str(raw.get("name") or raw.get("skill") or "").strip()
+            disposition = str(raw.get("disposition") or "").strip().lower()
+            if not name:
+                raise JobInsightValidationError(f"skills[{index}].name is required")
+            if disposition not in self._ALLOWED_SKILL_DISPOSITIONS:
+                raise JobInsightValidationError(
+                    f"skills[{index}].disposition is invalid"
+                )
+            existing_skill = str(raw.get("existing_skill") or "").strip()
+            if disposition == "match_existing":
+                if not existing_skill:
+                    raise JobInsightValidationError(
+                        f"skills[{index}].existing_skill is required for match_existing"
+                    )
+                if existing_skill not in allowed_skill_codes:
+                    raise JobInsightValidationError(
+                        f"skills[{index}].existing_skill is not an active assignable Skill code"
+                    )
 
-        source_decision = classification.get("source_path_decision")
-        final_decision = classification.get("final_taxonomy_decision")
-        if not (
-            self._is_complete_decision(source_decision)
-            and self._is_complete_decision(final_decision)
-        ):
-            return self._default_classification(taxonomy_candidates)
-
-        normalized = dict(classification)
-        normalized["source_path_decision"] = dict(source_decision)
-        normalized["final_taxonomy_decision"] = dict(final_decision)
-        taxonomy_decision = classification.get("taxonomy_decision")
-        if not self._is_complete_decision(taxonomy_decision):
-            taxonomy_decision = final_decision
-        normalized["taxonomy_decision"] = dict(taxonomy_decision)
-        normalized["compatibility_category"] = (
-            classification.get("compatibility_category")
-            or self._build_compatibility_category(final_decision)
-        )
-        normalized["cross_domain"] = bool(classification.get("cross_domain", False))
-        normalized["cross_domain_confidence"] = self._coerce_confidence(
-            classification.get("cross_domain_confidence")
-        )
-        normalized["cross_domain_reason"] = (
-            classification.get("cross_domain_reason") or ""
-        )
-        normalized["confidence"] = self._coerce_confidence(
-            classification.get("confidence")
-        )
-        normalized["reasoning"] = (
-            classification.get("reasoning")
-            if isinstance(classification.get("reasoning"), str)
-            else ""
-        )
-        return normalized
+        allowed_ids = {
+            str(candidate.get("id") or "").strip()
+            for candidate in related_jobs_candidates
+            if isinstance(candidate, dict) and str(candidate.get("id") or "").strip()
+        }
+        if len(result["related_jobs"]) > self._RELATED_JOB_LIMIT:
+            raise JobInsightValidationError(
+                f"related_jobs may contain at most {self._RELATED_JOB_LIMIT} items"
+            )
+        seen_ids: set[str] = set()
+        for index, raw in enumerate(result["related_jobs"]):
+            if not isinstance(raw, dict):
+                raise JobInsightValidationError(
+                    f"related_jobs[{index}] must be an object"
+                )
+            job_id = str(raw.get("job_id") or "").strip()
+            reason = str(raw.get("reason") or "").strip()
+            if job_id not in allowed_ids:
+                raise JobInsightValidationError(
+                    f"related_jobs[{index}].job_id is outside the frozen candidate set"
+                )
+            if job_id in seen_ids:
+                raise JobInsightValidationError(
+                    f"related_jobs[{index}].job_id is duplicated"
+                )
+            if not reason or len(reason) > self._RELATED_JOB_REASON_LIMIT:
+                raise JobInsightValidationError(
+                    f"related_jobs[{index}].reason must contain 1-"
+                    f"{self._RELATED_JOB_REASON_LIMIT} characters"
+                )
+            seen_ids.add(job_id)
 
     def _format_candidates(self, values: Any) -> str:
         if not isinstance(values, list):
@@ -419,6 +518,18 @@ class JobInsightExtractor:
         if not values:
             return "- None"
         return "\n".join(f"- {str(value)}" for value in values if str(value).strip())
+
+    def _format_related_jobs_candidates(self, values: Any) -> str:
+        if not isinstance(values, list) or not values:
+            return "- None"
+        return (
+            "\n".join(
+                f"- {json.dumps(value, default=str, sort_keys=True)}"
+                for value in values
+                if isinstance(value, dict)
+            )
+            or "- None"
+        )
 
     def _normalize_skills(self, skills_value: Any) -> List[Dict[str, Any]]:
         if not isinstance(skills_value, list):
@@ -432,15 +543,16 @@ class JobInsightExtractor:
             item: Dict[str, Any] = {}
             if isinstance(raw, dict):
                 skill = str(raw.get("skill") or raw.get("name") or "").strip()
-                item = {
-                    "name": skill,
-                    "kind": str(raw.get("kind") or "").strip().lower() or None,
-                    "resolution": str(raw.get("resolution") or "").strip().lower() or None,
-                    "category": str(raw.get("category") or "").strip() or None,
-                    "technology": str(raw.get("technology") or "").strip() or None,
-                    "existing_skill": str(raw.get("existing_skill") or "").strip() or None,
-                    "evidence": str(raw.get("evidence") or "").strip() or None,
-                }
+                item = {"name": skill}
+                for key in (
+                    "disposition",
+                    "existing_skill",
+                    "evidence",
+                    "decision_reason",
+                ):
+                    value = str(raw.get(key) or "").strip()
+                    if value:
+                        item[key] = value.lower() if key == "disposition" else value
             elif isinstance(raw, str):
                 skill = raw.strip()
                 item = {"name": skill}
@@ -456,6 +568,19 @@ class JobInsightExtractor:
             normalized.append(item)
 
         return normalized[:20]
+
+    def _normalize_related_jobs(self, value: Any) -> List[Dict[str, str]]:
+        if not isinstance(value, list):
+            return []
+        normalized: List[Dict[str, str]] = []
+        for raw in value:
+            if not isinstance(raw, dict):
+                continue
+            job_id = str(raw.get("job_id") or "").strip()
+            reason = str(raw.get("reason") or "").strip()
+            if job_id and reason:
+                normalized.append({"job_id": job_id, "reason": reason})
+        return normalized
 
     def _normalize_experience(self, value: Any) -> Dict[str, Any]:
         if not isinstance(value, dict):
@@ -535,49 +660,6 @@ class JobInsightExtractor:
             return max(0.0, min(1.0, float(value)))
         except (TypeError, ValueError):
             return None
-
-    def _default_classification(
-        self,
-        taxonomy_candidates: Optional[Dict[str, Any]],
-    ) -> Dict[str, Any]:
-        default_path = list((taxonomy_candidates or {}).get("default_path") or [])
-        while len(default_path) < 3:
-            default_path.append(None)
-        decision = {
-            "domain": default_path[0],
-            "category": default_path[1],
-            "subcategory": default_path[2],
-            "resolution": "fallback_default_path",
-        }
-        return {
-            "confidence": 0.0,
-            "reasoning": "Missing or invalid classification",
-            "source_path_decision": dict(decision),
-            "final_taxonomy_decision": dict(decision),
-            "taxonomy_decision": dict(decision),
-            "compatibility_category": self._build_compatibility_category(decision),
-            "cross_domain": False,
-            "cross_domain_confidence": 0.0,
-            "cross_domain_reason": "",
-        }
-
-    def _is_complete_decision(self, value: Any) -> bool:
-        if not isinstance(value, dict):
-            return False
-        return all(
-            isinstance(value.get(field), str) and value.get(field).strip()
-            for field in ("domain", "category", "subcategory", "resolution")
-        )
-
-    def _build_compatibility_category(self, decision: Dict[str, Any]) -> Optional[str]:
-        parts = [
-            decision.get("domain"),
-            decision.get("category"),
-            decision.get("subcategory"),
-        ]
-        if not all(parts):
-            return None
-        return " / ".join(parts)
 
 
 _insight_extractor: Optional[JobInsightExtractor] = None

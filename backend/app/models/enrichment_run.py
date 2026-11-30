@@ -1,7 +1,18 @@
 from datetime import datetime
 import uuid
 
-from sqlalchemy import Column, DateTime, ForeignKey, Integer, JSON, String, Text, Uuid
+from sqlalchemy import (
+    Column,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    JSON,
+    String,
+    Text,
+    Uuid,
+    text,
+)
 from sqlalchemy.orm import relationship
 
 from app.database import Base
@@ -11,6 +22,18 @@ class EnrichmentRun(Base):
     """Tracks a persisted enrichment orchestration run."""
 
     __tablename__ = "enrichment_runs"
+    __table_args__ = (
+        Index(
+            "ix_enrichment_runs_terminal_completed",
+            text("completed_at DESC"),
+            text("created_at DESC"),
+            text("id DESC"),
+            postgresql_where=text(
+                "status IN ('completed', 'completed_with_failures', "
+                "'completed_with_exclusions')"
+            ),
+        ),
+    )
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     source_type = Column(String(50), nullable=False, index=True)
@@ -26,7 +49,11 @@ class EnrichmentRun(Base):
     pending_items = Column(Integer, nullable=False)
     completed_items = Column(Integer, nullable=False, default=0)
     failed_items = Column(Integer, nullable=False, default=0)
+    cancelled_items = Column(Integer, nullable=False, default=0)
+    excluded_items = Column(Integer, nullable=False, default=0)
+    run_snapshot = Column(JSON, nullable=True)
     started_at = Column(DateTime, nullable=True)
+    stop_requested_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
     current_job_title = Column(String(255), nullable=True)
     error_message = Column(Text, nullable=True)
@@ -36,7 +63,7 @@ class EnrichmentRun(Base):
         "EnrichmentRunItem",
         back_populates="run",
         cascade="all, delete-orphan",
-        order_by="EnrichmentRunItem.position",
+        order_by="EnrichmentRunItem.position, EnrichmentRunItem.id",
     )
 
 
@@ -44,6 +71,23 @@ class EnrichmentRunItem(Base):
     """Tracks each item in an enrichment run."""
 
     __tablename__ = "enrichment_run_items"
+    __table_args__ = (
+        Index(
+            "ix_enrichment_run_items_excluded_run_position",
+            "run_id",
+            "position",
+            "id",
+            postgresql_include=("job_id",),
+            postgresql_where=text("status = 'excluded'"),
+        ),
+        Index(
+            "ix_enrichment_run_items_run_status_position",
+            "run_id",
+            "status",
+            "position",
+            "id",
+        ),
+    )
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     run_id = Column(
@@ -61,6 +105,8 @@ class EnrichmentRunItem(Base):
     position = Column(Integer, nullable=False)
     status = Column(String(32), nullable=False, default="pending")
     error_message = Column(Text, nullable=True)
+    error_code = Column(String(64), nullable=True)
+    attempt_count = Column(Integer, nullable=False, default=0)
     started_at = Column(DateTime, nullable=True)
     completed_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
