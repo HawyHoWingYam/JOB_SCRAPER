@@ -970,6 +970,29 @@ async def test_jump_mingpao_browser_connector_and_cloudflare_block() -> None:
     )
     assert "Registered Social Worker (RSW)" in (parsed_detail.description or "")
 
+    # Real JUMP detail layout: company in h1.cn_wrap, title in .color_position h1, body in siblings
+    live_detail_html = """<!doctype html><html><body>
+      <h1 class="h3 cn_wrap">保良局馮晴紀念小學</h1>
+      <div class="col-xs-12">
+        <div class="col-xs-9 txt_12px">Post Date: 05 Dec 2026 Functions: Education Types: Full-time Education: Bachelor Degree Salary: HK$35,000 Location: Tseung Kwan O Website: -</div>
+        <div class="col-xs-12 margin1em0"><div class="color_position"><h1 class="h3">數學科助理小學學位代課教師</h1></div></div>
+        <p>代課日期：2027 年 5 月 14 日至 2027 年 7 月 31 日</p>
+        <div class="margin1em0 pull-left">有意應徵者請附詳細履歷，致函將軍澳培成路 2 號保良局馮晴紀念小學校長收。</div>
+      </div>
+    </body></html>"""
+    live_detail = parse_jump_mingpao_detail_html(
+        live_detail_html,
+        source_url="https://jump.mingpao.com/job/detail/Jobs/2/HS26100251/teacher",
+    )
+    assert live_detail.source_job_id == "HS26100251"
+    assert live_detail.title == "數學科助理小學學位代課教師"
+    assert live_detail.company_name == "保良局馮晴紀念小學"
+    assert live_detail.location == "Tseung Kwan O"
+    assert live_detail.salary_range == "HK$35,000"
+    assert live_detail.posted_date == "05 Dec 2026"
+    assert "代課日期" in (live_detail.description or "")
+    assert "保良局馮晴紀念小學" in (live_detail.description or "")
+
     fake_browser = _FakeBrowserRunner(
         {
             "/job/search/Jobs": BrowserFetchResult(

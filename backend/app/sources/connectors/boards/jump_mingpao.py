@@ -264,15 +264,49 @@ def parse_jump_mingpao_detail_html(
         )
 
     soup = BeautifulSoup(raw_html or "", "html.parser")
-    h1 = soup.find("h1")
-    title = clean_text(h1.get_text(" ", strip=True)) if h1 else fallback_title
-    company_el = soup.select_one(
-        ".company-name, .employer-name, .job-company, [data-field='company']"
+    # Real JUMP detail pages render company name in `h1.cn_wrap` and job title in
+    # `.color_position h1` (or `h1:not(.cn_wrap)`).
+    title_el = (
+        soup.select_one(".color_position h1")
+        or soup.select_one("h1:not(.cn_wrap)")
+        or soup.find("h1")
+    )
+    title = clean_text(title_el.get_text(" ", strip=True)) if title_el else fallback_title
+    company_el = (
+        soup.select_one("h1.cn_wrap")
+        or soup.select_one(
+            ".company-name, .employer-name, .job-company, [data-field='company']"
+        )
     )
     loc_el = soup.select_one(".job-location, .location, [data-field='location']")
     sal_el = soup.select_one(".job-salary, .salary, [data-field='salary']")
     date_el = soup.select_one(".post-date, .posted-date, time")
     emp_el = soup.select_one(".employment-type, .job-type")
+
+    # Parse structured inline metadata (`Post Date: ... Functions: ... Salary: ... Location: ...`)
+    meta_loc: str | None = None
+    meta_sal: str | None = None
+    meta_date: str | None = None
+    meta_emp: str | None = None
+    meta_box = soup.select_one(".col-xs-9.txt_12px")
+    if meta_box is not None:
+        meta_text = clean_text(meta_box.get_text(" ", strip=True)) or ""
+        m_date = re.search(r"Post Date:\s*([^\n]+?)(?=\s+(?:Functions|Types|Education|Salary|Location|Website):|$)", meta_text)
+        m_loc = re.search(r"Location:\s*([^\n]+?)(?=\s+(?:Website|Post Date|Functions|Types|Education|Salary):|$)", meta_text)
+        m_sal = re.search(r"Salary:\s*([^\n]+?)(?=\s+(?:Location|Website|Post Date|Functions|Types|Education):|$)", meta_text)
+        m_emp = re.search(r"Types:\s*([^\n]+?)(?=\s+(?:Education|Salary|Location|Website|Post Date|Functions):|$)", meta_text)
+        for attr_name, match in (("date", m_date), ("loc", m_loc), ("sal", m_sal), ("emp", m_emp)):
+            val = clean_text(match.group(1)) if match else None
+            if val and val not in {"-", "N/A", "n/a"}:
+                if attr_name == "date":
+                    meta_date = val
+                elif attr_name == "loc":
+                    meta_loc = val
+                elif attr_name == "sal":
+                    meta_sal = val
+                elif attr_name == "emp":
+                    meta_emp = val
+
     description = extract_main_description(
         soup,
         selectors=(
@@ -282,6 +316,25 @@ def parse_jump_mingpao_detail_html(
             ".job-content",
         ),
     )
+    if not description and title_el is not None:
+        # Walk up to the JUMP detail card container and collect body paragraphs/blocks
+        # following the title header.
+        container = title_el.find_parent("div", class_="margin1em0")
+        detail_col = container.parent if container is not None else None
+        if detail_col is not None:
+            parts: list[str] = []
+            passed_title = False
+            for child in detail_col.find_all(["p", "div", "ul", "ol"], recursive=False):
+                if child is container:
+                    passed_title = True
+                    continue
+                if not passed_title:
+                    continue
+                chunk = clean_text(child.get_text(" ", strip=True))
+                if chunk and chunk not in parts:
+                    parts.append(chunk)
+            if parts:
+                description = "\n\n".join(parts)
 
     return JobDetailData(
         source_job_id=fallback_id,
@@ -294,24 +347,25 @@ def parse_jump_mingpao_detail_html(
             else clean_text(card.get("company_name"))
         ),
         location=(
-            clean_text(loc_el.get_text(" ", strip=True))
-            if loc_el is not None
-            else clean_text(card.get("location")) or "Hong Kong"
+            meta_loc
+            or (clean_text(loc_el.get_text(" ", strip=True)) if loc_el is not None else None)
+            or clean_text(card.get("location"))
+            or "Hong Kong"
         ),
         salary_range=(
-            clean_text(sal_el.get_text(" ", strip=True))
-            if sal_el is not None
-            else clean_text(card.get("salary_range"))
+            meta_sal
+            or (clean_text(sal_el.get_text(" ", strip=True)) if sal_el is not None else None)
+            or clean_text(card.get("salary_range"))
         ),
         employment_type=(
-            clean_text(emp_el.get_text(" ", strip=True))
-            if emp_el is not None
-            else clean_text(card.get("employment_type"))
+            meta_emp
+            or (clean_text(emp_el.get_text(" ", strip=True)) if emp_el is not None else None)
+            or clean_text(card.get("employment_type"))
         ),
         posted_date=(
-            clean_text(date_el.get_text(" ", strip=True))
-            if date_el is not None
-            else clean_text(card.get("posted_date"))
+            meta_date
+            or (clean_text(date_el.get_text(" ", strip=True)) if date_el is not None else None)
+            or clean_text(card.get("posted_date"))
         ),
         source_classification_id=clean_text(card.get("source_classification_id")),
         source_classification_name=clean_text(card.get("source_classification_name")),
