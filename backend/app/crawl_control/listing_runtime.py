@@ -144,12 +144,11 @@ def build_listing_runtime_plan(
         content.listing_settings,
         enforce=True,
     )
+    from app.services.scraper_pacing_settings_service import is_browser_backed_source
+    from app.sources.registry import ALL_SOURCE_SPECS
+
     expected_adapter = {
-        "jobsdb": "jobsdb.classification",
-        "jobstreet_sg": "jobstreet_sg.classification",
-        "ctgoodjobs": "ctgoodjobs.category",
-        "offertoday": "offertoday.category",
-        "linkedin": "linkedin.job_function",
+        spec.key: spec.resolved_adapter_key for spec in ALL_SOURCE_SPECS
     }[content.source_site]
     if any(
         target.adapter != expected_adapter
@@ -175,7 +174,7 @@ def build_listing_runtime_plan(
     lightweight_page_mode = (
         bool(raw_lightweight)
         if isinstance(raw_lightweight, bool)
-        and str(content.source_site).strip().lower() != "linkedin"
+        and is_browser_backed_source(content.source_site)
         else False
     )
     return ListingRuntimePlan(

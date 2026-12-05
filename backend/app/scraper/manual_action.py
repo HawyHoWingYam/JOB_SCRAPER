@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from app.services.source_sites import SOURCE_LABELS
+from app.sources.registry import ALL_SOURCE_SPECS
 
 RESUME_STRATEGY_FRESH_PROFILE = "fresh_profile"
 RESUME_STRATEGY_REUSE_OPEN_BROWSER = "reuse_open_browser"
@@ -31,12 +32,10 @@ RESUMABLE_SESSION_CLASSIFICATIONS = frozenset(
     }
 )
 
-_DEFAULT_BLOCKED_URLS = {
-    "ctgoodjobs": "https://jobs.ctgoodjobs.hk/jobs",
-    "jobsdb": "https://hk.jobsdb.com/jobs",
-    "jobstreet_sg": "https://sg.jobstreet.com/jobs",
-    "offertoday": "https://www.offertoday.com/hk/search",
-    "linkedin": "https://www.linkedin.com/jobs/search",
+_DEFAULT_BLOCKED_URLS: dict[str, str] = {
+    spec.key: spec.default_blocked_url
+    for spec in ALL_SOURCE_SPECS
+    if spec.default_blocked_url
 }
 
 _SOURCE_DISPLAY_NAMES = {
@@ -50,11 +49,9 @@ _CLASSIFICATION_CODES: dict[tuple[str, str], int] = {
 }
 
 SOURCE_BROWSER_PROFILE_DIR_NAMES: dict[str, str] = {
-    "jobsdb": "jobsdb-browser-profile",
-    "jobstreet_sg": "jobstreet-sg-browser-profile",
-    "ctgoodjobs": "ctgoodjobs-browser-profile",
-    "offertoday": "offertoday-browser-profile",
-    "linkedin": "linkedin-browser-profile",
+    spec.key: spec.resolved_browser_profile_dir_name
+    for spec in ALL_SOURCE_SPECS
+    if spec.resolved_browser_profile_dir_name
 }
 
 
@@ -79,7 +76,7 @@ def derive_source_browser_profile_path(
     base_path = Path(base)
     if base_path.name == target_dir_name:
         return base
-    if normalized_source in {"jobstreet_sg", "ctgoodjobs", "offertoday", "linkedin"}:
+    if normalized_source != "jobsdb" and normalized_source in SOURCE_BROWSER_PROFILE_DIR_NAMES:
         if base_path.name in SOURCE_BROWSER_PROFILE_DIR_NAMES.values():
             return str(base_path.with_name(target_dir_name))
         return str(base_path.parent / target_dir_name)

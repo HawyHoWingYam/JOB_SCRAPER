@@ -1377,18 +1377,7 @@ def list_jobs(
 @router.get("/search", response_model=JobSearchResponse)
 def search_jobs(
     q: Optional[str] = Query(None, description="Full-text search query"),
-    source_site: Optional[
-        Literal[
-            "jobsdb",
-            "jobstreet_sg",
-            "ctgoodjobs",
-            "offertoday",
-            "linkedin",
-            "manual",
-            "social_post",
-            "",
-        ]
-    ] = Query(
+    source_site: Optional[SourceSiteFilter | Literal[""]] = Query(
         None,
         description="Filter by job source site",
     ),

@@ -97,7 +97,9 @@ def _resolve_source_browser_defaults(
             settings.offertoday_headed_browser_channel,
             settings.offertoday_headed_browser_user_data_dir,
         )
-    if normalized_source in {"jobsdb", "jobstreet_sg", "ctgoodjobs", "linkedin"}:
+    from app.scraper.manual_action import SOURCE_BROWSER_PROFILE_DIR_NAMES
+
+    if normalized_source in SOURCE_BROWSER_PROFILE_DIR_NAMES:
         return (
             settings.jobsdb_headed_browser_channel,
             derive_source_browser_profile_path(

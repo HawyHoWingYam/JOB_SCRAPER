@@ -24,6 +24,7 @@ from app.database import get_db
 from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.repositories.crawl_job_listing_repository import CrawlJobListingRepository
 from app.scraper.manual_action import (
+    SOURCE_BROWSER_PROFILE_DIR_NAMES,
     ResumeStrategy,
     derive_source_browser_profile_path,
     normalize_manual_action_payload,
@@ -60,9 +61,7 @@ dispatch_service = CrawlJobDispatchService()
 failed_run_attention_service = FailedRunAttentionService()
 
 
-_RESETTABLE_BROWSER_PROFILE_SOURCES = frozenset(
-    {"jobsdb", "jobstreet_sg", "ctgoodjobs", "offertoday", "linkedin"}
-)
+_RESETTABLE_BROWSER_PROFILE_SOURCES = frozenset(SOURCE_BROWSER_PROFILE_DIR_NAMES)
 
 
 def _resolve_source_browser_defaults(
@@ -74,7 +73,7 @@ def _resolve_source_browser_defaults(
             settings.offertoday_headed_browser_channel,
             settings.offertoday_headed_browser_user_data_dir,
         )
-    if normalized in {"jobsdb", "jobstreet_sg", "ctgoodjobs", "linkedin"}:
+    if normalized in SOURCE_BROWSER_PROFILE_DIR_NAMES:
         return (
             settings.jobsdb_headed_browser_channel,
             derive_source_browser_profile_path(

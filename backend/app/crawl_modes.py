@@ -2,18 +2,14 @@ from __future__ import annotations
 
 from typing import Optional
 
-
-from app.services.source_sites import SUPPORTED_SOURCE_SITES
+from app.sources.registry import ALL_SOURCE_SPECS
 
 SUPPORTED_CRAWL_MODES = {"headless", "headed"}
-DEFAULT_CRAWL_MODE_BY_SOURCE = {
-    source_site: "headless" for source_site in SUPPORTED_SOURCE_SITES
+DEFAULT_CRAWL_MODE_BY_SOURCE: dict[str, str] = {
+    spec.key: spec.default_crawl_mode for spec in ALL_SOURCE_SPECS
 }
-SUPPORTED_CRAWL_MODES_BY_SOURCE = {
-    source_site: (
-        ("headless",) if source_site == "linkedin" else ("headless", "headed")
-    )
-    for source_site in SUPPORTED_SOURCE_SITES
+SUPPORTED_CRAWL_MODES_BY_SOURCE: dict[str, tuple[str, ...]] = {
+    spec.key: spec.resolved_supported_crawl_modes for spec in ALL_SOURCE_SPECS
 }
 LEGACY_CRAWL_MODE_UPGRADES: dict[tuple[str, str], str] = {}
 

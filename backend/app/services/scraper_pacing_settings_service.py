@@ -25,15 +25,18 @@ from app.services.source_sites import (
     ACTIVE_CRAWL_SOURCE_SITES,
     SUPPORTED_SOURCE_SITES,
 )
+from app.sources.registry import (
+    ALL_SOURCE_SPECS,
+    list_browser_backed_source_keys,
+    list_http_only_source_keys,
+)
 
 logger = logging.getLogger(__name__)
 
 PacingPhase = Literal["detail", "listing"]
 DEFAULT_WORKER_CONCURRENCY = 1
-BROWSER_BACKED_SOURCES: frozenset[str] = frozenset(
-    {"jobsdb", "jobstreet_sg", "ctgoodjobs", "offertoday"}
-)
-HTTP_ONLY_SOURCES: frozenset[str] = frozenset({"linkedin"})
+BROWSER_BACKED_SOURCES: frozenset[str] = list_browser_backed_source_keys()
+HTTP_ONLY_SOURCES: frozenset[str] = list_http_only_source_keys()
 
 SUPPORTED_PACING_SOURCES = ACTIVE_CRAWL_SOURCE_SITES
 DEFAULT_DETAIL_PACING = DetailPacingConfig(
@@ -49,146 +52,46 @@ DEFAULT_LISTING_PACING = ListingPacingConfig(
     burst_pause_seconds=30.0,
 )
 POLITE_PACING_BY_SOURCE: dict[str, DetailPacingConfig] = {
-    "jobsdb": DetailPacingConfig(
-        interval_min_seconds=4.0,
-        interval_max_seconds=8.0,
-        burst_size=10,
-        burst_pause_seconds=60.0,
-    ),
-    "jobstreet_sg": DetailPacingConfig(
-        interval_min_seconds=4.0,
-        interval_max_seconds=8.0,
-        burst_size=10,
-        burst_pause_seconds=60.0,
-    ),
-    "ctgoodjobs": DetailPacingConfig(
-        interval_min_seconds=3.5,
-        interval_max_seconds=7.0,
-        burst_size=12,
-        burst_pause_seconds=60.0,
-    ),
-    "linkedin": DetailPacingConfig(
-        interval_min_seconds=5.0,
-        interval_max_seconds=10.0,
-        burst_size=8,
-        burst_pause_seconds=90.0,
-    ),
-    "offertoday": DetailPacingConfig(
-        interval_min_seconds=2.5,
-        interval_max_seconds=5.0,
-        burst_size=15,
-        burst_pause_seconds=45.0,
-    ),
+    spec.key: DetailPacingConfig(
+        interval_min_seconds=spec.polite_detail_pacing[0],
+        interval_max_seconds=spec.polite_detail_pacing[1],
+        burst_size=spec.polite_detail_pacing[2],
+        burst_pause_seconds=spec.polite_detail_pacing[3],
+    )
+    for spec in ALL_SOURCE_SPECS
 }
 POLITE_LISTING_PACING_BY_SOURCE: dict[str, ListingPacingConfig] = {
-    "jobsdb": ListingPacingConfig(
-        interval_min_seconds=15.0,
-        interval_max_seconds=25.0,
-        burst_size=5,
-        burst_pause_seconds=60.0,
-    ),
-    "jobstreet_sg": ListingPacingConfig(
-        interval_min_seconds=15.0,
-        interval_max_seconds=25.0,
-        burst_size=5,
-        burst_pause_seconds=60.0,
-    ),
-    "ctgoodjobs": ListingPacingConfig(
-        interval_min_seconds=4.0,
-        interval_max_seconds=8.0,
-        burst_size=10,
-        burst_pause_seconds=60.0,
-    ),
-    "linkedin": ListingPacingConfig(
-        interval_min_seconds=6.0,
-        interval_max_seconds=12.0,
-        burst_size=6,
-        burst_pause_seconds=90.0,
-    ),
-    "offertoday": ListingPacingConfig(
-        interval_min_seconds=3.0,
-        interval_max_seconds=6.0,
-        burst_size=15,
-        burst_pause_seconds=45.0,
-    ),
+    spec.key: ListingPacingConfig(
+        interval_min_seconds=spec.polite_listing_pacing[0],
+        interval_max_seconds=spec.polite_listing_pacing[1],
+        burst_size=spec.polite_listing_pacing[2],
+        burst_pause_seconds=spec.polite_listing_pacing[3],
+    )
+    for spec in ALL_SOURCE_SPECS
 }
 BALANCED_PACING_BY_SOURCE: dict[str, DetailPacingConfig] = {
-    "jobsdb": DetailPacingConfig(
-        interval_min_seconds=2.0,
-        interval_max_seconds=4.0,
-        burst_size=25,
-        burst_pause_seconds=20.0,
-    ),
-    "jobstreet_sg": DetailPacingConfig(
-        interval_min_seconds=2.0,
-        interval_max_seconds=4.0,
-        burst_size=25,
-        burst_pause_seconds=20.0,
-    ),
-    "ctgoodjobs": DetailPacingConfig(
-        interval_min_seconds=2.0,
-        interval_max_seconds=4.0,
-        burst_size=20,
-        burst_pause_seconds=30.0,
-    ),
-    "offertoday": DetailPacingConfig(
-        interval_min_seconds=2.0,
-        interval_max_seconds=4.0,
-        burst_size=20,
-        burst_pause_seconds=30.0,
-    ),
-    "linkedin": DetailPacingConfig(
-        interval_min_seconds=3.0,
-        interval_max_seconds=6.0,
-        burst_size=12,
-        burst_pause_seconds=45.0,
-    ),
+    spec.key: DetailPacingConfig(
+        interval_min_seconds=spec.balanced_detail_pacing[0],
+        interval_max_seconds=spec.balanced_detail_pacing[1],
+        burst_size=spec.balanced_detail_pacing[2],
+        burst_pause_seconds=spec.balanced_detail_pacing[3],
+    )
+    for spec in ALL_SOURCE_SPECS
 }
 BALANCED_LISTING_PACING_BY_SOURCE: dict[str, ListingPacingConfig] = {
-    "jobsdb": ListingPacingConfig(
-        interval_min_seconds=12.0,
-        interval_max_seconds=20.0,
-        burst_size=6,
-        burst_pause_seconds=45.0,
-    ),
-    "jobstreet_sg": ListingPacingConfig(
-        interval_min_seconds=12.0,
-        interval_max_seconds=20.0,
-        burst_size=6,
-        burst_pause_seconds=45.0,
-    ),
-    "ctgoodjobs": ListingPacingConfig(
-        interval_min_seconds=3.0,
-        interval_max_seconds=6.0,
-        burst_size=12,
-        burst_pause_seconds=45.0,
-    ),
-    "offertoday": ListingPacingConfig(
-        interval_min_seconds=2.5,
-        interval_max_seconds=5.0,
-        burst_size=15,
-        burst_pause_seconds=45.0,
-    ),
-    "linkedin": ListingPacingConfig(
-        interval_min_seconds=4.0,
-        interval_max_seconds=8.0,
-        burst_size=8,
-        burst_pause_seconds=60.0,
-    ),
+    spec.key: ListingPacingConfig(
+        interval_min_seconds=spec.balanced_listing_pacing[0],
+        interval_max_seconds=spec.balanced_listing_pacing[1],
+        burst_size=spec.balanced_listing_pacing[2],
+        burst_pause_seconds=spec.balanced_listing_pacing[3],
+    )
+    for spec in ALL_SOURCE_SPECS
 }
 BALANCED_DETAIL_CONCURRENCY_BY_SOURCE: dict[str, int] = {
-    "jobsdb": 3,
-    "jobstreet_sg": 3,
-    "ctgoodjobs": 2,
-    "offertoday": 2,
-    "linkedin": 4,
+    spec.key: spec.balanced_detail_concurrency for spec in ALL_SOURCE_SPECS
 }
 BALANCED_LISTING_CONCURRENCY_BY_SOURCE: dict[str, int] = {
-    "jobsdb": 2,
-    "jobstreet_sg": 2,
-    "ctgoodjobs": 2,
-    "offertoday": 1,
-    "linkedin": 2,
+    spec.key: spec.balanced_listing_concurrency for spec in ALL_SOURCE_SPECS
 }
 
 

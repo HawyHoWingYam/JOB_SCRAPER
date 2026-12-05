@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Literal, TypeAlias
+from typing import Annotated, Any, Literal, TypeAlias
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -17,7 +17,36 @@ from app.source_classifications.domain import (
 SHA256_PATTERN = r"^[0-9a-f]{64}$"
 LISTING_TECHNICAL_RUN_PAGE_CAP = 1_000_000_000
 SourceSite: TypeAlias = Literal[
-    "jobsdb", "ctgoodjobs", "offertoday", "jobstreet_sg", "linkedin"
+    "jobsdb",
+    "ctgoodjobs",
+    "offertoday",
+    "jobstreet_sg",
+    "linkedin",
+    "indeed_hk",
+    "glassdoor_hk",
+    "efinancialcareers",
+    "cpjobs",
+    "jobmarket_hk",
+    "recruit_hk",
+    "moovup",
+    "wantedly",
+    "jump_mingpao",
+    "wellfound",
+    "hkstp",
+    "hkstp_careers",
+    "jobs_gov_hk",
+    "gov_csb",
+    "cyberport",
+    "michael_page",
+    "hays",
+    "randstad",
+    "robert_half",
+    "robert_walters",
+    "adecco_hk",
+    "ambition_hk",
+    "morgan_mckinley",
+    "morgan_philips",
+    "links_international",
 ]
 JsonScalar: TypeAlias = str | int | float | bool | None
 ScopeImpactReasonCode: TypeAlias = Literal[
@@ -191,6 +220,14 @@ class LinkedInQueryTargetParametersV1(FrozenContract):
     )
 
 
+class GenericSourceQueryTargetParametersV1(FrozenContract):
+    native_id: str = Field(min_length=1, max_length=128, strict=True)
+    query_kind: str = Field(default="category", min_length=1, max_length=64, strict=True)
+    url_path: str | None = Field(default=None, max_length=2048)
+    search_term: str | None = Field(default=None, max_length=255)
+    country_code: str = Field(default="HK", min_length=2, max_length=8)
+
+
 QueryTargetParametersV1: TypeAlias = (
     JobsDBQueryTargetParametersV1
     | CTgoodjobsQueryTargetParametersV1
@@ -198,6 +235,7 @@ QueryTargetParametersV1: TypeAlias = (
     | OfferTodayKeywordQueryTargetParametersV1
     | OfferTodayAdaptiveQueryTargetParametersV1
     | LinkedInQueryTargetParametersV1
+    | GenericSourceQueryTargetParametersV1
 )
 
 
@@ -209,7 +247,9 @@ class QueryTargetSnapshotV1(FrozenContract):
 
     @model_validator(mode="after")
     def validate_fingerprint(self) -> QueryTargetSnapshotV1:
-        expected_parameter_type = {
+        from app.sources.registry import GENERIC_SOURCE_KEYS
+
+        expected_parameter_type: Any = {
             "jobsdb.classification": JobsDBQueryTargetParametersV1,
             "jobstreet_sg.classification": JobsDBQueryTargetParametersV1,
             "seek.classification": JobsDBQueryTargetParametersV1,
@@ -220,6 +260,10 @@ class QueryTargetSnapshotV1(FrozenContract):
                 OfferTodayAdaptiveQueryTargetParametersV1,
             ),
             "linkedin.job_function": LinkedInQueryTargetParametersV1,
+            **{
+                f"{source_key}.catalog": GenericSourceQueryTargetParametersV1
+                for source_key in GENERIC_SOURCE_KEYS
+            },
         }.get(self.adapter)
         if expected_parameter_type is None or not isinstance(
             self.parameters, expected_parameter_type

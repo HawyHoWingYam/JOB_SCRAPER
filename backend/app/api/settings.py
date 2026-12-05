@@ -550,40 +550,30 @@ def _build_proxy_policy_summary() -> dict:
         sources = None
 
     if sources is None:
-        sources = {
-            "jobsdb": {
-                "mode": app_settings.jobsdb_proxy_mode,
-                "configured": bool(
-                    app_settings.jobsdb_proxy_url
-                    or (app_settings.jobsdb_proxy_mode != "direct" and has_gateway)
-                ),
-            },
-            "jobstreet_sg": {
-                "mode": app_settings.jobstreet_sg_proxy_mode,
-                "configured": bool(
-                    app_settings.jobstreet_sg_proxy_url
-                    or (
-                        app_settings.jobstreet_sg_proxy_mode != "direct"
-                        and has_gateway
-                    )
-                ),
-            },
-            "ctgoodjobs": {
-                "mode": app_settings.ctgoodjobs_proxy_mode,
-                "configured": bool(
-                    app_settings.ctgoodjobs_proxy_enabled or has_gateway
-                ),
-            },
-            "offertoday": {
-                "mode": app_settings.offertoday_proxy_mode,
-                "configured": bool(app_settings.offertoday_static_proxy_url),
-                "rotating_pool_forbidden": True,
-            },
-            "linkedin": {
-                "mode": app_settings.linkedin_proxy_mode,
-                "configured": bool(app_settings.linkedin_proxy_url or has_gateway),
-            },
-        }
+        from app.sources.registry import ALL_SOURCE_SPECS
+
+        sources = {}
+        for spec in ALL_SOURCE_SPECS:
+            mode = str(
+                getattr(app_settings, f"{spec.key}_proxy_mode", spec.default_proxy_mode)
+                or spec.default_proxy_mode
+            )
+            if spec.key == "offertoday":
+                configured = bool(app_settings.offertoday_static_proxy_url)
+            elif spec.key == "ctgoodjobs":
+                configured = bool(app_settings.ctgoodjobs_proxy_enabled or has_gateway)
+            else:
+                configured = bool(
+                    getattr(app_settings, f"{spec.key}_proxy_url", None)
+                    or (mode != "direct" and has_gateway)
+                )
+            entry: dict[str, object] = {
+                "mode": mode,
+                "configured": configured,
+            }
+            if spec.key == "offertoday":
+                entry["rotating_pool_forbidden"] = True
+            sources[spec.key] = entry
 
     return {
         "residential_gateway_configured": has_gateway,

@@ -429,16 +429,16 @@ def _manual_action_guidance(
         strategies.append("reuse_open_browser")
     profile_scope = str(raw.get("profile_scope") or "").strip() or None
     profile_stage = str(raw.get("stage") or "").strip().lower()
-    is_resettable_profile_lock = source_site in {
-        "jobsdb",
-        "jobstreet_sg",
-        "ctgoodjobs",
-        "offertoday",
-        "linkedin",
-    } and profile_stage in {
-        "browser_profile_in_use",
-        "profile_lock",
-    }
+    from app.scraper.manual_action import SOURCE_BROWSER_PROFILE_DIR_NAMES
+
+    is_resettable_profile_lock = (
+        source_site in SOURCE_BROWSER_PROFILE_DIR_NAMES
+        and profile_stage
+        in {
+            "browser_profile_in_use",
+            "profile_lock",
+        }
+    )
     reset_supported = (
         bool(raw.get("reset_supported")) if is_resettable_profile_lock else False
     )

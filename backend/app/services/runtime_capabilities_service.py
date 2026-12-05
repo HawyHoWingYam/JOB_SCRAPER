@@ -273,6 +273,12 @@ def _crawl_workers_capability(prefect_status: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _source_groups_capability() -> list[dict[str, str]]:
+    from app.services.source_sites import build_source_groups
+
+    return build_source_groups()
+
+
 def _proxy_policy_capability() -> dict[str, Any]:
     has_gateway = bool(settings.proxy_residential_gateway_url)
     sources: dict[str, Any] | None = None
@@ -292,35 +298,30 @@ def _proxy_policy_capability() -> dict[str, Any]:
         sources = None
 
     if sources is None:
-        sources = {
-            "jobsdb": {
-                "mode": settings.jobsdb_proxy_mode,
-                "configured": bool(
-                    settings.jobsdb_proxy_url
-                    or (settings.jobsdb_proxy_mode != "direct" and has_gateway)
-                ),
-            },
-            "jobstreet_sg": {
-                "mode": settings.jobstreet_sg_proxy_mode,
-                "configured": bool(
-                    settings.jobstreet_sg_proxy_url
-                    or (settings.jobstreet_sg_proxy_mode != "direct" and has_gateway)
-                ),
-            },
-            "ctgoodjobs": {
-                "mode": settings.ctgoodjobs_proxy_mode,
-                "configured": bool(settings.ctgoodjobs_proxy_enabled or has_gateway),
-            },
-            "offertoday": {
-                "mode": settings.offertoday_proxy_mode,
-                "configured": bool(settings.offertoday_static_proxy_url),
-                "rotating_pool_forbidden": True,
-            },
-            "linkedin": {
-                "mode": settings.linkedin_proxy_mode,
-                "configured": bool(settings.linkedin_proxy_url or has_gateway),
-            },
-        }
+        from app.sources.registry import ALL_SOURCE_SPECS
+
+        sources = {}
+        for spec in ALL_SOURCE_SPECS:
+            mode = str(
+                getattr(settings, f"{spec.key}_proxy_mode", spec.default_proxy_mode)
+                or spec.default_proxy_mode
+            )
+            if spec.key == "offertoday":
+                configured = bool(settings.offertoday_static_proxy_url)
+            elif spec.key == "ctgoodjobs":
+                configured = bool(settings.ctgoodjobs_proxy_enabled or has_gateway)
+            else:
+                configured = bool(
+                    getattr(settings, f"{spec.key}_proxy_url", None)
+                    or (mode != "direct" and has_gateway)
+                )
+            entry: dict[str, Any] = {
+                "mode": mode,
+                "configured": configured,
+            }
+            if spec.key == "offertoday":
+                entry["rotating_pool_forbidden"] = True
+            sources[spec.key] = entry
 
     return {
         "residential_gateway_configured": has_gateway,
@@ -387,5 +388,6 @@ def build_runtime_capabilities() -> dict[str, Any]:
         "crawl_workers": _crawl_workers_capability(orchestration),
         "manual_actions": _host_manual_action_helper_capability(),
         "sources": _source_capabilities(),
+        "source_groups": _source_groups_capability(),
         "proxy_policy": _proxy_policy_capability(),
     }
