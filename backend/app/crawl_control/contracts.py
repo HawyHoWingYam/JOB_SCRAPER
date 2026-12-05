@@ -678,6 +678,10 @@ class MultiSourceLaunchDispatchResponseV1(FrozenContract):
 class MultiSourceBacklogSummaryRowV1(FrozenContract):
     source_site: SourceSite
     label: str
+    group: Literal["boards", "ecosystems", "agencies"] = "boards"
+    group_label: str = "Job Boards"
+    is_agency: bool = False
+    payload_hydrates_detail: bool = False
     pending_detail_count: int = Field(ge=0)
     has_active_detail_conflict: bool
     active_detail_crawl_job_id: UUID | None = None

@@ -981,10 +981,25 @@ class CrawlJobDispatchService:
                 Literal["headless", "headed"],
                 resolve_crawl_mode(source_site, None),
             )
+            from app.sources.registry import get_source_spec
+
+            source_spec = get_source_spec(source_site)
             rows.append(
                 MultiSourceBacklogSummaryRowV1(
                     source_site=typed_source,
                     label=SOURCE_LABELS[source_site],
+                    group=source_spec.group if source_spec is not None else "boards",
+                    group_label=(
+                        source_spec.group_label
+                        if source_spec is not None
+                        else "Job Boards"
+                    ),
+                    is_agency=bool(source_spec.is_agency) if source_spec is not None else False,
+                    payload_hydrates_detail=(
+                        bool(source_spec.payload_hydrates_detail)
+                        if source_spec is not None
+                        else False
+                    ),
                     pending_detail_count=pending_detail_count,
                     has_active_detail_conflict=bool(active_manual_detail_jobs),
                     active_detail_crawl_job_id=(
