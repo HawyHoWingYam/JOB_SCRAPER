@@ -9041,7 +9041,7 @@
             "items": {
               "$ref": "#/components/schemas/MultiSourceLaunchDispatchItemV1"
             },
-            "maxItems": 20,
+            "maxItems": 200,
             "minItems": 1,
             "title": "Items",
             "type": "array"
@@ -9189,7 +9189,7 @@
             "items": {
               "$ref": "#/components/schemas/MultiSourceLaunchSourceSpecV1"
             },
-            "maxItems": 20,
+            "maxItems": 100,
             "minItems": 1,
             "title": "Sources",
             "type": "array"

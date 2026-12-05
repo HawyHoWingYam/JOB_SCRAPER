@@ -190,6 +190,7 @@ def test_alembic_0010_offline_sql_and_online_sqlite_roundtrip():
     command.upgrade(cfg, "0009_browser_budget_lightweight:0010_source_site_slug_checks", sql=True)
     ddl = buf.getvalue()
     assert "source_site ~ '^[a-z][a-z0-9_]{1,31}$'" in ddl
+    assert "ALTER TABLE crawl_job_listings ALTER COLUMN source_classification_id TYPE VARCHAR(255)" in ddl
     for constraint_name in (
         "ck_crawl_dispatch_plans_source_site",
         "ck_source_classification_source",
@@ -601,3 +602,201 @@ def test_generic_flow_agency_adr0012_attribution_and_manual_action_block(stage9_
         )
     assert exc_info.value.classification == "waf_challenge"
     assert "robertwalters.com.hk" in (exc_info.value.blocked_url or "")
+
+
+def test_review_fixes_capabilities_enrichment_multi_source_caps_and_backlog_snapshot(
+    stage9_session_factory,
+):
+    from types import SimpleNamespace
+    from app.crawl_control.contracts import (
+        MultiSourceLaunchDispatchItemV1,
+        MultiSourceLaunchDispatchRequestV1,
+        MultiSourceLaunchPreviewRequestV1,
+        MultiSourceLaunchSourceSpecV1,
+    )
+    from app.services.runtime_capabilities_service import _source_capabilities
+    from app.sources.connectors.browser_runner import GenericBrowserSourceRunner
+
+    # 1. /api/capabilities preserves all enriched SourceSpec fields (Critical #1)
+    caps = _source_capabilities()
+    assert len(caps) == 30
+    mp = caps["michael_page"]
+    assert mp["group"] == "agencies"
+    assert mp["group_label"] == "Recruitment Agencies"
+    assert mp["is_agency"] is True
+    assert mp["canonical_agency_name"] == "Michael Page"
+    assert mp["is_browser_backed"] is False
+    assert mp["origin_label"] == "Michael Page HK"
+    assert "allowed_proxy_modes" in mp and "polite_pacing" in mp and "balanced_pacing" in mp
+    assert caps["hkstp"]["payload_hydrates_detail"] is True
+    assert caps["cyberport"]["is_browser_backed"] is True
+
+    # 2. MultiSourceLaunch accepts all 22 HTTP-only sources & 30 sources / 60 dispatch items (Critical #3)
+    http_specs = [
+        MultiSourceLaunchSourceSpecV1(source_site=s)
+        for s in sorted(HTTP_ONLY_SOURCES)
+    ]
+    assert len(http_specs) == 22
+    preview_req = MultiSourceLaunchPreviewRequestV1(phase="detail", sources=http_specs)
+    assert len(preview_req.sources) == 22
+
+    all_dispatch_items = [
+        MultiSourceLaunchDispatchItemV1(
+            source_site=spec.key,
+            plan_id=uuid4(),
+            confirmation_token="tok-123",
+            expected_plan_fingerprint="a" * 64,
+        )
+        for spec in ALL_SOURCE_SPECS
+    ] * 2
+    dispatch_req = MultiSourceLaunchDispatchRequestV1(items=all_dispatch_items)
+    assert len(dispatch_req.items) == 60
+
+    # 3. DetailRuntimePlan strict Backlog Snapshot (empty targets never spills to live DB;
+    #    claimed "running" targets + sibling listing_ids settle cleanly & record detail_error_message)
+    db = stage9_session_factory()
+    crawl_job = CrawlJob(
+        id=uuid4(),
+        source_site="hkstp",
+        request_payload={"crawl_phase": "detail"},
+        status="running",
+        trigger_type="manual",
+    )
+    crawl_job_prior = CrawlJob(
+        id=uuid4(),
+        source_site="hkstp",
+        request_payload={"crawl_phase": "listing"},
+        status="completed",
+        trigger_type="manual",
+    )
+    db.add_all([crawl_job, crawl_job_prior])
+    # Seed 1 pending row outside snapshot + 2 claimed "running" sibling rows inside snapshot
+    outside_row = CrawlJobListing(
+        id=uuid4(),
+        crawl_job_id=crawl_job.id,
+        source_site="hkstp",
+        source_job_id="OUTSIDE-1",
+        source_url="https://www.hkstp.org/jobs/OUTSIDE-1",
+        source_classification_id="hkstp:all",
+        detail_status="pending",
+        listing_payload={
+            "source_job_id": "OUTSIDE-1",
+            "source_url": "https://www.hkstp.org/jobs/OUTSIDE-1",
+            "title": "Outside Snapshot Role",
+            "company_name": "Outside Co",
+            "description": "Should not be touched when frozen snapshot is empty or scoped.",
+            "has_full_detail": True,
+        },
+    )
+    sibling_a = CrawlJobListing(
+        id=uuid4(),
+        crawl_job_id=crawl_job.id,
+        source_site="hkstp",
+        source_job_id="SNAP-1",
+        source_url="https://www.hkstp.org/jobs/SNAP-1",
+        source_classification_id="hkstp:all",
+        detail_status="running",
+        listing_payload={
+            "source_job_id": "SNAP-1",
+            "source_url": "https://www.hkstp.org/jobs/SNAP-1",
+            "title": "Frozen Snapshot Engineer",
+            "company_name": None,  # exercises fallback company_name -> source_site
+            "description": "Complete description hydrated from frozen Backlog Snapshot.",
+            "has_full_detail": True,
+        },
+    )
+    sibling_b = CrawlJobListing(
+        id=uuid4(),
+        crawl_job_id=crawl_job_prior.id,
+        source_site="hkstp",
+        source_job_id="SNAP-1",
+        source_url="https://www.hkstp.org/jobs/SNAP-1",
+        source_classification_id="hkstp:all",
+        detail_status="running",
+        listing_payload=dict(sibling_a.listing_payload),
+    )
+    db.add_all([outside_row, sibling_a, sibling_b])
+    db.commit()
+    outside_id, sib_a_id, sib_b_id, cj_id = outside_row.id, sibling_a.id, sibling_b.id, str(crawl_job.id)
+    db.close()
+
+    connector = _FakeFeedHydratedConnector()
+    # 3a. Empty frozen snapshot must process 0 items (never spill to outside_row!)
+    empty_plan = SimpleNamespace(targets=(), complete_run_cap=50)
+    empty_res = asyncio.run(
+        generic_source_crawl_flow.fn(
+            source_site="hkstp",
+            crawl_phase="detail",
+            crawl_job_id=cj_id,
+            detail_runtime_plan=empty_plan,
+            session_factory=stage9_session_factory,
+            connector=connector,
+            sync_meilisearch=False,
+            enable_pacing=False,
+        )
+    )
+    assert empty_res["jobs_created"] == 0
+    assert empty_res["cards_seen"] == 0
+
+    # 3b. Frozen snapshot with claimed "running" sibling rows settles BOTH siblings & leaves outside_row untouched
+    scoped_plan = SimpleNamespace(
+        targets=(SimpleNamespace(listing_ids=(sib_a_id, sib_b_id)),),
+        complete_run_cap=50,
+    )
+    scoped_res = asyncio.run(
+        generic_source_crawl_flow.fn(
+            source_site="hkstp",
+            crawl_phase="detail",
+            crawl_job_id=cj_id,
+            detail_runtime_plan=scoped_plan,
+            session_factory=stage9_session_factory,
+            connector=connector,
+            sync_meilisearch=False,
+            enable_pacing=False,
+        )
+    )
+    assert scoped_res["jobs_created"] == 1
+    assert scoped_res["detail_hydrated_count"] == 1
+
+    db = stage9_session_factory()
+    try:
+        refreshed_outside = db.get(CrawlJobListing, outside_id)
+        refreshed_a = db.get(CrawlJobListing, sib_a_id)
+        refreshed_b = db.get(CrawlJobListing, sib_b_id)
+        assert refreshed_outside is not None and refreshed_outside.detail_status == "pending"
+        assert refreshed_a is not None and refreshed_a.detail_status == "completed"
+        assert refreshed_b is not None and refreshed_b.detail_status == "completed"
+        assert refreshed_a.published_job_id is not None
+        assert refreshed_b.published_job_id == refreshed_a.published_job_id
+        assert refreshed_a.detail_completed_at is not None
+    finally:
+        db.close()
+
+    # 3c. Re-running the same frozen snapshot skips already-completed targets (resume idempotency)
+    rerun_res = asyncio.run(
+        generic_source_crawl_flow.fn(
+            source_site="hkstp",
+            crawl_phase="detail",
+            crawl_job_id=cj_id,
+            detail_runtime_plan=scoped_plan,
+            session_factory=stage9_session_factory,
+            connector=connector,
+            sync_meilisearch=False,
+            enable_pacing=False,
+        )
+    )
+    assert rerun_res["cards_seen"] == 0
+
+    # 4. Multi-worker browser profile isolation (ADR-0015)
+    runner_w1 = GenericBrowserSourceRunner(
+        source_site="robert_walters",
+        worker_index=1,
+        browser_profile_path="/tmp/test-profiles/robert-walters-browser-profile",
+    )
+    runner_w2 = GenericBrowserSourceRunner(
+        source_site="robert_walters",
+        worker_index=2,
+        browser_profile_path="/tmp/test-profiles/robert-walters-browser-profile",
+    )
+    assert runner_w1._resolve_profile_dir() != runner_w2._resolve_profile_dir()
+    assert runner_w2._resolve_profile_dir().endswith("-w2")

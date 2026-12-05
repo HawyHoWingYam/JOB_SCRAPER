@@ -205,17 +205,13 @@ def _source_capabilities() -> dict[str, dict[str, Any]]:
     classification_health = _source_classification_health()
     capabilities = {
         source_site: {
+            **entry,
             "available": True,
             "listing_supported": True,
             "detail_supported": True,
             "headless_supported": "headless" in entry["supported_crawl_modes"],
             "headed_supported": "headed" in entry["supported_crawl_modes"],
             "manual_action_supported": True,
-            "label": entry["label"],
-            "category_id_type": entry["category_id_type"],
-            "supported_crawl_modes": entry["supported_crawl_modes"],
-            "default_crawl_mode": entry["default_crawl_mode"],
-            "default_max_pages": entry["default_max_pages"],
             "source_classifications": classification_health[source_site],
         }
         for source_site, entry in build_source_sites().items()

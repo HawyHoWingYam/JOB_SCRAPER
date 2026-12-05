@@ -480,11 +480,12 @@ def _apply_structured_filters(
         elif filters.country_code == "SG":
             query = query.filter(Job.source_site == "jobstreet_sg")
         elif filters.country_code == "HK":
-            query = query.filter(
-                Job.source_site.in_(
-                    ("jobsdb", "ctgoodjobs", "offertoday", "manual", "social_post")
-                )
-            )
+            from app.sources.registry import ALL_SOURCE_SPECS
+
+            hk_sources = tuple(
+                spec.key for spec in ALL_SOURCE_SPECS if spec.country_code == "HK"
+            ) + ("manual", "social_post")
+            query = query.filter(Job.source_site.in_(hk_sources))
         else:
             query = query.filter(false())
 

@@ -706,6 +706,18 @@ def _run_linkedin_dispatch_flow(
         raise
 
 
+def _build_generic_source_metrics(result: dict[str, Any]) -> dict[str, Any]:
+    base = _build_linkedin_metrics(result)
+    return {
+        **base,
+        "listings_staged": int(result.get("listings_staged") or 0),
+        "jobs_failed": int(result.get("jobs_failed") or 0),
+        "detail_hydrated_count": int(result.get("detail_hydrated_count") or 0),
+        "detail_fetched_count": int(result.get("detail_fetched_count") or 0),
+        "meilisearch_synced": int(result.get("meilisearch_synced") or 0),
+    }
+
+
 def _run_generic_source_dispatch_flow(
     *,
     source_site: str,
@@ -716,11 +728,13 @@ def _run_generic_source_dispatch_flow(
     session_factory: Any,
 ) -> dict[str, Any]:
     """Execute any declarative generic Source via generic_source_crawl_flow (ADR-0017)."""
+    from app.services.scraper_pacing_settings_service import ScraperPacingSettingsService
     from app.workflows.generic_source_flows import generic_source_crawl_flow
 
     content = authority.dispatch_plan.content
     query_targets = list(getattr(content.resolved_scope, "query_targets", ()) or ())
     listing_settings = getattr(content, "listing_settings", None)
+    detail_settings = getattr(content, "detail_settings", None)
     max_pages = int(getattr(listing_settings, "page_depth", None) or 3)
     run_page_cap = (
         int(listing_settings.run_page_cap)
@@ -728,7 +742,14 @@ def _run_generic_source_dispatch_flow(
         and getattr(listing_settings, "run_page_cap", None) is not None
         else None
     )
-    crawl_mode = str(getattr(listing_settings, "crawl_mode", None) or "headless")
+    plan_crawl_mode = str(
+        (
+            getattr(detail_settings, "crawl_mode", None)
+            if crawl_phase == "detail"
+            else getattr(listing_settings, "crawl_mode", None)
+        )
+        or "headless"
+    )
     serialized_query_targets = [
         target.model_dump(mode="json") if hasattr(target, "model_dump") else dict(target)
         for target in query_targets
@@ -774,6 +795,14 @@ def _run_generic_source_dispatch_flow(
 
             listing_plan = getattr(startup, "listing_runtime_plan", None)
             detail_plan = getattr(startup, "detail_runtime_plan", None)
+            crawl_mode = str(
+                (
+                    getattr(detail_plan, "crawl_mode", None)
+                    if detail_plan is not None
+                    else getattr(listing_plan, "crawl_mode", None)
+                )
+                or plan_crawl_mode
+            )
             resume_context = (
                 getattr(listing_plan, "resume_context", None)
                 if listing_plan is not None
@@ -784,20 +813,27 @@ def _run_generic_source_dispatch_flow(
                 if listing_plan is not None
                 else getattr(detail_plan, "lightweight_page_mode", False)
             )
-            pacing_payload = (
-                getattr(detail_plan, "detail_pacing", None)
-                if detail_plan is not None
-                else (
-                    DispatchPlanService.detail_pacing_payload(authority.dispatch_plan)
-                    if crawl_phase == "detail"
-                    else None
+            if crawl_phase == "detail":
+                pacing_payload = (
+                    getattr(detail_plan, "detail_pacing", None)
+                    if detail_plan is not None
+                    else DispatchPlanService.detail_pacing_payload(authority.dispatch_plan)
                 )
-            )
-            concurrency = (
-                getattr(detail_plan, "detail_concurrency", 1)
-                if detail_plan is not None
-                else DispatchPlanService.detail_concurrency(authority.dispatch_plan)
-            )
+                concurrency = (
+                    getattr(detail_plan, "detail_concurrency", 1)
+                    if detail_plan is not None
+                    else DispatchPlanService.detail_concurrency(authority.dispatch_plan)
+                )
+            else:
+                pacing_db = session_factory()
+                try:
+                    resolved_listing_pacing = ScraperPacingSettingsService(
+                        pacing_db
+                    ).resolve(source_site, phase="listing")
+                    pacing_payload = resolved_listing_pacing.to_payload()
+                    concurrency = int(resolved_listing_pacing.concurrency)
+                finally:
+                    pacing_db.close()
 
             start_db = session_factory()
             try:
@@ -1002,7 +1038,7 @@ def _run_generic_source_dispatch_flow(
                     "task_result": result_dict,
                 }
 
-            metrics = _build_linkedin_metrics(result_dict)
+            metrics = _build_generic_source_metrics(result_dict)
             complete_db = session_factory()
             try:
                 repository.record_runtime_event(

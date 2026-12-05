@@ -596,7 +596,7 @@ class MultiSourceLaunchSourceSpecV1(FrozenContract):
 
 class MultiSourceLaunchPreviewRequestV1(FrozenContract):
     phase: MultiSourceLaunchPhase
-    sources: list[MultiSourceLaunchSourceSpecV1] = Field(min_length=1, max_length=20)
+    sources: list[MultiSourceLaunchSourceSpecV1] = Field(min_length=1, max_length=100)
 
     @field_validator("sources")
     @classmethod
@@ -657,7 +657,7 @@ class MultiSourceLaunchDispatchItemV1(FrozenContract):
 
 
 class MultiSourceLaunchDispatchRequestV1(FrozenContract):
-    items: list[MultiSourceLaunchDispatchItemV1] = Field(min_length=1, max_length=20)
+    items: list[MultiSourceLaunchDispatchItemV1] = Field(min_length=1, max_length=200)
 
 
 class MultiSourceLaunchDispatchResultRowV1(FrozenContract):

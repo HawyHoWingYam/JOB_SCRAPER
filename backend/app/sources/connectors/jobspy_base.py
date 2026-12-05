@@ -244,12 +244,19 @@ class JobSpySourceConnector(BaseSourceConnector):
         classification_name = str(target.get("classification_name") or native_id)
         offset = max(0, (page - 1) * self.results_per_page)
 
+        proxies: list[str] | None = None
+        if target.get("proxy_url"):
+            proxies = [str(target["proxy_url"])]
+        elif self._proxies:
+            proxies = list(self._proxies)
+
         try:
             rows = await asyncio.to_thread(
                 self._call_scrape_jobs,
                 search_term=search_term,
                 offset=offset,
                 results_wanted=self.results_per_page,
+                proxies=proxies,
             )
         except Exception as exc:  # noqa: BLE001
             msg = str(exc).lower()

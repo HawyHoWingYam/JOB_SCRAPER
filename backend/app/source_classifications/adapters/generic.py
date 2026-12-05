@@ -173,12 +173,29 @@ class GenericSourceClassificationAdapter:
 
     async def smoke(self, target: SourceQueryTarget) -> dict[str, Any]:
         connector = self._connector_factory()
+        spec = get_source_spec(self.source_site)
         payload = {
             **dict(target.payload),
             "classification_id": target.classification_id,
         }
         async with self._client_factory() as client:
-            result = await connector.smoke_target(client, payload)
+            if spec is not None and spec.is_browser_backed:
+                from app.sources.connectors.browser_runner import (
+                    GenericBrowserSourceRunner,
+                )
+
+                async with GenericBrowserSourceRunner(
+                    source_site=self.source_site,
+                    crawl_mode="headless",
+                    lightweight_page_mode=True,
+                ) as browser_runner:
+                    result = await connector.smoke_target(
+                        client,
+                        payload,
+                        browser_runner=browser_runner,
+                    )
+            else:
+                result = await connector.smoke_target(client, payload)
         return {
             **result,
             "target_hash_prefix": target.fingerprint[:12],

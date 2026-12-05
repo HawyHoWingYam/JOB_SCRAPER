@@ -87,6 +87,7 @@ def build_source_sites(*, include_inactive: bool = False) -> dict[str, dict[str,
         payload[source_site] = {
             "key": source_site,
             "label": spec.label,
+            "origin_label": spec.resolved_origin_label,
             "group": spec.group,
             "group_label": spec.group_label,
             "category_id_type": spec.category_id_type,

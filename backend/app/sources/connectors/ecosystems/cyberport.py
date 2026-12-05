@@ -42,7 +42,6 @@ CYBERPORT_DEFAULT_LOCATION = "Cyberport, Hong Kong"
 
 CYBERPORT_CATEGORIES: tuple[tuple[str, str, str, str | None], ...] = (
     ("all", "All Cyberport Careers", CYBERPORT_CAREERS_PATH, None),
-    ("corporate", "Cyberport Corporate", CYBERPORT_CAREERS_PATH, None),
 )
 
 _CATEGORY_BY_ID: dict[str, tuple[str, str, str | None]] = {

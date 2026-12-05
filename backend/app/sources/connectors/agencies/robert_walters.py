@@ -241,18 +241,6 @@ class RobertWaltersHKConnector(RecruitmentAgencyConnector):
                     http_status=status,
                 ) from exc
             raise
-        except TypeError as exc:
-            # Guard against base.detect_waf_or_block encountering a titleless 403 JSON challenge.
-            if "classify_public_access_evidence" in str(exc):
-                raise SourceBlockedError(
-                    f"{self.source_site} denied access (PerimeterX / HTTP 403) at {url}",
-                    source_site=self.source_site,
-                    classification="waf_challenge",
-                    blocked_url=url,
-                    http_status=403,
-                    evidence={"provider": "perimeterx", "url": url},
-                ) from exc
-            raise
 
         px_block = _detect_perimeterx_block(
             source_site=self.source_site,

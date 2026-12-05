@@ -74,6 +74,12 @@ def upgrade() -> None:
                     f"ADD CONSTRAINT {constraint_name} CHECK ({_PG_SLUG_CHECK_SQL})"
                 )
             )
+        op.execute(
+            sa.text(
+                "ALTER TABLE crawl_job_listings "
+                "ALTER COLUMN source_classification_id TYPE VARCHAR(255)"
+            )
+        )
         return
 
     bind = op.get_bind()
@@ -93,9 +99,33 @@ def upgrade() -> None:
                     batch_op.drop_constraint(constraint_name, type_="check")
                 batch_op.create_check_constraint(constraint_name, check_sql)
 
+    if _has_table("crawl_job_listings"):
+        if dialect_name == "postgresql":
+            op.alter_column(
+                "crawl_job_listings",
+                "source_classification_id",
+                existing_type=sa.String(length=50),
+                type_=sa.String(length=255),
+                existing_nullable=True,
+            )
+        else:
+            with op.batch_alter_table("crawl_job_listings") as batch_op:
+                batch_op.alter_column(
+                    "source_classification_id",
+                    existing_type=sa.String(length=50),
+                    type_=sa.String(length=255),
+                    existing_nullable=True,
+                )
+
 
 def downgrade() -> None:
     if _is_offline_mode():
+        op.execute(
+            sa.text(
+                "ALTER TABLE crawl_job_listings "
+                "ALTER COLUMN source_classification_id TYPE VARCHAR(50)"
+            )
+        )
         for table_name, constraint_name in _TARGET_CONSTRAINTS:
             op.execute(
                 sa.text(
@@ -113,6 +143,23 @@ def downgrade() -> None:
 
     bind = op.get_bind()
     dialect_name = bind.dialect.name
+    if _has_table("crawl_job_listings"):
+        if dialect_name == "postgresql":
+            op.alter_column(
+                "crawl_job_listings",
+                "source_classification_id",
+                existing_type=sa.String(length=255),
+                type_=sa.String(length=50),
+                existing_nullable=True,
+            )
+        else:
+            with op.batch_alter_table("crawl_job_listings") as batch_op:
+                batch_op.alter_column(
+                    "source_classification_id",
+                    existing_type=sa.String(length=255),
+                    type_=sa.String(length=50),
+                    existing_nullable=True,
+                )
     for table_name, constraint_name in _TARGET_CONSTRAINTS:
         if not _has_table(table_name):
             continue

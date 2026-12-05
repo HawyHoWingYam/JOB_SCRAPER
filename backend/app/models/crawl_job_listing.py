@@ -46,7 +46,7 @@ class CrawlJobListing(Base):
     source_site = Column(String(32), nullable=False, index=True)
     source_job_id = Column(String(255), nullable=False, index=True)
     source_url = Column(String(1024), nullable=False)
-    source_classification_id = Column(String(50), nullable=True, index=True)
+    source_classification_id = Column(String(255), nullable=True, index=True)
     source_classification_name = Column(String(255), nullable=True)
     listing_page = Column(Integer, nullable=True)
     listing_rank = Column(Integer, nullable=True)

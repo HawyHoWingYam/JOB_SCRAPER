@@ -10,13 +10,17 @@ import tempfile
 from typing import Any
 
 from app.config import settings
+from app.manual_actions.live_browser_registry import get_live_browser_registry
 from app.scraper.browser_launch import launch_persistent_context_with_fallback_async
 from app.scraper.browser_lightweight import (
     install_async_lightweight_routes,
     should_enable_lightweight_page_mode,
 )
 from app.scraper.browser_worker_budget import GlobalBrowserWorkerBudgetCoordinator
-from app.scraper.isolated_worker_pool import IsolatedWorkerPoolCoordinator
+from app.scraper.isolated_worker_pool import (
+    IsolatedWorkerPoolCoordinator,
+    derive_worker_profile_path,
+)
 from app.scraper.manual_action import derive_source_browser_profile_path
 from app.sources.connectors.base import DEFAULT_HTTP_HEADERS, detect_waf_or_block
 
@@ -36,7 +40,10 @@ class GenericBrowserSourceRunner:
     Guarantees:
     - Acquires 1 elastic browser slot via `GlobalBrowserWorkerBudgetCoordinator.acquire_slot()`
       before launching Chromium, automatically heartbeating while active and releasing
-      immediately on exit, `SourceBlockedError`, cancellation, or error.
+      immediately on exit, `SourceBlockedError`, `CancelledError`, or error.
+    - Isolates multi-worker profile directories via `derive_worker_profile_path()`.
+    - Supports `reuse_open_browser` CDP attachment via `LiveBrowserRegistry` without
+      closing the operator's verification window on exit.
     - Respects headless-only `Lightweight Page Mode` (ADR-0016).
     - Never attempts to bypass CAPTCHAs or Cloudflare Turnstile challenges.
     """
@@ -74,7 +81,9 @@ class GenericBrowserSourceRunner:
         self._lease_id: str | None = None
         self._pw_ctx: Any = None
         self._playwright: Any = None
+        self._cdp_browser: Any = None
         self._context: Any = None
+        self._attached_over_cdp: bool = False
         self._temp_dir: tempfile.TemporaryDirectory[str] | None = None
 
     async def __aenter__(self) -> GenericBrowserSourceRunner:
@@ -98,6 +107,12 @@ class GenericBrowserSourceRunner:
             self._playwright = await self._pw_ctx.__aenter__()
 
             user_data_dir = self._resolve_profile_dir()
+
+            if self.reuse_open_browser and user_data_dir:
+                attached = await self._try_attach_live_cdp(user_data_dir)
+                if attached:
+                    return self
+
             headless = self.crawl_mode != "headed"
             extra_launch_kwargs: dict[str, Any] = {
                 "user_agent": DEFAULT_HTTP_HEADERS["User-Agent"],
@@ -128,7 +143,7 @@ class GenericBrowserSourceRunner:
             ):
                 await install_async_lightweight_routes(self._context)
             return self
-        except Exception:
+        except BaseException:
             await self.close()
             raise
 
@@ -136,18 +151,49 @@ class GenericBrowserSourceRunner:
         del exc_type, exc, tb
         await self.close()
 
+    async def _try_attach_live_cdp(self, profile_path: str) -> bool:
+        try:
+            session = get_live_browser_registry().get(profile_path)
+            debug_port = int(getattr(session, "debug_port", 0) or 0)
+            status = str(getattr(session, "status", "") or "").lower()
+            if session is None or status != "live" or debug_port <= 0:
+                return False
+            self._cdp_browser = await self._playwright.chromium.connect_over_cdp(
+                f"http://127.0.0.1:{debug_port}"
+            )
+            contexts = list(getattr(self._cdp_browser, "contexts", ()) or ())
+            self._context = (
+                contexts[0] if contexts else await self._cdp_browser.new_context()
+            )
+            self._attached_over_cdp = True
+            return True
+        except Exception as exc:  # noqa: BLE001
+            logger.debug(
+                "CDP attach unavailable for %s (%s), falling back to persistent launch: %s",
+                self.source_site,
+                profile_path,
+                exc,
+            )
+            return False
+
     def _resolve_profile_dir(self) -> str:
         if self.browser_profile_path:
-            Path(self.browser_profile_path).mkdir(parents=True, exist_ok=True)
-            return self.browser_profile_path
-        if self.crawl_mode == "headed" and settings.jobsdb_headed_browser_user_data_dir:
+            isolated = derive_worker_profile_path(
+                self.browser_profile_path, self.worker_index
+            )
+            Path(isolated).mkdir(parents=True, exist_ok=True)
+            return isolated
+        if (
+            self.crawl_mode == "headed" or self.reuse_open_browser
+        ) and settings.jobsdb_headed_browser_user_data_dir:
             derived = derive_source_browser_profile_path(
                 self.source_site,
                 settings.jobsdb_headed_browser_user_data_dir,
             )
             if derived:
-                Path(derived).mkdir(parents=True, exist_ok=True)
-                return derived
+                isolated = derive_worker_profile_path(derived, self.worker_index)
+                Path(isolated).mkdir(parents=True, exist_ok=True)
+                return isolated
         self._temp_dir = tempfile.TemporaryDirectory(
             prefix=f"jobscraper-{self.source_site}-w{self.worker_index}-"
         )
@@ -202,11 +248,19 @@ class GenericBrowserSourceRunner:
 
     async def close(self) -> None:
         if self._context is not None:
+            if not self._attached_over_cdp:
+                try:
+                    await self._context.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            self._context = None
+        if self._cdp_browser is not None:
             try:
-                await self._context.close()
+                await self._cdp_browser.close()
             except Exception:  # noqa: BLE001
                 pass
-            self._context = None
+            self._cdp_browser = None
+        self._attached_over_cdp = False
         if self._pw_ctx is not None:
             try:
                 await self._pw_ctx.__aexit__(None, None, None)

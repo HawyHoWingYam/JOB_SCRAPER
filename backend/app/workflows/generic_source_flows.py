@@ -7,6 +7,7 @@ from collections.abc import Callable, Mapping, Sequence
 import inspect
 import logging
 import random
+import threading
 from typing import Any, Literal
 from uuid import UUID
 
@@ -25,6 +26,7 @@ from app.repositories.crawl_job_listing_repository import CrawlJobListingReposit
 from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.scraper.isolated_worker_pool import (
     IsolatedWorkerPoolCoordinator,
+    WorkerPoolStopped,
     clamp_worker_count,
 )
 from app.scraper.manual_action import (
@@ -33,7 +35,11 @@ from app.scraper.manual_action import (
     build_session_recovery_manual_action,
     derive_source_browser_profile_path,
 )
-from app.scraper.proxy_rotation import SourceProxyRuntime, build_source_proxy_runtime
+from app.scraper.proxy_rotation import (
+    SourceProxyRuntime,
+    _build_playwright_proxy_config_from_url,
+    build_source_proxy_runtime,
+)
 from app.search.meilisearch_service import (
     BatchedMeilisearchSyncBuffer,
     DEFAULT_BULK_MEILISEARCH_BATCH_SIZE,
@@ -43,6 +49,7 @@ from app.services.canonical_employer_service import (
     CanonicalEmployerService,
     map_source_industry_label_to_code,
 )
+from app.services.crawl_cancellation_token import CrawlCancellationRequested
 from app.services.scraper_pacing_settings_service import (
     ResolvedDetailPacing,
     ScraperPacingSettingsService,
@@ -61,12 +68,49 @@ from app.sources.contracts import (
     build_generic_company_data,
 )
 from app.sources.registry import get_source_spec
+from app.utils.time import utc_now
 from app.workflows.crawl_flows import sync_meilisearch_task
 from app.workflows.ingest_service import InvalidIngestPayloadError, JobIngestService
 
 logger = logging.getLogger(__name__)
 
 STALLED_CONSECUTIVE_PAGES = 3
+
+
+class _CallbackCancellationToken:
+    """Lightweight cancellation token bridging cancel_check into GlobalBrowserWorkerBudget."""
+
+    def __init__(self, cancel_check: Callable[[], bool] | None) -> None:
+        self._cancel_check = cancel_check
+
+    def is_cancelled(self) -> bool:
+        return _is_cancelled(self._cancel_check)
+
+    def raise_if_cancelled(self) -> None:
+        if self.is_cancelled():
+            raise CrawlCancellationRequested("Crawl cancelled by operator request")
+
+
+def _extract_resume_state(resume_context: Any) -> dict[str, Any]:
+    if resume_context is None:
+        return {}
+    if isinstance(resume_context, Mapping):
+        return dict(resume_context)
+    if hasattr(resume_context, "model_dump"):
+        return dict(resume_context.model_dump())
+    return {
+        key: getattr(resume_context, key)
+        for key in (
+            "resume_strategy",
+            "strategy",
+            "target_index",
+            "page",
+            "source_job_id",
+            "browser_profile_path",
+            "listing_id",
+        )
+        if hasattr(resume_context, key)
+    }
 
 
 def _table_exists(db: Any, table_name: str) -> bool:
@@ -230,6 +274,7 @@ def _build_meilisearch_sync_buffer(
     session_factory: Any,
 ) -> tuple[BatchedMeilisearchSyncBuffer | None, dict[str, Any]]:
     summary: dict[str, Any] = {"synced_count": 0, "job_ids": []}
+    summary_lock = threading.Lock()
     if not sync_meilisearch:
         return None, summary
 
@@ -237,12 +282,13 @@ def _build_meilisearch_sync_buffer(
         batch_ids = [str(item) for item in batch]
         raw_fn = getattr(sync_meilisearch_task, "fn", sync_meilisearch_task)
         outcome = raw_fn(batch_ids, session_factory=session_factory)
-        if isinstance(outcome, dict):
-            summary["synced_count"] += int(outcome.get("synced_count") or 0)
-            summary["job_ids"].extend(list(outcome.get("job_ids") or ()))
-        else:
-            summary["synced_count"] += len(batch_ids)
-            summary["job_ids"].extend(batch_ids)
+        with summary_lock:
+            if isinstance(outcome, dict):
+                summary["synced_count"] += int(outcome.get("synced_count") or 0)
+                summary["job_ids"].extend(list(outcome.get("job_ids") or ()))
+            else:
+                summary["synced_count"] += len(batch_ids)
+                summary["job_ids"].extend(batch_ids)
 
     return (
         BatchedMeilisearchSyncBuffer(
@@ -268,6 +314,14 @@ def _ingest_generic_detail(
     canonical_job = build_generic_canonical_job(source_site, detail.to_parsed_job())
     company_data = build_generic_company_data(canonical_job)
     source_industry_label = company_data.get("industry")
+
+    # Guarantee non-empty company identity on canonical payload for JobIngestService.
+    canonical_payload = canonical_job.to_dict()
+    if not str(canonical_payload.get("company_name") or "").strip():
+        canonical_payload["company_name"] = company_data["name"]
+    raw_copy = dict(canonical_payload.get("raw_data") or {})
+    raw_copy.setdefault("source_company_id", company_data["source_company_id"])
+    canonical_payload["raw_data"] = raw_copy
 
     db = session_factory()
     try:
@@ -298,7 +352,7 @@ def _ingest_generic_detail(
                         update_kwargs["employer_kind"] = "agency"
                 elif source_industry_label:
                     detected_kind = employer_service.detect_kind(
-                        company.name,
+                        str(company.name or ""),
                         source_industry_label,
                     )
                     mapped_code = map_source_industry_label_to_code(
@@ -325,7 +379,7 @@ def _ingest_generic_detail(
                         update_kwargs["primary_industry_code"] = seeded_code
                 if update_kwargs:
                     employer_service.update_classification(
-                        company_id_or_canonical_id=employer.id,
+                        company_id_or_canonical_id=employer.id,  # type: ignore[arg-type]
                         operator_override=False,
                         trigger_search_sync=False,
                         auto_commit=False,
@@ -335,7 +389,7 @@ def _ingest_generic_detail(
             ingest_service = JobIngestService(session_factory=session_factory)
             result = ingest_service.ingest_canonical_job(
                 db,
-                canonical_job.to_dict(),
+                canonical_payload,
                 crawl_job_id=crawl_job_id,
                 listing_id=listing_id,
                 sync_meilisearch=False,
@@ -461,7 +515,12 @@ def _stage_listing(
         return listing.id
     except Exception as exc:  # noqa: BLE001
         db.rollback()
-        logger.debug("Skipping %s listing staging for %s: %s", source_site, card_payload.get("source_job_id"), exc)
+        logger.debug(
+            "Skipping %s listing staging for %s: %s",
+            source_site,
+            card_payload.get("source_job_id"),
+            exc,
+        )
         return None
     finally:
         db.close()
@@ -493,6 +552,29 @@ def _record_progress(
         db.close()
 
 
+def _row_to_detail_item(
+    row: CrawlJobListing,
+    sibling_listing_ids: Sequence[UUID] | None = None,
+) -> dict[str, Any]:
+    payload = dict(row.listing_payload) if isinstance(row.listing_payload, Mapping) else {}
+    payload.setdefault("source_job_id", row.source_job_id)
+    payload.setdefault("source_url", row.source_url)
+    if row.source_classification_id and not payload.get("source_classification_id"):
+        payload["source_classification_id"] = row.source_classification_id
+    if row.source_classification_name and not payload.get("source_classification_name"):
+        payload["source_classification_name"] = row.source_classification_name
+    all_ids = [str(lid) for lid in (sibling_listing_ids or (row.id,))]
+    if str(row.id) not in all_ids:
+        all_ids.insert(0, str(row.id))
+    return {
+        "listing_id": str(row.id),
+        "listing_ids": all_ids,
+        "source_job_id": row.source_job_id,
+        "source_url": row.source_url,
+        "payload": payload,
+    }
+
+
 def _load_detail_backlog_items(
     session_factory: Any,
     *,
@@ -500,47 +582,71 @@ def _load_detail_backlog_items(
     detail_runtime_plan: Any | None,
     detail_run_cap: int,
 ) -> list[dict[str, Any]]:
-    listing_ids: list[UUID] = []
-    if detail_runtime_plan is not None:
-        for item in getattr(detail_runtime_plan, "items", ()) or ():
-            lid = _parse_optional_uuid(getattr(item, "listing_id", None))
-            if lid is not None:
-                listing_ids.append(lid)
-
+    """Load eligible detail targets strictly honoring a frozen DetailRuntimePlan Backlog Snapshot."""
     db = session_factory()
     try:
         if not _table_exists(db, CrawlJobListing.__tablename__):
             return []
-        query = db.query(CrawlJobListing).filter(
-            CrawlJobListing.source_site == source_site,
-        )
-        if listing_ids:
-            query = query.filter(CrawlJobListing.id.in_(listing_ids))
-        else:
-            query = query.filter(
+
+        if detail_runtime_plan is not None:
+            # Strict Backlog Snapshot authority: read DetailRuntimePlan.targets
+            # (never fall back to live DB backlog if the frozen snapshot is empty!).
+            plan_targets = tuple(getattr(detail_runtime_plan, "targets", ()) or ())
+            if not plan_targets:
+                return []
+
+            all_plan_ids: list[UUID] = []
+            for target in plan_targets:
+                for lid in getattr(target, "listing_ids", ()) or ():
+                    parsed = _parse_optional_uuid(lid)
+                    if parsed is not None:
+                        all_plan_ids.append(parsed)
+            if not all_plan_ids:
+                return []
+
+            rows = (
+                db.query(CrawlJobListing)
+                .filter(
+                    CrawlJobListing.source_site == source_site,
+                    CrawlJobListing.id.in_(all_plan_ids),
+                )
+                .all()
+            )
+            rows_by_id: dict[UUID, CrawlJobListing] = {row.id: row for row in rows}
+            items: list[dict[str, Any]] = []
+            for target in plan_targets:
+                target_ids = [
+                    parsed
+                    for lid in (getattr(target, "listing_ids", ()) or ())
+                    if (parsed := _parse_optional_uuid(lid)) is not None
+                ]
+                target_rows = [rows_by_id[lid] for lid in target_ids if lid in rows_by_id]
+                if not target_rows:
+                    continue
+                # On resume, skip targets already completed across their rows.
+                if all(row.detail_status == "completed" for row in target_rows):
+                    continue
+                primary = next(
+                    (row for row in target_rows if row.detail_status != "completed"),
+                    target_rows[0],
+                )
+                items.append(_row_to_detail_item(primary, sibling_listing_ids=target_ids))
+            return items
+
+        # Standalone/test mode without a frozen DetailRuntimePlan
+        rows = (
+            db.query(CrawlJobListing)
+            .filter(
+                CrawlJobListing.source_site == source_site,
                 CrawlJobListing.detail_status.in_(
                     ("pending", "failed", "manual_action_required")
-                )
+                ),
             )
-        rows = query.order_by(CrawlJobListing.created_at.asc()).limit(max(1, detail_run_cap)).all()
-        items: list[dict[str, Any]] = []
-        for row in rows:
-            payload = dict(row.listing_payload) if isinstance(row.listing_payload, Mapping) else {}
-            payload.setdefault("source_job_id", row.source_job_id)
-            payload.setdefault("source_url", row.source_url)
-            if row.source_classification_id and not payload.get("source_classification_id"):
-                payload["source_classification_id"] = row.source_classification_id
-            if row.source_classification_name and not payload.get("source_classification_name"):
-                payload["source_classification_name"] = row.source_classification_name
-            items.append(
-                {
-                    "listing_id": str(row.id),
-                    "source_job_id": row.source_job_id,
-                    "source_url": row.source_url,
-                    "payload": payload,
-                }
-            )
-        return items
+            .order_by(CrawlJobListing.created_at.asc())
+            .limit(max(1, detail_run_cap))
+            .all()
+        )
+        return [_row_to_detail_item(row) for row in rows]
     finally:
         db.close()
 
@@ -548,26 +654,61 @@ def _load_detail_backlog_items(
 def _mark_listing_detail_status(
     session_factory: Any,
     *,
-    listing_id: str | None,
+    listing_ids: Sequence[str],
     status: str,
+    crawl_job_uuid: UUID | None = None,
+    published_job_id: str | None = None,
     error_message: str | None = None,
 ) -> None:
-    lid = _parse_optional_uuid(listing_id)
-    if lid is None:
+    parsed_ids = [
+        lid for raw in listing_ids if (lid := _parse_optional_uuid(raw)) is not None
+    ]
+    if not parsed_ids:
         return
+    parsed_published = _parse_optional_uuid(published_job_id)
+    now = utc_now()
     db = session_factory()
     try:
-        row = db.get(CrawlJobListing, lid)
-        if row is None:
-            return
-        row.detail_status = status
-        if error_message is not None:
-            row.detail_error = error_message[:1000]
+        rows = (
+            db.query(CrawlJobListing)
+            .filter(CrawlJobListing.id.in_(parsed_ids))
+            .all()
+        )
+        for row in rows:
+            row.detail_status = status
+            row.detail_attempts = int(row.detail_attempts or 0) + 1
+            if crawl_job_uuid is not None:
+                row.last_detail_crawl_job_id = crawl_job_uuid
+            if status == "completed":
+                row.detail_error_message = None
+                row.detail_completed_at = now
+                if parsed_published is not None:
+                    row.published_job_id = parsed_published
+            elif error_message is not None:
+                row.detail_error_message = error_message[:1000]
         db.commit()
     except Exception:  # noqa: BLE001
         db.rollback()
     finally:
         db.close()
+
+
+async def _acquire_proxy_url(
+    proxy_runtime: SourceProxyRuntime,
+    *,
+    stage: str,
+) -> str | None:
+    if not proxy_runtime.enabled:
+        return None
+    try:
+        lease = proxy_runtime.acquire_lease(stage=stage)
+        if inspect.isawaitable(lease):
+            lease = await lease
+        if lease is not None:
+            return getattr(lease, "proxy_url", None)
+    except Exception:  # noqa: BLE001
+        return None
+    return None
 
 
 @flow(name="generic-source-crawl-flow")
@@ -610,22 +751,31 @@ async def generic_source_crawl_flow(
         pacing,
         phase=crawl_phase,
     )
+    resume_state = _extract_resume_state(resume_context)
+    resume_strategy = str(
+        resume_state.get("resume_strategy") or resume_state.get("strategy") or ""
+    ).strip().lower()
+    reuse_open_browser = resume_strategy == "reuse_open_browser"
+    resume_profile_path = (
+        str(resume_state.get("browser_profile_path") or "").strip() or None
+    )
+    cancellation_token = _CallbackCancellationToken(cancel_check)
 
-    def _make_client() -> httpx.AsyncClient:
+    async def _make_client_and_proxy(
+        *,
+        acquire_proxy: bool = True,
+    ) -> tuple[httpx.AsyncClient, str | None]:
+        proxy_url = (
+            await _acquire_proxy_url(resolved_proxy, stage=f"{crawl_phase}_page")
+            if acquire_proxy
+            else None
+        )
         if client_factory is not None:
-            return client_factory()
-        proxy_url = None
-        if resolved_proxy.enabled:
-            try:
-                lease = resolved_proxy.acquire_lease(stage=f"{crawl_phase}_page")
-                if lease is not None:
-                    proxy_url = lease.proxy_url
-            except Exception:  # noqa: BLE001
-                proxy_url = None
+            return client_factory(), proxy_url
         kwargs: dict[str, Any] = {"timeout": 30.0, "follow_redirects": True}
         if proxy_url:
             kwargs["proxy"] = proxy_url
-        return httpx.AsyncClient(**kwargs)
+        return httpx.AsyncClient(**kwargs), proxy_url
 
     # ------------------------------------------------------------------
     # LISTING PHASE
@@ -638,6 +788,19 @@ async def generic_source_crawl_flow(
             else max(1, len(targets) * max(1, int(max_pages)))
         )
 
+        resume_target_index = 0
+        resume_start_page = 1
+        if resume_state.get("target_index") is not None:
+            try:
+                resume_target_index = max(0, int(resume_state["target_index"]))
+            except (TypeError, ValueError):
+                resume_target_index = 0
+        if resume_state.get("page") is not None:
+            try:
+                resume_start_page = max(1, int(resume_state["page"]))
+            except (TypeError, ValueError):
+                resume_start_page = 1
+
         pages_fetched = 0
         cards_seen = 0
         listings_staged = 0
@@ -646,18 +809,25 @@ async def generic_source_crawl_flow(
         global_seen_ids: set[str] = set()
         page_budget_lock = asyncio.Lock()
         coordinator = IsolatedWorkerPoolCoordinator()
-        queue: asyncio.Queue[tuple[int, dict[str, Any]]] = asyncio.Queue()
+        queue: asyncio.Queue[tuple[int, dict[str, Any], int]] = asyncio.Queue()
         for idx, target in enumerate(targets):
-            queue.put_nowait((idx, target))
-
-        first_block_error: ManualActionRequiredError | None = None
+            if idx < resume_target_index:
+                continue
+            start_page = resume_start_page if idx == resume_target_index else 1
+            queue.put_nowait((idx, target, start_page))
 
         async def _listing_worker(worker_idx: int) -> None:
-            nonlocal pages_fetched, cards_seen, listings_staged, targets_run, first_block_error
+            nonlocal pages_fetched, cards_seen, listings_staged, targets_run
             pacer = _GenericPolitePacer(
                 config=resolved_pacing,
                 enabled=enable_pacing,
                 stop_event=coordinator.stop_event,
+            )
+            client, proxy_url = await _make_client_and_proxy(acquire_proxy=True)
+            browser_proxy_config = (
+                _build_playwright_proxy_config_from_url(proxy_url)
+                if (is_browser and proxy_url)
+                else None
             )
             browser_cm = (
                 GenericBrowserSourceRunner(
@@ -666,46 +836,50 @@ async def generic_source_crawl_flow(
                     worker_index=worker_idx,
                     crawl_mode=crawl_mode,
                     lightweight_page_mode=lightweight_page_mode,
-                    reuse_open_browser=bool(
-                        isinstance(resume_context, Mapping)
-                        and resume_context.get("resume_strategy") == "reuse_open_browser"
-                    ),
+                    reuse_open_browser=reuse_open_browser,
+                    browser_profile_path=resume_profile_path,
+                    proxy_config=browser_proxy_config,
                     session_factory=resolved_factory,
+                    cancellation_token=cancellation_token,
                     coordinator=coordinator,
                 )
                 if is_browser
                 else None
             )
-            async with _make_client() as client:
-                if browser_cm is not None:
-                    await browser_cm.__aenter__()
+            async with client:
                 try:
+                    if browser_cm is not None:
+                        await browser_cm.__aenter__()
                     while not coordinator.should_stop() and not _is_cancelled(cancel_check):
                         try:
-                            target_idx, target = queue.get_nowait()
+                            target_idx, target, start_page = queue.get_nowait()
                         except asyncio.QueueEmpty:
                             break
                         try:
                             targets_run += 1
                             consecutive_empty = 0
-                            for page_num in range(1, max(1, int(max_pages)) + 1):
+                            target_with_proxy = (
+                                {**target, "proxy_url": proxy_url}
+                                if proxy_url
+                                else target
+                            )
+                            for page_num in range(start_page, max(1, int(max_pages)) + 1):
                                 if coordinator.should_stop() or _is_cancelled(cancel_check):
+                                    break
+                                can_proceed = await pacer.before_request(
+                                    cancel_check=cancel_check
+                                )
+                                if not can_proceed:
                                     break
                                 async with page_budget_lock:
                                     if pages_fetched >= effective_page_cap:
                                         break
                                     pages_fetched += 1
 
-                                can_proceed = await pacer.before_request(
-                                    cancel_check=cancel_check
-                                )
-                                if not can_proceed:
-                                    break
-
                                 try:
                                     page_result = await resolved_connector.fetch_listing_page(
                                         client,
-                                        target,
+                                        target_with_proxy,
                                         page=page_num,
                                         browser_runner=browser_cm,
                                     )
@@ -773,12 +947,15 @@ async def generic_source_crawl_flow(
                                     break
                         finally:
                             queue.task_done()
+                except (WorkerPoolStopped, CrawlCancellationRequested):
+                    return
                 finally:
                     if browser_cm is not None:
                         await browser_cm.close()
 
-        worker_count = min(effective_concurrency, max(1, len(targets)))
-        await asyncio.gather(*(_listing_worker(i + 1) for i in range(worker_count)))
+        worker_count = min(effective_concurrency, max(1, queue.qsize()))
+        if queue.qsize() > 0:
+            await asyncio.gather(*(_listing_worker(i + 1) for i in range(worker_count)))
 
         if coordinator.first_manual_action is not None:
             raise coordinator.first_manual_action
@@ -801,7 +978,9 @@ async def generic_source_crawl_flow(
     # DETAIL PHASE (supports zero-HTTP Feed-Hydrated Detail + HTTP/Browser fetch)
     # ------------------------------------------------------------------
     effective_cap = int(
-        getattr(detail_runtime_plan, "detail_run_cap", None) or detail_run_cap or 200
+        getattr(detail_runtime_plan, "complete_run_cap", None)
+        or detail_run_cap
+        or 200
     )
     backlog_items = _load_detail_backlog_items(
         resolved_factory,
@@ -826,7 +1005,6 @@ async def generic_source_crawl_flow(
     for item in backlog_items:
         detail_queue.put_nowait(item)
 
-    first_detail_block: ManualActionRequiredError | None = None
     hydrates_by_spec = bool(
         resolved_connector.payload_hydrates_detail
         or (spec is not None and spec.payload_hydrates_detail)
@@ -834,15 +1012,22 @@ async def generic_source_crawl_flow(
 
     async def _detail_worker(worker_idx: int) -> None:
         nonlocal jobs_created, jobs_updated, jobs_skipped, jobs_failed
-        nonlocal hydrated_count, fetched_count, first_detail_block
+        nonlocal hydrated_count, fetched_count
 
         pacer = _GenericPolitePacer(
             config=resolved_pacing,
             enabled=enable_pacing and not hydrates_by_spec,
             stop_event=coordinator.stop_event,
         )
-        # Only spin up Playwright if browser-backed AND we actually need network fetches.
         needs_browser = is_browser and not hydrates_by_spec
+        client, proxy_url = await _make_client_and_proxy(
+            acquire_proxy=not hydrates_by_spec
+        )
+        browser_proxy_config = (
+            _build_playwright_proxy_config_from_url(proxy_url)
+            if (needs_browser and proxy_url)
+            else None
+        )
         browser_cm = (
             GenericBrowserSourceRunner(
                 source_site=resolved_source,
@@ -850,21 +1035,21 @@ async def generic_source_crawl_flow(
                 worker_index=worker_idx,
                 crawl_mode=crawl_mode,
                 lightweight_page_mode=lightweight_page_mode,
-                reuse_open_browser=bool(
-                    isinstance(resume_context, Mapping)
-                    and resume_context.get("resume_strategy") == "reuse_open_browser"
-                ),
+                reuse_open_browser=reuse_open_browser,
+                browser_profile_path=resume_profile_path,
+                proxy_config=browser_proxy_config,
                 session_factory=resolved_factory,
+                cancellation_token=cancellation_token,
                 coordinator=coordinator,
             )
             if needs_browser
             else None
         )
 
-        async with _make_client() as client:
-            if browser_cm is not None:
-                await browser_cm.__aenter__()
+        async with client:
             try:
+                if browser_cm is not None:
+                    await browser_cm.__aenter__()
                 while not coordinator.should_stop() and not _is_cancelled(cancel_check):
                     try:
                         item = detail_queue.get_nowait()
@@ -872,6 +1057,7 @@ async def generic_source_crawl_flow(
                         break
                     try:
                         listing_id = item["listing_id"]
+                        listing_ids = item.get("listing_ids") or [listing_id]
                         card_payload = item["payload"]
                         detail_obj: JobDetailData | None = None
 
@@ -898,8 +1084,9 @@ async def generic_source_crawl_flow(
                             except SourceBlockedError as exc:
                                 _mark_listing_detail_status(
                                     resolved_factory,
-                                    listing_id=listing_id,
+                                    listing_ids=listing_ids,
                                     status="manual_action_required",
+                                    crawl_job_uuid=crawl_job_uuid,
                                     error_message=str(exc),
                                 )
                                 coordinator.signal_manual_action(
@@ -933,15 +1120,18 @@ async def generic_source_crawl_flow(
                             jobs_skipped += 1
                         _mark_listing_detail_status(
                             resolved_factory,
-                            listing_id=listing_id,
+                            listing_ids=listing_ids,
                             status="completed",
+                            crawl_job_uuid=crawl_job_uuid,
+                            published_job_id=outcome.get("job_id"),
                         )
                     except InvalidIngestPayloadError as exc:
                         jobs_failed += 1
                         _mark_listing_detail_status(
                             resolved_factory,
-                            listing_id=item["listing_id"],
+                            listing_ids=item.get("listing_ids") or [item["listing_id"]],
                             status="failed",
+                            crawl_job_uuid=crawl_job_uuid,
                             error_message=str(exc),
                         )
                     except Exception as exc:  # noqa: BLE001
@@ -954,12 +1144,15 @@ async def generic_source_crawl_flow(
                         )
                         _mark_listing_detail_status(
                             resolved_factory,
-                            listing_id=item["listing_id"],
+                            listing_ids=item.get("listing_ids") or [item["listing_id"]],
                             status="failed",
+                            crawl_job_uuid=crawl_job_uuid,
                             error_message=str(exc),
                         )
                     finally:
                         detail_queue.task_done()
+            except (WorkerPoolStopped, CrawlCancellationRequested):
+                return
             finally:
                 if browser_cm is not None:
                     await browser_cm.close()
@@ -1002,6 +1195,7 @@ async def generic_source_crawl_flow(
         "meilisearch_synced": sync_summary["synced_count"],
         "pages_fetched": 0,
         "cards_seen": len(backlog_items),
+        "listings_staged": 0,
         "targets_run": 0,
         "stalled_targets": [],
     }
