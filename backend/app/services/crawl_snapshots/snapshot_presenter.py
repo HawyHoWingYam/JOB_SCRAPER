@@ -12,6 +12,7 @@ from app.database import SessionLocal
 from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.schemas.scraper_pacing import DetailPacingConfig
 from app.scraper.manual_action import (
+    SOURCE_BROWSER_PROFILE_DIR_NAMES,
     derive_source_browser_profile_path,
     normalize_manual_action_payload,
 )
@@ -543,7 +544,7 @@ def build_crawl_task_snapshot(
         default_browser_profile_path = (
             active_settings.offertoday_headed_browser_user_data_dir
         )
-    elif normalized_source in {"jobsdb", "jobstreet_sg", "ctgoodjobs", "linkedin"}:
+    elif normalized_source in SOURCE_BROWSER_PROFILE_DIR_NAMES:
         default_browser_channel = active_settings.jobsdb_headed_browser_channel
         default_browser_profile_path = derive_source_browser_profile_path(
             normalized_source,

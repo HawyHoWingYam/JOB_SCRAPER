@@ -6,16 +6,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CollectionWorkspace } from './CollectionWorkspace';
 import {
   ACTIVE_SOURCES,
+  BALANCED_PACING_PRESETS,
   MANUAL_ACTION_HELPER_COMMANDS,
   MANUAL_ACTION_HELPER_URL,
   POLITE_PACING_PRESETS,
   getStatusBadgeVariant,
   hasActiveOrCancellingRuns,
   isActiveOrCancellingStatus,
+  isBrowserBackedSource,
   resolvePrefectUrl,
   type ActiveSourceSite,
   type CollectionTab,
   type KeywordEntry,
+  type MultiSourceLaunchDispatchRequestV1,
+  type MultiSourceLaunchPreviewRequestV1,
   type TaskControlBoardProjection,
 } from './types';
 
@@ -257,9 +261,16 @@ function createApiMock(overrides?: {
   helperOnline?: boolean;
   reuseAvailable?: boolean;
   manualWorkerCount?: number;
+  manualLightweightPageMode?: boolean;
+  initialBrowserBudget?: number;
+  activeBrowserWorkers?: number;
+  queuedBrowserWorkers?: number;
 }) {
   let browserOpened = false;
   let openedWorkerCount = 1;
+  let globalBrowserBudget = overrides?.initialBrowserBudget ?? 6;
+  const activeBrowserWorkers = overrides?.activeBrowserWorkers ?? 2;
+  const queuedBrowserWorkers = overrides?.queuedBrowserWorkers ?? 1;
   const offerTodayEntries: KeywordEntry[] =
     overrides?.initialOfferTodayKeywords ?? [
       {
@@ -321,6 +332,7 @@ function createApiMock(overrides?: {
       listing_burst_pause_seconds: number;
       listing_concurrency: number;
       detail_concurrency: number;
+      lightweight_page_mode: boolean;
     }
   > = {
     jobsdb: {
@@ -335,6 +347,7 @@ function createApiMock(overrides?: {
       listing_burst_pause_seconds: 30,
       listing_concurrency: 1,
       detail_concurrency: 1,
+      lightweight_page_mode: false,
     },
     jobstreet_sg: {
       source_site: 'jobstreet_sg',
@@ -348,6 +361,7 @@ function createApiMock(overrides?: {
       listing_burst_pause_seconds: 30,
       listing_concurrency: 1,
       detail_concurrency: 1,
+      lightweight_page_mode: false,
     },
     ctgoodjobs: {
       source_site: 'ctgoodjobs',
@@ -361,6 +375,7 @@ function createApiMock(overrides?: {
       listing_burst_pause_seconds: 30,
       listing_concurrency: 1,
       detail_concurrency: 1,
+      lightweight_page_mode: false,
     },
     offertoday: {
       source_site: 'offertoday',
@@ -374,6 +389,7 @@ function createApiMock(overrides?: {
       listing_burst_pause_seconds: 30,
       listing_concurrency: 1,
       detail_concurrency: 1,
+      lightweight_page_mode: false,
     },
     linkedin: {
       source_site: 'linkedin',
@@ -387,6 +403,7 @@ function createApiMock(overrides?: {
       listing_burst_pause_seconds: 60,
       listing_concurrency: 1,
       detail_concurrency: 1,
+      lightweight_page_mode: false,
     },
   };
 
@@ -690,6 +707,241 @@ function createApiMock(overrides?: {
           preserved_records: ['crawl_jobs', 'run_history'],
           removed_records: ['automation'],
         });
+      }
+
+      // Multi-Source Launch endpoints
+      if (
+        url === '/api/dispatch-plans/multi-source/backlog-summary' &&
+        method === 'GET'
+      ) {
+        return jsonResponse({
+          global_browser_worker_budget: globalBrowserBudget,
+          active_browser_workers: activeBrowserWorkers,
+          queued_browser_workers: queuedBrowserWorkers,
+          sources: [
+            {
+              source_site: 'jobsdb',
+              label: 'JobsDB',
+              pending_detail_count: 120,
+              has_active_detail_conflict: false,
+              active_detail_crawl_job_id: null,
+              active_run_count: 0,
+              default_crawl_mode: 'headless',
+              supported_crawl_modes: ['headless', 'headed'],
+              default_max_pages: 3,
+              listing_concurrency: 2,
+              detail_concurrency: 3,
+              lightweight_page_mode: true,
+              is_browser_backed: true,
+            },
+            {
+              source_site: 'jobstreet_sg',
+              label: 'JobStreet SG',
+              pending_detail_count: 45,
+              has_active_detail_conflict: true,
+              active_detail_crawl_job_id: 'run-active-sg',
+              active_run_count: 1,
+              default_crawl_mode: 'headless',
+              supported_crawl_modes: ['headless', 'headed'],
+              default_max_pages: 3,
+              listing_concurrency: 2,
+              detail_concurrency: 3,
+              lightweight_page_mode: false,
+              is_browser_backed: true,
+            },
+            {
+              source_site: 'ctgoodjobs',
+              label: 'CTgoodjobs',
+              pending_detail_count: 0,
+              has_active_detail_conflict: false,
+              active_detail_crawl_job_id: null,
+              active_run_count: 0,
+              default_crawl_mode: 'headed',
+              supported_crawl_modes: ['headless', 'headed'],
+              default_max_pages: 3,
+              listing_concurrency: 2,
+              detail_concurrency: 2,
+              lightweight_page_mode: false,
+              is_browser_backed: true,
+            },
+            {
+              source_site: 'offertoday',
+              label: 'OfferToday',
+              pending_detail_count: 30,
+              has_active_detail_conflict: false,
+              active_detail_crawl_job_id: null,
+              active_run_count: 0,
+              default_crawl_mode: 'headless',
+              supported_crawl_modes: ['headless', 'headed'],
+              default_max_pages: 3,
+              listing_concurrency: 1,
+              detail_concurrency: 2,
+              lightweight_page_mode: false,
+              is_browser_backed: true,
+            },
+            {
+              source_site: 'linkedin',
+              label: 'LinkedIn Jobs',
+              pending_detail_count: 80,
+              has_active_detail_conflict: false,
+              active_detail_crawl_job_id: null,
+              active_run_count: 0,
+              default_crawl_mode: 'headless',
+              supported_crawl_modes: ['headless'],
+              default_max_pages: 3,
+              listing_concurrency: 2,
+              detail_concurrency: 4,
+              lightweight_page_mode: false,
+              is_browser_backed: false,
+            },
+          ],
+        });
+      }
+
+      if (
+        url === '/api/dispatch-plans/multi-source/preview' &&
+        method === 'POST'
+      ) {
+        const req = parsedBody as MultiSourceLaunchPreviewRequestV1;
+        const rows = req.sources.map((spec) => {
+          const browserBacked = spec.source_site !== 'linkedin';
+          if (spec.source_site === 'jobstreet_sg') {
+            return {
+              source_site: spec.source_site,
+              crawl_phase: 'detail',
+              crawl_mode: spec.crawl_mode ?? 'headless',
+              status: 'skipped_conflict',
+              reason: 'Active detail run already in progress for JobStreet SG.',
+              backlog_eligible_count: 45,
+              selected_target_count: 0,
+              detail_run_cap: spec.detail_run_cap ?? null,
+              max_pages: null,
+              listing_concurrency: 2,
+              detail_concurrency: 3,
+              lightweight_page_mode: false,
+              is_browser_backed: true,
+              browser_slots_requested: 0,
+              plan_id: null,
+              plan_fingerprint: null,
+              confirmation_token: null,
+              expires_at: null,
+            };
+          }
+          if (spec.source_site === 'ctgoodjobs') {
+            return {
+              source_site: spec.source_site,
+              crawl_phase: 'detail',
+              crawl_mode: spec.crawl_mode ?? 'headed',
+              status: 'skipped_empty',
+              reason: 'No eligible detail targets found in backlog.',
+              backlog_eligible_count: 0,
+              selected_target_count: 0,
+              detail_run_cap: spec.detail_run_cap ?? null,
+              max_pages: null,
+              listing_concurrency: 2,
+              detail_concurrency: 2,
+              lightweight_page_mode: false,
+              is_browser_backed: true,
+              browser_slots_requested: 0,
+              plan_id: null,
+              plan_fingerprint: null,
+              confirmation_token: null,
+              expires_at: null,
+            };
+          }
+          const detailConcurrency =
+            spec.source_site === 'jobsdb'
+              ? 3
+              : spec.source_site === 'offertoday'
+                ? 2
+                : 4;
+          const eligible =
+            spec.source_site === 'jobsdb'
+              ? 120
+              : spec.source_site === 'offertoday'
+                ? 30
+                : 80;
+          const selectedCount =
+            typeof spec.detail_run_cap === 'number'
+              ? Math.min(eligible, spec.detail_run_cap)
+              : eligible;
+          return {
+            source_site: spec.source_site,
+            crawl_phase: 'detail',
+            crawl_mode: spec.crawl_mode ?? 'headless',
+            status: 'ready',
+            reason: null,
+            backlog_eligible_count: eligible,
+            selected_target_count: selectedCount,
+            detail_run_cap: spec.detail_run_cap ?? null,
+            max_pages: null,
+            listing_concurrency: 2,
+            detail_concurrency: detailConcurrency,
+            lightweight_page_mode: spec.source_site === 'jobsdb',
+            is_browser_backed: browserBacked,
+            browser_slots_requested: browserBacked ? detailConcurrency : 0,
+            plan_id: `ms-plan-${spec.source_site}`,
+            plan_fingerprint: `ms-fp-${spec.source_site}`,
+            confirmation_token: `ms-token-${spec.source_site}`,
+            expires_at: '2026-11-29T08:00:00Z',
+          };
+        });
+        const readyCount = rows.filter((r) => r.status === 'ready').length;
+        const totalBrowserSlots = rows.reduce(
+          (sum, r) => sum + r.browser_slots_requested,
+          0,
+        );
+        return jsonResponse({
+          phase: req.phase,
+          global_browser_worker_budget: globalBrowserBudget,
+          active_browser_workers: activeBrowserWorkers,
+          queued_browser_workers: queuedBrowserWorkers,
+          total_browser_slots_requested: totalBrowserSlots,
+          ready_count: readyCount,
+          skipped_count: rows.length - readyCount,
+          rows,
+        });
+      }
+
+      if (
+        url === '/api/dispatch-plans/multi-source/dispatch' &&
+        method === 'POST'
+      ) {
+        const req = parsedBody as MultiSourceLaunchDispatchRequestV1;
+        const results = req.items.map((item) => {
+          if (item.source_site === 'offertoday') {
+            return {
+              source_site: item.source_site,
+              plan_id: item.plan_id,
+              status: 'skipped_conflict',
+              crawl_job_id: null,
+              reason: 'Active detail run started before dispatch confirmation.',
+            };
+          }
+          return {
+            source_site: item.source_site,
+            plan_id: item.plan_id,
+            status: 'dispatched',
+            crawl_job_id:
+              item.source_site === 'jobsdb' ? 'run-manual-1' : 'run-1',
+            reason: null,
+          };
+        });
+        const dispatchedCount = results.filter(
+          (r) => r.status === 'dispatched',
+        ).length;
+        const skippedCount = results.filter(
+          (r) => r.status === 'skipped_conflict',
+        ).length;
+        return jsonResponse(
+          {
+            dispatched_count: dispatchedCount,
+            skipped_count: skippedCount,
+            failed_count: 0,
+            results,
+          },
+          { status: 202 },
+        );
       }
 
       // Dispatch plans
@@ -997,6 +1249,8 @@ function createApiMock(overrides?: {
 
       if (url === '/api/crawl-jobs/tasks/run-manual-1' && method === 'GET') {
         const manualWorkerCount = overrides?.manualWorkerCount ?? 1;
+        const manualLightweightPageMode =
+          overrides?.manualLightweightPageMode ?? false;
         return jsonResponse(
           {
             persisted_status: 'manual_action_required',
@@ -1004,6 +1258,7 @@ function createApiMock(overrides?: {
             started_at: '2026-11-29T07:06:00Z',
             updated_at: '2026-11-29T07:15:00Z',
             detail_concurrency: manualWorkerCount,
+            lightweight_page_mode: manualLightweightPageMode,
             manual_action_guidance: {
               source_site: 'jobsdb',
               message: 'Complete Cloudflare verification in Chrome window.',
@@ -1336,7 +1591,23 @@ function createApiMock(overrides?: {
       if (url === '/api/settings/scraper-pacing' && method === 'GET') {
         return jsonResponse({
           active_detail_task_count: 1,
+          global_browser_worker_budget: globalBrowserBudget,
+          active_browser_workers: activeBrowserWorkers,
+          queued_browser_workers: queuedBrowserWorkers,
           items: Object.values(pacingBySource),
+        });
+      }
+
+      if (
+        url === '/api/settings/scraper-pacing/browser-budget' &&
+        method === 'PUT'
+      ) {
+        const req = parsedBody as { global_browser_worker_budget: number };
+        globalBrowserBudget = req.global_browser_worker_budget;
+        return jsonResponse({
+          global_browser_worker_budget: globalBrowserBudget,
+          active_browser_workers: activeBrowserWorkers,
+          queued_browser_workers: queuedBrowserWorkers,
         });
       }
 
@@ -1354,6 +1625,30 @@ function createApiMock(overrides?: {
         }
         return jsonResponse({
           active_detail_task_count: 1,
+          global_browser_worker_budget: globalBrowserBudget,
+          active_browser_workers: activeBrowserWorkers,
+          queued_browser_workers: queuedBrowserWorkers,
+          items: Object.values(pacingBySource),
+        });
+      }
+
+      if (
+        url === '/api/settings/scraper-pacing/balanced-preset' &&
+        method === 'POST'
+      ) {
+        for (const sourceSite of Object.keys(
+          BALANCED_PACING_PRESETS,
+        ) as ActiveSourceSite[]) {
+          pacingBySource[sourceSite] = {
+            source_site: sourceSite,
+            ...BALANCED_PACING_PRESETS[sourceSite],
+          };
+        }
+        return jsonResponse({
+          active_detail_task_count: 1,
+          global_browser_worker_budget: globalBrowserBudget,
+          active_browser_workers: activeBrowserWorkers,
+          queued_browser_workers: queuedBrowserWorkers,
           items: Object.values(pacingBySource),
         });
       }
@@ -1366,6 +1661,23 @@ function createApiMock(overrides?: {
           pacingPoliteSourceMatch[1],
         ) as ActiveSourceSite;
         const preset = POLITE_PACING_PRESETS[sourceSite];
+        if (preset) {
+          pacingBySource[sourceSite] = {
+            source_site: sourceSite,
+            ...preset,
+          };
+        }
+        return jsonResponse(pacingBySource[sourceSite]);
+      }
+
+      const pacingBalancedSourceMatch = url.match(
+        /^\/api\/settings\/scraper-pacing\/([^/]+)\/balanced-preset$/,
+      );
+      if (pacingBalancedSourceMatch && method === 'POST') {
+        const sourceSite = decodeURIComponent(
+          pacingBalancedSourceMatch[1],
+        ) as ActiveSourceSite;
+        const preset = BALANCED_PACING_PRESETS[sourceSite];
         if (preset) {
           pacingBySource[sourceSite] = {
             source_site: sourceSite,
@@ -1391,6 +1703,7 @@ function createApiMock(overrides?: {
           listing_burst_pause_seconds?: number;
           listing_concurrency?: number;
           detail_concurrency?: number;
+          lightweight_page_mode?: boolean;
         };
         const existing = pacingBySource[sourceSite];
         pacingBySource[sourceSite] = {
@@ -1414,6 +1727,10 @@ function createApiMock(overrides?: {
             update.listing_concurrency ?? existing.listing_concurrency,
           detail_concurrency:
             update.detail_concurrency ?? existing.detail_concurrency,
+          lightweight_page_mode:
+            sourceSite === 'linkedin'
+              ? false
+              : (update.lightweight_page_mode ?? existing.lightweight_page_mode),
         };
         return jsonResponse(pacingBySource[sourceSite]);
       }
@@ -1435,6 +1752,7 @@ function createApiMock(overrides?: {
           listing_burst_pause_seconds: 30,
           listing_concurrency: 1,
           detail_concurrency: 1,
+          lightweight_page_mode: false,
         };
         return jsonResponse(pacingBySource[sourceSite]);
       }
@@ -1485,7 +1803,7 @@ describe('CollectionWorkspace', () => {
 
     renderCollectionWorkspace({ initialTab: 'automations', onTabChange });
 
-    // Automations tab is visible by default with all 5 active sources
+    // Automations tab is visible by default with canonical Job Boards sources
     expect(await screen.findByText('Morning jobsdb sweep')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /JobsDB/i })).toBeInTheDocument();
     expect(
@@ -1498,7 +1816,7 @@ describe('CollectionWorkspace', () => {
       screen.getByRole('button', { name: /OfferToday/i }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: /LinkedIn Jobs/i }),
+      screen.getByRole('button', { name: /LinkedIn/i }),
     ).toBeInTheDocument();
 
     // Quiet Health: zero defensive telemetry banners or review lockouts
@@ -1536,8 +1854,8 @@ describe('CollectionWorkspace', () => {
 
     expect(await screen.findByText('Morning jobsdb sweep')).toBeInTheDocument();
 
-    // Switch source to LinkedIn Jobs
-    await user.click(screen.getByRole('button', { name: /LinkedIn Jobs/i }));
+    // Switch source to LinkedIn
+    await user.click(screen.getByRole('button', { name: /LinkedIn/i }));
     expect(
       await screen.findByText('Morning linkedin sweep'),
     ).toBeInTheDocument();
@@ -1897,22 +2215,22 @@ describe('CollectionWorkspace', () => {
 
     renderCollectionWorkspace({ initialTab: 'pacing' });
 
-    // All 5 active sources appear in Scraper Pacing & Proxy Policy
+    // Canonical Job Boards sources appear in Scraper Pacing & Proxy Policy
     expect(
-      await screen.findByLabelText('LinkedIn Jobs Min Interval'),
+      await screen.findByLabelText('LinkedIn Min Interval'),
     ).toHaveValue(2);
 
     // Update LinkedIn detail + listing pacing independently & Save
-    const minInput = screen.getByLabelText('LinkedIn Jobs Min Interval');
+    const minInput = screen.getByLabelText('LinkedIn Min Interval');
     await user.clear(minInput);
     await user.type(minInput, '3');
     const listingMinInput = screen.getByLabelText(
-      'LinkedIn Jobs Listing Min Interval',
+      'LinkedIn Listing Min Interval',
     );
     await user.clear(listingMinInput);
     await user.type(listingMinInput, '7');
     await user.click(
-      screen.getByRole('button', { name: /Save LinkedIn Jobs pacing/i }),
+      screen.getByRole('button', { name: /Save LinkedIn pacing/i }),
     );
     await waitFor(() => {
       const putCall = calls.find(
@@ -1930,7 +2248,7 @@ describe('CollectionWorkspace', () => {
 
     // Reset LinkedIn pacing
     await user.click(
-      screen.getByRole('button', { name: /Reset LinkedIn Jobs pacing/i }),
+      screen.getByRole('button', { name: /Reset LinkedIn pacing/i }),
     );
     await waitFor(() => {
       expect(
@@ -1954,7 +2272,7 @@ describe('CollectionWorkspace', () => {
     expect(within(jobsdbProxyCard).getByText('2')).toBeInTheDocument();
 
     const linkedinProxyCard = screen.getByLabelText(
-      'LinkedIn Jobs proxy policy',
+      'LinkedIn proxy policy',
     );
     expect(
       within(linkedinProxyCard).getByText('Rotating Request'),
@@ -2018,10 +2336,10 @@ describe('CollectionWorkspace', () => {
     );
     expect(screen.getByLabelText('JobsDB Listing Burst Size')).toHaveValue(5);
     expect(screen.getByLabelText('JobsDB Listing Burst Pause')).toHaveValue(60);
-    expect(screen.getByLabelText('LinkedIn Jobs Min Interval')).toHaveValue(5);
-    expect(screen.getByLabelText('LinkedIn Jobs Max Interval')).toHaveValue(10);
-    expect(screen.getByLabelText('LinkedIn Jobs Burst Size')).toHaveValue(8);
-    expect(screen.getByLabelText('LinkedIn Jobs Burst Pause')).toHaveValue(90);
+    expect(screen.getByLabelText('LinkedIn Min Interval')).toHaveValue(5);
+    expect(screen.getByLabelText('LinkedIn Max Interval')).toHaveValue(10);
+    expect(screen.getByLabelText('LinkedIn Burst Size')).toHaveValue(8);
+    expect(screen.getByLabelText('LinkedIn Burst Pause')).toHaveValue(90);
     expect(screen.getByLabelText('OfferToday Min Interval')).toHaveValue(2.5);
     expect(screen.getByLabelText('OfferToday Max Interval')).toHaveValue(5);
 
@@ -2290,7 +2608,7 @@ describe('CollectionWorkspace', () => {
     await user.click(within(editDialog).getByRole('button', { name: /^Cancel$/i }));
 
     // Switch to LinkedIn -> Run Once hides Headed option and shows polite headless helper note
-    await user.click(screen.getByRole('button', { name: /LinkedIn Jobs/i }));
+    await user.click(screen.getByRole('button', { name: /LinkedIn/i }));
     await user.click(screen.getByRole('button', { name: /Run Once/i }));
     const liDialog = await screen.findByRole('dialog');
     const browserModeSelect = within(liDialog).getByLabelText('Browser Mode');
@@ -2571,6 +2889,556 @@ describe('CollectionWorkspace', () => {
       await screen.findByText(
         /Closed 3 automation browser windows — ready for Fresh Browser Profile/i,
       ),
+    ).toBeInTheDocument();
+  });
+
+  it('supports Multi-Source Launch dialog: Select All Backlogged Sources, mixed preview, dispatch ready plans, and partial-skip summary with Inspect Run', async () => {
+    const { fetchMock, calls } = createApiMock({
+      initialBrowserBudget: 6,
+      activeBrowserWorkers: 2,
+      queuedBrowserWorkers: 1,
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const onTabChange = vi.fn();
+    const user = userEvent.setup();
+
+    renderCollectionWorkspace({ initialTab: 'automations', onTabChange });
+    expect(await screen.findByText('Morning jobsdb sweep')).toBeInTheDocument();
+
+    // Open Multi-Source Launch dialog from Automations header
+    await user.click(
+      screen.getByRole('button', { name: /Multi-Source Launch/i }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      await within(dialog).findByText('120 pending'),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText('Active: 2 / 6')).toBeInTheDocument();
+    expect(within(dialog).getByText('Queued: 1')).toBeInTheDocument();
+    expect(within(dialog).getByText('HTTP-only (0 slots)')).toBeInTheDocument();
+
+    // LinkedIn Crawl Mode is constrained to headless only
+    const linkedinModeSelect = within(dialog).getByLabelText(
+      'LinkedIn Jobs Crawl Mode',
+    );
+    expect(
+      within(linkedinModeSelect).queryByRole('option', { name: 'Headed' }),
+    ).not.toBeInTheDocument();
+
+    // 1-click Select All Backlogged Sources selects pending > 0 without conflict
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: /Select All Backlogged Sources/i,
+      }),
+    );
+    expect(within(dialog).getByLabelText('Select JobsDB')).toBeChecked();
+    expect(within(dialog).getByLabelText('Select OfferToday')).toBeChecked();
+    expect(within(dialog).getByLabelText('Select LinkedIn Jobs')).toBeChecked();
+    expect(
+      within(dialog).getByLabelText('Select JobStreet SG'),
+    ).not.toBeChecked();
+    expect(
+      within(dialog).getByLabelText('Select CTgoodjobs'),
+    ).not.toBeChecked();
+
+    // Also include conflicted JobStreet SG and empty CTgoodjobs + cap JobsDB to 50
+    await user.click(within(dialog).getByLabelText('Select JobStreet SG'));
+    await user.click(within(dialog).getByLabelText('Select CTgoodjobs'));
+    await user.type(within(dialog).getByLabelText('JobsDB Detail Cap'), '50');
+
+    // Preview Launch Plans -> mixed ready / skipped_conflict / skipped_empty
+    await user.click(
+      within(dialog).getByRole('button', { name: /Preview Launch Plans/i }),
+    );
+    const previewSection = await within(dialog).findByLabelText(
+      'Multi-Source Launch Preview Results',
+    );
+    expect(within(previewSection).getByText('3 ready')).toBeInTheDocument();
+    expect(within(previewSection).getByText('2 skipped')).toBeInTheDocument();
+    expect(
+      within(previewSection).getByText('Total Browser Slots Requested: 5'),
+    ).toBeInTheDocument();
+    expect(
+      within(previewSection).getByText(/queue elastically/i),
+    ).toBeInTheDocument();
+    expect(
+      within(previewSection).getByText('Skipped: Active Run'),
+    ).toBeInTheDocument();
+    expect(
+      within(previewSection).getByText('Skipped: Empty Backlog'),
+    ).toBeInTheDocument();
+    expect(
+      within(previewSection).getAllByText('Ready').length,
+    ).toBe(3);
+
+    const previewCall = calls.find(
+      (c) =>
+        c.method === 'POST' &&
+        c.url === '/api/dispatch-plans/multi-source/preview',
+    );
+    expect(previewCall?.body).toMatchObject({
+      phase: 'detail',
+      sources: expect.arrayContaining([
+        expect.objectContaining({
+          source_site: 'jobsdb',
+          detail_run_cap: 50,
+        }),
+      ]),
+    });
+
+    // Dispatch Ready Plans -> sends ONLY ready items & shows partial-skip summary
+    await user.click(
+      within(dialog).getByRole('button', { name: /Dispatch Ready Plans/i }),
+    );
+    const summarySection = await within(dialog).findByLabelText(
+      'Multi-Source Launch Dispatch Summary',
+    );
+    expect(
+      within(summarySection).getByText('Dispatched: 2'),
+    ).toBeInTheDocument();
+    expect(within(summarySection).getByText('Skipped: 1')).toBeInTheDocument();
+    expect(within(summarySection).getByText('Failed: 0')).toBeInTheDocument();
+    expect(
+      within(summarySection).getByText('Skipped: Active Run'),
+    ).toBeInTheDocument();
+
+    const dispatchCall = calls.find(
+      (c) =>
+        c.method === 'POST' &&
+        c.url === '/api/dispatch-plans/multi-source/dispatch',
+    );
+    expect(dispatchCall?.body).toEqual({
+      items: [
+        {
+          source_site: 'jobsdb',
+          plan_id: 'ms-plan-jobsdb',
+          confirmation_token: 'ms-token-jobsdb',
+          expected_plan_fingerprint: 'ms-fp-jobsdb',
+        },
+        {
+          source_site: 'offertoday',
+          plan_id: 'ms-plan-offertoday',
+          confirmation_token: 'ms-token-offertoday',
+          expected_plan_fingerprint: 'ms-fp-offertoday',
+        },
+        {
+          source_site: 'linkedin',
+          plan_id: 'ms-plan-linkedin',
+          confirmation_token: 'ms-token-linkedin',
+          expected_plan_fingerprint: 'ms-fp-linkedin',
+        },
+      ],
+    });
+
+    // Clicking Inspect Run switches to Crawl Runs tab
+    const inspectButtons = within(summarySection).getAllByRole('button', {
+      name: /Inspect Run/i,
+    });
+    await user.click(inspectButtons[0]);
+    expect(onTabChange).toHaveBeenCalledWith('runs');
+  });
+
+  it('displays Global Browser Worker Budget card, validates bounds, and updates budget via PUT', async () => {
+    const { fetchMock, calls } = createApiMock({
+      initialBrowserBudget: 6,
+      activeBrowserWorkers: 3,
+      queuedBrowserWorkers: 2,
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    renderCollectionWorkspace({ initialTab: 'pacing' });
+
+    const budgetCard = await screen.findByLabelText(
+      'Global Browser Worker Budget settings',
+    );
+    expect(await within(budgetCard).findByText('Active: 3 / 6')).toBeInTheDocument();
+    expect(within(budgetCard).getByText('Queued: 2')).toBeInTheDocument();
+
+    const budgetInput = within(budgetCard).getByLabelText(
+      'Global Browser Worker Budget',
+    );
+    expect(budgetInput).toHaveValue(6);
+
+    // Rejects out-of-range value (>16) client-side without PUT
+    await user.clear(budgetInput);
+    await user.type(budgetInput, '20');
+    await user.click(
+      within(budgetCard).getByRole('button', {
+        name: /Save Global Browser Worker Budget/i,
+      }),
+    );
+    expect(
+      await within(budgetCard).findByText(/between 1 and 16/i),
+    ).toBeInTheDocument();
+    expect(
+      calls.some(
+        (c) =>
+          c.method === 'PUT' &&
+          c.url === '/api/settings/scraper-pacing/browser-budget',
+      ),
+    ).toBe(false);
+
+    // Valid budget update sends PUT and refreshes live Active/Budget readout
+    await user.clear(budgetInput);
+    await user.type(budgetInput, '10');
+    await user.click(
+      within(budgetCard).getByRole('button', {
+        name: /Save Global Browser Worker Budget/i,
+      }),
+    );
+
+    await waitFor(() => {
+      const budgetCall = calls.find(
+        (c) =>
+          c.method === 'PUT' &&
+          c.url === '/api/settings/scraper-pacing/browser-budget',
+      );
+      expect(budgetCall?.body).toEqual({ global_browser_worker_budget: 10 });
+    });
+    expect(
+      await within(budgetCard).findByText(/Global Browser Worker Budget saved/i),
+    ).toBeInTheDocument();
+    expect(
+      await within(budgetCard).findByText('Active: 3 / 10'),
+    ).toBeInTheDocument();
+  });
+
+  it('applies Balanced Presets (global and per-source) and toggles Lightweight Page Mode for browser sources only', async () => {
+    expect(isBrowserBackedSource('jobsdb')).toBe(true);
+    expect(isBrowserBackedSource('linkedin')).toBe(false);
+
+    const { fetchMock, calls } = createApiMock();
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    renderCollectionWorkspace({ initialTab: 'pacing' });
+
+    const jobsdbCard = await screen.findByLabelText('JobsDB pacing settings');
+    const linkedinCard = screen.getByLabelText('LinkedIn pacing settings');
+
+    // Lightweight Page Mode switch is visible for JobsDB and hidden for HTTP-only LinkedIn
+    const lightweightSwitch = within(jobsdbCard).getByRole('switch', {
+      name: /JobsDB Lightweight Page Mode/i,
+    });
+    expect(lightweightSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(
+      within(linkedinCard).queryByRole('switch', {
+        name: /Lightweight Page Mode/i,
+      }),
+    ).not.toBeInTheDocument();
+    expect(within(linkedinCard).getByText('HTTP-only (N/A)')).toBeInTheDocument();
+
+    // Toggle Lightweight Page Mode on for JobsDB and Save
+    await user.click(lightweightSwitch);
+    expect(lightweightSwitch).toHaveAttribute('aria-checked', 'true');
+    await user.click(
+      within(jobsdbCard).getByRole('button', { name: /Save JobsDB pacing/i }),
+    );
+    await waitFor(() => {
+      const putCall = calls.find(
+        (c) =>
+          c.method === 'PUT' && c.url === '/api/settings/scraper-pacing/jobsdb',
+      );
+      expect(putCall?.body).toMatchObject({ lightweight_page_mode: true });
+    });
+
+    // Apply Balanced Preset (All Sources)
+    await user.click(
+      screen.getByRole('button', {
+        name: /Apply Balanced Preset \(All Sources\)/i,
+      }),
+    );
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === 'POST' &&
+            c.url === '/api/settings/scraper-pacing/balanced-preset',
+        ),
+      ).toBe(true);
+    });
+    expect(
+      await screen.findByText('Balanced throughput preset applied.'),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText('JobsDB Min Interval')).toHaveValue(2);
+    expect(screen.getByLabelText('JobsDB Max Interval')).toHaveValue(4);
+    expect(screen.getByLabelText('JobsDB Burst Size')).toHaveValue(25);
+    expect(screen.getByLabelText('JobsDB Burst Pause')).toHaveValue(20);
+    expect(screen.getByLabelText('JobsDB Detail Concurrency')).toHaveValue(3);
+    expect(screen.getByLabelText('LinkedIn Detail Concurrency')).toHaveValue(
+      4,
+    );
+    expect(lightweightSwitch).toHaveAttribute('aria-checked', 'false');
+
+    // Reset CTgoodjobs and apply per-source Balanced Preset
+    await user.click(
+      screen.getByRole('button', { name: /Reset CTgoodjobs pacing/i }),
+    );
+    await waitFor(() => {
+      expect(screen.getByLabelText('CTgoodjobs Detail Concurrency')).toHaveValue(
+        1,
+      );
+    });
+    await user.click(
+      screen.getByRole('button', { name: /Balanced Preset for CTgoodjobs/i }),
+    );
+    await waitFor(() => {
+      expect(
+        calls.some(
+          (c) =>
+            c.method === 'POST' &&
+            c.url === '/api/settings/scraper-pacing/ctgoodjobs/balanced-preset',
+        ),
+      ).toBe(true);
+    });
+    expect(screen.getByLabelText('CTgoodjobs Min Interval')).toHaveValue(2);
+    expect(screen.getByLabelText('CTgoodjobs Max Interval')).toHaveValue(4);
+    expect(screen.getByLabelText('CTgoodjobs Burst Size')).toHaveValue(20);
+    expect(screen.getByLabelText('CTgoodjobs Burst Pause')).toHaveValue(30);
+    expect(screen.getByLabelText('CTgoodjobs Detail Concurrency')).toHaveValue(2);
+  });
+
+  it('displays frozen-plan indicators and informational hint on active runs in CrawlRunsPanel', async () => {
+    const { fetchMock } = createApiMock({
+      manualWorkerCount: 3,
+      manualLightweightPageMode: true,
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    renderCollectionWorkspace({ initialTab: 'runs' });
+
+    // Completed run selected initially should NOT display frozen-plan active hint
+    await screen.findByRole('link', { name: /Open in Prefect UI/i });
+    expect(
+      screen.queryByLabelText('Frozen run settings notice'),
+    ).not.toBeInTheDocument();
+
+    // Select active manual_action_required run -> displays frozen-plan badges and hint
+    await user.click(
+      screen.getByRole('button', { name: /JobsDB.*Manual Action Required/i }),
+    );
+    expect(await screen.findByText('3 Isolated Workers')).toBeInTheDocument();
+    expect(
+      screen.getByText('Lightweight Page Mode'),
+    ).toBeInTheDocument();
+    const frozenNotice = screen.getByLabelText('Frozen run settings notice');
+    expect(frozenNotice).toHaveTextContent(
+      'Per-source concurrency and Lightweight Page Mode are frozen on active runs; changes apply to newly launched runs. Global Browser Worker Budget updates apply live.',
+    );
+  });
+
+  it('renders grouped 30-source UI across Automations, Multi-Source Launch (group quick-select & HTTP-only chip), Crawl Runs optgroups, and Pacing filters', async () => {
+    const { fetchMock: baseMock } = createApiMock();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (
+          url === '/api/dispatch-plans/multi-source/backlog-summary' &&
+          method === 'GET'
+        ) {
+          return jsonResponse({
+            global_browser_worker_budget: 6,
+            active_browser_workers: 1,
+            queued_browser_workers: 0,
+            sources: [
+              {
+                source_site: 'jobsdb',
+                label: 'JobsDB',
+                group: 'boards',
+                group_label: 'Job Boards',
+                is_agency: false,
+                payload_hydrates_detail: false,
+                pending_detail_count: 50,
+                has_active_detail_conflict: false,
+                active_detail_crawl_job_id: null,
+                active_run_count: 0,
+                default_crawl_mode: 'headless',
+                supported_crawl_modes: ['headless', 'headed'],
+                default_max_pages: 3,
+                listing_concurrency: 2,
+                detail_concurrency: 3,
+                lightweight_page_mode: false,
+                is_browser_backed: true,
+              },
+              {
+                source_site: 'hkstp',
+                label: 'HKSTP Park Companies',
+                group: 'ecosystems',
+                group_label: 'HK Public & Tech Ecosystems',
+                is_agency: false,
+                payload_hydrates_detail: true,
+                pending_detail_count: 25,
+                has_active_detail_conflict: false,
+                active_detail_crawl_job_id: null,
+                active_run_count: 0,
+                default_crawl_mode: 'headless',
+                supported_crawl_modes: ['headless'],
+                default_max_pages: 1,
+                listing_concurrency: 2,
+                detail_concurrency: 4,
+                lightweight_page_mode: false,
+                is_browser_backed: false,
+              },
+              {
+                source_site: 'michael_page',
+                label: 'Michael Page HK',
+                group: 'agencies',
+                group_label: 'Recruitment Agencies',
+                is_agency: true,
+                payload_hydrates_detail: false,
+                pending_detail_count: 40,
+                has_active_detail_conflict: false,
+                active_detail_crawl_job_id: null,
+                active_run_count: 0,
+                default_crawl_mode: 'headless',
+                supported_crawl_modes: ['headless'],
+                default_max_pages: 5,
+                listing_concurrency: 2,
+                detail_concurrency: 4,
+                lightweight_page_mode: false,
+                is_browser_backed: false,
+              },
+              {
+                source_site: 'robert_walters',
+                label: 'Robert Walters HK',
+                group: 'agencies',
+                group_label: 'Recruitment Agencies',
+                is_agency: true,
+                payload_hydrates_detail: false,
+                pending_detail_count: 15,
+                has_active_detail_conflict: false,
+                active_detail_crawl_job_id: null,
+                active_run_count: 0,
+                default_crawl_mode: 'headless',
+                supported_crawl_modes: ['headless', 'headed'],
+                default_max_pages: 5,
+                listing_concurrency: 1,
+                detail_concurrency: 2,
+                lightweight_page_mode: false,
+                is_browser_backed: true,
+              },
+            ],
+          });
+        }
+        return baseMock(input, init);
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderCollectionWorkspace({ initialTab: 'automations' });
+
+    expect(await screen.findByText('Morning jobsdb sweep')).toBeInTheDocument();
+
+    // AutomationsPanel group pills switch cleanly across all 30 sources
+    const groupBar = screen.getByRole('group', { name: 'Source Groups' });
+    await user.click(
+      within(groupBar).getByRole('button', { name: /Recruitment Agencies/i }),
+    );
+    expect(
+      screen.getByRole('button', { name: /Michael Page HK/i }),
+    ).toBeInTheDocument();
+    await user.click(
+      within(groupBar).getByRole('button', {
+        name: /HK Public & Tech Ecosystems/i,
+      }),
+    );
+    expect(
+      screen.getByRole('button', { name: /HKSTP Park Companies/i }),
+    ).toBeInTheDocument();
+
+    // Open Multi-Source Launch dialog and verify grouped headers, badges & quick-select controls
+    await user.click(
+      screen.getByRole('button', { name: /Multi-Source Launch/i }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('Job Boards')).toBeInTheDocument();
+    expect(
+      within(dialog).getByText('HK Public & Tech Ecosystems'),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText('Recruitment Agencies'),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText('Feed-Hydrated')).toBeInTheDocument();
+    expect(within(dialog).getAllByText('Agency')).toHaveLength(2);
+
+    // Per-group Select Group / Deselect Group toggle
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: 'Select Recruitment Agencies',
+      }),
+    );
+    expect(within(dialog).getByLabelText('Select Michael Page HK')).toBeChecked();
+    expect(
+      within(dialog).getByLabelText('Select Robert Walters HK'),
+    ).toBeChecked();
+    expect(within(dialog).getByLabelText('Select JobsDB')).not.toBeChecked();
+
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: 'Deselect Recruitment Agencies',
+      }),
+    );
+    expect(
+      within(dialog).getByLabelText('Select Michael Page HK'),
+    ).not.toBeChecked();
+
+    // Select All HTTP-only selects only 0-slot HTTP sources
+    await user.click(
+      within(dialog).getByRole('button', { name: /Select All HTTP-only/i }),
+    );
+    expect(
+      within(dialog).getByLabelText('Select HKSTP Park Companies'),
+    ).toBeChecked();
+    expect(within(dialog).getByLabelText('Select Michael Page HK')).toBeChecked();
+    expect(within(dialog).getByLabelText('Select JobsDB')).not.toBeChecked();
+    expect(
+      within(dialog).getByLabelText('Select Robert Walters HK'),
+    ).not.toBeChecked();
+
+    // Clear resets all selections
+    await user.click(within(dialog).getByRole('button', { name: /^Clear$/i }));
+    expect(
+      within(dialog).getByLabelText('Select HKSTP Park Companies'),
+    ).not.toBeChecked();
+    expect(
+      within(dialog).getByLabelText('Select Michael Page HK'),
+    ).not.toBeChecked();
+
+    await user.click(within(dialog).getByRole('button', { name: /^Cancel$/i }));
+
+    // Crawl Runs tab uses grouped <optgroup> in source filter select
+    await user.click(screen.getByRole('tab', { name: /Crawl Runs/i }));
+    const runSourceSelect = await screen.findByLabelText(
+      'Filter runs by source',
+    );
+    const optgroups = Array.from(
+      runSourceSelect.querySelectorAll('optgroup'),
+    ).map((el) => el.label);
+    expect(optgroups).toEqual([
+      'Job Boards',
+      'HK Public & Tech Ecosystems',
+      'Recruitment Agencies',
+    ]);
+
+    // Pacing & Proxy tab supports switching to Recruitment Agencies and filtering sources
+    await user.click(screen.getByRole('tab', { name: /Pacing & Proxy/i }));
+    const pacingGroupBar = await screen.findByRole('group', {
+      name: 'Filter pacing sources by group',
+    });
+    await user.click(
+      within(pacingGroupBar).getByRole('button', {
+        name: /Recruitment Agencies/i,
+      }),
+    );
+    expect(
+      screen.getByLabelText('Michael Page HK pacing settings'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByLabelText('Robert Walters HK pacing settings'),
     ).toBeInTheDocument();
   });
 });

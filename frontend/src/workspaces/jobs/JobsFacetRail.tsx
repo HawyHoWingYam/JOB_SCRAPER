@@ -2,6 +2,8 @@ import * as React from 'react';
 import {
   Bookmark,
   Check,
+  ChevronDown,
+  ChevronRight,
   ChevronsUpDown,
   Clock,
   RotateCcw,
@@ -25,14 +27,21 @@ import {
   Switch,
 } from '@/components/ui';
 import { cn } from '@/lib/utils';
+import {
+  OTHER_ORIGINS_GROUP_KEY,
+  OTHER_ORIGINS_GROUP_LABEL,
+  groupSources,
+  useSourceCatalog,
+} from '@/lib/sourceCatalog';
 import type { CompanyIndustryGroup } from '@/workspaces/companies/types';
 import {
   COUNTRY_OPTIONS,
   CURRENCY_OPTIONS,
-  SOURCE_OPTIONS,
+  buildSourceFacetOptions,
   hasActiveFilters,
   normalizeCurrency,
   resolveIndustryFilterLabel,
+  type SourceFacetOption,
 } from './jobsModel';
 import { useCompanyLookupQuery } from './useJobsSearch';
 import type {
@@ -80,11 +89,20 @@ export function JobsFacetRail({
   onDeleteSavedSearch,
   onExecuteSavedSearch,
 }: JobsFacetRailProps) {
+  const sourceCatalog = useSourceCatalog();
   const [industryOpen, setIndustryOpen] = React.useState(false);
   const [skillOpen, setSkillOpen] = React.useState(false);
   const [companyOpen, setCompanyOpen] = React.useState(false);
   const [companySearch, setCompanySearch] = React.useState('');
   const [savedSearchName, setSavedSearchName] = React.useState('');
+  const [expandedSourceGroups, setExpandedSourceGroups] = React.useState<
+    Record<string, boolean>
+  >({
+    boards: true,
+    ecosystems: false,
+    agencies: false,
+    [OTHER_ORIGINS_GROUP_KEY]: true,
+  });
 
   const companyLookup = useCompanyLookupQuery(companySearch, companyOpen);
 
@@ -95,6 +113,33 @@ export function JobsFacetRail({
     }
     return map;
   }, [facets?.sources]);
+
+  const groupedSourceOptions = React.useMemo(() => {
+    const baseOptions = buildSourceFacetOptions(sourceCatalog);
+    const knownIds = new Set<string>(baseOptions.map((item) => item.id));
+    const combined: SourceFacetOption[] = [...baseOptions];
+
+    for (const facet of facets?.sources ?? []) {
+      const normalizedId = facet.id.trim().toLowerCase();
+      if (!normalizedId || knownIds.has(normalizedId)) continue;
+      knownIds.add(normalizedId);
+      combined.push({
+        id: normalizedId,
+        label: facet.label || normalizedId,
+        group: OTHER_ORIGINS_GROUP_KEY,
+        groupLabel: OTHER_ORIGINS_GROUP_LABEL,
+      });
+    }
+
+    return groupSources(combined, sourceCatalog, { includeOtherGroup: true });
+  }, [facets?.sources, sourceCatalog]);
+
+  const toggleSourceGroup = (groupKey: string) => {
+    setExpandedSourceGroups((prev) => ({
+      ...prev,
+      [groupKey]: !(prev[groupKey] ?? false),
+    }));
+  };
 
   const countryCounts = React.useMemo(() => {
     const map = new Map<string, number>();
@@ -409,35 +454,108 @@ export function JobsFacetRail({
         </Popover>
       </div>
 
-      {/* Source multi-select badges */}
+      {/* Source multi-select grouped badges */}
       <div className="flex flex-col gap-1.5">
-        <span className="text-xs font-semibold text-ink-secondary">Source</span>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-semibold text-ink-secondary">
+            Source
+          </span>
+          {filters.sources.length > 0 && (
+            <Badge variant="default" className="text-[10px]">
+              {filters.sources.length} selected
+            </Badge>
+          )}
+        </div>
         <div
           role="group"
           aria-label="Job sources"
-          className="flex flex-wrap gap-1.5"
+          className="flex flex-col gap-1.5"
         >
-          {SOURCE_OPTIONS.map((source) => {
-            const active = filters.sources.includes(source.id);
-            const count = sourceCounts.get(source.id);
+          {groupedSourceOptions.map((group) => {
+            const selectedInGroup = group.items.filter((source) =>
+              filters.sources.includes(source.id),
+            ).length;
+            const groupJobCount = group.items.reduce(
+              (sum, source) => sum + (sourceCounts.get(source.id) ?? 0),
+              0,
+            );
+            const hasFacetCounts = group.items.some((source) =>
+              sourceCounts.has(source.id),
+            );
+            const isExpanded =
+              expandedSourceGroups[group.key] !== undefined
+                ? expandedSourceGroups[group.key] || selectedInGroup > 0
+                : selectedInGroup > 0;
+
             return (
-              <button
-                key={source.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => toggleSource(source.id)}
-                className={cn(
-                  'inline-flex h-7 min-h-7 items-center gap-1 rounded-full border px-2.5 py-0 text-xs font-medium transition-colors',
-                  active
-                    ? 'border-brand/50 bg-brand/20 text-brand'
-                    : 'border-border-subtle bg-surface-0 text-ink-secondary hover:border-border-strong hover:text-ink-primary',
-                )}
+              <div
+                key={group.key}
+                data-source-facet-group={group.key}
+                className="rounded-md border border-border-subtle/80 bg-surface-0/50"
               >
-                <span>{source.label}</span>
-                {typeof count === 'number' && (
-                  <span className="text-[11px] opacity-75">{count}</span>
+                <button
+                  type="button"
+                  aria-expanded={isExpanded}
+                  onClick={() => toggleSourceGroup(group.key)}
+                  className="flex w-full cursor-pointer items-center justify-between gap-1.5 px-2 py-1.5 text-left text-[11px] font-semibold text-ink-secondary transition-colors hover:text-ink-primary"
+                >
+                  <span className="flex min-w-0 items-center gap-1">
+                    {isExpanded ? (
+                      <ChevronDown
+                        className="h-3 w-3 shrink-0 text-ink-muted"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <ChevronRight
+                        className="h-3 w-3 shrink-0 text-ink-muted"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="truncate">{group.label}</span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1 text-[10px] font-medium text-ink-muted">
+                    {selectedInGroup > 0 && (
+                      <span className="rounded-full bg-brand/20 px-1.5 py-0.25 text-brand">
+                        {selectedInGroup}
+                      </span>
+                    )}
+                    <span>
+                      {hasFacetCounts
+                        ? `${groupJobCount}`
+                        : `${group.items.length}`}
+                    </span>
+                  </span>
+                </button>
+                {isExpanded && (
+                  <div className="flex flex-wrap gap-1 border-t border-border-subtle/60 p-1.5">
+                    {group.items.map((source) => {
+                      const active = filters.sources.includes(source.id);
+                      const count = sourceCounts.get(source.id);
+                      return (
+                        <button
+                          key={source.id}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => toggleSource(source.id)}
+                          className={cn(
+                            'inline-flex h-6 min-h-6 cursor-pointer items-center gap-1 rounded-full border px-2 py-0 text-[11px] font-medium transition-colors',
+                            active
+                              ? 'border-brand/50 bg-brand/20 text-brand'
+                              : 'border-border-subtle bg-surface-1 text-ink-secondary hover:border-border-strong hover:text-ink-primary',
+                          )}
+                        >
+                          <span>{source.label}</span>
+                          {typeof count === 'number' && (
+                            <span className="text-[10px] opacity-75">
+                              {count}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
-              </button>
+              </div>
             );
           })}
         </div>

@@ -1,5 +1,14 @@
 import type { JobsRouteSearch } from '@/router';
 import {
+  FALLBACK_SOURCE_CATALOG,
+  NON_SOURCE_ORIGINS,
+  buildSourceLabelMap,
+  formatSourceDisplayLabel,
+  getSourceCountryCode,
+  type SourceCatalog,
+  type SourceOriginGroupKey,
+} from '@/lib/sourceCatalog';
+import {
   DEFAULT_INDUSTRY_CATALOG,
   findIndustryByCode,
 } from '@/workspaces/companies/industryCatalog';
@@ -25,15 +34,34 @@ import type {
   SourceSiteKey,
 } from './types';
 
-export const SOURCE_OPTIONS: ReadonlyArray<{ id: SourceSiteKey; label: string }> = [
-  { id: 'jobsdb', label: 'JobsDB' },
-  { id: 'ctgoodjobs', label: 'CTGoodJobs' },
-  { id: 'offertoday', label: 'OfferToday' },
-  { id: 'jobstreet_sg', label: 'JobStreet SG' },
-  { id: 'linkedin', label: 'LinkedIn' },
-  { id: 'manual', label: 'Manual' },
-  { id: 'social_post', label: 'Social Post' },
-];
+export interface SourceFacetOption {
+  id: SourceSiteKey;
+  label: string;
+  group: SourceOriginGroupKey;
+  groupLabel: string;
+}
+
+export function buildSourceFacetOptions(
+  catalog: SourceCatalog = FALLBACK_SOURCE_CATALOG,
+): SourceFacetOption[] {
+  return [
+    ...catalog.sources.map((entry) => ({
+      id: entry.key as SourceSiteKey,
+      label: entry.originLabel,
+      group: entry.group as SourceOriginGroupKey,
+      groupLabel: entry.groupLabel,
+    })),
+    ...catalog.nonSourceOrigins.map((origin) => ({
+      id: origin.key as SourceSiteKey,
+      label: origin.label,
+      group: origin.group as SourceOriginGroupKey,
+      groupLabel: origin.groupLabel,
+    })),
+  ];
+}
+
+export const SOURCE_OPTIONS: ReadonlyArray<SourceFacetOption> =
+  buildSourceFacetOptions(FALLBACK_SOURCE_CATALOG);
 
 export const RETRIEVAL_MODE_OPTIONS: ReadonlyArray<{
   value: RetrievalMode;
@@ -60,26 +88,19 @@ export const CURRENCY_OPTIONS: ReadonlyArray<{
   { value: 'USD', label: 'USD' },
 ];
 
-const SOURCE_LABEL_MAP: Record<string, string> = {
-  jobsdb: 'JobsDB',
-  ctgoodjobs: 'CTGoodJobs',
-  offertoday: 'OfferToday',
-  jobstreet_sg: 'JobStreet SG',
-  linkedin: 'LinkedIn',
-  manual: 'Manual',
-  social_post: 'Social Post',
-};
+export const SOURCE_LABEL_MAP: Record<string, string> = buildSourceLabelMap(
+  FALLBACK_SOURCE_CATALOG,
+  { includeNonSourceOrigins: true, useOriginLabel: true },
+);
 
 const VALID_SOURCE_KEYS = new Set<string>(SOURCE_OPTIONS.map((item) => item.id));
-const BACKEND_SOURCE_SITES = new Set<BackendSourceSite>([
-  'jobsdb',
-  'jobstreet_sg',
-  'ctgoodjobs',
-  'offertoday',
-  'linkedin',
-  'manual',
-  'social_post',
+export const BACKEND_SOURCE_SITES = new Set<BackendSourceSite>([
+  ...(FALLBACK_SOURCE_CATALOG.sources.map(
+    (entry) => entry.key,
+  ) as BackendSourceSite[]),
+  ...(NON_SOURCE_ORIGINS.map((origin) => origin.key) as BackendSourceSite[]),
 ]);
+const SOURCE_SLUG_PATTERN = /^[a-z][a-z0-9_]{1,31}$/;
 
 export const DEFAULT_JOBS_FILTERS: JobsFilterState = {
   q: '',
@@ -133,8 +154,13 @@ export function normalizeCurrency(raw?: string | null): EffectiveCurrency {
 }
 
 export function filtersFromRouteSearch(search: JobsRouteSearch): JobsFilterState {
-  const sources = splitCsvParam(search.source_site).filter((value): value is SourceSiteKey =>
-    VALID_SOURCE_KEYS.has(value.toLowerCase()),
+  const sources = splitCsvParam(search.source_site).filter(
+    (value): value is SourceSiteKey => {
+      const normalized = value.toLowerCase();
+      return (
+        VALID_SOURCE_KEYS.has(normalized) || SOURCE_SLUG_PATTERN.test(normalized)
+      );
+    },
   );
   const rawIndustry = search.industry?.trim() ?? '';
   const rawSubIndustry = search.sub_industry?.trim() ?? '';
@@ -246,7 +272,8 @@ export function buildJobSearchRequest(
   if (filters.sources.length > 0) {
     if (
       filters.sources.length === 1 &&
-      BACKEND_SOURCE_SITES.has(filters.sources[0] as BackendSourceSite)
+      (BACKEND_SOURCE_SITES.has(filters.sources[0] as BackendSourceSite) ||
+        SOURCE_SLUG_PATTERN.test(filters.sources[0]))
     ) {
       structuredFilters.source_site = filters.sources[0];
     } else {
@@ -355,10 +382,14 @@ export function countActiveFacetFilters(filters: JobsFilterState): number {
   return count;
 }
 
-export function formatSourceLabel(raw?: string | null): string {
-  if (!raw) return 'Source';
-  const normalized = raw.trim().toLowerCase();
-  return SOURCE_LABEL_MAP[normalized] ?? raw;
+export function formatSourceLabel(
+  raw?: string | null,
+  catalog: SourceCatalog = FALLBACK_SOURCE_CATALOG,
+): string {
+  return formatSourceDisplayLabel(raw, catalog, {
+    useOriginLabel: true,
+    emptyFallback: 'Source',
+  });
 }
 
 export function resolveJobSourceKey(job: JobListItem | JobDetailRecord): string | null {
@@ -398,6 +429,9 @@ export function resolveJobCountry(job: JobListItem | JobDetailRecord): string | 
   if (loc.includes('singapore')) return 'SG';
   if (loc.includes('hong kong') || loc.includes('kowloon') || loc.includes('central')) {
     return 'HK';
+  }
+  if (source && source !== 'linkedin') {
+    return getSourceCountryCode(source);
   }
   return null;
 }
@@ -842,7 +876,7 @@ export function summarizeFilterState(filters: JobsFilterState): string {
     parts.push(industryLabel);
   }
   if (filters.sources.length > 0) {
-    parts.push(filters.sources.map(formatSourceLabel).join(', '));
+    parts.push(filters.sources.map((src) => formatSourceLabel(src)).join(', '));
   }
   if (filters.skillIds.length > 0) {
     parts.push(`Skills: ${filters.skillIds.join(', ')}`);

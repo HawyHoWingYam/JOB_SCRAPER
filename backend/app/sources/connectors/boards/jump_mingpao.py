@@ -1,0 +1,473 @@
+"""JUMP (Ming Pao) Hong Kong connector (browser-backed, WAF-safe, never bypasses CAPTCHA)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+import re
+from typing import Any
+from urllib.parse import urlencode
+
+from bs4 import BeautifulSoup
+import httpx
+
+from app.sources.connectors.base import (
+    BaseSourceConnector,
+    ConnectorCategory,
+    JobDetailData,
+    ListingCard,
+    ListingPageResult,
+    clean_text,
+    extract_json_ld_job_postings,
+    extract_main_description,
+    normalize_url,
+    parse_json_ld_to_detail,
+    stable_slug_id,
+)
+
+JUMP_BASE_URL = "https://jump.mingpao.com"
+JUMP_SEARCH_URL = f"{JUMP_BASE_URL}/job/search/Jobs"
+
+JUMP_HK_CATEGORIES: tuple[tuple[str, str, str | None], ...] = (
+    ("all_hk", "All Hong Kong Jobs", None),
+    ("education", "Education & Training", "Education"),
+    ("social_welfare", "Social Services & NGO", "Social Worker"),
+    ("healthcare_medical", "Healthcare & Medical", "Nurse"),
+    ("it_engineering", "IT & Engineering", "IT"),
+    ("banking_finance", "Banking, Finance & Accounting", "Accounting"),
+    ("marketing_media", "Marketing, Media & PR", "Marketing"),
+    ("admin_hr", "Administration & HR", "Admin"),
+    ("government_public", "Government & Public Sector", "Officer"),
+)
+
+_JUMP_SEGMENT_CODE_RE = re.compile(
+    r"/job/detail/Jobs/\d+/([A-Za-z0-9_-]{3,40})(?:/|$|\?)",
+    re.IGNORECASE,
+)
+_JUMP_DETAIL_HREF_RE = re.compile(
+    r"(?:/job/detail/Jobs/|/job/detail/|jobid=|id=)(\d+)",
+    re.IGNORECASE,
+)
+_JUMP_JOB_LINK_RE = re.compile(r"/job/detail/", re.IGNORECASE)
+_JUMP_DATE_RE = re.compile(r"\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{4}")
+_JUMP_SALARY_RE = re.compile(r"(?:HK\$|\$|HKD)\s*[\d,]+", re.IGNORECASE)
+
+
+def extract_jump_job_id(href: str) -> str:
+    seg_match = _JUMP_SEGMENT_CODE_RE.search(href or "")
+    if seg_match:
+        return seg_match.group(1)
+    match = _JUMP_DETAIL_HREF_RE.search(href or "")
+    if match:
+        return match.group(1)
+    tail = str(href or "").split("?", 1)[0].rstrip("/").rsplit("/", 1)[-1]
+    if tail and re.fullmatch(r"[A-Za-z0-9_-]{3,40}", tail):
+        return tail
+    return stable_slug_id("jump_mingpao", href)
+
+
+def parse_jump_mingpao_listing_html(
+    raw_html: str,
+    *,
+    base_url: str = JUMP_BASE_URL,
+    page: int = 1,
+    classification_id: str | None = None,
+    classification_name: str | None = None,
+) -> ListingPageResult:
+    """Parse JUMP (Ming Pao) search results HTML into ListingPageResult."""
+    soup = BeautifulSoup(raw_html or "", "html.parser")
+    cards: list[ListingCard] = []
+    seen_ids: set[str] = set()
+
+    # 1. Structured JSON-LD JobPosting items if embedded on listing page.
+    for posting in extract_json_ld_job_postings(raw_html):
+        url = clean_text(posting.get("url")) or ""
+        title = clean_text(posting.get("title")) or ""
+        if not title:
+            continue
+        job_id = extract_jump_job_id(url) if url else stable_slug_id("jump_mingpao", title)
+        if job_id in seen_ids:
+            continue
+        seen_ids.add(job_id)
+        detail = parse_json_ld_to_detail(
+            posting,
+            fallback_id=job_id,
+            fallback_url=normalize_url(url, base_url) if url else JUMP_SEARCH_URL,
+            fallback_title=title,
+        )
+        cards.append(
+            ListingCard(
+                source_job_id=detail.source_job_id,
+                source_url=detail.source_url,
+                title=detail.title,
+                company_name=detail.company_name,
+                location=detail.location or "Hong Kong",
+                salary_range=detail.salary_range,
+                employment_type=detail.employment_type,
+                posted_date=detail.posted_date,
+                description=detail.description,
+                source_classification_id=classification_id,
+                source_classification_name=classification_name,
+                source_industry_label=detail.source_industry_label,
+                raw_data=detail.raw_data,
+                has_full_detail=bool(detail.description),
+            )
+        )
+
+    # 2. HTML job cards linking to /job/detail/...
+    card_containers = soup.select(
+        ".job-item, .job-card, .job-list-item, .search-result-item, article.job, tr.job-row"
+    )
+    for container in card_containers:
+        anchor = container.find("a", href=_JUMP_JOB_LINK_RE)
+        if anchor is None:
+            continue
+        href = str(anchor.get("href") or "").strip()
+        title = clean_text(anchor.get_text(" ", strip=True))
+        if not href or not title:
+            continue
+        job_id = extract_jump_job_id(href)
+        if job_id in seen_ids:
+            continue
+        seen_ids.add(job_id)
+
+        company_el = container.select_one(
+            ".company, .company-name, .employer, .employer-name, [data-field='company']"
+        )
+        loc_el = container.select_one(".location, .job-location, [data-field='location']")
+        sal_el = container.select_one(".salary, .job-salary, [data-field='salary']")
+        date_el = container.select_one(".date, .post-date, .posted-date, time")
+        emp_el = container.select_one(".job-type, .employment-type")
+
+        container_text = clean_text(container.get_text(" ", strip=True)) or ""
+        salary_range = (
+            clean_text(sal_el.get_text(" ", strip=True)) if sal_el is not None else None
+        )
+        if not salary_range:
+            sal_match = _JUMP_SALARY_RE.search(container_text)
+            if sal_match:
+                salary_range = sal_match.group(0)
+
+        posted_date = (
+            clean_text(date_el.get_text(" ", strip=True)) if date_el is not None else None
+        )
+        if not posted_date:
+            date_match = _JUMP_DATE_RE.search(container_text)
+            if date_match:
+                posted_date = date_match.group(0)
+
+        cards.append(
+            ListingCard(
+                source_job_id=job_id,
+                source_url=normalize_url(href, base_url),
+                title=title,
+                company_name=(
+                    clean_text(company_el.get_text(" ", strip=True))
+                    if company_el is not None
+                    else None
+                ),
+                location=(
+                    clean_text(loc_el.get_text(" ", strip=True))
+                    if loc_el is not None
+                    else "Hong Kong"
+                ),
+                salary_range=salary_range,
+                employment_type=(
+                    clean_text(emp_el.get_text(" ", strip=True))
+                    if emp_el is not None
+                    else None
+                ),
+                posted_date=posted_date,
+                source_classification_id=classification_id,
+                source_classification_name=classification_name,
+                raw_data={"href": href},
+                has_full_detail=False,
+            )
+        )
+
+    # 3. Direct anchor fallback if cards use custom wrapper classes.
+    if not cards:
+        for anchor in soup.find_all("a", href=_JUMP_JOB_LINK_RE):
+            href = str(anchor.get("href") or "").strip()
+            title = clean_text(anchor.get_text(" ", strip=True))
+            if not href or not title or len(title) < 3:
+                continue
+            job_id = extract_jump_job_id(href)
+            if job_id in seen_ids:
+                continue
+            seen_ids.add(job_id)
+            cards.append(
+                ListingCard(
+                    source_job_id=job_id,
+                    source_url=normalize_url(href, base_url),
+                    title=title,
+                    location="Hong Kong",
+                    source_classification_id=classification_id,
+                    source_classification_name=classification_name,
+                    raw_data={"href": href},
+                    has_full_detail=False,
+                )
+            )
+
+    next_page_num = page + 1
+    has_next = (
+        soup.find("a", attrs={"rel": lambda v: v and "next" in v}) is not None
+        or soup.find("a", href=re.compile(rf"[?&]page={next_page_num}(?:&|$)", re.I)) is not None
+        or soup.select_one("a.next, li.next a, a[aria-label*='Next']") is not None
+    )
+    has_more = bool(cards) and has_next
+
+    return ListingPageResult(
+        cards=cards,
+        has_more=has_more,
+        next_page=next_page_num if has_more else None,
+    )
+
+
+def parse_jump_mingpao_detail_html(
+    raw_html: str,
+    *,
+    source_url: str,
+    fallback_card: Mapping[str, Any] | None = None,
+) -> JobDetailData:
+    """Parse JUMP (Ming Pao) detail HTML (JSON-LD primary + HTML selectors fallback)."""
+    card = fallback_card or {}
+    fallback_id = str(card.get("source_job_id") or "").strip() or extract_jump_job_id(
+        source_url
+    )
+    fallback_title = clean_text(card.get("title")) or ""
+
+    postings = extract_json_ld_job_postings(raw_html)
+    if postings:
+        detail = parse_json_ld_to_detail(
+            postings[0],
+            fallback_id=fallback_id,
+            fallback_url=source_url,
+            fallback_title=fallback_title,
+        )
+        return JobDetailData(
+            source_job_id=fallback_id or detail.source_job_id,
+            source_url=detail.source_url or source_url,
+            title=detail.title or fallback_title,
+            description=detail.description,
+            company_name=detail.company_name or clean_text(card.get("company_name")),
+            location=detail.location or clean_text(card.get("location")) or "Hong Kong",
+            salary_range=detail.salary_range or clean_text(card.get("salary_range")),
+            employment_type=detail.employment_type or clean_text(card.get("employment_type")),
+            posted_date=detail.posted_date or clean_text(card.get("posted_date")),
+            source_classification_id=clean_text(card.get("source_classification_id")),
+            source_classification_name=clean_text(card.get("source_classification_name")),
+            work_arrangement=detail.work_arrangement or clean_text(card.get("work_arrangement")),
+            source_industry_label=(
+                detail.source_industry_label or clean_text(card.get("source_industry_label"))
+            ),
+            raw_data={**dict(card), **detail.raw_data},
+        )
+
+    soup = BeautifulSoup(raw_html or "", "html.parser")
+    # Real JUMP detail pages render company name in `h1.cn_wrap` and job title in
+    # `.color_position h1` (or `h1:not(.cn_wrap)`).
+    title_el = (
+        soup.select_one(".color_position h1")
+        or soup.select_one("h1:not(.cn_wrap)")
+        or soup.find("h1")
+    )
+    title = clean_text(title_el.get_text(" ", strip=True)) if title_el else fallback_title
+    company_el = (
+        soup.select_one("h1.cn_wrap")
+        or soup.select_one(
+            ".company-name, .employer-name, .job-company, [data-field='company']"
+        )
+    )
+    loc_el = soup.select_one(".job-location, .location, [data-field='location']")
+    sal_el = soup.select_one(".job-salary, .salary, [data-field='salary']")
+    date_el = soup.select_one(".post-date, .posted-date, time")
+    emp_el = soup.select_one(".employment-type, .job-type")
+
+    # Parse structured inline metadata (`Post Date: ... Functions: ... Salary: ... Location: ...`)
+    meta_loc: str | None = None
+    meta_sal: str | None = None
+    meta_date: str | None = None
+    meta_emp: str | None = None
+    meta_box = soup.select_one(".col-xs-9.txt_12px")
+    if meta_box is not None:
+        meta_text = clean_text(meta_box.get_text(" ", strip=True)) or ""
+        m_date = re.search(r"Post Date:\s*([^\n]+?)(?=\s+(?:Functions|Types|Education|Salary|Location|Website):|$)", meta_text)
+        m_loc = re.search(r"Location:\s*([^\n]+?)(?=\s+(?:Website|Post Date|Functions|Types|Education|Salary):|$)", meta_text)
+        m_sal = re.search(r"Salary:\s*([^\n]+?)(?=\s+(?:Location|Website|Post Date|Functions|Types|Education):|$)", meta_text)
+        m_emp = re.search(r"Types:\s*([^\n]+?)(?=\s+(?:Education|Salary|Location|Website|Post Date|Functions):|$)", meta_text)
+        for attr_name, match in (("date", m_date), ("loc", m_loc), ("sal", m_sal), ("emp", m_emp)):
+            val = clean_text(match.group(1)) if match else None
+            if val and val not in {"-", "N/A", "n/a"}:
+                if attr_name == "date":
+                    meta_date = val
+                elif attr_name == "loc":
+                    meta_loc = val
+                elif attr_name == "sal":
+                    meta_sal = val
+                elif attr_name == "emp":
+                    meta_emp = val
+
+    description = extract_main_description(
+        soup,
+        selectors=(
+            ".job-description",
+            ".job-detail-content",
+            "#job-description",
+            ".job-content",
+        ),
+    )
+    if not description and title_el is not None:
+        # Walk up to the JUMP detail card container and collect body paragraphs/blocks
+        # following the title header.
+        container = title_el.find_parent("div", class_="margin1em0")
+        detail_col = container.parent if container is not None else None
+        if detail_col is not None:
+            parts: list[str] = []
+            passed_title = False
+            for child in detail_col.find_all(["p", "div", "ul", "ol"], recursive=False):
+                if child is container:
+                    passed_title = True
+                    continue
+                if not passed_title:
+                    continue
+                chunk = clean_text(child.get_text(" ", strip=True))
+                if chunk and chunk not in parts:
+                    parts.append(chunk)
+            if parts:
+                description = "\n\n".join(parts)
+
+    return JobDetailData(
+        source_job_id=fallback_id,
+        source_url=source_url,
+        title=title or fallback_title,
+        description=description,
+        company_name=(
+            clean_text(company_el.get_text(" ", strip=True))
+            if company_el is not None
+            else clean_text(card.get("company_name"))
+        ),
+        location=(
+            meta_loc
+            or (clean_text(loc_el.get_text(" ", strip=True)) if loc_el is not None else None)
+            or clean_text(card.get("location"))
+            or "Hong Kong"
+        ),
+        salary_range=(
+            meta_sal
+            or (clean_text(sal_el.get_text(" ", strip=True)) if sal_el is not None else None)
+            or clean_text(card.get("salary_range"))
+        ),
+        employment_type=(
+            meta_emp
+            or (clean_text(emp_el.get_text(" ", strip=True)) if emp_el is not None else None)
+            or clean_text(card.get("employment_type"))
+        ),
+        posted_date=(
+            meta_date
+            or (clean_text(date_el.get_text(" ", strip=True)) if date_el is not None else None)
+            or clean_text(card.get("posted_date"))
+        ),
+        source_classification_id=clean_text(card.get("source_classification_id")),
+        source_classification_name=clean_text(card.get("source_classification_name")),
+        work_arrangement=clean_text(card.get("work_arrangement")),
+        source_industry_label=clean_text(card.get("source_industry_label")),
+        raw_data=dict(card),
+    )
+
+
+class JumpMingPaoConnector(BaseSourceConnector):
+    """Browser-backed connector for JUMP (Ming Pao) Hong Kong.
+
+    Uses `self.get_html(..., browser_runner=browser_runner)` and surfaces
+    Cloudflare/Turnstile challenges cleanly via `SourceBlockedError` without
+    ever attempting CAPTCHA bypass.
+    """
+
+    source_site = "jump_mingpao"
+
+    def categories(self) -> tuple[ConnectorCategory, ...]:
+        return tuple(
+            ConnectorCategory(
+                native_id=native_id,
+                label=label,
+                query_kind="keyword" if keyword else "all",
+                url_path="/job/search/Jobs",
+                search_term=keyword,
+                country_code="HK",
+            )
+            for native_id, label, keyword in JUMP_HK_CATEGORIES
+        )
+
+    def _build_listing_url(self, target: Mapping[str, Any], page: int) -> str:
+        url_path = str(target.get("url_path") or "/job/search/Jobs").strip()
+        base = normalize_url(url_path, JUMP_BASE_URL)
+        native_id = str(target.get("native_id") or "all_hk").strip()
+        search_term = str(target.get("search_term") or "").strip()
+        if not search_term:
+            for cat_id, _label, kw in JUMP_HK_CATEGORIES:
+                if cat_id == native_id and kw:
+                    search_term = kw
+                    break
+        query_params: dict[str, Any] = {}
+        if search_term:
+            query_params["keyword"] = search_term
+        if page > 1:
+            query_params["page"] = page
+        if not query_params:
+            return base
+        sep = "&" if "?" in base else "?"
+        return f"{base}{sep}{urlencode(query_params)}"
+
+    async def fetch_listing_page(
+        self,
+        client: httpx.AsyncClient,
+        target: Mapping[str, Any],
+        page: int,
+        *,
+        browser_runner: Any = None,
+    ) -> ListingPageResult:
+        native_id = str(target.get("native_id") or "all_hk").strip()
+        classification_id = str(
+            target.get("classification_id") or f"{self.source_site}:{native_id}"
+        )
+        classification_name = str(target.get("classification_name") or native_id)
+        page_num = max(1, int(page))
+
+        url = self._build_listing_url(target, page_num)
+        raw_html, _final_url = await self.get_html(
+            client,
+            url,
+            browser_runner=browser_runner,
+            wait_selector="a[href*='/job/detail/']",
+        )
+        return parse_jump_mingpao_listing_html(
+            raw_html,
+            base_url=JUMP_BASE_URL,
+            page=page_num,
+            classification_id=classification_id,
+            classification_name=classification_name,
+        )
+
+    async def fetch_job_detail(
+        self,
+        client: httpx.AsyncClient,
+        card: Mapping[str, Any],
+        *,
+        browser_runner: Any = None,
+    ) -> JobDetailData:
+        source_url = str(
+            card.get("source_url") or card.get("canonical_job_url") or ""
+        ).strip()
+        if not source_url:
+            raise ValueError("jump_mingpao card is missing source_url")
+        raw_html, final_url = await self.get_html(
+            client,
+            source_url,
+            browser_runner=browser_runner,
+            wait_selector="h1, .job-description, script[type='application/ld+json']",
+        )
+        return parse_jump_mingpao_detail_html(
+            raw_html,
+            source_url=final_url or source_url,
+            fallback_card=card,
+        )

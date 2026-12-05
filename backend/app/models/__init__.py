@@ -27,6 +27,7 @@ from app.models.company_enrichment_run import (
     CompanyEnrichmentRunItem,
 )
 from app.models.app_runtime_settings import AppRuntimeSettings
+from app.models.browser_worker_slot_lease import BrowserWorkerSlotLease
 from app.models.scraper_pacing_settings import ScraperPacingSettings
 from app.models.source_classification import SourceClassification
 from app.models.offertoday_coverage import (
@@ -91,6 +92,7 @@ __all__ = [
     "CompanyEnrichmentRun",
     "CompanyEnrichmentRunItem",
     "AppRuntimeSettings",
+    "BrowserWorkerSlotLease",
     "ScraperPacingSettings",
     "SourceClassification",
     "OfferTodayKeywordCsvReview",

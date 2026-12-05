@@ -125,13 +125,9 @@ def test_polite_pacing_presets_api_persists_all_five_sources() -> None:
         payload = bulk.json()
         assert payload["active_detail_task_count"] == 0
         items_by_source = {item["source_site"]: item for item in payload["items"]}
-        assert set(items_by_source) == {
-            "jobsdb",
-            "jobstreet_sg",
-            "ctgoodjobs",
-            "offertoday",
-            "linkedin",
-        }
+        from app.services.source_sites import ACTIVE_CRAWL_SOURCE_SITES
+
+        assert set(items_by_source) == set(ACTIVE_CRAWL_SOURCE_SITES)
         for source_site, expected in POLITE_PACING_BY_SOURCE.items():
             item = items_by_source[source_site]
             assert item["interval_min_seconds"] == expected.interval_min_seconds

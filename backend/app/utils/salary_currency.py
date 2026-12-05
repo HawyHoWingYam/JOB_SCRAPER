@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 
+from app.sources.registry import ALL_SOURCE_SPECS
+
 SUPPORTED_SALARY_CURRENCIES = frozenset(
     {"AUD", "CAD", "CNY", "EUR", "GBP", "HKD", "JPY", "SGD", "USD"}
 )
@@ -15,11 +17,7 @@ COUNTRY_DEFAULT_CURRENCY: dict[str, str] = {
 }
 
 SOURCE_DEFAULT_COUNTRY: dict[str, str] = {
-    "jobsdb": "HK",
-    "ctgoodjobs": "HK",
-    "offertoday": "HK",
-    "jobstreet_sg": "SG",
-    "linkedin": "HK",
+    **{spec.key: spec.country_code for spec in ALL_SOURCE_SPECS},
     "manual": "HK",
 }
 

@@ -15,6 +15,7 @@ from urllib.parse import unquote, urljoin, urlsplit, urlunsplit
 import httpx
 
 from app.config import settings
+from app.sources.registry import ALL_SOURCE_SPECS
 
 logger = logging.getLogger(__name__)
 
@@ -31,18 +32,11 @@ SUPPORTED_PROXY_MODES: tuple[SourceProxyMode, ...] = (
     "direct_or_static_only",
 )
 ALLOWED_PROXY_MODES_BY_SOURCE: dict[str, frozenset[SourceProxyMode]] = {
-    "jobsdb": frozenset({"direct", "sticky_session"}),
-    "jobstreet_sg": frozenset({"direct", "sticky_session"}),
-    "ctgoodjobs": frozenset({"direct", "rotating_request"}),
-    "linkedin": frozenset({"direct", "rotating_request"}),
-    "offertoday": frozenset({"direct", "direct_or_static_only"}),
+    spec.key: frozenset(spec.resolved_allowed_proxy_modes)
+    for spec in ALL_SOURCE_SPECS
 }
 DEFAULT_PROXY_MODE_BY_SOURCE: dict[str, SourceProxyMode] = {
-    "jobsdb": "direct",
-    "jobstreet_sg": "direct",
-    "ctgoodjobs": "rotating_request",
-    "linkedin": "rotating_request",
-    "offertoday": "direct_or_static_only",
+    spec.key: spec.default_proxy_mode for spec in ALL_SOURCE_SPECS
 }
 DEFAULT_STICKY_TTL_MINUTES = 20
 

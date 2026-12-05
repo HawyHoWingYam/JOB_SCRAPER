@@ -1,0 +1,526 @@
+"""Moovup Hong Kong connector (public anonymous token + /v2/seeker GraphQL API)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+from app.sources.connectors.base import (
+    DEFAULT_HTTP_HEADERS,
+    BaseSourceConnector,
+    ConnectorCategory,
+    JobDetailData,
+    ListingCard,
+    ListingPageResult,
+    clean_text,
+    detect_waf_or_block,
+    html_to_text,
+    stable_slug_id,
+)
+
+MOOVUP_API_BASE = "https://api.moovup.com/v2"
+MOOVUP_ANON_URL = f"{MOOVUP_API_BASE}/create-anonymous"
+MOOVUP_GRAPHQL_URL = f"{MOOVUP_API_BASE}/seeker"
+MOOVUP_WEB_BASE = "https://moovup.com/hk"
+MOOVUP_PAGE_SIZE = 20
+
+MOOVUP_HK_CATEGORIES: tuple[tuple[str, str, str | None, str | None], ...] = (
+    # (native_id, label, employment_filter, search_term)
+    ("all_hk", "All Hong Kong Frontline Jobs", None, None),
+    ("full_time", "Full-Time Jobs", "FullTime", None),
+    ("part_time", "Part-Time Jobs", "PartTime", None),
+    ("temp", "Temporary / Casual Jobs", "Temp", None),
+    ("fnb_catering", "Food & Beverage / Catering", None, "餐飲"),
+    ("retail_sales", "Retail & Sales", None, "零售"),
+    ("logistics_warehouse", "Logistics & Warehouse", None, "倉務"),
+    ("driver_delivery", "Driver & Delivery", None, "司機"),
+    ("customer_service", "Customer Service", None, "客戶服務"),
+    ("office_admin", "Office & Admin Clerk", None, "文員"),
+    ("cleaning_security", "Cleaning & Property Security", None, "保安"),
+)
+
+_MOOVUP_SEARCH_QUERY = """
+query QueryJobs(
+  $employment: [Employment]
+  $limit: Int
+  $offset: Int
+  $term: String
+) {
+  job_search(
+    employment: $employment
+    limit: $limit
+    offset: $offset
+    term: $term
+  ) {
+    total
+    result {
+      _id
+      job_name
+      employment
+      from_hourly_rate
+      to_hourly_rate
+      from_monthly_rate
+      to_monthly_rate
+      address {
+        district_name
+        district_short_code
+      }
+      company {
+        name
+      }
+      slug {
+        locale
+        value
+      }
+    }
+  }
+}
+"""
+
+_MOOVUP_DETAIL_QUERY = """
+query GetJobsByIDs($ids: [ID]) {
+  get_jobs(_id: $ids) {
+    _id
+    published_at
+    job_name
+    job_description
+    employment
+    from_hourly_rate
+    to_hourly_rate
+    from_monthly_rate
+    to_monthly_rate
+    address {
+      address
+      district_name
+      district_short_code
+    }
+    company {
+      _id
+      name
+      about
+    }
+    job_types {
+      category
+      name
+      short_code
+    }
+    allowances {
+      name
+      description
+    }
+    slug {
+      locale
+      value
+    }
+  }
+}
+"""
+
+_EMPLOYMENT_DISPLAY: dict[str, str] = {
+    "fulltime": "Full-time",
+    "parttime": "Part-time",
+    "temp": "Temporary",
+}
+
+
+def _format_moovup_salary(job: Mapping[str, Any]) -> str | None:
+    def _fmt_range(lo: Any, hi: Any, unit: str) -> str | None:
+        lo_val = float(lo) if lo is not None else None
+        hi_val = float(hi) if hi is not None else None
+        if lo_val is None and hi_val is None:
+            return None
+        if lo_val is not None and hi_val is not None and lo_val != hi_val:
+            return f"HKD {int(round(lo_val)):,} - {int(round(hi_val)):,} {unit}"
+        val = lo_val if lo_val is not None else hi_val
+        return f"HKD {int(round(val)):,} {unit}" if val is not None else None
+
+    monthly = _fmt_range(
+        job.get("from_monthly_rate"),
+        job.get("to_monthly_rate"),
+        "per month",
+    )
+    if monthly:
+        return monthly
+    return _fmt_range(
+        job.get("from_hourly_rate"),
+        job.get("to_hourly_rate"),
+        "per hour",
+    )
+
+
+def _format_moovup_location(job: Mapping[str, Any]) -> str:
+    addresses = job.get("address")
+    if isinstance(addresses, Mapping):
+        addresses = [addresses]
+    if isinstance(addresses, list):
+        districts: list[str] = []
+        for addr in addresses:
+            if not isinstance(addr, Mapping):
+                continue
+            district = clean_text(addr.get("district_name")) or clean_text(addr.get("address"))
+            if district and district not in districts:
+                districts.append(district)
+        if districts:
+            return ", ".join(districts[:3])
+    return "Hong Kong"
+
+
+def _build_moovup_job_url(job_id: str, slugs: Any) -> str:
+    chosen_slug: str | None = None
+    if isinstance(slugs, list):
+        for entry in slugs:
+            if isinstance(entry, Mapping) and str(entry.get("locale") or "").lower() == "en":
+                val = str(entry.get("value") or "").strip()
+                if val:
+                    chosen_slug = val
+                    break
+        if not chosen_slug:
+            for entry in slugs:
+                if isinstance(entry, Mapping):
+                    val = str(entry.get("value") or "").strip()
+                    if val:
+                        chosen_slug = val
+                        break
+    if chosen_slug:
+        return f"{MOOVUP_WEB_BASE}/en/job/{quote(chosen_slug, safe='-')}/{job_id}/"
+    return f"{MOOVUP_WEB_BASE}/job/{job_id}"
+
+
+def _format_moovup_employment(value: Any) -> str | None:
+    raw = clean_text(value)
+    if not raw:
+        return None
+    return _EMPLOYMENT_DISPLAY.get(raw.lower(), raw)
+
+
+def parse_moovup_search_payload(
+    payload: Mapping[str, Any],
+    *,
+    page: int = 1,
+    page_size: int = MOOVUP_PAGE_SIZE,
+    classification_id: str | None = None,
+    classification_name: str | None = None,
+) -> ListingPageResult:
+    """Parse Moovup GraphQL job_search response into ListingPageResult."""
+    data = payload.get("data") if isinstance(payload.get("data"), Mapping) else payload
+    job_search = (
+        data.get("job_search")
+        if isinstance(data, Mapping) and isinstance(data.get("job_search"), Mapping)
+        else {}
+    )
+    items = job_search.get("result")
+    if not isinstance(items, list):
+        items = []
+
+    cards: list[ListingCard] = []
+    seen_ids: set[str] = set()
+    for item in items:
+        if not isinstance(item, Mapping):
+            continue
+        title = clean_text(item.get("job_name"))
+        if not title:
+            continue
+        job_id = clean_text(item.get("_id")) or stable_slug_id("moovup", title)
+        if job_id in seen_ids:
+            continue
+        seen_ids.add(job_id)
+
+        company = item.get("company") if isinstance(item.get("company"), Mapping) else {}
+        source_url = _build_moovup_job_url(job_id, item.get("slug"))
+
+        cards.append(
+            ListingCard(
+                source_job_id=job_id,
+                source_url=source_url,
+                title=title,
+                company_name=clean_text(company.get("name")),
+                location=_format_moovup_location(item),
+                salary_range=_format_moovup_salary(item),
+                employment_type=_format_moovup_employment(item.get("employment")),
+                source_classification_id=classification_id,
+                source_classification_name=classification_name,
+                raw_data={
+                    "moovup_id": job_id,
+                    "employment_raw": clean_text(item.get("employment")),
+                    "from_monthly_rate": item.get("from_monthly_rate"),
+                    "to_monthly_rate": item.get("to_monthly_rate"),
+                    "from_hourly_rate": item.get("from_hourly_rate"),
+                    "to_hourly_rate": item.get("to_hourly_rate"),
+                },
+                has_full_detail=False,
+            )
+        )
+
+    raw_total = job_search.get("total")
+    total_count = int(raw_total) if isinstance(raw_total, (int, float)) else None
+    offset = max(0, (page - 1) * page_size)
+    if total_count is not None:
+        has_more = (offset + len(cards)) < total_count and bool(cards)
+    else:
+        has_more = len(cards) >= page_size
+
+    return ListingPageResult(
+        cards=cards,
+        has_more=has_more,
+        next_page=(page + 1) if has_more else None,
+        total_count=total_count,
+    )
+
+
+def parse_moovup_detail_payload(
+    payload: Mapping[str, Any],
+    *,
+    source_url: str | None = None,
+    fallback_card: Mapping[str, Any] | None = None,
+) -> JobDetailData:
+    """Parse Moovup GraphQL get_jobs response into JobDetailData."""
+    card = fallback_card or {}
+    data = payload.get("data") if isinstance(payload.get("data"), Mapping) else payload
+    jobs = data.get("get_jobs") if isinstance(data, Mapping) else None
+    item = (
+        jobs[0]
+        if isinstance(jobs, list) and jobs and isinstance(jobs[0], Mapping)
+        else (item_val if isinstance((item_val := data), Mapping) else {})
+    )
+
+    job_id = (
+        clean_text(item.get("_id"))
+        or clean_text(card.get("source_job_id"))
+        or stable_slug_id("moovup", source_url or item.get("job_name"))
+    )
+    resolved_url = (
+        source_url
+        or str(card.get("source_url") or "").strip()
+        or _build_moovup_job_url(job_id, item.get("slug"))
+    )
+    company = item.get("company") if isinstance(item.get("company"), Mapping) else {}
+    job_types = item.get("job_types") if isinstance(item.get("job_types"), list) else []
+    categories = list(
+        dict.fromkeys(
+            clean_text(jt.get("category"))
+            for jt in job_types
+            if isinstance(jt, Mapping) and clean_text(jt.get("category"))
+        )
+    )
+    industry_label = ", ".join(c for c in categories if c) or clean_text(
+        card.get("source_industry_label")
+    )
+
+    desc_parts: list[str] = []
+    main_desc = html_to_text(str(item.get("job_description") or ""))
+    if main_desc:
+        desc_parts.append(main_desc)
+    allowances = item.get("allowances") if isinstance(item.get("allowances"), list) else []
+    allowance_lines = [
+        f"{clean_text(a.get('name'))}: {clean_text(a.get('description'))}"
+        if clean_text(a.get("description"))
+        else str(clean_text(a.get("name")))
+        for a in allowances
+        if isinstance(a, Mapping) and clean_text(a.get("name"))
+    ]
+    if allowance_lines:
+        desc_parts.append("Allowances:\n- " + "\n- ".join(allowance_lines))
+    about = html_to_text(str(company.get("about") or ""))
+    if about:
+        desc_parts.append(f"About Company:\n{about}")
+
+    return JobDetailData(
+        source_job_id=job_id,
+        source_url=resolved_url,
+        title=clean_text(item.get("job_name")) or clean_text(card.get("title")) or "",
+        description="\n\n".join(desc_parts) or html_to_text(card.get("description")),
+        company_name=clean_text(company.get("name")) or clean_text(card.get("company_name")),
+        location=_format_moovup_location(item) or clean_text(card.get("location")) or "Hong Kong",
+        salary_range=_format_moovup_salary(item) or clean_text(card.get("salary_range")),
+        employment_type=(
+            _format_moovup_employment(item.get("employment"))
+            or clean_text(card.get("employment_type"))
+        ),
+        posted_date=clean_text(item.get("published_at")) or clean_text(card.get("posted_date")),
+        source_classification_id=clean_text(card.get("source_classification_id")),
+        source_classification_name=clean_text(card.get("source_classification_name")),
+        source_industry_label=industry_label,
+        raw_data={
+            **dict(card),
+            "source_company_id": clean_text(company.get("_id")),
+            "job_types": [
+                dict(jt) for jt in job_types if isinstance(jt, Mapping)
+            ],
+        },
+    )
+
+
+class MoovupConnector(BaseSourceConnector):
+    """Direct HTTP GraphQL connector for Moovup Hong Kong."""
+
+    source_site = "moovup"
+
+    def __init__(self, *, anonymous_token: str | None = None) -> None:
+        self._anonymous_token = anonymous_token
+
+    def categories(self) -> tuple[ConnectorCategory, ...]:
+        return tuple(
+            ConnectorCategory(
+                native_id=native_id,
+                label=label,
+                query_kind="employment" if emp else ("keyword" if term else "all"),
+                search_term=term,
+                country_code="HK",
+            )
+            for native_id, label, emp, term in MOOVUP_HK_CATEGORIES
+        )
+
+    def _base_api_headers(self) -> dict[str, str]:
+        return {
+            **DEFAULT_HTTP_HEADERS,
+            "Accept": "application/json, text/plain, */*",
+            "Content-Type": "application/json",
+            "Origin": "https://moovup.com",
+            "Referer": "https://moovup.com/hk/en/find-jobs/",
+        }
+
+    async def _ensure_anonymous_token(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        force_refresh: bool = False,
+    ) -> str:
+        if self._anonymous_token and not force_refresh:
+            return self._anonymous_token
+        response = await client.post(
+            MOOVUP_ANON_URL,
+            json={},
+            headers=self._base_api_headers(),
+            follow_redirects=True,
+        )
+        blocked = detect_waf_or_block(
+            source_site=self.source_site,
+            status_code=response.status_code,
+            url=str(response.url),
+            body=response.text,
+            headers=response.headers,
+        )
+        if blocked is not None:
+            raise blocked
+        response.raise_for_status()
+        payload = response.json()
+        token = (
+            str(payload.get("access_token") or payload.get("token") or "").strip()
+            if isinstance(payload, Mapping)
+            else ""
+        )
+        if not token:
+            raise RuntimeError("Moovup create-anonymous returned no access_token")
+        self._anonymous_token = token
+        return token
+
+    async def _post_graphql(
+        self,
+        client: httpx.AsyncClient,
+        query: str,
+        variables: Mapping[str, Any],
+    ) -> Mapping[str, Any]:
+        for attempt in range(2):
+            token = await self._ensure_anonymous_token(
+                client,
+                force_refresh=(attempt > 0),
+            )
+            headers = {
+                **self._base_api_headers(),
+                "Authorization": f"Bearer {token}",
+            }
+            response = await client.post(
+                MOOVUP_GRAPHQL_URL,
+                json={"query": query, "variables": dict(variables)},
+                headers=headers,
+                follow_redirects=True,
+            )
+            if response.status_code == 401 and attempt == 0:
+                self._anonymous_token = None
+                continue
+            blocked = detect_waf_or_block(
+                source_site=self.source_site,
+                status_code=response.status_code,
+                url=str(response.url),
+                body=response.text,
+                headers=response.headers,
+            )
+            if blocked is not None:
+                raise blocked
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, Mapping):
+                raise RuntimeError("Moovup GraphQL returned non-mapping payload")
+            return payload
+        raise RuntimeError("Moovup GraphQL authentication failed after refresh")
+
+    async def fetch_listing_page(
+        self,
+        client: httpx.AsyncClient,
+        target: Mapping[str, Any],
+        page: int,
+        *,
+        browser_runner: Any = None,
+    ) -> ListingPageResult:
+        del browser_runner
+        native_id = str(target.get("native_id") or "all_hk").strip()
+        classification_id = str(
+            target.get("classification_id") or f"{self.source_site}:{native_id}"
+        )
+        classification_name = str(target.get("classification_name") or native_id)
+        page_num = max(1, int(page))
+
+        employment_filter: str | None = None
+        search_term = str(target.get("search_term") or "").strip() or None
+        for cat_id, _label, emp, term in MOOVUP_HK_CATEGORIES:
+            if cat_id == native_id:
+                employment_filter = emp
+                if not search_term:
+                    search_term = term
+                break
+
+        variables: dict[str, Any] = {
+            "limit": MOOVUP_PAGE_SIZE,
+            "offset": (page_num - 1) * MOOVUP_PAGE_SIZE,
+        }
+        if employment_filter:
+            variables["employment"] = [employment_filter]
+        if search_term:
+            variables["term"] = search_term
+
+        payload = await self._post_graphql(client, _MOOVUP_SEARCH_QUERY, variables)
+        return parse_moovup_search_payload(
+            payload,
+            page=page_num,
+            page_size=MOOVUP_PAGE_SIZE,
+            classification_id=classification_id,
+            classification_name=classification_name,
+        )
+
+    async def fetch_job_detail(
+        self,
+        client: httpx.AsyncClient,
+        card: Mapping[str, Any],
+        *,
+        browser_runner: Any = None,
+    ) -> JobDetailData:
+        del browser_runner
+        job_id = str(card.get("source_job_id") or "").strip()
+        source_url = str(
+            card.get("source_url") or card.get("canonical_job_url") or ""
+        ).strip()
+        if not job_id:
+            raise ValueError("moovup card is missing source_job_id")
+        payload = await self._post_graphql(
+            client,
+            _MOOVUP_DETAIL_QUERY,
+            {"ids": [job_id]},
+        )
+        return parse_moovup_detail_payload(
+            payload,
+            source_url=source_url or None,
+            fallback_card=card,
+        )

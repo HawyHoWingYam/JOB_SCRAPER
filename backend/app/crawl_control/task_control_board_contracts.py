@@ -326,6 +326,7 @@ class CrawlTaskDetailProjectionV1(FrozenContract):
     updated_at: datetime
     detail_pacing: dict[str, Any] | None = None
     detail_concurrency: int | None = Field(default=None, ge=1, le=10)
+    lightweight_page_mode: bool | None = None
     listing_recovery: ListingRecoveryProjectionV1 | None = None
     issue: CrawlTaskIssueProjectionV1 | None = None
     manual_action_guidance: ManualActionGuidanceProjectionV1 | None = None

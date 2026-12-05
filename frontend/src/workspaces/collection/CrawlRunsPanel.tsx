@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
+  Info,
   Loader2,
   Monitor,
   Play,
@@ -26,8 +27,8 @@ import {
   NativeSelect,
   TechnicalDetails,
 } from '@/components/ui';
+import { groupSources, useSourceCatalog } from '@/lib/sourceCatalog';
 import {
-  ACTIVE_SOURCES,
   MANUAL_ACTION_HELPER_COMMANDS,
   extractErrorInfo,
   extractFailedAttentionState,
@@ -62,6 +63,12 @@ export interface CrawlRunsPanelProps {
 }
 
 const PAGE_SIZE = 15;
+const FROZEN_PLAN_ACTIVE_STATUSES = new Set([
+  'running',
+  'queued',
+  'dispatching',
+  'manual_action_required',
+]);
 
 function findActionEnabled(
   actions: readonly BoardAction[] | undefined,
@@ -76,6 +83,11 @@ export function CrawlRunsPanel({
   focusedRunId = null,
   onClearFocusedRun,
 }: CrawlRunsPanelProps) {
+  const sourceCatalog = useSourceCatalog();
+  const groupedSources = React.useMemo(
+    () => groupSources(sourceCatalog.sources, sourceCatalog),
+    [sourceCatalog],
+  );
   const [sourceFilter, setSourceFilter] = React.useState<string>('all');
   const [statusFilter, setStatusFilter] = React.useState<string>('all');
   const [timeRange, setTimeRange] = React.useState<string>('all');
@@ -235,6 +247,9 @@ export function CrawlRunsPanel({
     detail.detail_concurrency >= 1
       ? detail.detail_concurrency
       : null;
+  const lightweightPageMode = detail?.lightweight_page_mode === true;
+  const isFrozenPlanActiveRun =
+    FROZEN_PLAN_ACTIVE_STATUSES.has(effectiveStatus);
   const recoveryWorkerCount = Math.max(
     1,
     manualGuidance?.worker_count ?? detailConcurrency ?? 1,
@@ -427,7 +442,7 @@ export function CrawlRunsPanel({
       {/* Filter Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="w-40">
+          <div className="w-52">
             <NativeSelect
               aria-label="Filter runs by source"
               value={sourceFilter}
@@ -437,10 +452,14 @@ export function CrawlRunsPanel({
               }}
             >
               <option value="all">All Sources</option>
-              {ACTIVE_SOURCES.map((source) => (
-                <option key={source.value} value={source.value}>
-                  {source.label}
-                </option>
+              {groupedSources.map((group) => (
+                <optgroup key={group.key} label={group.label}>
+                  {group.items.map((source) => (
+                    <option key={source.key} value={source.key}>
+                      {source.label}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </NativeSelect>
           </div>
@@ -585,7 +604,7 @@ export function CrawlRunsPanel({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-sm font-semibold text-ink-primary">
-                          {formatSourceLabel(task.source_site)}
+                          {formatSourceLabel(task.source_site, sourceCatalog)}
                         </span>
                         <Badge variant="outline">
                           {formatStatusLabel(task.crawl_phase)}
@@ -663,7 +682,7 @@ export function CrawlRunsPanel({
                 <div className="flex flex-col gap-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-base font-semibold text-ink-primary">
-                      {formatSourceLabel(effectiveSource)} ·{' '}
+                      {formatSourceLabel(effectiveSource, sourceCatalog)} ·{' '}
                       {formatStatusLabel(effectivePhase)}
                     </h3>
                     <Badge variant={getStatusBadgeVariant(effectiveStatus)}>
@@ -674,10 +693,15 @@ export function CrawlRunsPanel({
                         {formatStatusLabel(effectiveCrawlMode)}
                       </Badge>
                     )}
-                    {detailConcurrency !== null && detailConcurrency > 1 && (
-                      <Badge variant="secondary">
-                        {detailConcurrency} Isolated Workers
-                      </Badge>
+                    {detailConcurrency !== null &&
+                      (detailConcurrency > 1 || isFrozenPlanActiveRun) && (
+                        <Badge variant="secondary">
+                          {detailConcurrency} Isolated{' '}
+                          {detailConcurrency === 1 ? 'Worker' : 'Workers'}
+                        </Badge>
+                      )}
+                    {lightweightPageMode && (
+                      <Badge variant="outline">Lightweight Page Mode</Badge>
                     )}
                   </div>
                   <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-muted">
@@ -722,21 +746,60 @@ export function CrawlRunsPanel({
                 )}
               </div>
 
+              {/* Frozen Dispatch Plan Hint for Active Runs */}
+              {isFrozenPlanActiveRun && (
+                <div
+                  aria-label="Frozen run settings notice"
+                  className="flex items-start gap-2 rounded-md border border-border-subtle bg-surface-0/75 px-3 py-2 text-xs text-ink-secondary"
+                >
+                  <Info
+                    className="mt-0.5 h-4 w-4 shrink-0 text-brand"
+                    aria-hidden="true"
+                  />
+                  <div className="flex flex-col gap-0.5">
+                    {(detailConcurrency !== null || lightweightPageMode) && (
+                      <div className="font-medium text-ink-primary">
+                        Frozen Dispatch Plan settings:
+                        {detailConcurrency !== null
+                          ? ` ${detailConcurrency} isolated worker${detailConcurrency === 1 ? '' : 's'}`
+                          : ''}
+                        {detailConcurrency !== null && lightweightPageMode
+                          ? ' · '
+                          : ''}
+                        {lightweightPageMode
+                          ? 'Lightweight Page Mode enabled'
+                          : ''}
+                      </div>
+                    )}
+                    <span>
+                      Per-source concurrency and Lightweight Page Mode are
+                      frozen on active runs; changes apply to newly launched
+                      runs. Global Browser Worker Budget updates apply live.
+                    </span>
+                  </div>
+                </div>
+              )}
+
               {/* Operator Actions */}
               <div className="flex flex-wrap items-center gap-2">
-                {canCancel && (
+                {(canCancel || effectiveStatus === 'cancelling') && (
                   <Button
                     size="sm"
                     variant="danger"
                     disabled={isMutating}
                     onClick={() =>
-                      void runAction('Cancellation requested.', () =>
-                        cancelMutation.mutateAsync(selectedRunId),
+                      void runAction(
+                        effectiveStatus === 'cancelling'
+                          ? 'Cancellation settlement check requested.'
+                          : 'Cancellation requested.',
+                        () => cancelMutation.mutateAsync(selectedRunId),
                       )
                     }
                   >
                     <Square className="h-3.5 w-3.5" aria-hidden="true" />
-                    Cancel Run
+                    {effectiveStatus === 'cancelling'
+                      ? 'Settle Cancellation'
+                      : 'Cancel Run'}
                   </Button>
                 )}
 
@@ -1355,6 +1418,14 @@ export function CrawlRunsPanel({
                       <dd className="text-ink-primary">
                         {detailConcurrency} isolated worker
                         {detailConcurrency === 1 ? '' : 's'}
+                      </dd>
+                    </div>
+                  )}
+                  {typeof detail?.lightweight_page_mode === 'boolean' && (
+                    <div>
+                      <dt className="text-ink-muted">Lightweight Page Mode</dt>
+                      <dd className="text-ink-primary">
+                        {detail.lightweight_page_mode ? 'Enabled' : 'Disabled'}
                       </dd>
                     </div>
                   )}

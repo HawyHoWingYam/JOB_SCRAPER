@@ -14,7 +14,6 @@ import {
   hasActiveOrCancellingRuns,
   isActiveOrCancellingStatus,
   MANUAL_ACTION_HELPER_URL,
-  type ActiveSourceSite,
   type AutomationCreateRequest,
   type AutomationDeleteImpact,
   type AutomationDeleteReviewGrant,
@@ -32,6 +31,8 @@ import {
   type DismissFailedAttentionResponse,
   type DispatchPlanDispatchResponse,
   type DispatchPlanPreparation,
+  type GlobalBrowserWorkerBudgetResponse,
+  type GlobalBrowserWorkerBudgetUpdate,
   type KeywordCsvConfirm,
   type KeywordCsvPreview,
   type KeywordEntryCreateRequest,
@@ -42,6 +43,11 @@ import {
   type ManualActionHelperHealthResponse,
   type ManualActionHelperHealthState,
   type ManualActionHelperRequest,
+  type MultiSourceBacklogSummaryResponseV1,
+  type MultiSourceLaunchDispatchRequestV1,
+  type MultiSourceLaunchDispatchResponseV1,
+  type MultiSourceLaunchPreviewRequestV1,
+  type MultiSourceLaunchPreviewResponseV1,
   type OneOffRunRequest,
   type OpenVerificationBrowserResponse,
   type ProxyPolicyResponse,
@@ -76,7 +82,7 @@ export function keywordPackBasePath(source: KeywordSourceSite): string {
 // Tab 1: Automations & Task Control Board
 // ---------------------------------------------------------------------------
 
-export function useTaskControlBoardQuery(sourceSite: ActiveSourceSite) {
+export function useTaskControlBoardQuery(sourceSite: string) {
   return useQuery<QueryWithRequestId<TaskControlBoardProjection>>({
     queryKey: ['collection', 'board', sourceSite],
     queryFn: async ({ signal }) => {
@@ -96,7 +102,7 @@ export function useTaskControlBoardQuery(sourceSite: ActiveSourceSite) {
 }
 
 export function useSourceClassificationsQuery(
-  sourceSite: ActiveSourceSite,
+  sourceSite: string,
   enabled = true,
 ) {
   return useQuery<SourceClassificationsResponse>({
@@ -278,6 +284,64 @@ export function useDispatchPlanMutation() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ['collection', 'board'] });
       void queryClient.invalidateQueries({ queryKey: ['collection', 'runs'] });
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', 'multi-source-backlog-summary'],
+      });
+    },
+  });
+}
+
+export function useMultiSourceBacklogSummaryQuery(enabled = true) {
+  return useQuery<MultiSourceBacklogSummaryResponseV1>({
+    queryKey: ['collection', 'multi-source-backlog-summary'],
+    enabled,
+    queryFn: async ({ signal }) => {
+      return (await apiFetchJson(
+        apiPath('/dispatch-plans/multi-source/backlog-summary'),
+        { signal },
+      )) as MultiSourceBacklogSummaryResponseV1;
+    },
+    retry: false,
+  });
+}
+
+export function useMultiSourceLaunchPreviewMutation() {
+  return useMutation<
+    MultiSourceLaunchPreviewResponseV1,
+    unknown,
+    MultiSourceLaunchPreviewRequestV1
+  >({
+    mutationFn: async (request) => {
+      return (await apiFetchJson(
+        apiPath('/dispatch-plans/multi-source/preview'),
+        jsonRequestInit(request, 'POST'),
+      )) as MultiSourceLaunchPreviewResponseV1;
+    },
+  });
+}
+
+export function useMultiSourceLaunchDispatchMutation() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    MultiSourceLaunchDispatchResponseV1,
+    unknown,
+    MultiSourceLaunchDispatchRequestV1
+  >({
+    mutationFn: async (request) => {
+      return (await apiFetchJson(
+        apiPath('/dispatch-plans/multi-source/dispatch'),
+        jsonRequestInit(request, 'POST'),
+      )) as MultiSourceLaunchDispatchResponseV1;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['collection', 'board'] });
+      void queryClient.invalidateQueries({ queryKey: ['collection', 'runs'] });
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', 'scraper-pacing'],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', 'multi-source-backlog-summary'],
+      });
     },
   });
 }
@@ -791,7 +855,7 @@ export function useUpdateScraperPacingMutation() {
   return useMutation<
     ScraperPacingSettings,
     unknown,
-    { sourceSite: ActiveSourceSite; payload: ScraperPacingSettingsUpdate }
+    { sourceSite: string; payload: ScraperPacingSettingsUpdate }
   >({
     mutationFn: async ({ sourceSite, payload }) => {
       return (await apiFetchJson(
@@ -803,13 +867,16 @@ export function useUpdateScraperPacingMutation() {
       void queryClient.invalidateQueries({
         queryKey: ['collection', 'scraper-pacing'],
       });
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', 'multi-source-backlog-summary'],
+      });
     },
   });
 }
 
 export function useResetScraperPacingMutation() {
   const queryClient = useQueryClient();
-  return useMutation<ScraperPacingSettings, unknown, ActiveSourceSite>({
+  return useMutation<ScraperPacingSettings, unknown, string>({
     mutationFn: async (sourceSite) => {
       return (await apiFetchJson(
         apiPath(
@@ -821,6 +888,33 @@ export function useResetScraperPacingMutation() {
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: ['collection', 'scraper-pacing'],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', 'multi-source-backlog-summary'],
+      });
+    },
+  });
+}
+
+export function useUpdateGlobalBrowserBudgetMutation() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    GlobalBrowserWorkerBudgetResponse,
+    unknown,
+    GlobalBrowserWorkerBudgetUpdate
+  >({
+    mutationFn: async (payload) => {
+      return (await apiFetchJson(
+        apiPath('/settings/scraper-pacing/browser-budget'),
+        jsonRequestInit(payload, 'PUT'),
+      )) as GlobalBrowserWorkerBudgetResponse;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', 'scraper-pacing'],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', 'multi-source-backlog-summary'],
       });
     },
   });
@@ -839,13 +933,16 @@ export function useApplyAllPolitePacingMutation() {
       void queryClient.invalidateQueries({
         queryKey: ['collection', 'scraper-pacing'],
       });
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', 'multi-source-backlog-summary'],
+      });
     },
   });
 }
 
 export function useApplySourcePolitePacingMutation() {
   const queryClient = useQueryClient();
-  return useMutation<ScraperPacingSettings, unknown, ActiveSourceSite>({
+  return useMutation<ScraperPacingSettings, unknown, string>({
     mutationFn: async (sourceSite) => {
       return (await apiFetchJson(
         apiPath(
@@ -857,6 +954,51 @@ export function useApplySourcePolitePacingMutation() {
     onSuccess: () => {
       void queryClient.invalidateQueries({
         queryKey: ['collection', 'scraper-pacing'],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', 'multi-source-backlog-summary'],
+      });
+    },
+  });
+}
+
+export function useApplyAllBalancedPacingMutation() {
+  const queryClient = useQueryClient();
+  return useMutation<ScraperPacingSettingsListResponse, unknown, void>({
+    mutationFn: async () => {
+      return (await apiFetchJson(
+        apiPath('/settings/scraper-pacing/balanced-preset'),
+        jsonRequestInit({}, 'POST'),
+      )) as ScraperPacingSettingsListResponse;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', 'scraper-pacing'],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', 'multi-source-backlog-summary'],
+      });
+    },
+  });
+}
+
+export function useApplySourceBalancedPacingMutation() {
+  const queryClient = useQueryClient();
+  return useMutation<ScraperPacingSettings, unknown, string>({
+    mutationFn: async (sourceSite) => {
+      return (await apiFetchJson(
+        apiPath(
+          `/settings/scraper-pacing/${encodeURIComponent(sourceSite)}/balanced-preset`,
+        ),
+        jsonRequestInit({}, 'POST'),
+      )) as ScraperPacingSettings;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', 'scraper-pacing'],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ['collection', 'multi-source-backlog-summary'],
       });
     },
   });

@@ -20,7 +20,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 
 from app.database import Base
-from app.services.source_sites import SOURCE_SITE_CHECK_SQL
+from app.services.source_sites import SOURCE_SITE_SLUG_CHECK_SQL
 from app.utils.time import utc_now
 
 
@@ -42,7 +42,7 @@ class CrawlDispatchPlan(Base):
             name="ck_crawl_dispatch_plans_state",
         ),
         CheckConstraint(
-            SOURCE_SITE_CHECK_SQL,
+            SOURCE_SITE_SLUG_CHECK_SQL,
             name="ck_crawl_dispatch_plans_source_site",
         ),
         CheckConstraint(

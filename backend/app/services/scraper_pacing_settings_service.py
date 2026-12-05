@@ -1,16 +1,22 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import logging
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.crawl_modes import normalize_source_site
+from app.models.app_runtime_settings import AppRuntimeSettings
+from app.models.browser_worker_slot_lease import BrowserWorkerSlotLease
 from app.models.scraper_pacing_settings import ScraperPacingSettings
 from app.schemas.scraper_pacing import (
+    DEFAULT_GLOBAL_BROWSER_WORKER_BUDGET,
+    MAX_GLOBAL_BROWSER_WORKER_BUDGET,
     MAX_WORKER_CONCURRENCY,
+    MIN_GLOBAL_BROWSER_WORKER_BUDGET,
     DetailPacingConfig,
     ListingPacingConfig,
     ScraperPacingSettingsUpdate,
@@ -19,11 +25,18 @@ from app.services.source_sites import (
     ACTIVE_CRAWL_SOURCE_SITES,
     SUPPORTED_SOURCE_SITES,
 )
+from app.sources.registry import (
+    ALL_SOURCE_SPECS,
+    list_browser_backed_source_keys,
+    list_http_only_source_keys,
+)
 
 logger = logging.getLogger(__name__)
 
 PacingPhase = Literal["detail", "listing"]
 DEFAULT_WORKER_CONCURRENCY = 1
+BROWSER_BACKED_SOURCES: frozenset[str] = list_browser_backed_source_keys()
+HTTP_ONLY_SOURCES: frozenset[str] = list_http_only_source_keys()
 
 SUPPORTED_PACING_SOURCES = ACTIVE_CRAWL_SOURCE_SITES
 DEFAULT_DETAIL_PACING = DetailPacingConfig(
@@ -39,69 +52,91 @@ DEFAULT_LISTING_PACING = ListingPacingConfig(
     burst_pause_seconds=30.0,
 )
 POLITE_PACING_BY_SOURCE: dict[str, DetailPacingConfig] = {
-    "jobsdb": DetailPacingConfig(
-        interval_min_seconds=4.0,
-        interval_max_seconds=8.0,
-        burst_size=10,
-        burst_pause_seconds=60.0,
-    ),
-    "jobstreet_sg": DetailPacingConfig(
-        interval_min_seconds=4.0,
-        interval_max_seconds=8.0,
-        burst_size=10,
-        burst_pause_seconds=60.0,
-    ),
-    "ctgoodjobs": DetailPacingConfig(
-        interval_min_seconds=3.5,
-        interval_max_seconds=7.0,
-        burst_size=12,
-        burst_pause_seconds=60.0,
-    ),
-    "linkedin": DetailPacingConfig(
-        interval_min_seconds=5.0,
-        interval_max_seconds=10.0,
-        burst_size=8,
-        burst_pause_seconds=90.0,
-    ),
-    "offertoday": DetailPacingConfig(
-        interval_min_seconds=2.5,
-        interval_max_seconds=5.0,
-        burst_size=15,
-        burst_pause_seconds=45.0,
-    ),
+    spec.key: DetailPacingConfig(
+        interval_min_seconds=spec.polite_detail_pacing[0],
+        interval_max_seconds=spec.polite_detail_pacing[1],
+        burst_size=spec.polite_detail_pacing[2],
+        burst_pause_seconds=spec.polite_detail_pacing[3],
+    )
+    for spec in ALL_SOURCE_SPECS
 }
 POLITE_LISTING_PACING_BY_SOURCE: dict[str, ListingPacingConfig] = {
-    "jobsdb": ListingPacingConfig(
-        interval_min_seconds=15.0,
-        interval_max_seconds=25.0,
-        burst_size=5,
-        burst_pause_seconds=60.0,
-    ),
-    "jobstreet_sg": ListingPacingConfig(
-        interval_min_seconds=15.0,
-        interval_max_seconds=25.0,
-        burst_size=5,
-        burst_pause_seconds=60.0,
-    ),
-    "ctgoodjobs": ListingPacingConfig(
-        interval_min_seconds=4.0,
-        interval_max_seconds=8.0,
-        burst_size=10,
-        burst_pause_seconds=60.0,
-    ),
-    "linkedin": ListingPacingConfig(
-        interval_min_seconds=6.0,
-        interval_max_seconds=12.0,
-        burst_size=6,
-        burst_pause_seconds=90.0,
-    ),
-    "offertoday": ListingPacingConfig(
-        interval_min_seconds=3.0,
-        interval_max_seconds=6.0,
-        burst_size=15,
-        burst_pause_seconds=45.0,
-    ),
+    spec.key: ListingPacingConfig(
+        interval_min_seconds=spec.polite_listing_pacing[0],
+        interval_max_seconds=spec.polite_listing_pacing[1],
+        burst_size=spec.polite_listing_pacing[2],
+        burst_pause_seconds=spec.polite_listing_pacing[3],
+    )
+    for spec in ALL_SOURCE_SPECS
 }
+BALANCED_PACING_BY_SOURCE: dict[str, DetailPacingConfig] = {
+    spec.key: DetailPacingConfig(
+        interval_min_seconds=spec.balanced_detail_pacing[0],
+        interval_max_seconds=spec.balanced_detail_pacing[1],
+        burst_size=spec.balanced_detail_pacing[2],
+        burst_pause_seconds=spec.balanced_detail_pacing[3],
+    )
+    for spec in ALL_SOURCE_SPECS
+}
+BALANCED_LISTING_PACING_BY_SOURCE: dict[str, ListingPacingConfig] = {
+    spec.key: ListingPacingConfig(
+        interval_min_seconds=spec.balanced_listing_pacing[0],
+        interval_max_seconds=spec.balanced_listing_pacing[1],
+        burst_size=spec.balanced_listing_pacing[2],
+        burst_pause_seconds=spec.balanced_listing_pacing[3],
+    )
+    for spec in ALL_SOURCE_SPECS
+}
+BALANCED_DETAIL_CONCURRENCY_BY_SOURCE: dict[str, int] = {
+    spec.key: spec.balanced_detail_concurrency for spec in ALL_SOURCE_SPECS
+}
+BALANCED_LISTING_CONCURRENCY_BY_SOURCE: dict[str, int] = {
+    spec.key: spec.balanced_listing_concurrency for spec in ALL_SOURCE_SPECS
+}
+
+
+def is_browser_backed_source(source_site: str | None) -> bool:
+    normalized = str(source_site or "").strip().lower()
+    return normalized in BROWSER_BACKED_SOURCES
+
+
+def clamp_global_browser_worker_budget(
+    value: Any,
+    *,
+    default: int = DEFAULT_GLOBAL_BROWSER_WORKER_BUDGET,
+) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(
+        MIN_GLOBAL_BROWSER_WORKER_BUDGET,
+        min(parsed, MAX_GLOBAL_BROWSER_WORKER_BUDGET),
+    )
+
+
+def get_balanced_pacing(source_site: str) -> DetailPacingConfig:
+    normalized = ScraperPacingSettingsService.normalize_supported_source(source_site)
+    return BALANCED_PACING_BY_SOURCE.get(normalized, DEFAULT_DETAIL_PACING)
+
+
+def get_balanced_listing_pacing(source_site: str) -> ListingPacingConfig:
+    normalized = ScraperPacingSettingsService.normalize_supported_source(source_site)
+    return BALANCED_LISTING_PACING_BY_SOURCE.get(normalized, DEFAULT_LISTING_PACING)
+
+
+def get_balanced_concurrency(
+    source_site: str,
+    *,
+    phase: PacingPhase = "detail",
+) -> int:
+    normalized = ScraperPacingSettingsService.normalize_supported_source(source_site)
+    mapping = (
+        BALANCED_LISTING_CONCURRENCY_BY_SOURCE
+        if phase == "listing"
+        else BALANCED_DETAIL_CONCURRENCY_BY_SOURCE
+    )
+    return clamp_worker_concurrency(mapping.get(normalized, DEFAULT_WORKER_CONCURRENCY))
 
 
 def get_polite_pacing(source_site: str) -> DetailPacingConfig:
@@ -129,6 +164,7 @@ class ResolvedDetailPacing:
     burst_size: int
     burst_pause_seconds: float
     concurrency: int = DEFAULT_WORKER_CONCURRENCY
+    lightweight_page_mode: bool = False
 
     def to_payload(self) -> dict[str, float | int]:
         return {
@@ -145,12 +181,14 @@ class ResolvedDetailPacing:
         *,
         phase: PacingPhase = "detail",
         concurrency: int = DEFAULT_WORKER_CONCURRENCY,
+        lightweight_page_mode: bool = False,
     ) -> "ResolvedDetailPacing":
         schema = ListingPacingConfig if phase == "listing" else DetailPacingConfig
         config = schema.model_validate(payload)
         return cls(
             **config.model_dump(),
             concurrency=clamp_worker_concurrency(concurrency),
+            lightweight_page_mode=bool(lightweight_page_mode),
         )
 
 
@@ -214,6 +252,104 @@ class ScraperPacingSettingsService:
     ) -> int:
         return self.resolve(source_site, phase=phase, for_update=for_update).concurrency
 
+    def resolve_lightweight_page_mode(
+        self,
+        source_site: str,
+        *,
+        for_update: bool = False,
+    ) -> bool:
+        normalized = self.normalize_supported_source(source_site)
+        if not is_browser_backed_source(normalized):
+            return False
+        return bool(
+            self.resolve(normalized, phase="detail", for_update=for_update).lightweight_page_mode
+        )
+
+    def get_global_browser_worker_budget(self) -> int:
+        try:
+            with self.db.begin_nested():
+                row = (
+                    self.db.query(AppRuntimeSettings)
+                    .filter(AppRuntimeSettings.id == 1)
+                    .one_or_none()
+                )
+        except SQLAlchemyError:
+            return DEFAULT_GLOBAL_BROWSER_WORKER_BUDGET
+        if row is None:
+            return DEFAULT_GLOBAL_BROWSER_WORKER_BUDGET
+        return clamp_global_browser_worker_budget(
+            getattr(row, "global_browser_worker_budget", DEFAULT_GLOBAL_BROWSER_WORKER_BUDGET)
+        )
+
+    def set_global_browser_worker_budget(self, budget: int) -> int:
+        clamped = clamp_global_browser_worker_budget(budget)
+        if int(budget) < MIN_GLOBAL_BROWSER_WORKER_BUDGET or int(budget) > MAX_GLOBAL_BROWSER_WORKER_BUDGET:
+            raise ValueError(
+                f"global_browser_worker_budget must be between "
+                f"{MIN_GLOBAL_BROWSER_WORKER_BUDGET} and {MAX_GLOBAL_BROWSER_WORKER_BUDGET}"
+            )
+        row = (
+            self.db.query(AppRuntimeSettings)
+            .filter(AppRuntimeSettings.id == 1)
+            .with_for_update()
+            .one_or_none()
+        )
+        if row is None:
+            row = AppRuntimeSettings(id=1, global_browser_worker_budget=clamped)
+            try:
+                with self.db.begin_nested():
+                    self.db.add(row)
+                    self.db.flush()
+            except IntegrityError:
+                row = (
+                    self.db.query(AppRuntimeSettings)
+                    .filter(AppRuntimeSettings.id == 1)
+                    .with_for_update()
+                    .one()
+                )
+                row.global_browser_worker_budget = clamped
+                self.db.flush()
+        else:
+            row.global_browser_worker_budget = clamped
+            self.db.flush()
+        return clamped
+
+    def get_browser_worker_budget_snapshot(
+        self,
+        *,
+        now: datetime | None = None,
+    ) -> dict[str, int]:
+        budget = self.get_global_browser_worker_budget()
+        effective_now = now or datetime.now(timezone.utc).replace(tzinfo=None)
+        active_count = 0
+        queued_count = 0
+        try:
+            with self.db.begin_nested():
+                active_count = int(
+                    self.db.query(BrowserWorkerSlotLease)
+                    .filter(
+                        BrowserWorkerSlotLease.status == "active",
+                        BrowserWorkerSlotLease.expires_at > effective_now,
+                    )
+                    .count()
+                )
+                queued_count = int(
+                    self.db.query(BrowserWorkerSlotLease)
+                    .filter(
+                        BrowserWorkerSlotLease.status == "queued",
+                        BrowserWorkerSlotLease.expires_at > effective_now,
+                    )
+                    .count()
+                )
+        except SQLAlchemyError:
+            active_count = 0
+            queued_count = 0
+        return {
+            "global_browser_worker_budget": budget,
+            "active_browser_workers": active_count,
+            "queued_browser_workers": queued_count,
+        }
+
     def update(self, source_site: str, payload: dict[str, Any]) -> ScraperPacingSettings:
         source = self.normalize_supported_source(source_site)
         validated = ScraperPacingSettingsUpdate.model_validate(payload)
@@ -270,6 +406,12 @@ class ScraperPacingSettingsService:
             row.listing_concurrency = int(validated.listing_concurrency)
         if validated.detail_concurrency is not None:
             row.detail_concurrency = int(validated.detail_concurrency)
+        if validated.lightweight_page_mode is not None:
+            row.lightweight_page_mode = (
+                bool(validated.lightweight_page_mode)
+                if is_browser_backed_source(source)
+                else False
+            )
 
         self.db.flush()
         return row
@@ -285,6 +427,7 @@ class ScraperPacingSettingsService:
                 "listing_burst_pause_seconds": DEFAULT_LISTING_PACING.burst_pause_seconds,
                 "listing_concurrency": DEFAULT_WORKER_CONCURRENCY,
                 "detail_concurrency": DEFAULT_WORKER_CONCURRENCY,
+                "lightweight_page_mode": False,
             },
         )
 
@@ -303,6 +446,33 @@ class ScraperPacingSettingsService:
                 "listing_burst_pause_seconds": listing.burst_pause_seconds,
                 "listing_concurrency": DEFAULT_WORKER_CONCURRENCY,
                 "detail_concurrency": DEFAULT_WORKER_CONCURRENCY,
+                "lightweight_page_mode": False,
+            }
+
+        if source_site is not None:
+            normalized = self.normalize_supported_source(source_site)
+            return [self.update(normalized, _preset_payload(normalized))]
+        return [
+            self.update(source, _preset_payload(source))
+            for source in SUPPORTED_PACING_SOURCES
+        ]
+
+    def apply_balanced_preset(
+        self,
+        source_site: str | None = None,
+    ) -> list[ScraperPacingSettings]:
+        def _preset_payload(src: str) -> dict[str, Any]:
+            detail = get_balanced_pacing(src)
+            listing = get_balanced_listing_pacing(src)
+            return {
+                **detail.model_dump(),
+                "listing_interval_min_seconds": listing.interval_min_seconds,
+                "listing_interval_max_seconds": listing.interval_max_seconds,
+                "listing_burst_size": listing.burst_size,
+                "listing_burst_pause_seconds": listing.burst_pause_seconds,
+                "listing_concurrency": get_balanced_concurrency(src, phase="listing"),
+                "detail_concurrency": get_balanced_concurrency(src, phase="detail"),
+                "lightweight_page_mode": False,
             }
 
         if source_site is not None:
@@ -329,6 +499,7 @@ class ScraperPacingSettingsService:
             listing_burst_pause_seconds=DEFAULT_LISTING_PACING.burst_pause_seconds,
             listing_concurrency=DEFAULT_WORKER_CONCURRENCY,
             detail_concurrency=DEFAULT_WORKER_CONCURRENCY,
+            lightweight_page_mode=False,
         )
         try:
             with self.db.begin_nested():
@@ -349,6 +520,11 @@ class ScraperPacingSettingsService:
         *,
         phase: PacingPhase = "detail",
     ) -> ResolvedDetailPacing:
+        lightweight = (
+            bool(getattr(row, "lightweight_page_mode", False))
+            if is_browser_backed_source(getattr(row, "source_site", None))
+            else False
+        )
         if phase == "listing":
             return ResolvedDetailPacing.from_payload(
                 {
@@ -361,6 +537,7 @@ class ScraperPacingSettingsService:
                 concurrency=clamp_worker_concurrency(
                     getattr(row, "listing_concurrency", DEFAULT_WORKER_CONCURRENCY)
                 ),
+                lightweight_page_mode=lightweight,
             )
         return ResolvedDetailPacing.from_payload(
             {
@@ -373,10 +550,16 @@ class ScraperPacingSettingsService:
             concurrency=clamp_worker_concurrency(
                 getattr(row, "detail_concurrency", DEFAULT_WORKER_CONCURRENCY)
             ),
+            lightweight_page_mode=lightweight,
         )
 
 
 def serialize_scraper_pacing_row(row: ScraperPacingSettings) -> dict[str, Any]:
+    lightweight = (
+        bool(getattr(row, "lightweight_page_mode", False))
+        if is_browser_backed_source(getattr(row, "source_site", None))
+        else False
+    )
     return {
         "source_site": row.source_site,
         "interval_min_seconds": float(row.interval_min_seconds),
@@ -393,4 +576,5 @@ def serialize_scraper_pacing_row(row: ScraperPacingSettings) -> dict[str, Any]:
         "detail_concurrency": clamp_worker_concurrency(
             getattr(row, "detail_concurrency", DEFAULT_WORKER_CONCURRENCY)
         ),
+        "lightweight_page_mode": lightweight,
     }

@@ -13,6 +13,7 @@ from app.schemas.job import (
     EmploymentTypeSchema,
     SourceClassificationPathSchema,
 )
+from app.sources.registry import ALL_SOURCE_SPECS
 from app.utils.salary_currency import SUPPORTED_SALARY_CURRENCIES
 
 SourceSiteFilter = Literal[
@@ -21,25 +22,44 @@ SourceSiteFilter = Literal[
     "ctgoodjobs",
     "offertoday",
     "linkedin",
+    "indeed_hk",
+    "glassdoor_hk",
+    "efinancialcareers",
+    "cpjobs",
+    "jobmarket_hk",
+    "recruit_hk",
+    "moovup",
+    "wantedly",
+    "jump_mingpao",
+    "wellfound",
+    "hkstp",
+    "hkstp_careers",
+    "jobs_gov_hk",
+    "gov_csb",
+    "cyberport",
+    "michael_page",
+    "hays",
+    "randstad",
+    "robert_half",
+    "robert_walters",
+    "adecco_hk",
+    "ambition_hk",
+    "morgan_mckinley",
+    "morgan_philips",
+    "links_international",
     "manual",
     "social_post",
 ]
 EmployerKindFilter = Literal["direct", "agency"]
-JOB_ORIGIN_LABELS = {
-    "jobsdb": "JobsDB",
-    "jobstreet_sg": "JobStreet SG",
-    "ctgoodjobs": "CTGoodJobs",
-    "offertoday": "OfferToday",
-    "linkedin": "LinkedIn",
+JOB_ORIGIN_LABELS: dict[str, str] = {
+    **{spec.key: spec.resolved_origin_label for spec in ALL_SOURCE_SPECS},
     "manual": "Manual Entry",
     "social_post": "Social Hiring Post",
 }
 ALWAYS_VISIBLE_FACET_SOURCES = frozenset(
     {"jobsdb", "ctgoodjobs", "offertoday", "manual"}
 )
-_SUPPORTED_CLASSIFICATION_PREFIXES = frozenset(
-    {"jobsdb", "jobstreet_sg", "ctgoodjobs", "offertoday", "linkedin"}
-)
+_SUPPORTED_CLASSIFICATION_PREFIXES = frozenset(spec.key for spec in ALL_SOURCE_SPECS)
 _EMPLOYMENT_TYPE_CODE_BY_LABEL = {
     label.casefold(): code for code, label, _sort_order in EMPLOYMENT_TYPE_SEEDS
 }

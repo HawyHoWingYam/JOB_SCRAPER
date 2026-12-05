@@ -680,3 +680,174 @@ def build_linkedin_job_data(
         "posted_date": posted_date,
         "raw_data": raw_data,
     }
+
+
+def build_generic_canonical_job(
+    source_site: str,
+    parsed_job: Mapping[str, Any],
+    *,
+    source_url: str | None = None,
+    captured_at: datetime | None = None,
+) -> CanonicalScrapedJob:
+    """Build a CanonicalScrapedJob for any generic SourceConnector payload (ADR-0017)."""
+    from app.job_intelligence.foundation import Provenance
+    from app.job_intelligence.source_attributes.adapters import (
+        GenericSourceEvidenceAdapter,
+    )
+    from app.sources.registry import get_source_spec
+    from app.utils.job_urls import build_job_url
+
+    normalized_source = normalize_source_site(source_site)
+    spec = get_source_spec(normalized_source)
+
+    raw_job_id = str(
+        parsed_job.get("source_job_id")
+        or parsed_job.get("job_id")
+        or parsed_job.get("external_id")
+        or ""
+    ).strip()
+    source_job_id = strip_source_prefix(raw_job_id, normalized_source)
+
+    resolved_url = (
+        str(
+            source_url
+            or parsed_job.get("source_url")
+            or parsed_job.get("canonical_job_url")
+            or parsed_job.get("job_url")
+            or parsed_job.get("url")
+            or ""
+        ).strip()
+        or build_job_url(normalized_source, source_job_id)
+        or ""
+    )
+
+    country_code = (
+        resolve_default_country_code(
+            country_code=parsed_job.get("country_code") or parsed_job.get("country"),
+            source_site=normalized_source,
+        )
+        or (spec.country_code if spec is not None else "HK")
+    )
+
+    company_name = str(parsed_job.get("company_name") or "").strip() or None
+    if spec is not None and spec.is_agency and spec.canonical_agency_name:
+        company_name = spec.canonical_agency_name
+
+    classification_id = (
+        str(parsed_job.get("source_classification_id") or "").strip() or None
+    )
+    if classification_id and not classification_id.startswith(f"{normalized_source}:"):
+        classification_id = f"{normalized_source}:{classification_id}"
+    classification_name = (
+        str(parsed_job.get("source_classification_name") or "").strip() or None
+    )
+
+    raw_data = {
+        **dict(parsed_job),
+        "source_site": normalized_source,
+        "source_job_id": source_job_id,
+        "source_url": resolved_url,
+        "canonical_job_url": resolved_url,
+        "country_code": country_code,
+    }
+    if classification_id:
+        raw_data["source_classification_id"] = classification_id
+    if classification_name:
+        raw_data["source_classification_name"] = classification_name
+    if spec is not None and spec.is_agency and spec.canonical_agency_name:
+        raw_data["company_name"] = spec.canonical_agency_name
+        raw_data.setdefault("source_company_id", "agency")
+        # ADR-0012: agency sources never overwrite company.industry with client sector.
+        raw_data.pop("source_industry_label", None)
+
+    source_attribute_evidence = parsed_job.get("source_attribute_evidence")
+    if source_attribute_evidence is None:
+        provenance = Provenance(
+            method="source_parser",
+            source_site=normalized_source,
+            mapping_id=f"{normalized_source}-generic-v1",
+            evidence_refs=(
+                {
+                    "kind": f"{normalized_source}_job_posting",
+                    "source_job_id": source_job_id,
+                    "source_url": resolved_url,
+                },
+            ),
+            captured_at=captured_at or utc_now(),
+        )
+        source_attribute_evidence = (
+            GenericSourceEvidenceAdapter(normalized_source)
+            .extract(raw_data, provenance=provenance)
+            .to_payload()
+        )
+
+    description = (
+        parsed_job.get("description")
+        or parsed_job.get("description_html")
+        or parsed_job.get("description_text")
+        or None
+    )
+    return CanonicalScrapedJob(
+        source_site=normalized_source,
+        source_job_id=source_job_id,
+        source_url=resolved_url,
+        title=str(parsed_job.get("title") or "").strip(),
+        description=str(description).strip() if description else None,
+        company_name=company_name,
+        location=str(parsed_job.get("location") or "").strip() or None,
+        salary_range=_normalize_salary_range(parsed_job.get("salary_range")),
+        employment_type=(
+            str(parsed_job.get("employment_type") or "").strip() or None
+        ),
+        source_classification_id=classification_id,
+        source_classification_name=classification_name,
+        source_subclassification_id=None,
+        source_subclassification_name=None,
+        posted_date=(
+            str(parsed_job.get("posted_date")).strip()
+            if parsed_job.get("posted_date") is not None
+            else None
+        ),
+        raw_data=raw_data,
+        source_attribute_evidence=source_attribute_evidence,
+    )
+
+
+def build_generic_company_data(
+    canonical_job: CanonicalScrapedJob,
+) -> dict[str, Any]:
+    """Build Source-scoped Company upsert dict enforcing ADR-0012 agency attribution."""
+    from app.sources.registry import get_source_spec
+
+    source_site = normalize_source_site(canonical_job.source_site)
+    spec = get_source_spec(source_site)
+    company_name = str(canonical_job.company_name or "").strip()
+
+    if spec is not None and spec.is_agency and spec.canonical_agency_name:
+        company_name = spec.canonical_agency_name
+        source_company_id = "agency"
+        source_industry_label = None
+    else:
+        source_company_id = derive_source_company_id_from_raw_data(
+            source_site,
+            canonical_job.raw_data,
+        )
+        if not source_company_id:
+            source_company_id = _derive_fallback_source_company_id(
+                source_site=source_site,
+                company_name=company_name or source_site,
+            )
+        source_industry_label = None
+        if isinstance(canonical_job.raw_data, Mapping):
+            raw_ind = canonical_job.raw_data.get("source_industry_label")
+            if isinstance(raw_ind, str) and raw_ind.strip():
+                source_industry_label = raw_ind.strip()
+
+    return {
+        "source_site": source_site,
+        "source_company_id": source_company_id,
+        "company_id": build_compat_company_id(source_site, source_company_id),
+        "name": company_name or source_site,
+        "industry": source_industry_label,
+        "location": canonical_job.location,
+    }

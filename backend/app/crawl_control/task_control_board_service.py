@@ -429,16 +429,16 @@ def _manual_action_guidance(
         strategies.append("reuse_open_browser")
     profile_scope = str(raw.get("profile_scope") or "").strip() or None
     profile_stage = str(raw.get("stage") or "").strip().lower()
-    is_resettable_profile_lock = source_site in {
-        "jobsdb",
-        "jobstreet_sg",
-        "ctgoodjobs",
-        "offertoday",
-        "linkedin",
-    } and profile_stage in {
-        "browser_profile_in_use",
-        "profile_lock",
-    }
+    from app.scraper.manual_action import SOURCE_BROWSER_PROFILE_DIR_NAMES
+
+    is_resettable_profile_lock = (
+        source_site in SOURCE_BROWSER_PROFILE_DIR_NAMES
+        and profile_stage
+        in {
+            "browser_profile_in_use",
+            "profile_lock",
+        }
+    )
     reset_supported = (
         bool(raw.get("reset_supported")) if is_resettable_profile_lock else False
     )
@@ -670,6 +670,17 @@ def build_crawl_task_detail_projection(
             int(normalized["detail_concurrency"])
             if normalized.get("detail_concurrency") is not None
             else None
+        ),
+        lightweight_page_mode=(
+            bool(normalized["lightweight_page_mode"])
+            if normalized.get("lightweight_page_mode") is not None
+            else (
+                bool(normalized["request_payload"]["lightweight_page_mode"])
+                if isinstance(normalized.get("request_payload"), Mapping)
+                and normalized["request_payload"].get("lightweight_page_mode")
+                is not None
+                else None
+            )
         ),
         listing_recovery=_listing_recovery(
             crawl_job=crawl_job,

@@ -8,6 +8,10 @@ This context describes how the system scopes work against external job sources a
 An external job platform from which listings and details are collected.
 _Avoid_: Site when referring to the domain owner rather than a URL
 
+**Source Group**:
+An operational grouping of Sources (`boards`, `ecosystems`, or `agencies`) used for capability metadata and grouped UI navigation. A Source Group organizes operator workflows without merging Source Taxonomies or replacing individual Source identity.
+_Avoid_: Composite Source, shared taxonomy, global board group
+
 **Source Taxonomy**:
 The current classification hierarchy owned by one Source. Its labels, identifiers, depth, and coverage are independent from every other Source Taxonomy.
 _Avoid_: Global taxonomy, shared sector list
@@ -87,6 +91,10 @@ _Avoid_: Live backlog, entire database backlog
 **Detail Backlog Scope**:
 The explicit population from which a detail run may freeze its Backlog Snapshot: the Source backlog, a source-classification Crawl Scope, or one named listing batch.
 _Avoid_: Detail category IDs, latest batch
+
+**Feed-Hydrated Detail**:
+A detail-phase execution path for feed-complete Sources whose listing payload already carries complete job facts, hydrating directly into the Published Job Corpus from the frozen Backlog Snapshot without issuing a second per-job source request.
+_Avoid_: Listing-only publish, skipped detail phase
 
 ## Job attributes
 
@@ -257,3 +265,11 @@ _Avoid_: UI preview, mutable request payload
 **Isolated Crawl Worker**:
 One concurrent execution lane within a crawl run that maintains a completely separate session identity—never sharing browser context, cookies, storage, cache, or HTTP connection state with sibling workers.
 _Avoid_: Thread, shared-session tab, Detail Run Cap
+
+**Multi-Source Launch**:
+An operator-initiated batch action that prepares, confirms, and dispatches independent single-Source Dispatch Plans concurrently without merging their Crawl Scopes or coupling their pause, recovery, or cancellation lifecycles.
+_Avoid_: Multi-Source Dispatch Plan, composite crawl, global automation
+
+**Global Browser Worker Budget**:
+The hard cross-Source ceiling on concurrent browser-backed Isolated Crawl Workers permitted to run at the same time; HTTP-only sources do not consume it, and excess browser workers wait until capacity frees.
+_Avoid_: Per-source concurrency cap, soft warning, worker pool size

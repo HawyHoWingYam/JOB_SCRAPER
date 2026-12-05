@@ -28,6 +28,7 @@ LINKEDIN_POSTS_TRIAGE_DEPLOYMENT_NAME = (
 )
 DEFAULT_WORK_POOL = "default"
 CRAWLER_WORK_POOL = "crawler"
+BROWSER_WORKERS_CONCURRENCY_LIMIT_NAME = "browser-workers"
 DIRECT_SUPPORTED_HEADED_SOURCES = frozenset(ACTIVE_CRAWL_SOURCE_SITES)
 
 
@@ -362,6 +363,38 @@ class PrefectOrchestrator:
         finally:
             self._close_if_owned(client)
 
+    def get_flow_run_state_type(
+        self,
+        flow_run_id: str | UUID | None,
+    ) -> str | None:
+        """Fetch uppercase Prefect flow run state_type (or 'NOT_FOUND' / None if unreachable)."""
+        normalized_id = str(flow_run_id or "").strip()
+        if not normalized_id or not self.enabled or not self.api_url:
+            return None
+
+        client = self._client()
+        try:
+            response = client.get(f"{self.api_url}/flow_runs/{normalized_id}")
+            if response.status_code == 404:
+                return "NOT_FOUND"
+            response.raise_for_status()
+            payload = response.json() if response.content else {}
+            if not isinstance(payload, dict):
+                return None
+            state_type = str(payload.get("state_type") or "").strip().upper()
+            if not state_type and isinstance(payload.get("state"), dict):
+                state_type = str(payload["state"].get("type") or "").strip().upper()
+            return state_type or None
+        except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
+            logger.debug(
+                "Prefect get_flow_run_state_type failed for flow_run_id=%s: %s",
+                normalized_id,
+                exc,
+            )
+            return None
+        finally:
+            self._close_if_owned(client)
+
     def pause_crawl_flow_run(
         self,
         flow_run_id: str | UUID | None,
@@ -644,6 +677,46 @@ class PrefectOrchestrator:
             "work_pools": base_pools,
             "reason": None,
         }
+
+    def sync_browser_worker_concurrency_limit(self, limit: int) -> bool:
+        """Best-effort mirror of Global Browser Worker Budget into Prefect 3 GCL."""
+        if not self.enabled or not self.api_url:
+            return False
+        clamped = max(1, min(int(limit), 16))
+        client = self._client()
+        try:
+            patch_resp = client.patch(
+                f"{self.api_url}/v2/concurrency_limits/{BROWSER_WORKERS_CONCURRENCY_LIMIT_NAME}",
+                json={"limit": clamped, "active": True},
+            )
+            if patch_resp.status_code in {200, 204}:
+                return True
+            if patch_resp.status_code == 404:
+                create_resp = client.post(
+                    f"{self.api_url}/v2/concurrency_limits/",
+                    json={
+                        "name": BROWSER_WORKERS_CONCURRENCY_LIMIT_NAME,
+                        "limit": clamped,
+                        "active": True,
+                    },
+                )
+                return create_resp.status_code in {200, 201}
+            return False
+        except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
+            logger.debug(
+                "Prefect browser-workers concurrency limit sync skipped: %s",
+                exc,
+            )
+            return False
+        finally:
+            self._close_if_owned(client)
+
+
+def get_prefect_orchestrator(
+    *,
+    timeout_seconds: float = 2.0,
+) -> PrefectOrchestrator:
+    return PrefectOrchestrator(timeout_seconds=timeout_seconds)
 
 
 def get_prefect_runtime_status(

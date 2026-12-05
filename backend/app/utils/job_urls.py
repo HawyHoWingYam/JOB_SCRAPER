@@ -4,12 +4,12 @@ import json
 from typing import Any
 
 
-_SOURCE_JOB_BASE_URLS = {
-    "jobsdb": "https://hk.jobsdb.com/job",
-    "ctgoodjobs": "https://jobs.ctgoodjobs.hk/job",
-    "offertoday": "https://www.offertoday.com/hk/job",
-    "jobstreet_sg": "https://sg.jobstreet.com/job",
-    "linkedin": "https://www.linkedin.com/jobs/view",
+from app.sources.registry import ALL_SOURCE_SPECS
+
+_SOURCE_JOB_BASE_URLS: dict[str, str] = {
+    spec.key: spec.base_job_url
+    for spec in ALL_SOURCE_SPECS
+    if spec.base_job_url
 }
 
 
@@ -61,4 +61,6 @@ def resolve_original_job_url(
     base_url = _SOURCE_JOB_BASE_URLS.get(source)
     if base_url is None:
         return None
-    return f"{base_url}/{identity}"
+    if base_url.endswith("="):
+        return f"{base_url}{identity}"
+    return f"{base_url.rstrip('/')}/{identity}"

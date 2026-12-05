@@ -1,4 +1,9 @@
 import type { components } from '@/api/generated/schema';
+import {
+  FALLBACK_SOURCE_CATALOG,
+  buildSourceLabelMap,
+  formatSourceDisplayLabel,
+} from '@/lib/sourceCatalog';
 
 export type DashboardSkillStats =
   components['schemas']['DashboardSkillStatsSchema'];
@@ -59,15 +64,11 @@ export interface SkillChartDatum {
   prevalence: number;
 }
 
-export const SOURCE_DISPLAY_LABELS: Record<string, string> = {
-  jobsdb: 'JobsDB',
-  jobstreet_sg: 'JobStreet SG',
-  ctgoodjobs: 'CTgoodjobs',
-  offertoday: 'OfferToday',
-  linkedin: 'LinkedIn',
-  social_post: 'Social Posts',
-  manual: 'Manual',
-};
+export const SOURCE_DISPLAY_LABELS: Record<string, string> =
+  buildSourceLabelMap(FALLBACK_SOURCE_CATALOG, {
+    includeNonSourceOrigins: true,
+    pluralSocialPost: true,
+  });
 
 export const REGION_DISPLAY_LABELS: Record<string, string> = {
   HK: 'Hong Kong (HK)',
@@ -75,8 +76,10 @@ export const REGION_DISPLAY_LABELS: Record<string, string> = {
 };
 
 export function formatSourceLabel(id: string, fallback?: string): string {
-  const key = id.trim().toLowerCase();
-  return SOURCE_DISPLAY_LABELS[key] ?? fallback ?? id;
+  return formatSourceDisplayLabel(id, FALLBACK_SOURCE_CATALOG, {
+    pluralSocialPost: true,
+    fallback,
+  });
 }
 
 export function formatRegionLabel(id: string, fallback?: string): string {

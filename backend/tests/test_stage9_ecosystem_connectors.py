@@ -1,0 +1,1077 @@
+"""Unit tests for Stage 9 Slice A: 5 HK Public, Government & Tech Ecosystem connectors."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import httpx
+import pytest
+
+from app.source_classifications.adapters.generic import GenericSourceClassificationAdapter
+from app.sources.connectors import get_connector
+from app.sources.connectors.base import SourceBlockedError, stable_slug_id
+from app.sources.connectors.browser_runner import BrowserFetchResult
+from app.sources.connectors.ecosystems.cyberport import (
+    CyberportConnector,
+    parse_cyberport_detail,
+    parse_cyberport_listing,
+)
+from app.sources.connectors.ecosystems.gov_csb import (
+    GovCSBConnector,
+    build_csb_description,
+    parse_csb_feed,
+)
+from app.sources.connectors.ecosystems.hkstp import (
+    HKSTPOpenDataConnector,
+    build_hkstp_description,
+    decode_hkstp_payload,
+    parse_hkstp_feed,
+)
+from app.sources.connectors.ecosystems.hkstp_careers import (
+    HKSTPCareersConnector,
+    parse_hkstp_careers_detail,
+    parse_hkstp_careers_listing,
+)
+from app.sources.connectors.ecosystems.jobs_gov_hk import (
+    JobsGovHKConnector,
+    parse_jobs_gov_hk_detail,
+    parse_jobs_gov_hk_listing,
+)
+from app.sources.contracts import build_generic_canonical_job
+
+
+# ---------------------------------------------------------------------------
+# Fixtures (realistic snapshots of live schemas/DOM — zero network calls)
+# ---------------------------------------------------------------------------
+
+HKSTP_OPENDATA_RECORDS: list[dict[str, Any]] = [
+    {
+        "Job_Position": "Senior Machine Learning Engineer",
+        "Job_Ref_No": "HKSTP-AI-2026-01",
+        "Company_Name": "SenseCore Robotics Limited",
+        "Post_Start_Date": "2026-11-15T09:00:00+00:00",
+        "Post_End_Date": "2026-12-31T23:59:59+00:00",
+        "Employment_Type": "Full Time, Permanent",
+        "Education_Level": "Master Degree",
+        "Work_Location": "Hong Kong SAR",
+        "Career_Level": "Mid-Senior level",
+        "Work_Experience": "5 or less",
+        "Job_Industry": "Information Technology",
+        "Salary": "HK$45,000 - HK$60,000",
+        "Employment_Term": "N/A",
+    },
+    {
+        "Job_Position": "Digital Marketing Assistant",
+        "Job_Ref_No": None,
+        "Company_Name": "MANGDANG TECHNOLOGY CO.,LIMITED",
+        "Post_Start_Date": "2025-12-31T14:32:08+00:00",
+        "Post_End_Date": "2026-12-30T23:59:59+00:00",
+        "Employment_Type": "Full Time",
+        "Education_Level": "Bachelor Degree",
+        "Work_Location": "Hong Kong SAR",
+        "Career_Level": "Entry level",
+        "Work_Experience": "3 or less",
+        "Job_Industry": "Internet / Digital / eCommerce",
+        "Salary": "Not Available",
+        "Employment_Term": "N/A",
+    },
+    {
+        "Job_Position": "Bioinformatics Scientist",
+        "Job_Ref_No": "DUP-007",
+        "Company_Name": "Genomics BioLab Limited",
+        "Post_Start_Date": "2026-10-01T08:00:00+00:00",
+        "Post_End_Date": "2026-12-20T23:59:59+00:00",
+        "Employment_Type": "Full Time",
+        "Education_Level": "Doctoral Degree",
+        "Work_Location": "Hong Kong SAR",
+        "Career_Level": "Senior level",
+        "Work_Experience": "5",
+        "Job_Industry": "Biotechnology / Chemicals / Testing / Laboratory",
+        "Salary": "Not Available",
+        "Employment_Term": "Permanent",
+    },
+    {
+        "Job_Position": "Clinical Research Associate",
+        "Job_Ref_No": "DUP-007",
+        "Company_Name": "Genomics BioLab Limited",
+        "Post_Start_Date": "2026-10-02T08:00:00+00:00",
+        "Post_End_Date": "2026-12-20T23:59:59+00:00",
+        "Employment_Type": "Full Time",
+        "Education_Level": "Bachelor Degree",
+        "Work_Location": "Hong Kong SAR",
+        "Career_Level": "Entry level",
+        "Work_Experience": "2",
+        "Job_Industry": "Biotechnology / Chemicals / Testing / Laboratory",
+        "Salary": "Not Available",
+        "Employment_Term": "N/A",
+    },
+]
+
+HKSTP_CAREERS_LISTING_HTML = """
+<!doctype html>
+<html>
+<head><title>LATEST JOBS</title></head>
+<body>
+  <div class="well pagination-well pagination">
+    <span class="paginationLabel">Results 1 – 25 of 42</span>
+  </div>
+  <table id="searchresults">
+    <tbody>
+      <tr class="data-row">
+        <td class="colTitle">
+          <span class="jobTitle hidden-phone">
+            <a class="jobTitle-link" href="/job/Island-East-Senior-Manager%2C-Business-Development-HK-H/1371295766/">Senior Manager, Business Development</a>
+          </span>
+        </td>
+        <td class="colDepartment hidden-phone"><span class="jobDepartment">Business Development Division</span></td>
+        <td class="colFacility hidden-phone"><span class="jobFacility">New Ventures</span></td>
+        <td class="colDate hidden-phone"><span class="jobDate">4 Dec 2026</span></td>
+      </tr>
+      <tr class="data-row">
+        <td class="colTitle">
+          <span class="jobTitle hidden-phone">
+            <a class="jobTitle-link" href="/job/Pak-Shek-Kok-Ecosystem-Lead-HK/1366976166/">Ecosystem Lead, AI &amp; Robotics</a>
+          </span>
+        </td>
+        <td class="colDepartment hidden-phone"><span class="jobDepartment">Ecosystem Development Division</span></td>
+        <td class="colFacility hidden-phone"><span class="jobFacility">AI Platform</span></td>
+        <td class="colDate hidden-phone"><span class="jobDate">3 Dec 2026</span></td>
+      </tr>
+    </tbody>
+  </table>
+  <ul class="pagination">
+    <li><a href="/go/LATEST-JOB/7846910/?q=&sortColumn=referencedate&sortDirection=desc&startrow=25">2</a></li>
+  </ul>
+</body>
+</html>
+"""
+
+HKSTP_CAREERS_SINGLE_PAGE_HTML = """
+<!doctype html>
+<html>
+<head><title>LATEST JOBS</title></head>
+<body>
+  <span class="paginationLabel">Results 1 – 2 of 2</span>
+  <table>
+    <tbody>
+      <tr class="data-row">
+        <td class="colTitle">
+          <a class="jobTitle-link" href="/job/Island-East-Senior-Manager/1371295766/">Senior Manager, Business Development</a>
+        </td>
+        <td class="colDepartment"><span class="jobDepartment">Business Development Division</span></td>
+        <td class="colFacility"><span class="jobFacility">New Ventures</span></td>
+        <td class="colDate"><span class="jobDate">4 Dec 2026</span></td>
+      </tr>
+    </tbody>
+  </table>
+</body>
+</html>
+"""
+
+HKSTP_CAREERS_DETAIL_HTML = """
+<!doctype html>
+<html>
+<head><title>Senior Manager, Business Development Job Details</title></head>
+<body>
+  <meta itemprop="addressLocality" content="Island East" />
+  <meta itemprop="addressRegion" content="HK H" />
+  <meta itemprop="addressCountry" content="HK" />
+  <meta itemprop="datePosted" content="Fri Dec 04 00:00:00 UTC 2026" />
+  <meta itemprop="validThrough" content="Fri Dec 18 16:00:00 UTC 2026" />
+  <meta itemprop="hiringOrganization" content="Hong Kong Science and Technology Parks Corporation" />
+  <h1 itemprop="title" data-careersite-propertyid="title">Senior Manager, Business Development</h1>
+  <span data-careersite-propertyid="date">4 Dec 2026</span>
+  <span data-careersite-propertyid="customfield3">P459</span>
+  <span class="jobdescription" itemprop="description" data-careersite-propertyid="description">
+    <p><strong>The Position</strong></p>
+    <p>Drive strategic partnerships and attract high-potential deep-tech enterprises to HKSTP.</p>
+    <ul>
+      <li>8+ years experience in technology business development</li>
+      <li>Strong track record in Hong Kong innovation ecosystem</li>
+    </ul>
+  </span>
+</body>
+</html>
+"""
+
+JOBS_GOV_HK_LISTING_HTML = """
+<!doctype html>
+<html>
+<head><title>Interactive Employment Service of the Labour Department &gt; Job List</title></head>
+<body>
+  <form action="/0/en/jobseeker/jobsearch/simple/" method="post">
+    <input type="hidden" name="__RequestVerificationToken" value="tok-abc-123" />
+    <input type="hidden" name="Criteria.searchByOption" value="1" />
+    <input type="hidden" name="RefineSearch" value="True" />
+    <select name="Criteria.jobType">
+      <option value="">Job Type</option>
+      <option value="5">Computer and Information Technology</option>
+    </select>
+    <input type="submit" name="Search" value="Search" />
+  </form>
+  <div class="d-none d-lg-flex">Results 1 to 20 of 205</div>
+  <select id="GoToPage" name="Page">
+    <option value="1">1</option>
+    <option value="2">2</option>
+    <option value="11">11</option>
+  </select>
+  <table>
+    <tr><th>&nbsp;</th><th>Job Title</th><th>&nbsp;</th></tr>
+    <tr class="bg-white">
+      <td>1.</td>
+      <td>
+        <div class="container-fluid">
+          <div class="row">
+            <div class="col col-lg-3">
+              <span class="d-flex flex-column">
+                <span>Cloud Support Engineer(EA)</span>
+                <span>
+                  Job Order No.:
+                  <a href="/0/en/jobseeker/jobCard/?order=ENC_ORDER_1&amp;from=joblist&amp;page=1">12-26-0019305</a>
+                </span>
+              </span>
+            </div>
+            <div class="col"><img src="/0/Image/common/common/ies_job_icon1.svg" /><span>04/12/2026</span></div>
+            <div class="col"><img src="/0/Image/common/common/ies_job_icon2.svg" /><span>$18,000 - $22,000 per month</span></div>
+            <div class="col"><img src="/0/Image/common/common/ies_job_fill_but3.svg" /><span>Kwun Tong</span></div>
+            <div class="col"><img src="/0/Image/common/common/ies_job_icon3.svg" /><span>2 Year(s)</span></div>
+            <div class="col"><img src="/0/Image/common/common/ies_job_icon4.svg" /><span>Higher Diploma</span></div>
+          </div>
+        </div>
+      </td>
+      <td><a class="clipItBtn" data-ordno="12-26-0019305" href="#">Clip</a></td>
+    </tr>
+    <tr class="bg-white">
+      <td>2.</td>
+      <td>
+        <div class="container-fluid">
+          <div class="row">
+            <div class="col col-lg-3">
+              <span class="d-flex flex-column">
+                <span>Warehouse Picker</span>
+                <span>
+                  Job Order No.:
+                  <a href="/0/en/jobseeker/jobCard/?order=ENC_ORDER_2&amp;from=joblist&amp;page=1">35-26-0020510</a>
+                </span>
+              </span>
+            </div>
+            <div class="col"><img src="/0/Image/common/common/ies_job_icon1.svg" /><span>04/12/2026</span></div>
+            <div class="col"><img src="/0/Image/common/common/ies_job_icon2.svg" /><span>$65 per hour</span></div>
+            <div class="col"><img src="/0/Image/common/common/ies_job_fill_but3.svg" /><span>Tsuen Wan</span></div>
+            <div class="col"><img src="/0/Image/common/common/ies_job_icon3.svg" /><span>0 Year(s)</span></div>
+            <div class="col"><img src="/0/Image/common/common/ies_job_icon4.svg" /><span>Secondary 5</span></div>
+          </div>
+        </div>
+      </td>
+      <td><a class="clipItBtn" data-ordno="35-26-0020510" href="#">Clip</a></td>
+    </tr>
+  </table>
+</body>
+</html>
+"""
+
+JOBS_GOV_HK_QUICKVIEW_HTML = """
+<!doctype html>
+<html>
+<body>
+  <div>Results 1 to 1 of 1</div>
+  <select id="GoToPage"><option value="1">1</option></select>
+  <div class="row item p-1 no-gutters" data-jobcard="/0/en/jobseeker/jobCard/?order=ENC_QV_1&amp;from=quickview">
+    <div class="col">
+      <div class="d-flex justify-content-between pb-2">
+        <div>Web Programmer(EA)</div>
+        <a class="clipItBtn" data-ordno="12-26-0019302" href="#"></a>
+      </div>
+      <div class="menu_icon icon_salary pb-2">$20,000 - $25,000 per month</div>
+      <div class="menu_icon icon_address pb-2">Wan Chai</div>
+    </div>
+    <div class="order_no d-none"><input id="ord_no_1" type="hidden" value="12-26-0019302" /></div>
+  </div>
+</body>
+</html>
+"""
+
+JOBS_GOV_HK_DETAIL_HTML = """
+<!doctype html>
+<html>
+<head><title>Interactive Employment Service of the Labour Department</title></head>
+<body>
+  <div id="jobOrderTableContainer">
+    <span id="noVac">2</span>
+    <span id="ordNo">12-26-0019305 MI </span>
+    <span id="postedDt">04/12/2026</span>
+    <span id="jobTitle">Cloud Support Engineer(EA)</span>
+    <span id="empName">ABC Cloud Services Limited</span>
+    <span id="locDesc">Kwun Tong</span>
+    <span id="indsDesc">Information Technology</span>
+    <span id="jobRemark">Provide Level 2 AWS and Kubernetes infrastructure support for enterprise clients.</span>
+    <span id="eduRemark">Higher Diploma; 2 years of experience required; Fluent English and Cantonese; AWS certification preferred</span>
+    <span id="empTerm">$18,000 - $22,000 per month, with Medical Benefits, Mon to Fri: 9:00AM-6:00PM, 5 working days per week</span>
+    <span id="openupRemark">Job seekers may email CV to hr@abccloud.hk quoting order number 12-26-0019305.</span>
+    <span id="propRemark">-</span>
+  </div>
+</body>
+</html>
+"""
+
+CSB_FEED_PAYLOAD: dict[str, Any] = {
+    "common": [
+        {
+            "vacancies": [
+                {
+                    "jobid": 45001,
+                    "jobname": "Analyst/Programmer II",
+                    "deptnamejve": "Digital Policy Office",
+                    "division": "Digital Infrastructure Division",
+                    "iscs": "Y",
+                    "pubdate": "2026-12-01",
+                    "enddate": "2026-12-18 23:59:00",
+                    "entrypay": "Master Pay Scale Point 16 (HK$36,685 per month) to Point 27 (HK$60,065 per month)",
+                    "minpaym": 36685,
+                    "ccym": "HKD$",
+                    "minpayh": None,
+                    "ccyh": None,
+                    "minpayd": None,
+                    "ccyd": None,
+                    "academic": ["Bachelor Degree"],
+                    "expfrom": 0,
+                    "expto": None,
+                    "duties": "Design, develop, and maintain government digital platforms and APIs.",
+                    "entreq": "(a) A Hong Kong bachelor's degree in Computer Science or IT;\r\n(b) Level 2 in Use of Chinese and Use of English in CRE.",
+                    "ernotes": "Candidates with cloud experience are preferred.",
+                    "appterm": "Successful candidates will normally be appointed on civil service probationary terms for three years.",
+                    "benefit": "Fringe benefits include paid leave, medical and dental benefits, and housing assistance.",
+                    "appmethod": "Apply online through G.F. 340 Online Application System (https://www.csb.gov.hk).",
+                    "appnotes": "(a) Candidates must be permanent residents of HKSAR.<br/>See <a href='https://www.csb.gov.hk'>CSB portal</a>.",
+                    "enqaddr": "15/F, Wanchai Tower, 12 Harbour Road, Wan Chai, Hong Kong",
+                    "enqtel": "2582 4567",
+                    "depturl": "https://www.digitalpolicy.gov.hk",
+                    "onlineformurl": "",
+                },
+                {
+                    "jobid": 34217,
+                    "jobname": "Senior Clinician (Orthodontics)",
+                    "deptnamejve": "Department of Health",
+                    "division": "Dental Service",
+                    "iscs": "N",
+                    "pubdate": "2026-08-05",
+                    "enddate": "2099-12-31 23:59:00",
+                    "entrypay": "",
+                    "minpaym": None,
+                    "ccym": None,
+                    "minpayh": 796,
+                    "ccyh": "HKD$",
+                    "minpayd": None,
+                    "ccyd": None,
+                    "academic": ["Professional Qualification"],
+                    "expfrom": 3,
+                    "expto": None,
+                    "duties": "Provide specialist orthodontic clinical services.",
+                    "entreq": "Full registration under the Dentists Registration Ordinance.",
+                    "ernotes": "",
+                    "appterm": "Appointment on non-civil service part-time contract terms for 12 months.",
+                    "benefit": "End-of-contract gratuity upon satisfactory completion.",
+                    "appmethod": "Submit online via G.F. 340.",
+                    "appnotes": "Non-civil service vacancies are not posts on the civil service establishment.",
+                    "enqaddr": "Wan Chai, Hong Kong",
+                    "enqtel": "2961 8527",
+                    "depturl": "https://www.dh.gov.hk",
+                    "onlineformurl": "",
+                },
+            ]
+        },
+        {"timestamp": "2026-12-05 14:15:00"},
+        {"language": "en"},
+    ]
+}
+
+CYBERPORT_HTML_CARDS = """
+<!doctype html>
+<html>
+<head><title>Careers | Cyberport</title></head>
+<body>
+  <main>
+    <div class="career-item" data-job-id="CP-2026-101">
+      <h3 class="career-title"><a href="/en/about_cyberport/careers/cp-2026-101">Senior Manager, AI Ecosystem</a></h3>
+      <span class="department">Hong Kong Cyberport Management Company Limited</span>
+      <span class="location">Cyberport, Hong Kong</span>
+      <span class="employment-type">Full-time</span>
+      <time datetime="2026-12-02">2 Dec 2026</time>
+    </div>
+    <div class="career-item">
+      <h3 class="career-title">Ref: CP-2026-102 - Cyber Security Specialist</h3>
+      <span class="location">Cyberport, Hong Kong</span>
+      <div class="career-description">
+        Lead cloud security posture reviews, vulnerability assessments, and SOC response across Cyberport digital platforms and community infrastructure.
+      </div>
+    </div>
+  </main>
+  <nav class="pagination"><a class="next" rel="next" href="/en/about_cyberport/careers?page=2">Next</a></nav>
+</body>
+</html>
+"""
+
+CYBERPORT_JSONLD_LISTING_HTML = """
+<!doctype html>
+<html>
+<head>
+  <title>Careers | Cyberport</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "ItemList",
+    "itemListElement": [
+      {
+        "@type": "JobPosting",
+        "identifier": {"@type": "PropertyValue", "value": "CP-LD-88"},
+        "title": "FinTech Community Lead",
+        "url": "https://www.cyberport.hk/en/about_cyberport/careers/cp-ld-88",
+        "datePosted": "2026-12-03",
+        "employmentType": "FULL_TIME",
+        "hiringOrganization": {"@type": "Organization", "name": "Cyberport"},
+        "jobLocation": {"@type": "Place", "address": {"addressLocality": "Pok Fu Lam", "addressCountry": "HK"}},
+        "description": "<p>Grow Hong Kong FinTech and Web3 startup programs at Cyberport with strategic industry partners.</p>"
+      }
+    ]
+  }
+  </script>
+</head>
+<body><main>Cyberport Careers</main></body>
+</html>
+"""
+
+CYBERPORT_DETAIL_HTML = """
+<!doctype html>
+<html>
+<head><title>Senior Manager, AI Ecosystem | Cyberport</title></head>
+<body>
+  <main>
+    <h1 class="career-title">Senior Manager, AI Ecosystem</h1>
+    <div class="job-location">Cyberport, Hong Kong</div>
+    <div class="employment-type">Full-time</div>
+    <time class="posted-date" datetime="2026-12-02">2 Dec 2026</time>
+    <p>Ref No.: CP-2026-101</p>
+    <div class="job-description">
+      <p>Spearhead AI Supercomputing Centre ecosystem adoption and startup acceleration programs.</p>
+      <p>Requirements: Degree in Computer Science or Business, 8+ years in tech ecosystem development.</p>
+    </div>
+  </main>
+</body>
+</html>
+"""
+
+CLOUDFLARE_403_HTML = """
+<!doctype html>
+<html>
+<head><title>Attention Required! | Cloudflare</title></head>
+<body><h1>Sorry, you have been blocked</h1><div class="cf-browser-verification">Checking</div></body>
+</html>
+"""
+
+CLOUDFLARE_CHALLENGE_200_HTML = """
+<!doctype html>
+<html>
+<head><title>Just a moment...</title></head>
+<body><script>window._cf_chl_opt = {};</script><div id="challenge-platform">Verify you are human</div></body>
+</html>
+"""
+
+
+class _StubBrowserRunner:
+    """Fake browser_runner returning pre-canned BrowserFetchResult objects."""
+
+    def __init__(self, responses: dict[str, BrowserFetchResult]) -> None:
+        self._responses = responses
+        self.visited_urls: list[str] = []
+
+    async def fetch_page(
+        self,
+        url: str,
+        *,
+        wait_selector: str | None = None,
+        wait_ms: int = 1200,
+    ) -> BrowserFetchResult:
+        del wait_selector, wait_ms
+        self.visited_urls.append(url)
+        if url in self._responses:
+            return self._responses[url]
+        raise AssertionError(f"Unexpected browser URL: {url}")
+
+
+# ---------------------------------------------------------------------------
+# 0. Registry & Classification Adapter Integration
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("source_site", "expected_cls", "hydrates"),
+    [
+        ("hkstp", HKSTPOpenDataConnector, True),
+        ("hkstp_careers", HKSTPCareersConnector, False),
+        ("jobs_gov_hk", JobsGovHKConnector, False),
+        ("gov_csb", GovCSBConnector, True),
+        ("cyberport", CyberportConnector, False),
+    ],
+)
+def test_registry_and_classification_adapter_for_all_ecosystem_connectors(
+    source_site: str,
+    expected_cls: type[Any],
+    hydrates: bool,
+) -> None:
+    connector = get_connector(source_site)
+    assert isinstance(connector, expected_cls)
+    assert connector.source_site == source_site
+    assert connector.payload_hydrates_detail is hydrates
+
+    cats = connector.categories()
+    assert len(cats) >= 1
+    native_ids = [cat.native_id for cat in cats]
+    assert "all" in native_ids
+    assert len(native_ids) == len(set(native_ids))
+
+    catalog = GenericSourceClassificationAdapter(source_site).discover()
+    assert catalog.source_site == source_site
+    assert len(catalog.nodes) == len(cats)
+
+
+# ---------------------------------------------------------------------------
+# 1. HKSTPOpenDataConnector (hkstp)
+# ---------------------------------------------------------------------------
+
+
+def test_hkstp_decode_and_parse_handles_double_encoded_json_and_ids() -> None:
+    double_encoded = json.dumps(json.dumps(HKSTP_OPENDATA_RECORDS))
+    assert len(decode_hkstp_payload(double_encoded)) == 4
+    assert len(decode_hkstp_payload(HKSTP_OPENDATA_RECORDS)) == 4
+
+    result = parse_hkstp_feed(double_encoded, category_native_id="all")
+    assert result.has_more is False
+    assert result.next_page is None
+    assert result.total_count == 4
+    assert len(result.cards) == 4
+
+    by_title = {card.title: card for card in result.cards}
+
+    # Unique Job_Ref_No used directly
+    ml_card = by_title["Senior Machine Learning Engineer"]
+    assert ml_card.source_job_id == "HKSTP-AI-2026-01"
+    assert ml_card.company_name == "SenseCore Robotics Limited"
+    assert ml_card.salary_range == "HK$45,000 - HK$60,000"
+    assert ml_card.source_industry_label == "Information Technology"
+    assert ml_card.has_full_detail is True
+    assert ml_card.description is not None
+    assert "Mid-Senior level" in ml_card.description
+    assert "Master Degree" in ml_card.description
+    assert "2026-12-31" in ml_card.description
+    assert "N/A" not in ml_card.description
+
+    # Null Job_Ref_No -> deterministic stable_slug_id(company, title, post_start_date)
+    mkt_card = by_title["Digital Marketing Assistant"]
+    expected_slug = stable_slug_id(
+        "MANGDANG TECHNOLOGY CO.,LIMITED",
+        "Digital Marketing Assistant",
+        "2025-12-31T14:32:08+00:00",
+    )
+    assert mkt_card.source_job_id == expected_slug
+    assert mkt_card.salary_range is None
+
+    # Duplicate Job_Ref_No across distinct roles -> deterministically disambiguated, none dropped
+    bio_card = by_title["Bioinformatics Scientist"]
+    cra_card = by_title["Clinical Research Associate"]
+    assert bio_card.source_job_id.startswith("DUP-007-")
+    assert cra_card.source_job_id.startswith("DUP-007-")
+    assert bio_card.source_job_id != cra_card.source_job_id
+
+
+def test_hkstp_industry_category_filtering_and_description_builder() -> None:
+    it_result = parse_hkstp_feed(
+        HKSTP_OPENDATA_RECORDS,
+        category_native_id="information_technology",
+    )
+    assert [c.title for c in it_result.cards] == ["Senior Machine Learning Engineer"]
+    assert it_result.cards[0].source_classification_id == "hkstp:information_technology"
+
+    bio_result = parse_hkstp_feed(
+        HKSTP_OPENDATA_RECORDS,
+        category_native_id="biotechnology_chemicals",
+    )
+    assert len(bio_result.cards) == 2
+
+    desc = build_hkstp_description(HKSTP_OPENDATA_RECORDS[0])
+    assert "Senior Machine Learning Engineer at SenseCore Robotics Limited" in desc
+    assert "Information Technology" in desc
+
+
+async def test_hkstp_connector_fetch_hydration_canonical_and_waf() -> None:
+    double_encoded_body = json.dumps(json.dumps(HKSTP_OPENDATA_RECORDS))
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        return httpx.Response(
+            200,
+            text=double_encoded_body,
+            headers={"content-type": "text/plain; charset=utf-8"},
+        )
+
+    connector = HKSTPOpenDataConnector()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        page1 = await connector.fetch_listing_page(
+            client,
+            {"native_id": "all", "classification_id": "hkstp:all"},
+            page=1,
+        )
+        page2 = await connector.fetch_listing_page(
+            client,
+            {"native_id": "all", "classification_id": "hkstp:all"},
+            page=2,
+        )
+        detail = await connector.fetch_job_detail(
+            client,
+            page1.cards[0].to_listing_payload(),
+        )
+
+    assert len(calls) == 1  # page=2 and feed-hydrated detail make zero HTTP requests
+    assert len(page1.cards) == 4
+    assert page2.cards == [] and page2.has_more is False
+    assert detail.source_job_id == "HKSTP-AI-2026-01"
+    assert detail.description is not None
+
+    canonical = build_generic_canonical_job("hkstp", detail.to_parsed_job())
+    assert canonical.source_site == "hkstp"
+    assert canonical.source_job_id == "HKSTP-AI-2026-01"
+    assert canonical.company_name == "SenseCore Robotics Limited"
+    assert canonical.source_classification_id == "hkstp:all"
+
+    # WAF 403 -> SourceBlockedError
+    blocked_transport = httpx.MockTransport(
+        lambda req: httpx.Response(403, text=CLOUDFLARE_403_HTML)
+    )
+    async with httpx.AsyncClient(transport=blocked_transport) as client:
+        with pytest.raises(SourceBlockedError) as exc_info:
+            await connector.fetch_listing_page(client, {"native_id": "all"}, page=1)
+    assert exc_info.value.source_site == "hkstp"
+    assert exc_info.value.http_status == 403
+
+
+# ---------------------------------------------------------------------------
+# 2. HKSTPCareersConnector (hkstp_careers)
+# ---------------------------------------------------------------------------
+
+
+def test_hkstp_careers_parsers_listing_pagination_clamp_and_detail() -> None:
+    page1 = parse_hkstp_careers_listing(
+        HKSTP_CAREERS_LISTING_HTML,
+        page=1,
+        classification_id="hkstp_careers:all",
+        classification_name="All HKSTP Corporate Jobs",
+    )
+    assert len(page1.cards) == 2
+    assert page1.total_count == 42
+    assert page1.has_more is True
+    assert page1.next_page == 2
+    assert page1.cards[0].source_job_id == "1371295766"
+    assert page1.cards[0].posted_date == "2026-12-04"
+    assert page1.cards[0].company_name == "Hong Kong Science and Technology Parks Corporation"
+    assert page1.cards[0].raw_data["division"] == "Business Development Division"
+    assert page1.cards[0].raw_data["team"] == "New Ventures"
+
+    # Single-page clamping guard: requesting page=2 when SF returns "Results 1 - 2 of 2"
+    clamped = parse_hkstp_careers_listing(HKSTP_CAREERS_SINGLE_PAGE_HTML, page=2)
+    assert clamped.cards == []
+    assert clamped.has_more is False
+
+    detail = parse_hkstp_careers_detail(
+        HKSTP_CAREERS_DETAIL_HTML,
+        source_url=page1.cards[0].source_url,
+        card=page1.cards[0].to_listing_payload(),
+    )
+    assert detail.source_job_id == "1371295766"
+    assert detail.title == "Senior Manager, Business Development"
+    assert detail.location == "Island East, Hong Kong"
+    assert detail.posted_date == "2026-12-04"
+    assert detail.raw_data["job_code"] == "P459"
+    assert detail.raw_data["valid_through"] == "2026-12-18"
+    assert detail.description is not None and "deep-tech enterprises" in detail.description
+
+    canonical = build_generic_canonical_job("hkstp_careers", detail.to_parsed_job())
+    assert canonical.source_site == "hkstp_careers"
+    assert canonical.source_job_id == "1371295766"
+    assert canonical.company_name == "Hong Kong Science and Technology Parks Corporation"
+
+
+async def test_hkstp_careers_connector_fetch_pagination_division_and_waf() -> None:
+    seen_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_urls.append(str(request.url))
+        if "/job/" in request.url.path:
+            return httpx.Response(200, text=HKSTP_CAREERS_DETAIL_HTML)
+        return httpx.Response(200, text=HKSTP_CAREERS_LISTING_HTML)
+
+    connector = HKSTPCareersConnector()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        res_p2 = await connector.fetch_listing_page(
+            client,
+            {"native_id": "all", "classification_id": "hkstp_careers:all"},
+            page=2,
+        )
+        res_div = await connector.fetch_listing_page(
+            client,
+            {
+                "native_id": "ecosystem_development",
+                "classification_id": "hkstp_careers:ecosystem_development",
+            },
+            page=1,
+        )
+        detail = await connector.fetch_job_detail(
+            client,
+            res_div.cards[0].to_listing_payload(),
+        )
+
+    assert "startrow=25" in seen_urls[0]
+    assert "optionsFacetsDD_department=Ecosystem+Development+Division" in seen_urls[1]
+    assert res_p2.cards == []  # Fixture showed Results 1-25 of 42 so page=2 clamp triggers cleanly
+    assert len(res_div.cards) == 2
+    assert detail.source_job_id == "1371295766"
+
+    blocked_transport = httpx.MockTransport(
+        lambda req: httpx.Response(403, text=CLOUDFLARE_403_HTML)
+    )
+    async with httpx.AsyncClient(transport=blocked_transport) as client:
+        with pytest.raises(SourceBlockedError):
+            await connector.fetch_listing_page(client, {"native_id": "all"}, page=1)
+
+
+# ---------------------------------------------------------------------------
+# 3. JobsGovHKConnector (jobs_gov_hk)
+# ---------------------------------------------------------------------------
+
+
+def test_jobs_gov_hk_parsers_table_quickview_and_detail() -> None:
+    listing = parse_jobs_gov_hk_listing(
+        JOBS_GOV_HK_LISTING_HTML,
+        page=1,
+        classification_id="jobs_gov_hk:jobtype_5",
+        classification_name="Computer and Information Technology",
+    )
+    assert len(listing.cards) == 2
+    assert listing.total_count == 205
+    assert listing.has_more is True
+    assert listing.next_page == 2
+
+    first = listing.cards[0]
+    assert first.source_job_id == "12-26-0019305"
+    assert first.title == "Cloud Support Engineer(EA)"
+    assert first.posted_date == "2026-12-04"
+    assert first.salary_range == "HK$18,000 - HK$22,000 per month"
+    assert first.location == "Kwun Tong"
+    assert first.raw_data["relevant_experience"] == "2 Year(s)"
+    assert first.raw_data["education_level"] == "Higher Diploma"
+    assert "jobCard/?order=ENC_ORDER_1" in first.source_url
+
+    second = listing.cards[1]
+    assert second.employment_type == "Part-time"
+    assert second.salary_range == "HK$65 per hour"
+
+    # Quickview fallback format
+    qv = parse_jobs_gov_hk_listing(JOBS_GOV_HK_QUICKVIEW_HTML, page=1)
+    assert len(qv.cards) == 1
+    assert qv.cards[0].source_job_id == "12-26-0019302"
+    assert qv.cards[0].title == "Web Programmer(EA)"
+    assert qv.has_more is False
+
+    detail = parse_jobs_gov_hk_detail(
+        JOBS_GOV_HK_DETAIL_HTML,
+        source_url=first.source_url,
+        card=first.to_listing_payload(),
+    )
+    assert detail.source_job_id == "12-26-0019305"
+    assert detail.company_name == "ABC Cloud Services Limited"
+    assert detail.location == "Kwun Tong"
+    assert detail.source_industry_label == "Information Technology"
+    assert detail.employment_type == "Full-time"
+    assert detail.salary_range == "HK$18,000 - HK$22,000 per month"
+    assert detail.description is not None
+    assert "Kubernetes infrastructure support" in detail.description
+    assert "hr@abccloud.hk" in detail.description
+
+    canonical = build_generic_canonical_job("jobs_gov_hk", detail.to_parsed_job())
+    assert canonical.source_site == "jobs_gov_hk"
+    assert canonical.source_job_id == "12-26-0019305"
+    assert canonical.company_name == "ABC Cloud Services Limited"
+
+
+async def test_jobs_gov_hk_connector_priming_pagination_detail_and_waf() -> None:
+    requests_log: list[tuple[str, str, str]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = request.content.decode("utf-8", errors="replace")
+        requests_log.append((request.method, str(request.url), body))
+        if "jobCard" in request.url.path:
+            return httpx.Response(200, text=JOBS_GOV_HK_DETAIL_HTML)
+        if "simple" in request.url.path:
+            return httpx.Response(200, text=JOBS_GOV_HK_QUICKVIEW_HTML)
+        return httpx.Response(200, text=JOBS_GOV_HK_LISTING_HTML)
+
+    connector = JobsGovHKConnector()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        # Filtered category primes once on page=1 (GET seed + POST simple + GET joblist?direct=False&page=1)
+        p1 = await connector.fetch_listing_page(
+            client,
+            {"native_id": "jobtype_5", "classification_id": "jobs_gov_hk:jobtype_5"},
+            page=1,
+        )
+        # Page 2 reuses primed session (only 1 GET joblist?direct=False&page=2)
+        p2 = await connector.fetch_listing_page(
+            client,
+            {"native_id": "jobtype_5", "classification_id": "jobs_gov_hk:jobtype_5"},
+            page=2,
+        )
+        detail = await connector.fetch_job_detail(client, p1.cards[0].to_listing_payload())
+
+    assert len(p1.cards) == 2
+    assert len(p2.cards) == 2
+    assert requests_log[0][0] == "GET"
+    assert requests_log[1][0] == "POST"
+    assert "Criteria.jobType=5" in requests_log[1][2]
+    assert "__RequestVerificationToken=tok-abc-123" in requests_log[1][2]
+    assert "direct=False" in requests_log[2][1] and "page=1" in requests_log[2][1]
+    assert "direct=False" in requests_log[3][1] and "page=2" in requests_log[3][1]
+    assert detail.company_name == "ABC Cloud Services Limited"
+
+    blocked_transport = httpx.MockTransport(
+        lambda req: httpx.Response(403, text=CLOUDFLARE_403_HTML)
+    )
+    async with httpx.AsyncClient(transport=blocked_transport) as client:
+        with pytest.raises(SourceBlockedError):
+            await connector.fetch_listing_page(client, {"native_id": "all"}, page=1)
+
+
+# ---------------------------------------------------------------------------
+# 4. GovCSBConnector (gov_csb)
+# ---------------------------------------------------------------------------
+
+
+def test_gov_csb_feed_parser_categories_description_and_salary() -> None:
+    all_res = parse_csb_feed(CSB_FEED_PAYLOAD, category_native_id="all")
+    assert len(all_res.cards) == 2
+    assert all_res.has_more is False
+    assert all_res.total_count == 2
+
+    cs_res = parse_csb_feed(CSB_FEED_PAYLOAD, category_native_id="civil_service")
+    assert [c.source_job_id for c in cs_res.cards] == ["45001"]
+    cs_card = cs_res.cards[0]
+    assert cs_card.title == "Analyst/Programmer II"
+    assert cs_card.company_name == "Digital Policy Office"
+    assert cs_card.source_url == "https://csboa2.csb.gov.hk/csboa/jve/JVE_003.action?jobid=45001"
+    assert cs_card.source_classification_id == "gov_csb:civil_service"
+    assert cs_card.has_full_detail is True
+    assert "HK$36,685" in (cs_card.salary_range or "")
+    assert cs_card.description is not None
+    assert "Duties:" in cs_card.description
+    assert "Entry Requirements:" in cs_card.description
+    assert "Terms of Appointment:" in cs_card.description
+    assert "How to Apply:" in cs_card.description
+    assert "<a " not in cs_card.description  # HTML cleaned cleanly
+
+    non_cs_res = parse_csb_feed(CSB_FEED_PAYLOAD, category_native_id="non_civil_service")
+    assert [c.source_job_id for c in non_cs_res.cards] == ["34217"]
+    ncsc = non_cs_res.cards[0]
+    assert ncsc.salary_range == "HK$796 per hour"
+    assert "Part-time" in (ncsc.employment_type or "")
+    assert "Open until filled" in (ncsc.description or "")
+
+    desc = build_csb_description(CSB_FEED_PAYLOAD["common"][0]["vacancies"][0])
+    assert "Digital Policy Office" in desc
+
+
+async def test_gov_csb_connector_fetch_hydration_canonical_and_waf() -> None:
+    calls = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(200, json=CSB_FEED_PAYLOAD)
+
+    connector = GovCSBConnector()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        page1 = await connector.fetch_listing_page(
+            client,
+            {"native_id": "civil_service", "classification_id": "gov_csb:civil_service"},
+            page=1,
+        )
+        page2 = await connector.fetch_listing_page(
+            client,
+            {"native_id": "civil_service", "classification_id": "gov_csb:civil_service"},
+            page=2,
+        )
+        detail = await connector.fetch_job_detail(client, page1.cards[0].to_listing_payload())
+
+    assert calls == 1
+    assert len(page1.cards) == 1
+    assert page2.cards == []
+    assert detail.source_job_id == "45001"
+
+    canonical = build_generic_canonical_job("gov_csb", detail.to_parsed_job())
+    assert canonical.source_site == "gov_csb"
+    assert canonical.source_job_id == "45001"
+    assert canonical.company_name == "Digital Policy Office"
+    assert canonical.source_classification_id == "gov_csb:civil_service"
+
+    blocked_transport = httpx.MockTransport(
+        lambda req: httpx.Response(403, text=CLOUDFLARE_403_HTML)
+    )
+    async with httpx.AsyncClient(transport=blocked_transport) as client:
+        with pytest.raises(SourceBlockedError):
+            await connector.fetch_listing_page(client, {"native_id": "all"}, page=1)
+
+
+# ---------------------------------------------------------------------------
+# 5. CyberportConnector (cyberport — browser-backed + Cloudflare guard)
+# ---------------------------------------------------------------------------
+
+
+def test_cyberport_parsers_html_cards_jsonld_and_detail() -> None:
+    html_res = parse_cyberport_listing(
+        CYBERPORT_HTML_CARDS,
+        page=1,
+        classification_id="cyberport:all",
+        classification_name="All Cyberport Careers",
+    )
+    assert len(html_res.cards) == 2
+    assert html_res.has_more is True
+    assert html_res.next_page == 2
+
+    first = html_res.cards[0]
+    assert first.source_job_id == "CP-2026-101"
+    assert first.title == "Senior Manager, AI Ecosystem"
+    assert first.has_full_detail is False
+    assert first.source_url.endswith("/en/about_cyberport/careers/cp-2026-101")
+
+    second = html_res.cards[1]
+    assert second.source_job_id == "CP-2026-102"
+    assert second.has_full_detail is True
+    assert "cloud security posture" in (second.description or "")
+
+    ld_res = parse_cyberport_listing(CYBERPORT_JSONLD_LISTING_HTML, page=1)
+    assert len(ld_res.cards) == 1
+    assert ld_res.cards[0].source_job_id == "CP-LD-88"
+    assert ld_res.cards[0].title == "FinTech Community Lead"
+    assert ld_res.cards[0].has_full_detail is True
+    assert ld_res.has_more is False
+
+    detail = parse_cyberport_detail(
+        CYBERPORT_DETAIL_HTML,
+        source_url=first.source_url,
+        card=first.to_listing_payload(),
+    )
+    assert detail.source_job_id == "CP-2026-101"
+    assert detail.title == "Senior Manager, AI Ecosystem"
+    assert "AI Supercomputing Centre" in (detail.description or "")
+
+    canonical = build_generic_canonical_job("cyberport", detail.to_parsed_job())
+    assert canonical.source_site == "cyberport"
+    assert canonical.source_job_id == "CP-2026-101"
+
+
+async def test_cyberport_browser_runner_and_cloudflare_block_handling() -> None:
+    listing_url = "https://www.cyberport.hk/en/news/career_opportunities/"
+    page2_url = "https://www.cyberport.hk/en/news/career_opportunities/?page=2"
+    detail_url = "https://www.cyberport.hk/en/about_cyberport/careers/cp-2026-101"
+
+    runner = _StubBrowserRunner(
+        {
+            listing_url: BrowserFetchResult(
+                html=CYBERPORT_HTML_CARDS,
+                final_url=listing_url,
+                status_code=200,
+            ),
+            page2_url: BrowserFetchResult(
+                html=CYBERPORT_JSONLD_LISTING_HTML,
+                final_url=page2_url,
+                status_code=200,
+            ),
+            detail_url: BrowserFetchResult(
+                html=CYBERPORT_DETAIL_HTML,
+                final_url=detail_url,
+                status_code=200,
+            ),
+        }
+    )
+
+    connector = CyberportConnector()
+    # Transport should never be called when browser_runner is supplied.
+    unused_transport = httpx.MockTransport(
+        lambda req: (_ for _ in ()).throw(AssertionError("HTTP client should not be called"))
+    )
+    async with httpx.AsyncClient(transport=unused_transport) as client:
+        p1 = await connector.fetch_listing_page(
+            client,
+            {"native_id": "all", "classification_id": "cyberport:all"},
+            page=1,
+            browser_runner=runner,
+        )
+        p2 = await connector.fetch_listing_page(
+            client,
+            {"native_id": "all", "classification_id": "cyberport:all"},
+            page=2,
+            browser_runner=runner,
+        )
+        # Card 0 fetches detail page via browser_runner
+        d0 = await connector.fetch_job_detail(
+            client,
+            p1.cards[0].to_listing_payload(),
+            browser_runner=runner,
+        )
+        # Card 1 has inline full detail -> hydrates directly without hitting browser_runner
+        d1 = await connector.fetch_job_detail(
+            client,
+            p1.cards[1].to_listing_payload(),
+            browser_runner=runner,
+        )
+
+    assert len(p1.cards) == 2
+    assert len(p2.cards) == 1
+    assert d0.source_job_id == "CP-2026-101"
+    assert d1.source_job_id == "CP-2026-102"
+    assert runner.visited_urls == [listing_url, page2_url, detail_url]
+
+    # Plain HTTP Cloudflare 403 -> raises SourceBlockedError (never attempts bypass)
+    cf_http_transport = httpx.MockTransport(
+        lambda req: httpx.Response(
+            403,
+            text=CLOUDFLARE_403_HTML,
+            headers={"server": "cloudflare"},
+        )
+    )
+    async with httpx.AsyncClient(transport=cf_http_transport) as client:
+        with pytest.raises(SourceBlockedError) as exc_info:
+            await connector.fetch_listing_page(client, {"native_id": "all"}, page=1)
+        assert exc_info.value.source_site == "cyberport"
+        assert exc_info.value.http_status == 403
+
+        smoke = await connector.smoke_target(client, {"native_id": "all"})
+        assert smoke["status"] == "blocked"
+        assert smoke["source_site"] == "cyberport"
+
+    # Browser-delivered Cloudflare challenge page (HTTP 200 "Just a moment...") -> raises SourceBlockedError
+    challenged_runner = _StubBrowserRunner(
+        {
+            listing_url: BrowserFetchResult(
+                html=CLOUDFLARE_CHALLENGE_200_HTML,
+                final_url=listing_url,
+                status_code=200,
+            )
+        }
+    )
+    async with httpx.AsyncClient(transport=unused_transport) as client:
+        with pytest.raises(SourceBlockedError) as exc_info2:
+            await connector.fetch_listing_page(
+                client,
+                {"native_id": "all"},
+                page=1,
+                browser_runner=challenged_runner,
+            )
+        assert exc_info2.value.classification == "waf_challenge"

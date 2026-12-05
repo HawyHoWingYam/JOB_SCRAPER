@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, undefer
 from app.job_intelligence.foundation import Provenance, normalized_content_hash
 from app.job_intelligence.source_attributes.adapters import (
     CTGoodJobsSourceEvidenceAdapter,
+    GenericSourceEvidenceAdapter,
     LinkedInSourceEvidenceAdapter,
     OfferTodaySourceEvidenceAdapter,
     SeekSourceEvidenceAdapter,
@@ -22,6 +23,21 @@ from app.job_intelligence.source_attributes.contracts import (
 )
 from app.models.job import Job
 from app.models.crawl_job_listing import CrawlJobListing
+from app.sources.registry import GENERIC_SOURCE_KEYS
+
+_GENERIC_RAW_ATTRIBUTE_FIELDS = frozenset(
+    {
+        "source_classifications",
+        "source_classification_id",
+        "source_classification_name",
+        "employment_type",
+        "employment_types",
+        "employmentType",
+        "work_arrangement",
+        "work_arrangements",
+        "workplace_type",
+    }
+)
 
 _RAW_ATTRIBUTE_FIELDS_BY_SOURCE: dict[str, frozenset[str]] = {
     "jobsdb": frozenset({"classifications", "workTypes", "workArrangements"}),
@@ -51,6 +67,7 @@ _RAW_ATTRIBUTE_FIELDS_BY_SOURCE: dict[str, frozenset[str]] = {
             "workplaceType",
         }
     ),
+    **{source_key: _GENERIC_RAW_ATTRIBUTE_FIELDS for source_key in GENERIC_SOURCE_KEYS},
 }
 
 _RAW_EVIDENCE_ADAPTERS_BY_SOURCE: dict[str, Callable[[], Any]] = {
@@ -59,6 +76,10 @@ _RAW_EVIDENCE_ADAPTERS_BY_SOURCE: dict[str, Callable[[], Any]] = {
     "ctgoodjobs": CTGoodJobsSourceEvidenceAdapter,
     "offertoday": OfferTodaySourceEvidenceAdapter,
     "linkedin": LinkedInSourceEvidenceAdapter,
+    **{
+        source_key: (lambda _s=source_key: GenericSourceEvidenceAdapter(_s))
+        for source_key in GENERIC_SOURCE_KEYS
+    },
 }
 
 

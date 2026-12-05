@@ -5,13 +5,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 import inspect
 import logging
 from pathlib import Path
 import sys
 import time
-from typing import Any, AsyncIterator, Sequence
+from typing import Any, AsyncIterator, Callable, Sequence
 from uuid import UUID, uuid4
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
@@ -35,6 +35,9 @@ from app.crawl_control.runtime_authority import (  # noqa: E402
     load_worker_startup_input,
 )
 from app.repositories.job_repository import JobRepository  # noqa: E402
+from app.scraper.browser_worker_budget import (  # noqa: E402
+    get_browser_worker_budget_coordinator,
+)
 from app.scraper.category_scraper import CategoryListScraper  # noqa: E402
 from app.scraper.jobsdb_browser_detail_scraper import (  # noqa: E402
     JobsDBBrowserDetailScraper,
@@ -58,7 +61,12 @@ from app.scraper.manual_action import (  # noqa: E402
     SUPPORTED_RESUME_STRATEGIES,
     derive_source_browser_profile_path,
 )
-from app.search.meilisearch_service import sync_job_id_best_effort  # noqa: E402
+from app.search.meilisearch_service import (  # noqa: E402
+    BatchedMeilisearchSyncBuffer,
+    DEFAULT_BULK_MEILISEARCH_BATCH_SIZE,
+    suppress_post_commit_meilisearch_sync,
+    sync_job_id_best_effort,
+)
 from app.services.crawl_job_cancellation_service import (  # noqa: E402
     CrawlJobCancellationService,
 )
@@ -196,6 +204,9 @@ def _apply_request_payload_defaults(args, request_payload: dict[str, Any]) -> No
         request_payload.get("detail_concurrency"),
         default=1,
     )
+    args.lightweight_page_mode = bool(
+        request_payload.get("lightweight_page_mode", False)
+    )
 
 
 def _apply_listing_runtime_plan(
@@ -211,6 +222,9 @@ def _apply_listing_runtime_plan(
     args.crawl_mode = runtime_plan.crawl_mode
     args.crawl_phase = "listing"
     args.skip_existing = True
+    args.lightweight_page_mode = bool(
+        getattr(runtime_plan, "lightweight_page_mode", False)
+    )
     resume_context = getattr(runtime_plan, "resume_context", None)
     args.is_resume = resume_context is not None
     args.manual_action_browser_channel = ""
@@ -247,6 +261,9 @@ def _apply_detail_runtime_plan(
     args.detail_concurrency = clamp_worker_count(
         getattr(runtime_plan, "detail_concurrency", 1),
         default=1,
+    )
+    args.lightweight_page_mode = bool(
+        getattr(runtime_plan, "lightweight_page_mode", False)
     )
     args.manual_action_browser_channel = ""
     args.manual_action_browser_profile_path = ""
@@ -331,6 +348,8 @@ def _build_detail_request_payload(args) -> dict[str, Any]:
     )
     if detail_concurrency > 1:
         payload["detail_concurrency"] = detail_concurrency
+    if bool(getattr(args, "lightweight_page_mode", False)):
+        payload["lightweight_page_mode"] = True
     return payload
 
 
@@ -803,33 +822,48 @@ async def run_listing_phase(args, crawl_runtime: CrawlJobRuntime) -> ListingBatc
     )
     args._effective_listing_concurrency = effective_listing_concurrency
 
+    is_browser_listing = (
+        getattr(args, "resume_strategy", None) == RESUME_STRATEGY_REUSE_OPEN_BROWSER
+    )
+
     try:
         if effective_listing_concurrency <= 1:
-            for category_id, start_page in pending_categories:
-                logger.info(
-                    build_scrape_log_event(
-                        "SCRAPE_LISTING_CATEGORY_START",
-                        source=source_site,
-                        crawl_job_id=args.crawl_job_id,
-                        crawl_phase="listing",
-                        crawl_mode=args.crawl_mode,
-                        category_id=category_id,
-                        max_pages=args.max_pages,
-                        start_page=start_page,
-                        skip_existing=args.skip_existing,
+            listing_budget_cm = (
+                get_browser_worker_budget_coordinator().acquire_slot(
+                    source_site=source_site,
+                    crawl_job_id=getattr(args, "crawl_job_id", None),
+                    worker_index=1,
+                    cancellation_token=cancellation_token,
+                )
+                if is_browser_listing
+                else nullcontext()
+            )
+            async with listing_budget_cm:
+                for category_id, start_page in pending_categories:
+                    logger.info(
+                        build_scrape_log_event(
+                            "SCRAPE_LISTING_CATEGORY_START",
+                            source=source_site,
+                            crawl_job_id=args.crawl_job_id,
+                            crawl_phase="listing",
+                            crawl_mode=args.crawl_mode,
+                            category_id=category_id,
+                            max_pages=args.max_pages,
+                            start_page=start_page,
+                            skip_existing=args.skip_existing,
+                        )
                     )
-                )
-                scrape_kwargs: dict[str, Any] = {
-                    "max_pages": args.max_pages,
-                    "page_sink": stage_page,
-                    "on_page_start": on_page_start,
-                }
-                if scrape_supports_start_page and start_page > 1:
-                    scrape_kwargs["start_page"] = start_page
-                await scraper.scrape_category(
-                    category_id,
-                    **scrape_kwargs,
-                )
+                    scrape_kwargs: dict[str, Any] = {
+                        "max_pages": args.max_pages,
+                        "page_sink": stage_page,
+                        "on_page_start": on_page_start,
+                    }
+                    if scrape_supports_start_page and start_page > 1:
+                        scrape_kwargs["start_page"] = start_page
+                    await scraper.scrape_category(
+                        category_id,
+                        **scrape_kwargs,
+                    )
         else:
             base_profile = (
                 getattr(args, "manual_action_browser_profile_path", "")
@@ -897,45 +931,58 @@ async def run_listing_phase(args, crawl_runtime: CrawlJobRuntime) -> ListingBatc
                     in inspect.signature(worker_scraper.scrape_category).parameters
                 )
 
-                while not coordinator.should_stop():
-                    try:
-                        cat_id, cat_start_page = category_queue.get_nowait()
-                    except asyncio.QueueEmpty:
-                        return
-                    try:
-                        logger.info(
-                            build_scrape_log_event(
-                                "SCRAPE_LISTING_CATEGORY_START",
-                                source=source_site,
-                                crawl_job_id=args.crawl_job_id,
-                                crawl_phase="listing",
-                                crawl_mode=args.crawl_mode,
-                                category_id=cat_id,
-                                max_pages=args.max_pages,
-                                start_page=cat_start_page,
-                                skip_existing=args.skip_existing,
-                                worker_index=worker_idx,
+                worker_budget_cm = (
+                    get_browser_worker_budget_coordinator().acquire_slot(
+                        source_site=source_site,
+                        crawl_job_id=getattr(args, "crawl_job_id", None),
+                        worker_index=worker_idx,
+                        cancellation_token=worker_token,
+                        coordinator=coordinator,
+                        stop_waiting_if=category_queue.empty,
+                    )
+                    if is_browser_listing
+                    else nullcontext()
+                )
+                try:
+                    async with worker_budget_cm:
+                        while not coordinator.should_stop():
+                            try:
+                                cat_id, cat_start_page = category_queue.get_nowait()
+                            except asyncio.QueueEmpty:
+                                return
+                            logger.info(
+                                build_scrape_log_event(
+                                    "SCRAPE_LISTING_CATEGORY_START",
+                                    source=source_site,
+                                    crawl_job_id=args.crawl_job_id,
+                                    crawl_phase="listing",
+                                    crawl_mode=args.crawl_mode,
+                                    category_id=cat_id,
+                                    max_pages=args.max_pages,
+                                    start_page=cat_start_page,
+                                    skip_existing=args.skip_existing,
+                                    worker_index=worker_idx,
+                                )
                             )
-                        )
-                        scrape_kwargs: dict[str, Any] = {
-                            "max_pages": args.max_pages,
-                            "page_sink": stage_page,
-                            "on_page_start": on_page_start,
-                        }
-                        if worker_supports_start and cat_start_page > 1:
-                            scrape_kwargs["start_page"] = cat_start_page
-                        await worker_scraper.scrape_category(cat_id, **scrape_kwargs)
-                    except WorkerPoolStopped:
-                        return
-                    except CrawlCancellationRequested:
-                        coordinator.signal_cancel()
-                        return
-                    except ManualActionRequiredError as exc:
-                        coordinator.signal_manual_action(exc)
-                        return
-                    except Exception as exc:
-                        coordinator.signal_error(exc)
-                        return
+                            scrape_kwargs: dict[str, Any] = {
+                                "max_pages": args.max_pages,
+                                "page_sink": stage_page,
+                                "on_page_start": on_page_start,
+                            }
+                            if worker_supports_start and cat_start_page > 1:
+                                scrape_kwargs["start_page"] = cat_start_page
+                            await worker_scraper.scrape_category(cat_id, **scrape_kwargs)
+                except WorkerPoolStopped:
+                    return
+                except CrawlCancellationRequested:
+                    coordinator.signal_cancel()
+                    return
+                except ManualActionRequiredError as exc:
+                    coordinator.signal_manual_action(exc)
+                    return
+                except Exception as exc:
+                    coordinator.signal_error(exc)
+                    return
 
             await asyncio.gather(
                 *(
@@ -1052,6 +1099,7 @@ def _build_detail_scraper_request_payload(
             args, "manual_action_browser_channel", ""
         ),
         "manual_action_browser_profile_path": profile_path,
+        "lightweight_page_mode": bool(getattr(args, "lightweight_page_mode", False)),
     }
 
 
@@ -1062,27 +1110,39 @@ async def _detail_scraper_context(
     worker_index: int = 1,
     override_profile_path: str | None = None,
     cancellation_token: Any | None = None,
+    coordinator: IsolatedWorkerPoolCoordinator | None = None,
+    stop_waiting_if: Callable[[], bool] | None = None,
 ) -> AsyncIterator[Any]:
     source_site = _resolve_source_site(args)
+    resolved_token = cancellation_token or resolve_cancellation_token(args)
     user_data_dir = (
         override_profile_path
         if override_profile_path is not None
         else (getattr(args, "manual_action_browser_profile_path", "") or None)
     )
-    async with JobsDBBrowserDetailScraper(
+    async with get_browser_worker_budget_coordinator().acquire_slot(
         source_site=source_site,
-        request_payload=_build_detail_scraper_request_payload(
-            args,
-            worker_index=worker_index,
-            override_profile_path=override_profile_path,
-        ),
-        browser_channel=(
-            getattr(args, "manual_action_browser_channel", "") or None
-        ),
-        user_data_dir=user_data_dir,
-        cancellation_token=cancellation_token or resolve_cancellation_token(args),
-    ) as scraper:
-        yield scraper
+        crawl_job_id=getattr(args, "crawl_job_id", None),
+        worker_index=worker_index,
+        cancellation_token=resolved_token,
+        coordinator=coordinator,
+        stop_waiting_if=stop_waiting_if,
+    ):
+        async with JobsDBBrowserDetailScraper(
+            source_site=source_site,
+            request_payload=_build_detail_scraper_request_payload(
+                args,
+                worker_index=worker_index,
+                override_profile_path=override_profile_path,
+            ),
+            browser_channel=(
+                getattr(args, "manual_action_browser_channel", "") or None
+            ),
+            user_data_dir=user_data_dir,
+            cancellation_token=resolved_token,
+            lightweight_page_mode=bool(getattr(args, "lightweight_page_mode", False)),
+        ) as scraper:
+            yield scraper
 
 
 def _persist_seek_detail_job(
@@ -1090,6 +1150,7 @@ def _persist_seek_detail_job(
     source_site: str,
     source_job_id: str,
     canonical: dict[str, Any],
+    sync_meilisearch: bool = True,
 ):
     db = SessionLocal()
     try:
@@ -1097,26 +1158,28 @@ def _persist_seek_detail_job(
         company_repository = CompanyRepository()
         job_repository = JobRepository()
         try:
-            company_data = ingest_service._build_company_data(canonical)
-            company, _ = company_repository.upsert_company(
-                db,
-                company_data,
-                auto_commit=False,
-            )
-            job_data = ingest_service._build_job_data(canonical, company.id)
-            saved_job, _ = job_repository.upsert_source_job(
-                db,
-                job_data,
-                skip_existing=False,
-                auto_commit=False,
-            )
-            ingest_service.project_source_attributes(
-                db,
-                saved_job,
-                canonical,
-            )
-            db.commit()
-            sync_job_id_best_effort(db, saved_job.id)
+            with suppress_post_commit_meilisearch_sync(db):
+                company_data = ingest_service._build_company_data(canonical)
+                company, _ = company_repository.upsert_company(
+                    db,
+                    company_data,
+                    auto_commit=False,
+                )
+                job_data = ingest_service._build_job_data(canonical, company.id)
+                saved_job, _ = job_repository.upsert_source_job(
+                    db,
+                    job_data,
+                    skip_existing=False,
+                    auto_commit=False,
+                )
+                ingest_service.project_source_attributes(
+                    db,
+                    saved_job,
+                    canonical,
+                )
+                db.commit()
+            if sync_meilisearch:
+                sync_job_id_best_effort(db, saved_job.id)
             return saved_job.id
         except InvalidIngestPayloadError:
             db.rollback()
@@ -1248,6 +1311,9 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
     effective_concurrency = min(requested_concurrency, len(detail_targets.targets))
     phase_outcome = "completed"
     progress_counter = 0
+    meilisearch_sync_buffer = BatchedMeilisearchSyncBuffer(
+        batch_size=DEFAULT_BULK_MEILISEARCH_BATCH_SIZE,
+    )
 
     async def _process_single_detail_target(
         *,
@@ -1445,7 +1511,9 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
                     source_site=source_site,
                     source_job_id=target["source_job_id"],
                     canonical=canonical,
+                    sync_meilisearch=False,
                 )
+                await asyncio.to_thread(meilisearch_sync_buffer.add, published_job_id)
                 crawl_runtime.mark_detail_completed(
                     listing_ids=listing_ids,
                     detail_crawl_job_id=args.crawl_job_id,
@@ -1614,11 +1682,15 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
                     cancellation_owner=worker_token,
                 )
                 try:
+                    if work_queue.empty() or coordinator.should_stop():
+                        return
                     async with _detail_scraper_context(
                         args,
                         worker_index=worker_idx,
                         override_profile_path=override_profile,
                         cancellation_token=worker_token,
+                        coordinator=coordinator,
+                        stop_waiting_if=work_queue.empty,
                     ) as worker_scraper:
                         while not coordinator.should_stop():
                             try:
@@ -1665,6 +1737,7 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
         phase_outcome = "failed"
         raise
     finally:
+        await asyncio.to_thread(meilisearch_sync_buffer.flush)
         logger.info(
             build_scrape_log_event(
                 "SCRAPE_DETAIL_DONE",

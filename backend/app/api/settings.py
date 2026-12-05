@@ -20,6 +20,8 @@ from app.crawl_cancellation import ACTIVE_MANUAL_DETAIL_STATUSES
 from app.database import get_db
 from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.schemas.scraper_pacing import (
+    GlobalBrowserBudgetResponse,
+    GlobalBrowserBudgetUpdate,
     ScraperPacingSettingsListResponse,
     ScraperPacingSettingsResponse,
     ScraperPacingSettingsUpdate,
@@ -41,19 +43,39 @@ MAX_AI_TEST_ERROR_MESSAGE_LENGTH = 512
 DB_SESSION = Depends(get_db)
 
 
-@router.get("/scraper-pacing", response_model=ScraperPacingSettingsListResponse)
-def get_scraper_pacing_settings(db: Session = DB_SESSION):
-    service = ScraperPacingSettingsService(db)
-    rows = service.list_settings()
+def _build_scraper_pacing_list_payload(
+    db: Session,
+    service: ScraperPacingSettingsService,
+    rows: list,
+) -> dict:
     active_detail_task_count = CrawlJobRepository().count_active_manual_detail_jobs(
         db,
         statuses=ACTIVE_MANUAL_DETAIL_STATUSES,
     )
-    db.commit()
+    budget_snapshot = service.get_browser_worker_budget_snapshot()
     return {
         "items": [serialize_scraper_pacing_row(row) for row in rows],
         "active_detail_task_count": active_detail_task_count,
+        **budget_snapshot,
     }
+
+
+def _mirror_browser_budget_to_prefect_best_effort(budget: int) -> None:
+    try:
+        from app.workflows.prefect_runtime import get_prefect_orchestrator
+
+        get_prefect_orchestrator().sync_browser_worker_concurrency_limit(budget)
+    except Exception:  # noqa: BLE001
+        return
+
+
+@router.get("/scraper-pacing", response_model=ScraperPacingSettingsListResponse)
+def get_scraper_pacing_settings(db: Session = DB_SESSION):
+    service = ScraperPacingSettingsService(db)
+    rows = service.list_settings()
+    payload = _build_scraper_pacing_list_payload(db, service, rows)
+    db.commit()
+    return payload
 
 
 @router.post(
@@ -63,17 +85,44 @@ def get_scraper_pacing_settings(db: Session = DB_SESSION):
 def apply_all_polite_scraper_pacing_presets(db: Session = DB_SESSION):
     service = ScraperPacingSettingsService(db)
     rows = service.apply_polite_preset()
-    active_detail_task_count = CrawlJobRepository().count_active_manual_detail_jobs(
-        db,
-        statuses=ACTIVE_MANUAL_DETAIL_STATUSES,
-    )
     db.commit()
     for row in rows:
         db.refresh(row)
-    return {
-        "items": [serialize_scraper_pacing_row(row) for row in rows],
-        "active_detail_task_count": active_detail_task_count,
-    }
+    return _build_scraper_pacing_list_payload(db, service, rows)
+
+
+@router.post(
+    "/scraper-pacing/balanced-preset",
+    response_model=ScraperPacingSettingsListResponse,
+)
+def apply_all_balanced_scraper_pacing_presets(db: Session = DB_SESSION):
+    service = ScraperPacingSettingsService(db)
+    rows = service.apply_balanced_preset()
+    db.commit()
+    for row in rows:
+        db.refresh(row)
+    return _build_scraper_pacing_list_payload(db, service, rows)
+
+
+@router.put(
+    "/scraper-pacing/browser-budget",
+    response_model=GlobalBrowserBudgetResponse,
+)
+def update_global_browser_worker_budget(
+    request: GlobalBrowserBudgetUpdate,
+    db: Session = DB_SESSION,
+):
+    service = ScraperPacingSettingsService(db)
+    try:
+        budget = service.set_global_browser_worker_budget(
+            request.global_browser_worker_budget
+        )
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    _mirror_browser_budget_to_prefect_best_effort(budget)
+    return service.get_browser_worker_budget_snapshot()
 
 
 @router.put(
@@ -126,6 +175,25 @@ def apply_source_polite_scraper_pacing_preset(
     service = ScraperPacingSettingsService(db)
     try:
         row = service.apply_polite_preset(source_site)[0]
+        db.commit()
+        db.refresh(row)
+        return serialize_scraper_pacing_row(row)
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post(
+    "/scraper-pacing/{source_site}/balanced-preset",
+    response_model=ScraperPacingSettingsResponse,
+)
+def apply_source_balanced_scraper_pacing_preset(
+    source_site: str,
+    db: Session = DB_SESSION,
+):
+    service = ScraperPacingSettingsService(db)
+    try:
+        row = service.apply_balanced_preset(source_site)[0]
         db.commit()
         db.refresh(row)
         return serialize_scraper_pacing_row(row)
@@ -482,40 +550,30 @@ def _build_proxy_policy_summary() -> dict:
         sources = None
 
     if sources is None:
-        sources = {
-            "jobsdb": {
-                "mode": app_settings.jobsdb_proxy_mode,
-                "configured": bool(
-                    app_settings.jobsdb_proxy_url
-                    or (app_settings.jobsdb_proxy_mode != "direct" and has_gateway)
-                ),
-            },
-            "jobstreet_sg": {
-                "mode": app_settings.jobstreet_sg_proxy_mode,
-                "configured": bool(
-                    app_settings.jobstreet_sg_proxy_url
-                    or (
-                        app_settings.jobstreet_sg_proxy_mode != "direct"
-                        and has_gateway
-                    )
-                ),
-            },
-            "ctgoodjobs": {
-                "mode": app_settings.ctgoodjobs_proxy_mode,
-                "configured": bool(
-                    app_settings.ctgoodjobs_proxy_enabled or has_gateway
-                ),
-            },
-            "offertoday": {
-                "mode": app_settings.offertoday_proxy_mode,
-                "configured": bool(app_settings.offertoday_static_proxy_url),
-                "rotating_pool_forbidden": True,
-            },
-            "linkedin": {
-                "mode": app_settings.linkedin_proxy_mode,
-                "configured": bool(app_settings.linkedin_proxy_url or has_gateway),
-            },
-        }
+        from app.sources.registry import ALL_SOURCE_SPECS
+
+        sources = {}
+        for spec in ALL_SOURCE_SPECS:
+            mode = str(
+                getattr(app_settings, f"{spec.key}_proxy_mode", spec.default_proxy_mode)
+                or spec.default_proxy_mode
+            )
+            if spec.key == "offertoday":
+                configured = bool(app_settings.offertoday_static_proxy_url)
+            elif spec.key == "ctgoodjobs":
+                configured = bool(app_settings.ctgoodjobs_proxy_enabled or has_gateway)
+            else:
+                configured = bool(
+                    getattr(app_settings, f"{spec.key}_proxy_url", None)
+                    or (mode != "direct" and has_gateway)
+                )
+            entry: dict[str, object] = {
+                "mode": mode,
+                "configured": configured,
+            }
+            if spec.key == "offertoday":
+                entry["rotating_pool_forbidden"] = True
+            sources[spec.key] = entry
 
     return {
         "residential_gateway_configured": has_gateway,

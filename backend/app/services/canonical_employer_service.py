@@ -123,6 +123,8 @@ _KNOWN_AGENCY_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         "search asia",
         "jac recruitment",
         "morgan mckinley",
+        "morgan philips",
+        "morgan philips executive search",
         "hudson",
         "boyden",
         "eames consulting",

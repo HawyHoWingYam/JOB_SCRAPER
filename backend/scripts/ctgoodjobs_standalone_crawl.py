@@ -36,6 +36,9 @@ from app.crawl_control.runtime_authority import (  # noqa: E402
     load_worker_startup_input,
 )
 from app.repositories.job_repository import JobRepository  # noqa: E402
+from app.scraper.browser_worker_budget import (  # noqa: E402
+    get_browser_worker_budget_coordinator,
+)
 from app.scraper.ctgoodjobs.category_registry import CTGOODJOBS_BASE_URL  # noqa: E402
 from app.scraper.ctgoodjobs.detail_scraper import parse_detail_page  # noqa: E402
 from app.scraper.ctgoodjobs.list_scraper import category_page_url, parse_category_page  # noqa: E402
@@ -48,7 +51,6 @@ from app.scraper.isolated_worker_pool import (  # noqa: E402
     IsolatedWorkerPoolCoordinator,
     WorkerPoolStopped,
     clamp_worker_count,
-    derive_worker_profile_path,
     derive_worker_task_id,
     discover_reusable_worker_profiles,
     strip_worker_profile_suffix,
@@ -60,7 +62,12 @@ from app.scraper.manual_action import (  # noqa: E402
     build_session_recovery_manual_action,
     derive_source_browser_profile_path,
 )
-from app.search.meilisearch_service import sync_job_id_best_effort  # noqa: E402
+from app.search.meilisearch_service import (  # noqa: E402
+    BatchedMeilisearchSyncBuffer,
+    DEFAULT_BULK_MEILISEARCH_BATCH_SIZE,
+    suppress_post_commit_meilisearch_sync,
+    sync_job_id_best_effort,
+)
 from app.services.crawl_job_cancellation_service import (  # noqa: E402
     CrawlJobCancellationService,
 )
@@ -164,6 +171,9 @@ def _apply_request_payload_defaults(args, request_payload: dict[str, Any]) -> No
         request_payload.get("detail_concurrency"),
         default=1,
     )
+    args.lightweight_page_mode = bool(
+        request_payload.get("lightweight_page_mode", False)
+    )
 
 
 def _apply_listing_runtime_plan(
@@ -178,6 +188,9 @@ def _apply_listing_runtime_plan(
     args.crawl_mode = runtime_plan.crawl_mode
     args.crawl_phase = "listing"
     args.skip_existing = True
+    args.lightweight_page_mode = bool(
+        getattr(runtime_plan, "lightweight_page_mode", False)
+    )
     resume_context = getattr(runtime_plan, "resume_context", None)
     args.is_resume = resume_context is not None
     args.manual_action_browser_channel = ""
@@ -213,6 +226,9 @@ def _apply_detail_runtime_plan(
     args.detail_concurrency = clamp_worker_count(
         getattr(runtime_plan, "detail_concurrency", 1),
         default=1,
+    )
+    args.lightweight_page_mode = bool(
+        getattr(runtime_plan, "lightweight_page_mode", False)
     )
     args.manual_action_browser_channel = ""
     args.manual_action_browser_profile_path = ""
@@ -283,6 +299,7 @@ def _resolve_category(category_lookup: dict[str, Any], category_id: str):
 
 
 def _build_browser_request_payload(args) -> dict[str, Any]:
+    lightweight_page_mode = bool(getattr(args, "lightweight_page_mode", False))
     runtime_plan = getattr(args, "listing_runtime_plan", None)
     if runtime_plan is not None:
         return {
@@ -293,6 +310,7 @@ def _build_browser_request_payload(args) -> dict[str, Any]:
             "resume_strategy": str(
                 getattr(args, "resume_strategy", "") or RESUME_STRATEGY_FRESH_PROFILE
             ),
+            "lightweight_page_mode": lightweight_page_mode,
             **runtime_plan.audit_payload(),
         }
     return {
@@ -307,6 +325,7 @@ def _build_browser_request_payload(args) -> dict[str, Any]:
         "is_resume": args.is_resume,
         "resume_strategy": args.resume_strategy,
         "source_listing_crawl_job_id": args.source_listing_crawl_job_id,
+        "lightweight_page_mode": lightweight_page_mode,
     }
 
 
@@ -418,6 +437,8 @@ def _build_detail_request_payload(
     )
     if detail_concurrency > 1:
         payload["detail_concurrency"] = detail_concurrency
+    if bool(getattr(args, "lightweight_page_mode", False)):
+        payload["lightweight_page_mode"] = True
     return payload
 
 
@@ -473,33 +494,39 @@ def _validate_ctgoodjobs_storage_contract(
         )
 
 
-async def _persist_ctgoodjobs_job(*, canonical_job: dict[str, Any]):
+async def _persist_ctgoodjobs_job(
+    *,
+    canonical_job: dict[str, Any],
+    sync_meilisearch: bool = True,
+):
     db = SessionLocal()
     try:
         ingest_service = JobIngestService()
         company_repository = CompanyRepository()
         job_repository = JobRepository()
         try:
-            _validate_ctgoodjobs_storage_contract(db, canonical_job)
-            company_data = _build_ctgoodjobs_company_data(
-                ingest_service,
-                canonical_job,
-            )
-            company, _ = company_repository.upsert_company(
-                db,
-                company_data,
-                auto_commit=False,
-            )
-            job_data = ingest_service._build_job_data(canonical_job, company.id)
-            saved_job, _ = job_repository.upsert_source_job(
-                db,
-                job_data,
-                skip_existing=False,
-                auto_commit=False,
-            )
-            ingest_service.project_source_attributes(db, saved_job, canonical_job)
-            db.commit()
-            sync_job_id_best_effort(db, saved_job.id)
+            with suppress_post_commit_meilisearch_sync(db):
+                _validate_ctgoodjobs_storage_contract(db, canonical_job)
+                company_data = _build_ctgoodjobs_company_data(
+                    ingest_service,
+                    canonical_job,
+                )
+                company, _ = company_repository.upsert_company(
+                    db,
+                    company_data,
+                    auto_commit=False,
+                )
+                job_data = ingest_service._build_job_data(canonical_job, company.id)
+                saved_job, _ = job_repository.upsert_source_job(
+                    db,
+                    job_data,
+                    skip_existing=False,
+                    auto_commit=False,
+                )
+                ingest_service.project_source_attributes(db, saved_job, canonical_job)
+                db.commit()
+            if sync_meilisearch:
+                sync_job_id_best_effort(db, saved_job.id)
             return saved_job.id
         except InvalidIngestPayloadError:
             db.rollback()
@@ -580,6 +607,7 @@ def _build_ctgoodjobs_worker_scraper(
         cancellation_token=cancellation_token,
         detail_pacing_controller=detail_pacing_ctrl,
         listing_pacing_controller=listing_pacing_ctrl,
+        lightweight_page_mode=bool(getattr(args, "lightweight_page_mode", False)),
     )
 
 
@@ -835,15 +863,27 @@ async def _run_listing_phase_impl(
                     finally:
                         browser_scraper.cancellation_token = orig_token
                 else:
-                    async with _build_ctgoodjobs_worker_scraper(
-                        args,
-                        worker_index=worker_idx,
-                        override_profile_path=override_profile,
-                        cancellation_token=worker_token,
-                        crawl_runtime=crawl_runtime,
-                        include_listing_pacing=True,
-                        include_detail_pacing=False,
-                    ) as worker_scraper:
+                    if category_queue.empty() or coordinator.should_stop():
+                        return
+                    async with (
+                        get_browser_worker_budget_coordinator().acquire_slot(
+                            source_site=CTGOODJOBS_SOURCE_SITE,
+                            crawl_job_id=getattr(args, "crawl_job_id", None),
+                            worker_index=worker_idx,
+                            cancellation_token=worker_token,
+                            coordinator=coordinator,
+                            stop_waiting_if=category_queue.empty,
+                        ),
+                        _build_ctgoodjobs_worker_scraper(
+                            args,
+                            worker_index=worker_idx,
+                            override_profile_path=override_profile,
+                            cancellation_token=worker_token,
+                            crawl_runtime=crawl_runtime,
+                            include_listing_pacing=True,
+                            include_detail_pacing=False,
+                        ) as worker_scraper,
+                    ):
                         while not coordinator.should_stop():
                             try:
                                 cat_id = category_queue.get_nowait()
@@ -1223,6 +1263,9 @@ async def _run_detail_phase(
     )
 
     progress_counter = 0
+    meilisearch_sync_buffer = BatchedMeilisearchSyncBuffer(
+        batch_size=DEFAULT_BULK_MEILISEARCH_BATCH_SIZE,
+    )
 
     async def _process_one_ct_detail(
         *,
@@ -1368,7 +1411,11 @@ async def _run_detail_phase(
                     detail_job=detail_job,
                 )
                 canonical = build_ctgoodjobs_canonical_job(merged).to_dict()
-                saved_job_id = await _persist_ctgoodjobs_job(canonical_job=canonical)
+                saved_job_id = await _persist_ctgoodjobs_job(
+                    canonical_job=canonical,
+                    sync_meilisearch=False,
+                )
+                await asyncio.to_thread(meilisearch_sync_buffer.add, saved_job_id)
                 crawl_runtime.mark_detail_completed(
                     listing_ids=listing_ids,
                     detail_crawl_job_id=args.crawl_job_id,
@@ -1475,170 +1522,185 @@ async def _run_detail_phase(
         len(detail_targets.targets),
     )
 
-    if effective_detail_concurrency <= 1:
-        for index, target in enumerate(detail_targets.targets, start=1):
-            status, manual_exc, started = await _process_one_ct_detail(
-                active_scraper=browser_scraper,
-                active_token=cancellation_token,
-                index=index,
-                target=target,
-                worker_index=1,
-            )
-            if status == "manual_action" and manual_exc is not None:
-                return pause_for_manual_action(
-                    exc=manual_exc,
+    try:
+        if effective_detail_concurrency <= 1:
+            for index, target in enumerate(detail_targets.targets, start=1):
+                status, manual_exc, started = await _process_one_ct_detail(
+                    active_scraper=browser_scraper,
+                    active_token=cancellation_token,
                     index=index,
                     target=target,
-                    item_started_at=started,
+                    worker_index=1,
                 )
-    else:
-        if args.resume_strategy == RESUME_STRATEGY_REUSE_OPEN_BROWSER:
-            base_profile = (
-                getattr(args, "manual_action_browser_profile_path", "")
-                or derive_source_browser_profile_path(
-                    CTGOODJOBS_SOURCE_SITE,
-                    settings.jobsdb_headed_browser_user_data_dir,
-                )
-            )
-            live_profiles = discover_reusable_worker_profiles(
-                base_profile,
-                requested_workers=effective_detail_concurrency,
-            )
-            worker_slots: list[tuple[int, str | None]] = (
-                [(idx, prof) for idx, prof in enumerate(live_profiles, start=1)]
-                if live_profiles
-                else [(1, base_profile)]
-            )
+                if status == "manual_action" and manual_exc is not None:
+                    return pause_for_manual_action(
+                        exc=manual_exc,
+                        index=index,
+                        target=target,
+                        item_started_at=started,
+                    )
         else:
-            worker_slots = [
-                (idx, None) for idx in range(1, effective_detail_concurrency + 1)
-            ]
+            if args.resume_strategy == RESUME_STRATEGY_REUSE_OPEN_BROWSER:
+                base_profile = (
+                    getattr(args, "manual_action_browser_profile_path", "")
+                    or derive_source_browser_profile_path(
+                        CTGOODJOBS_SOURCE_SITE,
+                        settings.jobsdb_headed_browser_user_data_dir,
+                    )
+                )
+                live_profiles = discover_reusable_worker_profiles(
+                    base_profile,
+                    requested_workers=effective_detail_concurrency,
+                )
+                worker_slots: list[tuple[int, str | None]] = (
+                    [(idx, prof) for idx, prof in enumerate(live_profiles, start=1)]
+                    if live_profiles
+                    else [(1, base_profile)]
+                )
+            else:
+                worker_slots = [
+                    (idx, None) for idx in range(1, effective_detail_concurrency + 1)
+                ]
 
-        logger.info(
-            "Starting isolated CTGoodJobs detail worker pool crawl_job_id=%s workers=%s targets=%s",
-            args.crawl_job_id,
-            len(worker_slots),
-            len(detail_targets.targets),
-        )
-        coordinator = IsolatedWorkerPoolCoordinator()
-        work_queue: asyncio.Queue[tuple[int, dict[str, Any]]] = asyncio.Queue()
-        for index, target in enumerate(detail_targets.targets, start=1):
-            work_queue.put_nowait((index, target))
-
-        first_manual_pause_context: dict[str, Any] = {}
-
-        async def _ct_detail_worker(
-            worker_idx: int,
-            override_profile: str | None,
-        ) -> None:
-            if not await coordinator.wait_stagger(
-                worker_idx,
-                cancellation_token=cancellation_token,
-            ):
-                return
-            worker_token = CoordinatorCancellationToken(
-                cancellation_token,
-                coordinator,
+            logger.info(
+                "Starting isolated CTGoodJobs detail worker pool crawl_job_id=%s workers=%s targets=%s",
+                args.crawl_job_id,
+                len(worker_slots),
+                len(detail_targets.targets),
             )
-            try:
-                if worker_idx == 1:
-                    orig_token = browser_scraper.cancellation_token
-                    browser_scraper.cancellation_token = worker_token
-                    orig_pacing = browser_scraper.detail_pacing_controller
-                    if orig_pacing is not None:
-                        orig_pacing.cancellation_token = worker_token
-                    try:
-                        while not coordinator.should_stop():
-                            try:
-                                idx, tgt = work_queue.get_nowait()
-                            except asyncio.QueueEmpty:
-                                return
-                            status, manual_exc, started = await _process_one_ct_detail(
-                                active_scraper=browser_scraper,
-                                active_token=worker_token,
-                                index=idx,
-                                target=tgt,
-                                worker_index=worker_idx,
-                            )
-                            if status == "manual_action" and manual_exc is not None:
-                                if not first_manual_pause_context:
-                                    first_manual_pause_context.update(
-                                        {
-                                            "exc": manual_exc,
-                                            "index": idx,
-                                            "target": tgt,
-                                            "item_started_at": started,
-                                        }
-                                    )
-                                coordinator.signal_manual_action(manual_exc)
-                                return
-                    finally:
-                        browser_scraper.cancellation_token = orig_token
+            coordinator = IsolatedWorkerPoolCoordinator()
+            work_queue: asyncio.Queue[tuple[int, dict[str, Any]]] = asyncio.Queue()
+            for index, target in enumerate(detail_targets.targets, start=1):
+                work_queue.put_nowait((index, target))
+
+            first_manual_pause_context: dict[str, Any] = {}
+
+            async def _ct_detail_worker(
+                worker_idx: int,
+                override_profile: str | None,
+            ) -> None:
+                if not await coordinator.wait_stagger(
+                    worker_idx,
+                    cancellation_token=cancellation_token,
+                ):
+                    return
+                worker_token = CoordinatorCancellationToken(
+                    cancellation_token,
+                    coordinator,
+                )
+                try:
+                    if worker_idx == 1:
+                        orig_token = browser_scraper.cancellation_token
+                        browser_scraper.cancellation_token = worker_token
+                        orig_pacing = browser_scraper.detail_pacing_controller
                         if orig_pacing is not None:
-                            orig_pacing.cancellation_token = orig_token
-                else:
-                    async with _build_ctgoodjobs_worker_scraper(
-                        args,
-                        worker_index=worker_idx,
-                        override_profile_path=override_profile,
-                        cancellation_token=worker_token,
-                        crawl_runtime=crawl_runtime,
-                        include_listing_pacing=False,
-                        include_detail_pacing=True,
-                    ) as worker_scraper:
-                        while not coordinator.should_stop():
-                            try:
-                                idx, tgt = work_queue.get_nowait()
-                            except asyncio.QueueEmpty:
-                                return
-                            status, manual_exc, started = await _process_one_ct_detail(
-                                active_scraper=worker_scraper,
-                                active_token=worker_token,
-                                index=idx,
-                                target=tgt,
+                            orig_pacing.cancellation_token = worker_token
+                        try:
+                            while not coordinator.should_stop():
+                                try:
+                                    idx, tgt = work_queue.get_nowait()
+                                except asyncio.QueueEmpty:
+                                    return
+                                status, manual_exc, started = await _process_one_ct_detail(
+                                    active_scraper=browser_scraper,
+                                    active_token=worker_token,
+                                    index=idx,
+                                    target=tgt,
+                                    worker_index=worker_idx,
+                                )
+                                if status == "manual_action" and manual_exc is not None:
+                                    if not first_manual_pause_context:
+                                        first_manual_pause_context.update(
+                                            {
+                                                "exc": manual_exc,
+                                                "index": idx,
+                                                "target": tgt,
+                                                "item_started_at": started,
+                                            }
+                                        )
+                                    coordinator.signal_manual_action(manual_exc)
+                                    return
+                        finally:
+                            browser_scraper.cancellation_token = orig_token
+                            if orig_pacing is not None:
+                                orig_pacing.cancellation_token = orig_token
+                    else:
+                        if work_queue.empty() or coordinator.should_stop():
+                            return
+                        async with (
+                            get_browser_worker_budget_coordinator().acquire_slot(
+                                source_site=CTGOODJOBS_SOURCE_SITE,
+                                crawl_job_id=getattr(args, "crawl_job_id", None),
                                 worker_index=worker_idx,
-                            )
-                            if status == "manual_action" and manual_exc is not None:
-                                if not first_manual_pause_context:
-                                    first_manual_pause_context.update(
-                                        {
-                                            "exc": manual_exc,
-                                            "index": idx,
-                                            "target": tgt,
-                                            "item_started_at": started,
-                                        }
-                                    )
-                                coordinator.signal_manual_action(manual_exc)
-                                return
-            except WorkerPoolStopped:
-                return
-            except CrawlCancellationRequested:
-                coordinator.signal_cancel()
-                return
-            except ManualActionRequiredError as exc:
-                coordinator.signal_manual_action(exc)
-                return
-            except Exception as exc:
-                coordinator.signal_error(exc)
-                return
+                                cancellation_token=worker_token,
+                                coordinator=coordinator,
+                                stop_waiting_if=work_queue.empty,
+                            ),
+                            _build_ctgoodjobs_worker_scraper(
+                                args,
+                                worker_index=worker_idx,
+                                override_profile_path=override_profile,
+                                cancellation_token=worker_token,
+                                crawl_runtime=crawl_runtime,
+                                include_listing_pacing=False,
+                                include_detail_pacing=True,
+                            ) as worker_scraper,
+                        ):
+                            while not coordinator.should_stop():
+                                try:
+                                    idx, tgt = work_queue.get_nowait()
+                                except asyncio.QueueEmpty:
+                                    return
+                                status, manual_exc, started = await _process_one_ct_detail(
+                                    active_scraper=worker_scraper,
+                                    active_token=worker_token,
+                                    index=idx,
+                                    target=tgt,
+                                    worker_index=worker_idx,
+                                )
+                                if status == "manual_action" and manual_exc is not None:
+                                    if not first_manual_pause_context:
+                                        first_manual_pause_context.update(
+                                            {
+                                                "exc": manual_exc,
+                                                "index": idx,
+                                                "target": tgt,
+                                                "item_started_at": started,
+                                            }
+                                        )
+                                    coordinator.signal_manual_action(manual_exc)
+                                    return
+                except WorkerPoolStopped:
+                    return
+                except CrawlCancellationRequested:
+                    coordinator.signal_cancel()
+                    return
+                except ManualActionRequiredError as exc:
+                    coordinator.signal_manual_action(exc)
+                    return
+                except Exception as exc:
+                    coordinator.signal_error(exc)
+                    return
 
-        await asyncio.gather(
-            *(
-                _ct_detail_worker(idx, override_profile)
-                for idx, override_profile in worker_slots
+            await asyncio.gather(
+                *(
+                    _ct_detail_worker(idx, override_profile)
+                    for idx, override_profile in worker_slots
+                )
             )
-        )
-        if coordinator.cancelled:
-            raise CrawlCancellationRequested()
-        if first_manual_pause_context:
-            return pause_for_manual_action(**first_manual_pause_context)
-        if coordinator.first_manual_action is not None:
-            raise coordinator.first_manual_action
-        if coordinator.first_unexpected_error is not None:
-            raise coordinator.first_unexpected_error
+            if coordinator.cancelled:
+                raise CrawlCancellationRequested()
+            if first_manual_pause_context:
+                return pause_for_manual_action(**first_manual_pause_context)
+            if coordinator.first_manual_action is not None:
+                raise coordinator.first_manual_action
+            if coordinator.first_unexpected_error is not None:
+                raise coordinator.first_unexpected_error
 
-    log_detail_done("completed")
-    return counts
+        log_detail_done("completed")
+        return counts
+    finally:
+        await asyncio.to_thread(meilisearch_sync_buffer.flush)
 
 
 def _acknowledge_cancelled_best_effort(args) -> None:
@@ -1755,18 +1817,27 @@ async def main(argv: Sequence[str] | None = None) -> int:
             if args.crawl_phase in {"full", "listing"}
             else None
         )
-        async with CTGoodJobsBrowserPageScraper(
-            request_payload=_build_browser_request_payload(args),
-            browser_channel=(
-                getattr(args, "manual_action_browser_channel", "") or None
+        async with (
+            get_browser_worker_budget_coordinator().acquire_slot(
+                source_site=CTGOODJOBS_SOURCE_SITE,
+                crawl_job_id=args.crawl_job_id,
+                worker_index=1,
+                cancellation_token=args.cancellation_token,
             ),
-            user_data_dir=(
-                getattr(args, "manual_action_browser_profile_path", "") or None
-            ),
-            cancellation_token=args.cancellation_token,
-            detail_pacing_controller=detail_pacing_controller,
-            listing_pacing_controller=listing_pacing_controller,
-        ) as browser_scraper:
+            CTGoodJobsBrowserPageScraper(
+                request_payload=_build_browser_request_payload(args),
+                browser_channel=(
+                    getattr(args, "manual_action_browser_channel", "") or None
+                ),
+                user_data_dir=(
+                    getattr(args, "manual_action_browser_profile_path", "") or None
+                ),
+                cancellation_token=args.cancellation_token,
+                detail_pacing_controller=detail_pacing_controller,
+                listing_pacing_controller=listing_pacing_controller,
+                lightweight_page_mode=bool(getattr(args, "lightweight_page_mode", False)),
+            ) as browser_scraper,
+        ):
             if args.crawl_phase in {"full", "listing"}:
                 listing_summary = await _run_listing_phase(args, crawl_runtime, browser_scraper)
                 source_listing_crawl_job_id, detail_scope = _resolve_detail_scope(

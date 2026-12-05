@@ -751,3 +751,193 @@ class LinkedInSourceEvidenceAdapter:
             employment_labels=tuple(employment_labels),
             work_arrangements=tuple(work_arrangements),
         )
+
+
+_GENERIC_EMPLOYMENT_TYPES: dict[str, str | None] = {
+    "full-time": "full_time",
+    "full time": "full_time",
+    "full_time": "full_time",
+    "fulltime": "full_time",
+    "ft": "full_time",
+    "全職": "full_time",
+    "全职": "full_time",
+    "part-time": "part_time",
+    "part time": "part_time",
+    "part_time": "part_time",
+    "parttime": "part_time",
+    "pt": "part_time",
+    "兼職": "part_time",
+    "兼职": "part_time",
+    "permanent": "permanent",
+    "perm": "permanent",
+    "長工": "permanent",
+    "長期": "permanent",
+    "长期": "permanent",
+    "contract": "contract",
+    "contractor": "contract",
+    "fixed-term": "contract",
+    "fixed term": "contract",
+    "contract/temp": "contract",
+    "合約": "contract",
+    "合约": "contract",
+    "temporary": "temporary",
+    "temp": "temporary",
+    "臨時": "temporary",
+    "临时": "temporary",
+    "internship": "internship",
+    "intern": "internship",
+    "placement": "internship",
+    "實習": "internship",
+    "实习": "internship",
+    "freelance": "freelance",
+    "freelancer": "freelance",
+    "自由職業": "freelance",
+    "自由职业": "freelance",
+    "casual": "temporary",
+    "volunteer": None,
+    "other": None,
+}
+
+
+class GenericSourceEvidenceAdapter:
+    """Extracts source classifications, employment labels, and work arrangements for generic Sources."""
+
+    def __init__(self, source_site: str) -> None:
+        self.source_site = str(source_site or "").strip().lower()
+
+    def extract(
+        self,
+        payload: Mapping[str, Any],
+        *,
+        provenance: Provenance,
+    ) -> SourceJobAttributeEvidence:
+        import re
+
+        paths: list[SourceClassificationPathEvidence] = []
+        seen_ids: set[str] = set()
+
+        def _append_classification(
+            classification_id: Any,
+            native_id: Any,
+            label: Any,
+            *,
+            primary: bool = False,
+        ) -> None:
+            raw_cls_id = _normalized_text(str(classification_id or ""))
+            raw_native = _normalized_text(str(native_id or ""))
+            raw_label = _normalized_text(str(label or ""))
+            if raw_cls_id is None and raw_native is not None:
+                raw_cls_id = (
+                    raw_native
+                    if raw_native.startswith(f"{self.source_site}:")
+                    else f"{self.source_site}:{raw_native}"
+                )
+            if raw_cls_id is None:
+                return
+            if not raw_cls_id.startswith(f"{self.source_site}:"):
+                raw_cls_id = f"{self.source_site}:{raw_cls_id}"
+            if raw_native is None:
+                raw_native = raw_cls_id.split(":", 1)[1]
+            if raw_label is None:
+                raw_label = raw_native
+            if raw_cls_id in seen_ids:
+                return
+            seen_ids.add(raw_cls_id)
+            paths.append(
+                SourceClassificationPathEvidence(
+                    source_order=len(paths),
+                    nodes=(
+                        SourceClassificationNodeEvidence(
+                            source_position=0,
+                            native_depth=0,
+                            source_classification_id=raw_cls_id,
+                            native_id=raw_native,
+                            label=raw_label,
+                        ),
+                    ),
+                    source_declared_primary=primary,
+                    primary_basis="source_primary" if primary else None,
+                    provenance=provenance,
+                )
+            )
+
+        raw_cls_entries = payload.get("source_classifications")
+        if isinstance(raw_cls_entries, (list, tuple)):
+            for entry in raw_cls_entries:
+                if isinstance(entry, Mapping):
+                    _append_classification(
+                        entry.get("classification_id"),
+                        entry.get("native_id"),
+                        entry.get("label") or entry.get("name"),
+                        primary=bool(entry.get("primary")),
+                    )
+        if not paths:
+            _append_classification(
+                payload.get("source_classification_id"),
+                payload.get("source_classification_native_id"),
+                payload.get("source_classification_name"),
+                primary=False,
+            )
+
+        employment_labels: list[SourceEmploymentLabelEvidence] = []
+        raw_employment_values: list[Any] = []
+        for field_name in ("employment_types", "employment_type", "employmentType"):
+            if field_name not in payload:
+                continue
+            value = payload.get(field_name)
+            if value is None:
+                continue
+            if isinstance(value, (list, tuple)):
+                raw_employment_values.extend(value)
+            elif isinstance(value, str) and value.strip():
+                parts = [
+                    part.strip()
+                    for part in re.split(r"\s*[,/|、]\s*", value)
+                    if part.strip()
+                ]
+                raw_employment_values.extend(parts or [value])
+            else:
+                raw_employment_values.append(value)
+            break
+
+        for raw_value in raw_employment_values:
+            raw_label, malformed = _bounded_employment_text(raw_value)
+            lookup_key = None if malformed else _lookup_key(raw_label)
+            mapped_type = (
+                None if malformed else _GENERIC_EMPLOYMENT_TYPES.get(lookup_key or "")
+            )
+            employment_labels.append(
+                SourceEmploymentLabelEvidence(
+                    source_order=len(employment_labels),
+                    raw_code=None,
+                    raw_label=raw_label,
+                    normalized_lookup_key=lookup_key,
+                    mapped_type_code=mapped_type,
+                    mapping_id=(
+                        f"{self.source_site}-employment-v1:{lookup_key}"
+                        if mapped_type is not None and lookup_key is not None
+                        else None
+                    ),
+                    provenance=provenance,
+                )
+            )
+
+        work_arrangements: list[str] = []
+        for field_name in ("work_arrangements", "work_arrangement", "workplace_type"):
+            value = payload.get(field_name)
+            if isinstance(value, str):
+                normalized = _normalized_text(value)
+                if normalized and normalized not in work_arrangements:
+                    work_arrangements.append(normalized)
+            elif isinstance(value, (list, tuple)):
+                for entry in value:
+                    normalized = _normalized_text(entry)
+                    if normalized and normalized not in work_arrangements:
+                        work_arrangements.append(normalized)
+
+        return SourceJobAttributeEvidence(
+            source_site=self.source_site,
+            classification_paths=tuple(paths),
+            employment_labels=tuple(employment_labels),
+            work_arrangements=tuple(work_arrangements),
+        )

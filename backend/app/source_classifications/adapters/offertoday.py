@@ -27,6 +27,7 @@ from app.sources.offertoday.constants import (
     OFFERTODAY_LISTING_BROWSE_URL,
     OFFERTODAY_LISTING_SEARCH_URL,
     build_offertoday_listing_payload,
+    build_offertoday_trace_id,
 )
 
 
@@ -126,7 +127,11 @@ class OfferTodaySourceClassificationAdapter:
     def _fetch_live_taxonomy_payload(self) -> Mapping[str, Any]:
         response = requests.get(
             OFFERTODAY_TAXONOMY_URL,
-            headers={"Accept": "application/json", "Accept-Language": "en"},
+            headers={
+                "Accept": "application/json",
+                "Accept-Language": "en",
+                "traceid": build_offertoday_trace_id(),
+            },
             timeout=self._taxonomy_timeout_seconds,
         )
         response.raise_for_status()

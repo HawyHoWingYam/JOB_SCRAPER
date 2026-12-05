@@ -98,5 +98,6 @@ def _derive_source_company_id_from_payload(source_site: str, raw_data: dict[str,
         raw_data.get("advertiser_id")
         or raw_data.get("advertiserId")
         or advertiser_nested_id
+        or raw_data.get("source_company_id")
         or raw_data.get("company_id")
     )

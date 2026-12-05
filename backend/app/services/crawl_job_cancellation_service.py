@@ -97,6 +97,16 @@ class CrawlJobCancellationService:
                     auto_commit=False,
                 )
             db.commit()
+            try:
+                from app.scraper.browser_worker_budget import (
+                    get_browser_worker_budget_coordinator,
+                )
+
+                get_browser_worker_budget_coordinator().release_all_for_crawl_job_sync(
+                    str(crawl_job.id)
+                )
+            except Exception:  # noqa: BLE001
+                pass
             return True
         except Exception:
             db.rollback()

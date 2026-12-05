@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, Column, DateTime, Float, Integer, String
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Float, Integer, String, text
 
 from app.database import Base
 
@@ -71,6 +71,12 @@ class ScraperPacingSettings(Base):
     listing_burst_pause_seconds = Column(Float, nullable=False, default=30.0)
     listing_concurrency = Column(Integer, nullable=False, default=1)
     detail_concurrency = Column(Integer, nullable=False, default=1)
+    lightweight_page_mode = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
     updated_at = Column(
         DateTime,
         default=datetime.utcnow,

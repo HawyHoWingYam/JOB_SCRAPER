@@ -16,7 +16,11 @@ from app.job_intelligence.source_attributes import (
     SourceJobAttributes,
 )
 from app.scraper.log_events import build_scrape_log_event
-from app.search.meilisearch_service import sync_job_id_best_effort
+from app.search.meilisearch_service import (
+    BatchedMeilisearchSyncBuffer,
+    suppress_post_commit_meilisearch_sync,
+    sync_job_id_best_effort,
+)
 from app.sources.contracts import (
     build_offertoday_canonical_job,
     build_offertoday_company_data,
@@ -126,6 +130,7 @@ class OfferTodayDetailPipeline:
         max_attempts: int = 3,
         retry_delays_seconds: tuple[float, ...] = (1.0, 2.0),
         detail_pacing_controller=None,
+        meilisearch_sync_buffer: BatchedMeilisearchSyncBuffer | None = None,
     ) -> None:
         self.session_factory = session_factory
         self.crawl_runtime = crawl_runtime
@@ -138,6 +143,7 @@ class OfferTodayDetailPipeline:
             max(float(delay), 0.0) for delay in retry_delays_seconds
         )
         self.detail_pacing_controller = detail_pacing_controller
+        self.meilisearch_sync_buffer = meilisearch_sync_buffer
 
     async def process_target(
         self,
@@ -504,52 +510,56 @@ class OfferTodayDetailPipeline:
         canonical_job,
     ) -> OfferTodayDetailProcessResult:
         db = self.session_factory()
+        published_job_id = None
         try:
-            company_data = build_offertoday_company_data(canonical_job)
-            company, company_action = self.company_repository.upsert_company(
-                db,
-                company_data,
-                auto_commit=False,
-            )
-            job_data = build_offertoday_job_data(canonical_job, company.id)
-            raw_data = dict(job_data.get("raw_data") or {})
-            raw_data["canonical_job_url"] = canonical_job.source_url
-            job_data["raw_data"] = raw_data
-            published_job, job_action = self.job_repository.upsert_source_job(
-                db,
-                job_data,
-                skip_existing=False,
-                auto_commit=False,
-            )
-            if canonical_job.source_attribute_evidence is None:
-                raise ValueError(
-                    "OfferToday canonical detail has no Source Job Attribute evidence"
+            with suppress_post_commit_meilisearch_sync(db):
+                company_data = build_offertoday_company_data(canonical_job)
+                company, company_action = self.company_repository.upsert_company(
+                    db,
+                    company_data,
+                    auto_commit=False,
                 )
-            SourceJobAttributes(db).project(
-                published_job.id,
-                SourceJobAttributeEvidence.from_payload(
-                    canonical_job.source_attribute_evidence
-                ),
-            )
-            self.crawl_runtime.transition_detail_completed(
-                db,
-                listing_ids=target.listing_ids,
-                detail_crawl_job_id=detail_crawl_job_id,
-                detail_payload=detail_payload,
-                published_job_id=published_job.id,
-            )
-            self.crawl_runtime.record_detail_persisted(
-                db,
-                detail_crawl_job_id=detail_crawl_job_id,
-                source_job_id=target.identity.job_id,
-                encrypted_job_id=target.identity.encrypted_job_id,
-                encrypted_job_id_source=target.identity.encrypted_job_id_source,
-                listing_ids=target.listing_ids,
-                published_job_id=published_job.id,
-                response_identity_hash=self._response_identity_hash(target.identity),
-            )
-            db.commit()
-            sync_job_id_best_effort(db, published_job.id)
+                job_data = build_offertoday_job_data(canonical_job, company.id)
+                raw_data = dict(job_data.get("raw_data") or {})
+                raw_data["canonical_job_url"] = canonical_job.source_url
+                job_data["raw_data"] = raw_data
+                published_job, job_action = self.job_repository.upsert_source_job(
+                    db,
+                    job_data,
+                    skip_existing=False,
+                    auto_commit=False,
+                )
+                published_job_id = published_job.id
+                if canonical_job.source_attribute_evidence is None:
+                    raise ValueError(
+                        "OfferToday canonical detail has no Source Job Attribute evidence"
+                    )
+                SourceJobAttributes(db).project(
+                    published_job_id,
+                    SourceJobAttributeEvidence.from_payload(
+                        canonical_job.source_attribute_evidence
+                    ),
+                )
+                self.crawl_runtime.transition_detail_completed(
+                    db,
+                    listing_ids=target.listing_ids,
+                    detail_crawl_job_id=detail_crawl_job_id,
+                    detail_payload=detail_payload,
+                    published_job_id=published_job_id,
+                )
+                self.crawl_runtime.record_detail_persisted(
+                    db,
+                    detail_crawl_job_id=detail_crawl_job_id,
+                    source_job_id=target.identity.job_id,
+                    encrypted_job_id=target.identity.encrypted_job_id,
+                    encrypted_job_id_source=target.identity.encrypted_job_id_source,
+                    listing_ids=target.listing_ids,
+                    published_job_id=published_job_id,
+                    response_identity_hash=self._response_identity_hash(target.identity),
+                )
+                db.commit()
+            if self.meilisearch_sync_buffer is None:
+                sync_job_id_best_effort(db, published_job_id)
         except Exception as exc:
             db.rollback()
             error_message = self._persistence_failure_message(exc)
@@ -567,6 +577,9 @@ class OfferTodayDetailPipeline:
             )
         finally:
             db.close()
+
+        if self.meilisearch_sync_buffer is not None and published_job_id is not None:
+            self.meilisearch_sync_buffer.add(published_job_id)
 
         return OfferTodayDetailProcessResult(
             source_job_id=target.identity.job_id,

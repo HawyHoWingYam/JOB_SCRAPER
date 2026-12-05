@@ -79,8 +79,10 @@ def pacing_db():
 
 def test_pacing_service_concurrency_crud_validation_and_resets(pacing_db) -> None:
     service = ScraperPacingSettingsService(pacing_db)
+    from app.services.source_sites import ACTIVE_CRAWL_SOURCE_SITES
+
     rows = service.list_settings()
-    assert len(rows) == 5
+    assert len(rows) == len(ACTIVE_CRAWL_SOURCE_SITES)
     for row in rows:
         assert row.listing_concurrency == DEFAULT_WORKER_CONCURRENCY == 1
         assert row.detail_concurrency == DEFAULT_WORKER_CONCURRENCY == 1

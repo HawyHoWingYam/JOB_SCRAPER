@@ -22,10 +22,15 @@ from app.crawl_modes import normalize_source_site
 from app.database import SessionLocal
 from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.scraper.manual_action import (
+    SOURCE_BROWSER_PROFILE_DIR_NAMES,
     ManualActionRequiredError,
     derive_source_browser_profile_path,
 )
-from app.search.meilisearch_service import sync_job_id_best_effort
+from app.sources.registry import is_generic_source
+from app.search.meilisearch_service import (
+    sync_job_id_best_effort,
+    sync_job_ids_best_effort,
+)
 from app.services.crawl_job_cancellation_service import CrawlJobCancellationService
 from app.utils.time import utc_now
 from app.workflows.ingest_service import JobIngestService
@@ -148,16 +153,34 @@ def sync_meilisearch_task(
     *,
     session_factory: Any = None,
 ) -> dict[str, Any]:
-    """Sync persisted job IDs to Meilisearch best-effort."""
+    """Sync persisted job IDs to Meilisearch in a single batched upsert (ADR-0016)."""
     synced_ids: list[str] = []
     if not job_ids:
         return {"synced_count": 0, "job_ids": synced_ids}
 
+    parsed_uuids: list[UUID] = []
+    fallback_strings: list[str] = []
+    seen_uuids: set[UUID] = set()
+    for raw_id in job_ids:
+        try:
+            uid = raw_id if isinstance(raw_id, UUID) else UUID(str(raw_id))
+            if uid not in seen_uuids:
+                seen_uuids.add(uid)
+                parsed_uuids.append(uid)
+        except (TypeError, ValueError):
+            text_id = str(raw_id)
+            if text_id and text_id not in fallback_strings:
+                fallback_strings.append(text_id)
+
     db = (session_factory or SessionLocal)()
     try:
-        for job_id in job_ids:
-            if sync_job_id_best_effort(db, str(job_id)):
-                synced_ids.append(str(job_id))
+        if parsed_uuids:
+            synced_count = sync_job_ids_best_effort(db, parsed_uuids)
+            if synced_count > 0:
+                synced_ids.extend(str(uid) for uid in parsed_uuids)
+        for text_id in fallback_strings:
+            if sync_job_id_best_effort(db, text_id):
+                synced_ids.append(text_id)
     finally:
         db.close()
     return {"synced_count": len(synced_ids), "job_ids": synced_ids}
@@ -227,7 +250,7 @@ def _resolve_source_browser_defaults(
             settings.offertoday_headed_browser_channel,
             settings.offertoday_headed_browser_user_data_dir,
         )
-    if normalized in {"jobsdb", "jobstreet_sg", "ctgoodjobs", "linkedin"}:
+    if normalized in SOURCE_BROWSER_PROFILE_DIR_NAMES:
         return (
             settings.jobsdb_headed_browser_channel,
             derive_source_browser_profile_path(
@@ -683,6 +706,409 @@ def _run_linkedin_dispatch_flow(
         raise
 
 
+def _build_generic_source_metrics(result: dict[str, Any]) -> dict[str, Any]:
+    base = _build_linkedin_metrics(result)
+    metrics: dict[str, Any] = {
+        **base,
+        "listings_staged": int(result.get("listings_staged") or 0),
+        "jobs_failed": int(result.get("jobs_failed") or 0),
+        "detail_hydrated_count": int(result.get("detail_hydrated_count") or 0),
+        "detail_fetched_count": int(result.get("detail_fetched_count") or 0),
+        "meilisearch_synced": int(result.get("meilisearch_synced") or 0),
+    }
+    for key in (
+        "detail_run_completed",
+        "detail_run_failed",
+        "detail_run_manual_action_required",
+        "detail_target_rows",
+        "detail_snapshot_target_count",
+        "detail_snapshot_fetched_count",
+        "detail_snapshot_failed_count",
+        "detail_snapshot_manual_action_count",
+        "detail_snapshot_unavailable_count",
+        "detail_snapshot_remaining_count",
+        "detail_run_cap",
+        "detail_snapshot_cutoff_at",
+    ):
+        if key in result and result[key] is not None:
+            metrics[key] = result[key]
+    return metrics
+
+
+def _run_generic_source_dispatch_flow(
+    *,
+    source_site: str,
+    job_uuid: UUID,
+    resolved_plan_id: str,
+    crawl_phase: str,
+    authority: Any,
+    session_factory: Any,
+) -> dict[str, Any]:
+    """Execute any declarative generic Source via generic_source_crawl_flow (ADR-0017)."""
+    from app.services.scraper_pacing_settings_service import ScraperPacingSettingsService
+    from app.workflows.generic_source_flows import generic_source_crawl_flow
+
+    content = authority.dispatch_plan.content
+    query_targets = list(getattr(content.resolved_scope, "query_targets", ()) or ())
+    listing_settings = getattr(content, "listing_settings", None)
+    detail_settings = getattr(content, "detail_settings", None)
+    max_pages = int(getattr(listing_settings, "page_depth", None) or 3)
+    run_page_cap = (
+        int(listing_settings.run_page_cap)
+        if listing_settings is not None
+        and getattr(listing_settings, "run_page_cap", None) is not None
+        else None
+    )
+    plan_crawl_mode = str(
+        (
+            getattr(detail_settings, "crawl_mode", None)
+            if crawl_phase == "detail"
+            else getattr(listing_settings, "crawl_mode", None)
+        )
+        or "headless"
+    )
+    serialized_query_targets = [
+        target.model_dump(mode="json") if hasattr(target, "model_dump") else dict(target)
+        for target in query_targets
+    ]
+    repository = CrawlJobRepository()
+    emitter = f"prefect-{source_site}-flow"
+
+    def _cancel_check() -> bool:
+        status, _, _, _ = _load_crawl_job_state(session_factory, job_uuid)
+        return status in {"cancelling", "cancelled"}
+
+    pause_count = 0
+    try:
+        while True:
+            current_status, current_error, prior_resume_context, started_at = (
+                _load_crawl_job_state(session_factory, job_uuid)
+            )
+            if current_status in {"cancelling", "cancelled"}:
+                if current_status == "cancelling":
+                    _acknowledge_if_cancelling(
+                        session_factory,
+                        job_uuid,
+                        reason=current_error or f"Cancelled before {source_site} execution.",
+                        emitted_by=emitter,
+                    )
+                return {
+                    "status": "cancelled",
+                    "crawl_job_id": str(job_uuid),
+                    "dispatch_plan_id": resolved_plan_id,
+                    "source_site": source_site,
+                    "crawl_phase": crawl_phase,
+                }
+
+            startup_db = session_factory()
+            try:
+                startup = load_worker_startup_input(
+                    startup_db,
+                    crawl_job_id=job_uuid,
+                    default_source_site=source_site,
+                )
+            finally:
+                startup_db.close()
+
+            listing_plan = getattr(startup, "listing_runtime_plan", None)
+            detail_plan = getattr(startup, "detail_runtime_plan", None)
+            crawl_mode = str(
+                (
+                    getattr(detail_plan, "crawl_mode", None)
+                    if detail_plan is not None
+                    else getattr(listing_plan, "crawl_mode", None)
+                )
+                or plan_crawl_mode
+            )
+            resume_context = (
+                getattr(listing_plan, "resume_context", None)
+                if listing_plan is not None
+                else getattr(detail_plan, "resume_context", None)
+            )
+            lightweight_page_mode = bool(
+                getattr(listing_plan, "lightweight_page_mode", False)
+                if listing_plan is not None
+                else getattr(detail_plan, "lightweight_page_mode", False)
+            )
+            if crawl_phase == "detail":
+                pacing_payload = (
+                    getattr(detail_plan, "detail_pacing", None)
+                    if detail_plan is not None
+                    else DispatchPlanService.detail_pacing_payload(authority.dispatch_plan)
+                )
+                concurrency = (
+                    getattr(detail_plan, "detail_concurrency", 1)
+                    if detail_plan is not None
+                    else DispatchPlanService.detail_concurrency(authority.dispatch_plan)
+                )
+            else:
+                pacing_db = session_factory()
+                try:
+                    resolved_listing_pacing = ScraperPacingSettingsService(
+                        pacing_db
+                    ).resolve(source_site, phase="listing")
+                    pacing_payload = resolved_listing_pacing.to_payload()
+                    concurrency = int(resolved_listing_pacing.concurrency)
+                finally:
+                    pacing_db.close()
+
+            start_db = session_factory()
+            try:
+                start_kwargs: dict[str, Any] = {
+                    "crawl_job_id": job_uuid,
+                    "status": "running",
+                    "event_type": "crawl.started",
+                    "payload": {
+                        "crawl_job_id": str(job_uuid),
+                        "source_site": source_site,
+                        "crawl_phase": crawl_phase,
+                        "crawl_mode": crawl_mode,
+                        "dispatch_plan_id": resolved_plan_id,
+                        "status": "running",
+                        "is_resume": resume_context is not None,
+                    },
+                    "emitted_by": emitter,
+                }
+                if started_at is None:
+                    start_kwargs["started_at"] = utc_now()
+                repository.record_runtime_event(start_db, **start_kwargs)
+            finally:
+                start_db.close()
+
+            flow_fn = getattr(generic_source_crawl_flow, "fn", generic_source_crawl_flow)
+            try:
+                flow_result = asyncio.run(
+                    flow_fn(
+                        source_site=source_site,
+                        crawl_phase=crawl_phase,
+                        query_targets=serialized_query_targets,
+                        max_pages=max_pages,
+                        run_page_cap=run_page_cap,
+                        crawl_mode=crawl_mode,
+                        lightweight_page_mode=lightweight_page_mode,
+                        crawl_job_id=str(job_uuid),
+                        session_factory=session_factory,
+                        cancel_check=_cancel_check,
+                        resume_context=resume_context,
+                        pacing=pacing_payload,
+                        concurrency=concurrency,
+                        detail_runtime_plan=detail_plan,
+                    )
+                )
+            except ManualActionRequiredError as exc:
+                reason = str(exc) or "manual_action_required"
+                default_channel, default_profile = _resolve_source_browser_defaults(
+                    source_site
+                )
+                manual_action_payload = exc.to_payload(
+                    crawl_mode=crawl_mode,
+                    browser_channel=default_channel,
+                    browser_profile_path=default_profile,
+                    resume_supported=True,
+                    reuse_open_browser_supported=bool(
+                        exc.blocked_url and default_channel and default_profile
+                    ),
+                )
+                manual_db = session_factory()
+                try:
+                    repository.record_runtime_event(
+                        manual_db,
+                        crawl_job_id=job_uuid,
+                        status="manual_action_required",
+                        event_type="crawl.manual_action_required",
+                        payload={
+                            "crawl_job_id": str(job_uuid),
+                            "source_site": source_site,
+                            "crawl_phase": crawl_phase,
+                            "crawl_mode": crawl_mode,
+                            "dispatch_plan_id": resolved_plan_id,
+                            "status": "manual_action_required",
+                            "manual_action": manual_action_payload,
+                            "message": reason,
+                        },
+                        emitted_by=emitter,
+                        error_message=reason,
+                    )
+                finally:
+                    manual_db.close()
+
+                paused = _pause_for_manual_action(reason)
+                if not paused:
+                    return {
+                        "status": "paused_for_manual_action",
+                        "paused": False,
+                        "crawl_job_id": str(job_uuid),
+                        "dispatch_plan_id": resolved_plan_id,
+                        "source_site": source_site,
+                        "crawl_phase": crawl_phase,
+                        "reason": reason,
+                    }
+                resumed_status, resumed_error, resumed_context, _ = (
+                    _load_crawl_job_state(session_factory, job_uuid)
+                )
+                if resumed_status in {"cancelling", "cancelled"}:
+                    if resumed_status == "cancelling":
+                        _acknowledge_if_cancelling(
+                            session_factory,
+                            job_uuid,
+                            reason=resumed_error
+                            or "Cancelled while paused for manual action.",
+                            emitted_by=emitter,
+                        )
+                    return {
+                        "status": "cancelled",
+                        "crawl_job_id": str(job_uuid),
+                        "dispatch_plan_id": resolved_plan_id,
+                        "source_site": source_site,
+                        "crawl_phase": crawl_phase,
+                    }
+                if resumed_status in {"dispatching", "queued", "running"} or (
+                    resumed_context is not None
+                    and resumed_context != prior_resume_context
+                ):
+                    pause_count += 1
+                    if pause_count >= MAX_MANUAL_ACTION_PAUSES:
+                        return {
+                            "status": "paused_for_manual_action",
+                            "paused": True,
+                            "crawl_job_id": str(job_uuid),
+                            "dispatch_plan_id": resolved_plan_id,
+                            "source_site": source_site,
+                            "crawl_phase": crawl_phase,
+                            "reason": (
+                                f"max_manual_action_pauses_exceeded ({MAX_MANUAL_ACTION_PAUSES}): {reason}"
+                            ),
+                        }
+                    continue
+                return {
+                    "status": "paused_for_manual_action",
+                    "paused": True,
+                    "crawl_job_id": str(job_uuid),
+                    "dispatch_plan_id": resolved_plan_id,
+                    "source_site": source_site,
+                    "crawl_phase": crawl_phase,
+                    "reason": reason,
+                }
+            except Exception as exc:
+                err_status, err_reason, _, _ = _load_crawl_job_state(
+                    session_factory, job_uuid
+                )
+                if err_status in {"cancelling", "cancelled"}:
+                    if err_status == "cancelling":
+                        _acknowledge_if_cancelling(
+                            session_factory,
+                            job_uuid,
+                            reason=err_reason or str(exc) or f"Cancelled during {source_site} crawl.",
+                            emitted_by=emitter,
+                        )
+                    return {
+                        "status": "cancelled",
+                        "crawl_job_id": str(job_uuid),
+                        "dispatch_plan_id": resolved_plan_id,
+                        "source_site": source_site,
+                        "crawl_phase": crawl_phase,
+                    }
+                fail_db = session_factory()
+                try:
+                    repository.record_runtime_event(
+                        fail_db,
+                        crawl_job_id=job_uuid,
+                        status="failed",
+                        event_type="crawl.failed",
+                        payload={
+                            "crawl_job_id": str(job_uuid),
+                            "source_site": source_site,
+                            "crawl_phase": crawl_phase,
+                            "crawl_mode": crawl_mode,
+                            "dispatch_plan_id": resolved_plan_id,
+                            "status": "failed",
+                            "error": str(exc),
+                            "error_type": type(exc).__name__,
+                        },
+                        emitted_by=emitter,
+                        completed_at=utc_now(),
+                        error_message=str(exc),
+                    )
+                finally:
+                    fail_db.close()
+                raise
+
+            result_dict = flow_result if isinstance(flow_result, dict) else {}
+            result_status = str(result_dict.get("status") or "completed").strip().lower()
+            post_status, post_error, _, _ = _load_crawl_job_state(
+                session_factory, job_uuid
+            )
+            if result_status == "cancelled" or post_status in {"cancelling", "cancelled"}:
+                if post_status == "cancelling":
+                    _acknowledge_if_cancelling(
+                        session_factory,
+                        job_uuid,
+                        reason=post_error or "Cancelled by operator request.",
+                        emitted_by=emitter,
+                    )
+                return {
+                    "status": "cancelled",
+                    "crawl_job_id": str(job_uuid),
+                    "dispatch_plan_id": resolved_plan_id,
+                    "source_site": source_site,
+                    "crawl_phase": crawl_phase,
+                    "task_result": result_dict,
+                }
+
+            metrics = _build_generic_source_metrics(result_dict)
+            complete_db = session_factory()
+            try:
+                repository.record_runtime_event(
+                    complete_db,
+                    crawl_job_id=job_uuid,
+                    status="completed",
+                    event_type="crawl.completed",
+                    payload={
+                        "crawl_job_id": str(job_uuid),
+                        "source_site": source_site,
+                        "crawl_phase": crawl_phase,
+                        "crawl_mode": crawl_mode,
+                        "dispatch_plan_id": resolved_plan_id,
+                        "status": "completed",
+                        **metrics,
+                    },
+                    emitted_by=emitter,
+                    completed_at=utc_now(),
+                    error_message=None,
+                    metrics=metrics,
+                )
+            finally:
+                complete_db.close()
+
+            return {
+                "status": "completed",
+                "crawl_job_id": str(job_uuid),
+                "dispatch_plan_id": resolved_plan_id,
+                "source_site": source_site,
+                "crawl_phase": crawl_phase,
+                "task_result": result_dict,
+            }
+    except BaseException:
+        try:
+            current_status, current_error, _, _ = _load_crawl_job_state(
+                session_factory, job_uuid
+            )
+            if current_status == "cancelling":
+                _acknowledge_if_cancelling(
+                    session_factory,
+                    job_uuid,
+                    reason=current_error or f"Cancelled during {source_site} execution.",
+                    emitted_by=emitter,
+                )
+        except Exception:
+            logger.exception(
+                "Failed to acknowledge %s crawl cancellation for crawl_job_id=%s",
+                source_site,
+                job_uuid,
+            )
+        raise
+
+
 @flow(name="crawl-dispatch-flow", log_prints=True)
 def crawl_dispatch_flow(
     crawl_job_id: str,
@@ -721,6 +1147,16 @@ def crawl_dispatch_flow(
 
     if normalize_source_site(source_site) == "linkedin":
         return _run_linkedin_dispatch_flow(
+            job_uuid=job_uuid,
+            resolved_plan_id=resolved_plan_id,
+            crawl_phase=crawl_phase,
+            authority=authority,
+            session_factory=resolved_factory,
+        )
+
+    if is_generic_source(source_site):
+        return _run_generic_source_dispatch_flow(
+            source_site=normalize_source_site(source_site),
             job_uuid=job_uuid,
             resolved_plan_id=resolved_plan_id,
             crawl_phase=crawl_phase,
@@ -940,6 +1376,20 @@ def crawl_dispatch_flow(
                 job_uuid,
             )
         raise
+    finally:
+        try:
+            from app.scraper.browser_worker_budget import (
+                get_browser_worker_budget_coordinator,
+            )
+
+            get_browser_worker_budget_coordinator().release_all_for_crawl_job_sync(
+                str(job_uuid)
+            )
+        except Exception:  # noqa: BLE001
+            logger.debug(
+                "Best-effort browser budget cleanup skipped on flow exit crawl_job_id=%s",
+                job_uuid,
+            )
 
 
 @flow(name="scheduled-automation-dispatch-flow", log_prints=True)

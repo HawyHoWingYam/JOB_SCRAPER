@@ -10,12 +10,14 @@ from sqlalchemy.orm import Session
 from app.models.source_classification import SourceClassification
 from app.source_classifications.adapters import (
     CTgoodjobsSourceClassificationAdapter,
+    GenericSourceClassificationAdapter,
     JobsDBSourceClassificationAdapter,
     LinkedInSourceClassificationAdapter,
     OfferTodaySourceClassificationAdapter,
     SeekSourceClassificationAdapter,
     SourceClassificationAdapter,
 )
+from app.sources.registry import GENERIC_SOURCE_KEYS
 from app.source_classifications.domain import (
     DiscoveredCatalog,
     SUPPORTED_SOURCE_SITES,
@@ -274,12 +276,16 @@ class SourceClassificationRegistry:
 def build_source_classification_adapters() -> dict[str, SourceClassificationAdapter]:
     """Build the discovery/query adapters used by the ordinary registry."""
 
-    adapters = (
+    adapters: tuple[SourceClassificationAdapter, ...] = (
         JobsDBSourceClassificationAdapter(),
         SeekSourceClassificationAdapter(JOBSTREET_SG_CONFIG),
         CTgoodjobsSourceClassificationAdapter(),
         OfferTodaySourceClassificationAdapter(live_discovery=True),
         LinkedInSourceClassificationAdapter(),
+        *(
+            GenericSourceClassificationAdapter(source_key)
+            for source_key in GENERIC_SOURCE_KEYS
+        ),
     )
     return {adapter.source_site: adapter for adapter in adapters}
 

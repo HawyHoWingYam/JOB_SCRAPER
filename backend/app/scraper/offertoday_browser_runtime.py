@@ -12,6 +12,10 @@ from uuid import uuid4
 from app.config import settings
 from app.manual_actions.live_browser_registry import get_live_browser_registry
 from app.scraper.browser_launch import launch_persistent_context_with_fallback_async
+from app.scraper.browser_lightweight import (
+    install_async_lightweight_routes,
+    should_enable_lightweight_page_mode,
+)
 from app.scraper.browser_profile_recovery import is_profile_lock_error
 from app.scraper.manual_action import (
     ManualActionRequiredError,
@@ -31,6 +35,7 @@ from app.sources.offertoday.constants import (
     OFFERTODAY_COMMON_HEADERS,
     OFFERTODAY_LISTING_BROWSE_URL,
     OFFERTODAY_LISTING_SEARCH_URL,
+    build_offertoday_trace_id,
 )
 from app.sources.offertoday.detail_identity import (
     OfferTodayIdentityError,
@@ -110,6 +115,7 @@ class OfferTodayBrowserRuntime:
         request_timeout_ms: int | None = None,
         cancellation_token=None,
         proxy_runtime: SourceProxyRuntime | None = None,
+        lightweight_page_mode: bool = False,
     ) -> None:
         self.headed = headed
         self.auth_state_path = auth_state_path
@@ -130,6 +136,7 @@ class OfferTodayBrowserRuntime:
         if self.request_timeout_ms <= 0:
             raise ValueError("OfferToday browser request timeout must be positive")
         self.cancellation_token = cancellation_token or NoopCrawlCancellationToken()
+        self.lightweight_page_mode = bool(lightweight_page_mode)
         resolved_proxy_runtime = (
             proxy_runtime
             or get_active_source_proxy_runtime("offertoday")
@@ -474,6 +481,12 @@ class OfferTodayBrowserRuntime:
                     context_kwargs["storage_state"] = str(auth_path)
             self._context = await self._browser.new_context(**context_kwargs)
             self._context.set_default_navigation_timeout(self.navigation_timeout_ms)
+            if should_enable_lightweight_page_mode(
+                lightweight_page_mode=self.lightweight_page_mode,
+                crawl_mode="headless",
+                resume_strategy=self.resume_strategy,
+            ):
+                await install_async_lightweight_routes(self._context)
             self._page = self._context.pages[0] if self._context.pages else await self._context.new_page()
             self._owns_context = True
             self._owns_browser = True
@@ -630,6 +643,7 @@ class OfferTodayBrowserRuntime:
             raise RuntimeError("OfferToday browser runtime has not been started")
 
         headers = dict(OFFERTODAY_COMMON_HEADERS)
+        headers.setdefault("traceid", build_offertoday_trace_id())
         csrf_token = await self._read_csrf_token()
         if csrf_token:
             headers["csrf-token"] = csrf_token

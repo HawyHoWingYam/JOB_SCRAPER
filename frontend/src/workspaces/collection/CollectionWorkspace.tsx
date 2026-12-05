@@ -59,7 +59,8 @@ export function CollectionWorkspace({
         </h1>
         <p className="text-sm text-ink-secondary">
           Manage crawl schedules, live runs, keyword packs, and source pacing
-          across all five job markets.
+          across all configured job boards, ecosystems, and recruitment
+          agencies.
         </p>
       </header>
 

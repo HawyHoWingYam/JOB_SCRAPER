@@ -30,13 +30,9 @@ def test_defaults_create_independent_active_crawl_sources(db):
     service = ScraperPacingSettingsService(db)
     rows = service.list_settings()
 
-    assert [row.source_site for row in rows] == [
-        "jobsdb",
-        "ctgoodjobs",
-        "offertoday",
-        "jobstreet_sg",
-        "linkedin",
-    ]
+    from app.services.source_sites import ACTIVE_CRAWL_SOURCE_SITES
+
+    assert [row.source_site for row in rows] == list(ACTIVE_CRAWL_SOURCE_SITES)
     assert all(
         row.interval_min_seconds == DEFAULT_DETAIL_PACING.interval_min_seconds
         and row.interval_max_seconds == DEFAULT_DETAIL_PACING.interval_max_seconds

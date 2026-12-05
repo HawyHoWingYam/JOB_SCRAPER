@@ -6,6 +6,7 @@ import {
   CalendarClock,
   ChevronRight,
   Edit3,
+  Layers,
   Loader2,
   Pause,
   Play,
@@ -29,21 +30,26 @@ import {
   TechnicalDetails,
 } from '@/components/ui';
 import {
+  groupSources,
+  useSourceCatalog,
+} from '@/lib/sourceCatalog';
+import {
   AutomationSheet,
   type AutomationSheetTarget,
 } from './AutomationSheet';
+import { MultiSourceLaunchDialog } from './MultiSourceLaunchDialog';
 import {
-  ACTIVE_SOURCES,
   extractErrorInfo,
   formatDateTime,
   formatSourceLabel,
   formatStatusLabel,
   getStatusBadgeVariant,
-  type ActiveSourceSite,
+  toSourceMetadata,
   type AutomationDeleteReviewGrant,
   type AutomationRow,
   type BoardAction,
   type BoardAttentionItem,
+  type DynamicSourceSite,
 } from './types';
 import {
   useAutomationLifecycleMutation,
@@ -68,10 +74,14 @@ function hasEnabledAction(
 }
 
 export function AutomationsPanel({ onInspectRun }: AutomationsPanelProps) {
+  const sourceCatalog = useSourceCatalog();
   const [selectedSource, setSelectedSource] =
-    React.useState<ActiveSourceSite>('jobsdb');
+    React.useState<DynamicSourceSite>('jobsdb');
+  const [activeGroup, setActiveGroup] = React.useState<string>('boards');
   const [sheetTarget, setSheetTarget] =
     React.useState<AutomationSheetTarget | null>(null);
+  const [multiSourceLaunchOpen, setMultiSourceLaunchOpen] =
+    React.useState(false);
   const [archivedOpen, setArchivedOpen] = React.useState(false);
   const [deleteDialogRow, setDeleteDialogRow] =
     React.useState<AutomationRow | null>(null);
@@ -103,6 +113,22 @@ export function AutomationsPanel({ onInspectRun }: AutomationsPanelProps) {
     }
     return map;
   }, [board?.source_summaries]);
+
+  const allSources = React.useMemo(
+    () => sourceCatalog.sources.map(toSourceMetadata),
+    [sourceCatalog.sources],
+  );
+
+  const groupedSources = React.useMemo(
+    () => groupSources(allSources, sourceCatalog),
+    [allSources, sourceCatalog],
+  );
+
+  const visibleSources = React.useMemo(() => {
+    if (activeGroup === 'all') return allSources;
+    const match = groupedSources.find((group) => group.key === activeGroup);
+    return match ? match.items : allSources;
+  }, [activeGroup, allSources, groupedSources]);
 
   const handleLifecycle = async (
     automationId: string,
@@ -245,14 +271,119 @@ export function AutomationsPanel({ onInspectRun }: AutomationsPanelProps) {
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Source Selector & Primary Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {/* Source Group Filter & Primary Controls */}
+      <div className="flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="group"
+            aria-label="Source Groups"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            <button
+              type="button"
+              aria-pressed={activeGroup === 'all'}
+              onClick={() => setActiveGroup('all')}
+              className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors ${
+                activeGroup === 'all'
+                  ? 'border-brand/50 bg-brand/15 text-ink-primary'
+                  : 'border-border-subtle bg-surface-0 text-ink-secondary hover:border-border-strong hover:text-ink-primary'
+              }`}
+            >
+              <span>All</span>
+              <span className="text-[11px] text-ink-muted">
+                {allSources.length}
+              </span>
+            </button>
+            {groupedSources.map((group) => {
+              const isActiveGroup = activeGroup === group.key;
+              const groupAttention = group.items.reduce(
+                (acc, src) =>
+                  acc + (summaryBySource.get(src.value)?.attention_count ?? 0),
+                0,
+              );
+              const groupActiveRuns = group.items.reduce(
+                (acc, src) =>
+                  acc + (summaryBySource.get(src.value)?.active_run_count ?? 0),
+                0,
+              );
+              return (
+                <button
+                  key={group.key}
+                  type="button"
+                  aria-pressed={isActiveGroup}
+                  onClick={() => setActiveGroup(group.key)}
+                  className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors ${
+                    isActiveGroup
+                      ? 'border-brand/50 bg-brand/15 text-ink-primary'
+                      : 'border-border-subtle bg-surface-0 text-ink-secondary hover:border-border-strong hover:text-ink-primary'
+                  }`}
+                >
+                  <span>{group.label}</span>
+                  <span className="text-[11px] text-ink-muted">
+                    {group.items.length}
+                  </span>
+                  {groupAttention > 0 && (
+                    <Badge variant="warning">{groupAttention}</Badge>
+                  )}
+                  {groupAttention === 0 && groupActiveRuns > 0 && (
+                    <Badge variant="default">{groupActiveRuns}</Badge>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setMultiSourceLaunchOpen(true)}
+            >
+              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+              Multi-Source Launch
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() =>
+                setSheetTarget({ kind: 'one_off', sourceSite: selectedSource })
+              }
+            >
+              <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              Run Once
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() =>
+                setSheetTarget({ kind: 'create', sourceSite: selectedSource })
+              }
+            >
+              <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+              New Schedule
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label="Refresh automations"
+              onClick={() => void boardQuery.refetch()}
+              disabled={boardQuery.isFetching}
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${boardQuery.isFetching ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+            </Button>
+          </div>
+        </div>
+
+        {/* Compact Scrollable Source Selector Grid */}
         <div
           role="group"
           aria-label="Collection Sources"
-          className="flex flex-wrap items-center gap-1.5"
+          className="flex max-h-36 flex-wrap items-center gap-1.5 overflow-y-auto rounded-lg border border-border-subtle bg-surface-0/40 p-2"
         >
-          {ACTIVE_SOURCES.map((source) => {
+          {visibleSources.map((source) => {
             const summary = summaryBySource.get(source.value);
             const active = selectedSource === source.value;
             return (
@@ -261,14 +392,14 @@ export function AutomationsPanel({ onInspectRun }: AutomationsPanelProps) {
                 type="button"
                 aria-pressed={active}
                 onClick={() => setSelectedSource(source.value)}
-                className={`inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-sm font-medium transition-colors ${
+                className={`inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
                   active
                     ? 'border-brand/50 bg-brand/15 text-ink-primary'
                     : 'border-border-subtle bg-surface-1 text-ink-secondary hover:border-border-strong hover:text-ink-primary'
                 }`}
               >
                 <span>{source.label}</span>
-                <span className="text-[11px] text-ink-muted">
+                <span className="text-[10px] text-ink-muted">
                   {source.market}
                 </span>
                 {summary && summary.attention_count > 0 && (
@@ -282,41 +413,6 @@ export function AutomationsPanel({ onInspectRun }: AutomationsPanelProps) {
               </button>
             );
           })}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() =>
-              setSheetTarget({ kind: 'one_off', sourceSite: selectedSource })
-            }
-          >
-            <Play className="h-3.5 w-3.5" aria-hidden="true" />
-            Run Once
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={() =>
-              setSheetTarget({ kind: 'create', sourceSite: selectedSource })
-            }
-          >
-            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-            New Schedule
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="Refresh automations"
-            onClick={() => void boardQuery.refetch()}
-            disabled={boardQuery.isFetching}
-          >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${boardQuery.isFetching ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-          </Button>
         </div>
       </div>
 
@@ -355,7 +451,10 @@ export function AutomationsPanel({ onInspectRun }: AutomationsPanelProps) {
       {boardQuery.isLoading && !board ? (
         <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-surface-1 p-6 text-sm text-ink-secondary">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-          <span>Loading {formatSourceLabel(selectedSource)} automations…</span>
+          <span>
+            Loading {formatSourceLabel(selectedSource, sourceCatalog)}{' '}
+            automations…
+          </span>
         </div>
       ) : (
         <>
@@ -392,7 +491,7 @@ export function AutomationsPanel({ onInspectRun }: AutomationsPanelProps) {
                           {formatStatusLabel(item.kind)}
                         </Badge>
                         <Badge variant="secondary">
-                          {formatSourceLabel(item.source_site)}
+                          {formatSourceLabel(item.source_site, sourceCatalog)}
                         </Badge>
                       </div>
                       <p className="mt-1 text-xs text-ink-secondary">
@@ -450,7 +549,8 @@ export function AutomationsPanel({ onInspectRun }: AutomationsPanelProps) {
 
             {(board?.active_runs.length ?? 0) === 0 ? (
               <div className="rounded-lg border border-border-subtle bg-surface-1 px-4 py-5 text-sm text-ink-secondary">
-                No active runs for {formatSourceLabel(selectedSource)}.
+                No active runs for{' '}
+                {formatSourceLabel(selectedSource, sourceCatalog)}.
               </div>
             ) : (
               <div className="grid gap-2.5 sm:grid-cols-2">
@@ -554,7 +654,7 @@ export function AutomationsPanel({ onInspectRun }: AutomationsPanelProps) {
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border-subtle bg-surface-1 px-4 py-5 text-sm text-ink-secondary">
                 <span>
                   No schedules configured for{' '}
-                  {formatSourceLabel(selectedSource)} yet.
+                  {formatSourceLabel(selectedSource, sourceCatalog)} yet.
                 </span>
                 <Button
                   size="sm"
@@ -812,6 +912,13 @@ export function AutomationsPanel({ onInspectRun }: AutomationsPanelProps) {
         target={sheetTarget}
         onClose={() => setSheetTarget(null)}
         onDispatched={onInspectRun}
+      />
+
+      {/* Multi-Source Launch Dialog */}
+      <MultiSourceLaunchDialog
+        open={multiSourceLaunchOpen}
+        onOpenChange={setMultiSourceLaunchOpen}
+        onInspectRun={onInspectRun}
       />
 
       {/* Permanent Delete Confirmation Dialog */}
