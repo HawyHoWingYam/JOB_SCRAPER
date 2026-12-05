@@ -99,7 +99,7 @@ _CPJOBS_EMPLOYMENT_TOKENS = {
     "permanent",
 }
 _CPJOBS_DATE_RE = re.compile(
-    r"(?:\bago\b|\btoday\b|\byesterday\b|\d{4}-\d{2}-\d{2}|\d+\s*(?:day|hr|hour|wk|week|mo|month)s?)",
+    r"(?:\bago\b|\btoday\b|\byesterday\b|\bpublished\b|\bposted\b|\d{4}-\d{2}-\d{2}|\b\d{1,2}/\d{1,2}/\d{2,4}\b|\d+\s*(?:day|hr|hour|wk|week|mo|month)s?)",
     re.IGNORECASE,
 )
 

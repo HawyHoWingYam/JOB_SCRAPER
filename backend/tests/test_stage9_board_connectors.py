@@ -371,9 +371,9 @@ async def test_cpjobs_connector_listing_detail_and_waf() -> None:
           <p>Pacific Digital Bank</p>
           <p><span>Quarry Bay</span></p>
           <div>
+            <span>Published 5/12/2026</span>
             <span>Information Technology</span>
             <span>Full Time</span>
-            <span>2 days ago</span>
           </div>
         </div>
       </a>
@@ -409,6 +409,8 @@ async def test_cpjobs_connector_listing_detail_and_waf() -> None:
     assert parsed_page.cards[0].location == "Kowloon City"
     assert parsed_page.cards[0].employment_type == "Full Time"
     assert parsed_page.cards[0].posted_date == "1 day ago"
+    assert parsed_page.cards[1].posted_date == "Published 5/12/2026"
+    assert parsed_page.cards[1].source_industry_label == "Information Technology"
 
     parsed_detail = parse_cpjobs_detail_html(
         detail_html,
@@ -866,6 +868,8 @@ async def test_wantedly_hk_connector_next_data_detail_graph_and_waf() -> None:
     assert parsed_page.cards[0].source_job_id == "1115482"
     assert parsed_page.cards[0].company_name == "Loftwork Asia HK"
     assert parsed_page.cards[0].work_arrangement == "Remote"
+    assert parsed_page.cards[0].source_industry_label is None
+    assert parsed_page.cards[0].raw_data["occupation_name"] == "Project Manager"
 
     parsed_detail = parse_wantedly_detail_html(
         detail_html,
@@ -873,6 +877,7 @@ async def test_wantedly_hk_connector_next_data_detail_graph_and_waf() -> None:
         fallback_card=parsed_page.cards[0].to_listing_payload(),
     )
     assert parsed_detail.company_name == "Loftwork Asia HK"
+    assert parsed_detail.source_industry_label is None
     assert parsed_detail.title == "Cross-border Tech Product Director (Hong Kong & Tokyo)"
     assert "Lead Hong Kong and APAC creative tech collaborations" in (parsed_detail.description or "")
 

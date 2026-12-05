@@ -184,7 +184,6 @@ def parse_wantedly_listing_html(
                         source_classification_id=classification_id,
                         source_classification_name=classification_name,
                         work_arrangement=_extract_wantedly_work_arrangement(post),
-                        source_industry_label=clean_text(post.get("occupationName")),
                         raw_data={
                             "occupation_name": clean_text(post.get("occupationName")),
                             "total_entries_count": post.get("totalEntriesCount"),
@@ -353,8 +352,7 @@ def parse_wantedly_detail_html(
             source_classification_name=clean_text(card.get("source_classification_name")),
             work_arrangement=detail.work_arrangement or clean_text(card.get("work_arrangement")),
             source_industry_label=(
-                clean_text(resolved_posting.get("occupationalCategory"))
-                or detail.source_industry_label
+                detail.source_industry_label
                 or clean_text(card.get("source_industry_label"))
             ),
             raw_data={**dict(card), **detail.raw_data},
