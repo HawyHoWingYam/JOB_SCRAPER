@@ -1,6 +1,6 @@
 """Add global_browser_worker_budget, lightweight_page_mode, and browser_worker_slot_leases.
 
-Revision ID: 0009_browser_budget_and_lightweight_mode
+Revision ID: 0009_browser_budget_lightweight
 Revises: 0008_worker_concurrency
 Create Date: 2026-12-05 11:42:00.000000
 """
@@ -10,7 +10,7 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import context, op
 
-revision = "0009_browser_budget_and_lightweight_mode"
+revision = "0009_browser_budget_lightweight"
 down_revision = "0008_worker_concurrency"
 branch_labels = None
 depends_on = None
