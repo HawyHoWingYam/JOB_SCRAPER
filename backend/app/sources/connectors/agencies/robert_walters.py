@@ -46,7 +46,10 @@ _PERIMETERX_MARKERS = (
     '"appid":"px',
 )
 
-_JOB_ID_FROM_URL_RE = re.compile(r"[-_/](\d{5,})(?:\.html)?/?(?:[?#].*)?$", re.IGNORECASE)
+_JOB_ID_FROM_URL_RE = re.compile(
+    r"(?:/(\d{5,})-[^/?#]+(?:\.html)?|[-_/](\d{5,})(?:\.html)?/?)(?:[?#].*)?$",
+    re.IGNORECASE,
+)
 _REF_RE = re.compile(
     r"(?:job\s*ref(?:erence)?|ref(?:erence)?)\s*[:#]?\s*([A-Z0-9][A-Z0-9/_-]{3,})",
     re.IGNORECASE,
@@ -59,20 +62,20 @@ _PAGE_PARAM_RE = re.compile(r"[?&]page=(\d+)")
 _COUNT_RE = re.compile(r"([\d,]+)\s+jobs?", re.IGNORECASE)
 
 ROBERT_WALTERS_CATEGORIES: tuple[tuple[str, str, str], ...] = (
-    ("accounting_finance", "Accounting & Finance", "/accounting-and-finance/jobs.html"),
+    ("accounting_finance", "Accounting & Finance", "/expertise/accounting-and-finance/jobs.html"),
     (
         "banking_financial_services",
         "Banking & Financial Services",
-        "/banking-and-financial-services/jobs.html",
+        "/jobs.html?q=&specialization=banking-financial-services",
     ),
-    ("technology", "Technology & Transformation", "/technology/jobs.html"),
-    ("legal_compliance", "Legal & Compliance", "/legal/jobs.html"),
-    ("human_resources", "Human Resources", "/human-resources/jobs.html"),
-    ("sales_marketing", "Sales & Marketing", "/sales-and-marketing/jobs.html"),
+    ("technology", "Technology & Transformation", "/jobs.html?q=&specialization=tech-transformation"),
+    ("legal_compliance", "Legal & Compliance", "/jobs.html?q=&specialization=legal"),
+    ("human_resources", "Human Resources", "/jobs.html?q=&specialization=human-resources"),
+    ("sales_marketing", "Sales & Marketing", "/jobs.html?q=&specialization=sales-marketing"),
     (
         "supply_chain_procurement",
         "Supply Chain & Procurement",
-        "/supply-chain-and-procurement/jobs.html",
+        "/jobs.html?q=&specialization=supply-chain-procurement",
     ),
 )
 
@@ -98,13 +101,21 @@ def _detect_perimeterx_block(
 
 def _extract_rw_job_id(url: str, node: Any = None) -> str | None:
     if node is not None:
-        for attr in ("data-job-id", "data-jobid", "data-reference", "data-id"):
+        for attr in ("data-job-id", "data-jobid", "data-advert-id", "data-advertid", "data-reference", "data-id"):
             val = clean_text(node.get(attr))
             if val:
                 return val
+        advert_input = node.select_one(
+            "input[data-advert-id], input[data-advertid], input[name='advertId']"
+        )
+        if advert_input is not None:
+            for attr in ("data-advert-id", "data-advertid", "value", "id"):
+                val = clean_text(advert_input.get(attr))
+                if val and val.isdigit():
+                    return val
     match = _JOB_ID_FROM_URL_RE.search(url or "")
     if match:
-        return match.group(1)
+        return match.group(1) or match.group(2)
     return None
 
 
@@ -160,6 +171,10 @@ def _has_next_page(soup: BeautifulSoup, *, page: int, total_count: int | None, c
         rel = anchor.get("rel") or []
         classes = " ".join(anchor.get("class") or []).lower()
         if "next" in rel or ("next" in classes and href and not href.startswith("#")):
+            return True
+    for item in soup.select(".searchResults-pagination-item"):
+        text = clean_text(item.get_text(" ", strip=True))
+        if text and text.isdigit() and int(text) > page:
             return True
     if total_count is not None and card_count > 0:
         return (page * PAGE_SIZE_HINT) < total_count
@@ -272,14 +287,17 @@ class RobertWaltersHKConnector(RecruitmentAgencyConnector):
         cards: list[ListingCard] = []
         seen_ids: set[str] = set()
 
-        # 1. Prefer DOM job cards when present.
+        # 1. Prefer DOM job cards when present (AEM `.search-result` + legacy selectors).
         card_nodes = soup.select(
-            "article.job-card, div.job-card, li.job-card, "
+            "div.search-result, article.job-card, div.job-card, li.job-card, "
             ".search-results__item, .rw-job-card, [data-job-id]"
         )
         for node in card_nodes:
             link = (
-                node.select_one("h2 a[href], h3 a[href], a.job-card__title[href], a.job-title[href]")
+                node.select_one(
+                    ".search-result-title h3 a[href], .search-result-title a[href], "
+                    "h2 a[href], h3 a[href], a.job-card__title[href], a.job-title[href]"
+                )
                 or node.select_one('a[href*="/jobs/"], a[href*="/job/"]')
             )
             if link is None:
@@ -298,6 +316,16 @@ class RobertWaltersHKConnector(RecruitmentAgencyConnector):
                 continue
             seen_ids.add(source_job_id)
 
+            # Extract AEM `.result-attrib` label/value pairs if present.
+            attrib_map: dict[str, str] = {}
+            for attrib in node.select(".result-attrib"):
+                lbl_el = attrib.select_one(".attribute-label")
+                val_el = attrib.select_one(".attribute-value")
+                lbl = (clean_text(lbl_el.get_text(" ", strip=True)) or "").rstrip(":").lower() if lbl_el else ""
+                val = clean_text(val_el.get_text(" ", strip=True)) if val_el else None
+                if lbl and val:
+                    attrib_map[lbl] = val
+
             loc_el = node.select_one(
                 ".job-card__location, .job-location, [class*='location']"
             )
@@ -311,15 +339,26 @@ class RobertWaltersHKConnector(RecruitmentAgencyConnector):
                 "time, .job-card__date, .job-date, [class*='posted']"
             )
             desc_el = node.select_one(
-                ".job-card__summary, .job-card__description, .job-summary, p"
+                ".search-result-description, .job-card__summary, .job-card__description, .job-summary, p:not(.result-attrib)"
             )
             ref_el = node.select_one("[class*='reference'], [class*='job-ref']")
 
-            location = clean_text(loc_el.get_text(" ", strip=True)) if loc_el else "Hong Kong"
-            salary_range = clean_text(sal_el.get_text(" ", strip=True)) if sal_el else None
-            employment_type = clean_text(type_el.get_text(" ", strip=True)) if type_el else None
-            posted_date = None
-            if date_el is not None:
+            location = (
+                attrib_map.get("location")
+                or (clean_text(loc_el.get_text(" ", strip=True)) if loc_el else None)
+                or "Hong Kong"
+            )
+            salary_range = (
+                attrib_map.get("salary")
+                or (clean_text(sal_el.get_text(" ", strip=True)) if sal_el else None)
+            )
+            employment_type = (
+                attrib_map.get("contract type")
+                or attrib_map.get("job type")
+                or (clean_text(type_el.get_text(" ", strip=True)) if type_el else None)
+            )
+            posted_date = attrib_map.get("date posted")
+            if not posted_date and date_el is not None:
                 posted_date = clean_text(date_el.get("datetime") or date_el.get_text(" ", strip=True))
             snippet = clean_text(desc_el.get_text(" ", strip=True)) if desc_el else None
             ref_text = clean_text(ref_el.get_text(" ", strip=True)) if ref_el else None
@@ -598,7 +637,7 @@ class RobertWaltersHKConnector(RecruitmentAgencyConnector):
             client,
             url,
             browser_runner=browser_runner,
-            wait_selector="article.job-card, div.job-card, .search-results__item, [data-job-id]",
+            wait_selector="div.search-result, article.job-card, div.job-card, .search-results__item, [data-job-id]",
         )
         return self.parse_listing_html(
             html,

@@ -873,9 +873,9 @@ async def test_robert_half_listing_pagination_and_aem_detail() -> None:
 async def test_robert_walters_browser_listing_and_detail() -> None:
     runner = _FakeBrowserRunner(
         {
-            "https://www.robertwalters.com.hk/technology/jobs.html": _FakeBrowserFetchResult(
+            "https://www.robertwalters.com.hk/jobs.html?q=&specialization=tech-transformation": _FakeBrowserFetchResult(
                 html=ROBERT_WALTERS_LISTING_HTML,
-                final_url="https://www.robertwalters.com.hk/technology/jobs.html",
+                final_url="https://www.robertwalters.com.hk/jobs.html?q=&specialization=tech-transformation",
             ),
             "https://www.robertwalters.com.hk/technology/jobs/head-of-engineering-901234.html": _FakeBrowserFetchResult(
                 html=ROBERT_WALTERS_DETAIL_HTML,
@@ -993,9 +993,9 @@ async def test_robert_walters_raises_source_blocked_on_perimeterx_403_json() -> 
 async def test_robert_walters_raises_source_blocked_on_browser_perimeterx_challenge() -> None:
     runner = _FakeBrowserRunner(
         {
-            "https://www.robertwalters.com.hk/technology/jobs.html": _FakeBrowserFetchResult(
+            "https://www.robertwalters.com.hk/jobs.html?q=&specialization=tech-transformation": _FakeBrowserFetchResult(
                 html=PERIMETERX_200_HTML,
-                final_url="https://www.robertwalters.com.hk/technology/jobs.html",
+                final_url="https://www.robertwalters.com.hk/jobs.html?q=&specialization=tech-transformation",
                 status_code=200,
             )
         }
@@ -1011,6 +1011,42 @@ async def test_robert_walters_raises_source_blocked_on_browser_perimeterx_challe
             )
         assert exc_info.value.source_site == "robert_walters"
         assert exc_info.value.classification == "waf_challenge"
+
+
+def test_robert_walters_live_aem_search_result_cards_and_pagination() -> None:
+    aem_html = """<!doctype html><html><body>
+      <div class="search-result">
+        <div class="search-result-title">
+          <h3><a href="https://www.robertwalters.com.hk/accountingfinance/jobs/financialaccounting/1923924-accountant.html">Accountant | MNC</a></h3>
+        </div>
+        <input data-advert-id="1923924" name="advertId" type="hidden"/>
+        <div class="search-result-attributes">
+          <p class="result-attrib"><span class="attribute-label">Salary:</span><span class="attribute-value">HKD30,000 - HKD35,000 per month</span></p>
+          <p class="result-attrib"><span class="attribute-label">Location:</span><span class="attribute-value">Central and Western District</span></p>
+          <p class="result-attrib"><span class="attribute-label">Date Posted:</span><span class="attribute-value">4 December 2026</span></p>
+        </div>
+        <div class="search-result-description">Reputable MNC seeking an Accountant.</div>
+      </div>
+      <ul class="searchResults-pagination-list">
+        <li class="searchResults-pagination-item is-active">1</li>
+        <li class="searchResults-pagination-item">2</li>
+      </ul>
+    </body></html>"""
+    connector = RobertWaltersHKConnector()
+    res = connector.parse_listing_html(
+        aem_html,
+        classification_native_id="accounting_finance",
+        classification_label="Accounting & Finance",
+        page=1,
+    )
+    assert len(res.cards) == 1
+    assert res.has_more is True
+    assert res.cards[0].source_job_id == "1923924"
+    assert res.cards[0].salary_range == "HKD30,000 - HKD35,000 per month"
+    assert res.cards[0].location == "Central and Western District"
+    assert res.cards[0].posted_date == "4 December 2026"
+    assert res.cards[0].company_name == "Robert Walters"
+    assert res.cards[0].source_industry_label is None
 
 
 @pytest.mark.asyncio

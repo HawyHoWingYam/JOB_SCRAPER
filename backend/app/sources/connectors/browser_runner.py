@@ -237,8 +237,19 @@ class GenericBrowserSourceRunner:
         return self._temp_dir.name
 
     @staticmethod
-    def _normalize_compare_url(raw_url: str) -> str:
-        return str(raw_url or "").split("#", 1)[0].rstrip("/").lower()
+    def _urls_match_for_reuse(target_url: str, existing_url: str) -> bool:
+        from urllib.parse import urlsplit
+
+        t = urlsplit(str(target_url or "").strip())
+        e = urlsplit(str(existing_url or "").strip())
+        if not t.netloc or t.netloc.lower() != e.netloc.lower():
+            return False
+        t_path = t.path.rstrip("/").lower()
+        e_path = e.path.rstrip("/").lower()
+        if t_path == e_path and t.query == e.query:
+            return True
+        # Handle canonical redirects like /accounting-and-finance/jobs.html -> /expertise/accounting-and-finance/jobs.html
+        return bool(t_path and not t.query and e_path.endswith(t_path))
 
     async def fetch_page(
         self,
@@ -254,9 +265,8 @@ class GenericBrowserSourceRunner:
         # already-verified open tab on the exact target URL so we don't trigger a fresh
         # WAF re-challenge or disturb the user's open window.
         if self._attached_over_cdp:
-            target_norm = self._normalize_compare_url(url)
             for existing_page in list(getattr(self._context, "pages", ()) or ()):
-                if self._normalize_compare_url(getattr(existing_page, "url", "")) != target_norm:
+                if not self._urls_match_for_reuse(url, getattr(existing_page, "url", "")):
                     continue
                 try:
                     if wait_selector:
