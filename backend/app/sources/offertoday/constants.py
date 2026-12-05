@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import secrets
+import string
 from typing import Any
 
 from app.sources.offertoday.listing_contract import (
@@ -11,6 +13,7 @@ from app.sources.offertoday.listing_contract import (
 )
 
 OFFERTODAY_BASE_URL = "https://www.offertoday.com"
+_TRACE_ID_ALPHABET = string.ascii_letters + string.digits
 
 # Two listing endpoints:
 # search/list — production search contract omits rcdType and carries the response cursor
@@ -24,6 +27,11 @@ OFFERTODAY_COMMON_HEADERS: dict[str, str] = {
     "accept": "application/json, text/plain, */*",
     "content-type": "application/json;charset=UTF-8",
 }
+
+
+def build_offertoday_trace_id() -> str:
+    """Generate a per-request OfferToday frontend correlation traceid header."""
+    return "F-" + "".join(secrets.choice(_TRACE_ID_ALPHABET) for _ in range(22))
 
 
 def _validate_offertoday_rcd_type(rcd_type: Any) -> None:

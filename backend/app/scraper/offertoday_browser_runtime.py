@@ -35,6 +35,7 @@ from app.sources.offertoday.constants import (
     OFFERTODAY_COMMON_HEADERS,
     OFFERTODAY_LISTING_BROWSE_URL,
     OFFERTODAY_LISTING_SEARCH_URL,
+    build_offertoday_trace_id,
 )
 from app.sources.offertoday.detail_identity import (
     OfferTodayIdentityError,
@@ -642,6 +643,7 @@ class OfferTodayBrowserRuntime:
             raise RuntimeError("OfferToday browser runtime has not been started")
 
         headers = dict(OFFERTODAY_COMMON_HEADERS)
+        headers.setdefault("traceid", build_offertoday_trace_id())
         csrf_token = await self._read_csrf_token()
         if csrf_token:
             headers["csrf-token"] = csrf_token
