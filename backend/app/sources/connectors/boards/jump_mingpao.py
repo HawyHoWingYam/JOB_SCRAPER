@@ -39,6 +39,10 @@ JUMP_HK_CATEGORIES: tuple[tuple[str, str, str | None], ...] = (
     ("government_public", "Government & Public Sector", "Officer"),
 )
 
+_JUMP_SEGMENT_CODE_RE = re.compile(
+    r"/job/detail/Jobs/\d+/([A-Za-z0-9_-]{3,40})(?:/|$|\?)",
+    re.IGNORECASE,
+)
 _JUMP_DETAIL_HREF_RE = re.compile(
     r"(?:/job/detail/Jobs/|/job/detail/|jobid=|id=)(\d+)",
     re.IGNORECASE,
@@ -49,6 +53,9 @@ _JUMP_SALARY_RE = re.compile(r"(?:HK\$|\$|HKD)\s*[\d,]+", re.IGNORECASE)
 
 
 def extract_jump_job_id(href: str) -> str:
+    seg_match = _JUMP_SEGMENT_CODE_RE.search(href or "")
+    if seg_match:
+        return seg_match.group(1)
     match = _JUMP_DETAIL_HREF_RE.search(href or "")
     if match:
         return match.group(1)

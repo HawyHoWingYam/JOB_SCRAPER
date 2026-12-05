@@ -947,6 +947,22 @@ async def test_jump_mingpao_browser_connector_and_cloudflare_block() -> None:
     assert parsed_page.cards[0].source_job_id == "987654"
     assert parsed_page.cards[0].company_name == "Hong Kong Youth Association"
 
+    # Real JUMP URLs carry a channel number before the alphanumeric job code
+    from app.sources.connectors.boards.jump_mingpao import extract_jump_job_id
+
+    assert (
+        extract_jump_job_id(
+            "https://jump.mingpao.com/job/detail/Jobs/2/HS26100181/Wardens-for-Student-Boarding-House"
+        )
+        == "HS26100181"
+    )
+    assert (
+        extract_jump_job_id(
+            "https://jump.mingpao.com/job/detail/Jobs/2/ED26100999/Teacher"
+        )
+        == "ED26100999"
+    )
+
     parsed_detail = parse_jump_mingpao_detail_html(
         detail_html,
         source_url=parsed_page.cards[0].source_url,
