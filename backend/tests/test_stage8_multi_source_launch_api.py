@@ -379,8 +379,10 @@ def test_backlog_summary_reports_pending_counts_conflicts_budget_and_defaults(
     assert payload["active_browser_workers"] == 1
     assert payload["queued_browser_workers"] == 1
 
+    from app.services.source_sites import ACTIVE_CRAWL_SOURCE_SITES
+
     by_source = {row["source_site"]: row for row in payload["sources"]}
-    assert set(by_source) == {"jobsdb", "ctgoodjobs", "offertoday", "jobstreet_sg", "linkedin"}
+    assert set(by_source) == set(ACTIVE_CRAWL_SOURCE_SITES)
 
     assert by_source["jobsdb"]["pending_detail_count"] == 2
     assert by_source["jobsdb"]["has_active_detail_conflict"] is True
@@ -607,7 +609,7 @@ def test_preview_validates_request_constraints(multi_source_client: TestClient):
 
     unknown_source = multi_source_client.post(
         "/api/dispatch-plans/multi-source/preview",
-        json={"phase": "detail", "sources": [{"source_site": "indeed"}]},
+        json={"phase": "detail", "sources": [{"source_site": "unknown_board"}]},
     )
     assert unknown_source.status_code == 422
 

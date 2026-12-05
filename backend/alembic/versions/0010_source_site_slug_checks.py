@@ -52,8 +52,15 @@ def _has_check_constraint(table_name: str, constraint_name: str) -> bool:
     )
 
 
+def _is_offline_mode() -> bool:
+    try:
+        return bool(context.is_offline_mode())
+    except AttributeError:
+        return False
+
+
 def upgrade() -> None:
-    if context.is_offline_mode():
+    if _is_offline_mode():
         for table_name, constraint_name in _TARGET_CONSTRAINTS:
             op.execute(
                 sa.text(
@@ -88,7 +95,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    if context.is_offline_mode():
+    if _is_offline_mode():
         for table_name, constraint_name in _TARGET_CONSTRAINTS:
             op.execute(
                 sa.text(

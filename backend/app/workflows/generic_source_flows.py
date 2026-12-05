@@ -344,13 +344,25 @@ def _ingest_generic_detail(
             )
             db.commit()
 
-        job_id = result.get("job_id")
+        result_dict = (
+            dict(result)
+            if isinstance(result, Mapping)
+            else {
+                "action": getattr(result, "action", None),
+                "job_id": (
+                    str(getattr(result, "job_id", ""))
+                    if getattr(result, "job_id", None) is not None
+                    else None
+                ),
+            }
+        )
+        job_id = result_dict.get("job_id")
         if sync_buffer is not None and job_id:
             try:
                 sync_buffer.add(UUID(str(job_id)))
             except ValueError:
                 pass
-        return result
+        return result_dict
     except Exception:
         db.rollback()
         raise
@@ -633,9 +645,7 @@ async def generic_source_crawl_flow(
         stalled_targets: list[str] = []
         global_seen_ids: set[str] = set()
         page_budget_lock = asyncio.Lock()
-        coordinator = IsolatedWorkerPoolCoordinator(
-            worker_count=effective_concurrency,
-        )
+        coordinator = IsolatedWorkerPoolCoordinator()
         queue: asyncio.Queue[tuple[int, dict[str, Any]]] = asyncio.Queue()
         for idx, target in enumerate(targets):
             queue.put_nowait((idx, target))
@@ -700,17 +710,18 @@ async def generic_source_crawl_flow(
                                         browser_runner=browser_cm,
                                     )
                                 except SourceBlockedError as exc:
-                                    first_block_error = _build_manual_action_from_block(
-                                        source_site=resolved_source,
-                                        stage="listing",
-                                        exc=exc,
-                                        resume_context={
-                                            "target_index": target_idx,
-                                            "page": page_num,
-                                            "classification_id": target.get("classification_id"),
-                                        },
+                                    coordinator.signal_manual_action(
+                                        _build_manual_action_from_block(
+                                            source_site=resolved_source,
+                                            stage="listing",
+                                            exc=exc,
+                                            resume_context={
+                                                "target_index": target_idx,
+                                                "page": page_num,
+                                                "classification_id": target.get("classification_id"),
+                                            },
+                                        )
                                     )
-                                    coordinator.request_stop()
                                     return
 
                                 new_in_page = 0
@@ -769,8 +780,8 @@ async def generic_source_crawl_flow(
         worker_count = min(effective_concurrency, max(1, len(targets)))
         await asyncio.gather(*(_listing_worker(i + 1) for i in range(worker_count)))
 
-        if first_block_error is not None:
-            raise first_block_error
+        if coordinator.first_manual_action is not None:
+            raise coordinator.first_manual_action
 
         return {
             "status": "cancelled" if _is_cancelled(cancel_check) else "completed",
@@ -810,7 +821,7 @@ async def generic_source_crawl_flow(
     hydrated_count = 0
     fetched_count = 0
 
-    coordinator = IsolatedWorkerPoolCoordinator(worker_count=effective_concurrency)
+    coordinator = IsolatedWorkerPoolCoordinator()
     detail_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
     for item in backlog_items:
         detail_queue.put_nowait(item)
@@ -891,16 +902,17 @@ async def generic_source_crawl_flow(
                                     status="manual_action_required",
                                     error_message=str(exc),
                                 )
-                                first_detail_block = _build_manual_action_from_block(
-                                    source_site=resolved_source,
-                                    stage="detail",
-                                    exc=exc,
-                                    resume_context={
-                                        "listing_id": listing_id,
-                                        "source_job_id": item["source_job_id"],
-                                    },
+                                coordinator.signal_manual_action(
+                                    _build_manual_action_from_block(
+                                        source_site=resolved_source,
+                                        stage="detail",
+                                        exc=exc,
+                                        resume_context={
+                                            "listing_id": listing_id,
+                                            "source_job_id": item["source_job_id"],
+                                        },
+                                    )
                                 )
-                                coordinator.request_stop()
                                 return
 
                         outcome = await asyncio.to_thread(
@@ -974,8 +986,8 @@ async def generic_source_crawl_flow(
         },
     )
 
-    if first_detail_block is not None:
-        raise first_detail_block
+    if coordinator.first_manual_action is not None:
+        raise coordinator.first_manual_action
 
     return {
         "status": "cancelled" if _is_cancelled(cancel_check) else "completed",

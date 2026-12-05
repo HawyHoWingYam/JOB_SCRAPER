@@ -444,7 +444,7 @@ def stage5_db():
 
 
 def test_centralized_registry_crawl_modes_urls_and_source_identity():
-    assert ACTIVE_CRAWL_SOURCE_SITES == (
+    assert ACTIVE_CRAWL_SOURCE_SITES[:5] == (
         "jobsdb",
         "ctgoodjobs",
         "offertoday",
@@ -1212,7 +1212,8 @@ async def test_proxy_policy_summary_redacts_credentials_and_tracks_leases():
         now=clock(),
     )
 
-    assert tuple(summary.keys()) == (
+    assert tuple(summary.keys()) == ACTIVE_CRAWL_SOURCE_SITES
+    assert tuple(summary.keys())[:5] == (
         "jobsdb",
         "ctgoodjobs",
         "offertoday",

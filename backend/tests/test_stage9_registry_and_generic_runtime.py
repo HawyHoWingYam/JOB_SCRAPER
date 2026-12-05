@@ -1,0 +1,594 @@
+"""Tests for Stage 9 declarative SourceSpec registry, Alembic 0010, and generic runtime."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Mapping
+from io import StringIO
+import re
+from typing import Any
+from uuid import uuid4
+
+from alembic import command
+from alembic.config import Config
+import httpx
+import pytest
+from sqlalchemy import (
+    CheckConstraint,
+    Column,
+    MetaData,
+    String,
+    Table,
+    create_engine,
+    inspect as sa_inspect,
+    text,
+)
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.crawl_control.contracts import (
+    GenericSourceQueryTargetParametersV1,
+    QueryTargetSnapshotV1,
+)
+from app.crawl_modes import get_supported_crawl_modes
+from app.database import Base
+from app.job_intelligence.foundation import Provenance
+from app.job_intelligence.source_attributes import EMPLOYMENT_TYPE_SEEDS
+from app.job_intelligence.source_attributes.adapters import GenericSourceEvidenceAdapter
+from app.models.canonical_employer import CanonicalEmployer
+from app.models.crawl_job import CrawlJob
+from app.models.crawl_job_listing import CrawlJobListing
+from app.models.job import Job
+from app.models.source_job_attributes import EmploymentType
+from app.scraper.manual_action import (
+    SOURCE_BROWSER_PROFILE_DIR_NAMES,
+    ManualActionRequiredError,
+    derive_source_browser_profile_path,
+)
+from app.services.canonical_employer_service import (
+    CanonicalEmployerService,
+    detect_agency_kind,
+)
+from app.services.scraper_pacing_settings_service import (
+    BROWSER_BACKED_SOURCES,
+    HTTP_ONLY_SOURCES,
+    is_browser_backed_source,
+)
+from app.services.source_sites import (
+    ACTIVE_CRAWL_SOURCE_SITES,
+    SUPPORTED_SOURCE_SITES,
+    build_source_groups,
+    build_source_sites,
+    is_supported_source_site,
+)
+from app.source_classifications.adapters.generic import GenericSourceClassificationAdapter
+from app.sources.connectors.agency_base import RecruitmentAgencyConnector
+from app.sources.connectors.base import (
+    BaseSourceConnector,
+    ConnectorCategory,
+    JobDetailData,
+    ListingCard,
+    ListingPageResult,
+    SourceBlockedError,
+    detect_waf_or_block,
+    extract_json_ld_job_postings,
+)
+from app.sources.contracts import (
+    build_generic_canonical_job,
+    build_generic_company_data,
+)
+from app.sources.registry import (
+    ALL_SOURCE_SPECS,
+    GENERIC_SOURCE_KEYS,
+    LEGACY_SOURCE_KEYS,
+    get_source_spec,
+)
+from app.utils.job_urls import build_job_url
+from app.utils.time import utc_now
+from app.workflows.generic_source_flows import generic_source_crawl_flow
+
+
+@pytest.fixture()
+def stage9_session_factory():
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    sqlite_safe_tables = [
+        table
+        for table in Base.metadata.sorted_tables
+        if not any(
+            "~" in str(getattr(c, "sqltext", ""))
+            for c in table.constraints
+        )
+    ]
+    Base.metadata.create_all(bind=engine, tables=sqlite_safe_tables)
+    factory = sessionmaker(bind=engine, autocommit=False, autoflush=False)
+    db = factory()
+    try:
+        for code, label, sort_order in EMPLOYMENT_TYPE_SEEDS:
+            db.add(EmploymentType(code=code, label=label, sort_order=sort_order))
+        db.commit()
+    finally:
+        db.close()
+    try:
+        yield factory
+    finally:
+        engine.dispose()
+
+
+def test_declarative_source_spec_registry_invariants():
+    assert len(LEGACY_SOURCE_KEYS) == 5
+    assert len(GENERIC_SOURCE_KEYS) == 25
+    assert len(ALL_SOURCE_SPECS) == 30
+    assert len(SUPPORTED_SOURCE_SITES) == 30
+    assert ACTIVE_CRAWL_SOURCE_SITES == SUPPORTED_SOURCE_SITES
+
+    slug_re = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
+    seen_keys: set[str] = set()
+    for spec in ALL_SOURCE_SPECS:
+        assert slug_re.match(spec.key), f"Invalid slug: {spec.key}"
+        assert spec.key not in seen_keys
+        seen_keys.add(spec.key)
+        assert is_supported_source_site(spec.key)
+        if spec.is_agency:
+            assert spec.canonical_agency_name
+            assert detect_agency_kind(spec.canonical_agency_name) == "agency"
+
+    # 4 legacy browser + 4 new WAF browser = 8 browser-backed; 22 HTTP-only
+    assert BROWSER_BACKED_SOURCES == frozenset(
+        {
+            "jobsdb",
+            "ctgoodjobs",
+            "offertoday",
+            "jobstreet_sg",
+            "cyberport",
+            "jump_mingpao",
+            "wellfound",
+            "robert_walters",
+        }
+    )
+    assert len(HTTP_ONLY_SOURCES) == 22
+    assert not is_browser_backed_source("indeed_hk")
+    assert not is_browser_backed_source("hkstp")
+    assert not is_browser_backed_source("michael_page")
+    assert is_browser_backed_source("robert_walters")
+    assert is_browser_backed_source("wellfound")
+
+    # Crawl modes & browser profiles
+    assert get_supported_crawl_modes("hkstp") == ("headless",)
+    assert get_supported_crawl_modes("robert_walters") == ("headless", "headed")
+    assert "robert_walters" in SOURCE_BROWSER_PROFILE_DIR_NAMES
+    assert (
+        derive_source_browser_profile_path("robert_walters", "/tmp/profiles/jobsdb-browser-profile")
+        == "/tmp/profiles/robert-walters-browser-profile"
+    )
+
+    # Capabilities metadata
+    sites_payload = build_source_sites()
+    assert len(sites_payload) == 30
+    assert sites_payload["hkstp"]["group"] == "ecosystems"
+    assert sites_payload["hkstp"]["payload_hydrates_detail"] is True
+    assert sites_payload["hkstp"]["is_browser_backed"] is False
+    assert sites_payload["michael_page"]["group"] == "agencies"
+    assert sites_payload["michael_page"]["is_agency"] is True
+    assert sites_payload["michael_page"]["canonical_agency_name"] == "Michael Page"
+    assert [g["key"] for g in build_source_groups()] == ["boards", "ecosystems", "agencies"]
+
+    # Query-string URL builder preserves `=`
+    assert build_job_url("indeed_hk", "indeed_hk:abc123") == "https://hk.indeed.com/viewjob?jk=abc123"
+    assert build_job_url("michael_page", "michael_page:999") == "https://www.michaelpage.com.hk/job-detail/999"
+
+
+def test_alembic_0010_offline_sql_and_online_sqlite_roundtrip():
+    cfg = Config("alembic.ini")
+    buf = StringIO()
+    cfg.attributes["configure_logger"] = False
+    cfg.attributes["database_url"] = "postgresql://admin:dev_password@localhost:5432/jobsdb"
+    cfg.attributes["output_buffer"] = buf
+    command.upgrade(cfg, "0009_browser_budget_lightweight:0010_source_site_slug_checks", sql=True)
+    ddl = buf.getvalue()
+    assert "source_site ~ '^[a-z][a-z0-9_]{1,31}$'" in ddl
+    for constraint_name in (
+        "ck_crawl_dispatch_plans_source_site",
+        "ck_source_classification_source",
+        "ck_job_source_attribute_projection_source",
+        "ck_job_source_classification_path_source",
+        "ck_job_source_employment_label_source",
+    ):
+        assert constraint_name in ddl
+
+    # Verify online SQLite upgrade allows new generic source slugs cleanly
+    engine = create_engine("sqlite:///:memory:")
+    meta = MetaData()
+    Table(
+        "source_classifications",
+        meta,
+        Column("id", String(64), primary_key=True),
+        Column("source_site", String(32), nullable=False),
+        CheckConstraint(
+            "source_site IN ('jobsdb', 'ctgoodjobs', 'offertoday', 'jobstreet_sg', 'linkedin')",
+            name="ck_source_classification_source",
+        ),
+    )
+    meta.create_all(engine)
+
+    with engine.begin() as conn:
+        from alembic.runtime.migration import MigrationContext
+        from alembic.operations import Operations
+        import importlib.util
+        from pathlib import Path
+
+        mig_path = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "0010_source_site_slug_checks.py"
+        spec = importlib.util.spec_from_file_location("mig_0010", mig_path)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        ctx = MigrationContext.configure(conn)
+        with Operations.context(ctx):
+            mod.upgrade()
+
+        conn.execute(
+            text("INSERT INTO source_classifications (id, source_site) VALUES ('1', 'michael_page')")
+        )
+        checks = sa_inspect(conn).get_check_constraints("source_classifications")
+        assert any(ck.get("name") == "ck_source_classification_source" for ck in checks)
+
+
+def test_generic_query_target_contract_and_evidence_adapter():
+    params = GenericSourceQueryTargetParametersV1(
+        native_id="technology",
+        query_kind="category",
+        url_path="/jobs/technology",
+        country_code="HK",
+    )
+    from app.source_classifications.domain import SourceQueryTarget
+
+    target = SourceQueryTarget(
+        adapter="michael_page.catalog",
+        classification_id="michael_page:technology",
+        payload=params.model_dump(mode="json"),
+    )
+    snap = QueryTargetSnapshotV1.from_source_target(target)
+    assert snap.adapter == "michael_page.catalog"
+    assert snap.classification_id == "michael_page:technology"
+
+    evidence = GenericSourceEvidenceAdapter("hkstp").extract(
+        {
+            "source_classification_id": "hkstp:ai_data",
+            "source_classification_name": "AI & Data",
+            "employment_type": "Full-Time / Permanent, 合約",
+            "work_arrangement": "Hybrid",
+        },
+        provenance=Provenance(
+            method="source_parser",
+            source_site="hkstp",
+            mapping_id="hkstp-generic-v1",
+            evidence_refs=({"kind": "hkstp_job_posting"},),
+            captured_at=utc_now(),
+        ),
+    )
+    assert len(evidence.classification_paths) == 1
+    assert evidence.classification_paths[0].nodes[0].source_classification_id == "hkstp:ai_data"
+    mapped_codes = [item.mapped_type_code for item in evidence.employment_labels]
+    assert mapped_codes == ["full_time", "permanent", "contract"]
+    assert evidence.work_arrangements == ("Hybrid",)
+
+
+def test_waf_detection_and_json_ld_extraction():
+    blocked = detect_waf_or_block(
+        source_site="robert_walters",
+        status_code=403,
+        url="https://www.robertwalters.com.hk/jobs.html",
+        body="<html><title>Access to this page has been denied</title></html>",
+    )
+    assert isinstance(blocked, SourceBlockedError)
+    assert blocked.classification == "access_denied"
+
+    html = """
+    <html><head>
+    <script type="application/ld+json">
+    {"@context":"https://schema.org","@type":"JobPosting","title":"Quant Developer",
+     "description":"<p>Build low-latency trading engines.</p>",
+     "hiringOrganization":{"@type":"Organization","name":"Alpha Fund"},
+     "baseSalary":{"@type":"MonetaryAmount","currency":"HKD","value":{"minValue":70000,"maxValue":90000,"unitText":"MONTH"}},
+     "employmentType":"FULL_TIME","datePosted":"2026-12-01"}
+    </script></head></html>
+    """
+    postings = extract_json_ld_job_postings(html)
+    assert len(postings) == 1
+    assert postings[0]["title"] == "Quant Developer"
+
+
+class _FakeFeedHydratedConnector(BaseSourceConnector):
+    source_site = "hkstp"
+    payload_hydrates_detail = True
+
+    def __init__(self) -> None:
+        self.detail_fetch_calls = 0
+
+    def categories(self) -> tuple[ConnectorCategory, ...]:
+        return (ConnectorCategory(native_id="all", label="All HKSTP Jobs", query_kind="feed"),)
+
+    async def fetch_listing_page(
+        self,
+        client: httpx.AsyncClient,
+        target: Mapping[str, Any],
+        page: int,
+        *,
+        browser_runner: Any = None,
+    ) -> ListingPageResult:
+        del client, target, browser_runner
+        if page > 1:
+            return ListingPageResult(cards=[], has_more=False)
+        return ListingPageResult(
+            cards=[
+                ListingCard(
+                    source_job_id="HKSTP-001",
+                    source_url="https://www.hkstp.org/jobs/HKSTP-001",
+                    title="AI Research Engineer",
+                    company_name="Science Park Robotics Limited",
+                    location="Sha Tin, Hong Kong",
+                    salary_range="HK$45,000 - HK$60,000 per month",
+                    employment_type="Full Time",
+                    posted_date="2026-12-01",
+                    description="Develop computer vision and robotics navigation algorithms in HKSTP.",
+                    source_classification_id="hkstp:all",
+                    source_classification_name="All HKSTP Jobs",
+                    has_full_detail=True,
+                )
+            ],
+            has_more=False,
+        )
+
+    async def fetch_job_detail(
+        self,
+        client: httpx.AsyncClient,
+        card: Mapping[str, Any],
+        *,
+        browser_runner: Any = None,
+    ) -> JobDetailData:
+        self.detail_fetch_calls += 1
+        raise AssertionError("Feed-hydrated source should not call fetch_job_detail")
+
+
+class _FakeAgencyConnector(RecruitmentAgencyConnector):
+    source_site = "michael_page"
+    canonical_agency_name = "Michael Page"
+
+    def categories(self) -> tuple[ConnectorCategory, ...]:
+        return (ConnectorCategory(native_id="technology", label="Technology"),)
+
+    async def fetch_listing_page(
+        self,
+        client: httpx.AsyncClient,
+        target: Mapping[str, Any],
+        page: int,
+        *,
+        browser_runner: Any = None,
+    ) -> ListingPageResult:
+        del client, target, browser_runner
+        if page > 1:
+            return ListingPageResult(cards=[], has_more=False)
+        return ListingPageResult(
+            cards=[
+                self.build_agency_card(
+                    source_job_id="MP-777",
+                    source_url="https://www.michaelpage.com.hk/job-detail/mp-777",
+                    title="VP Platform Engineering",
+                    location="Central, Hong Kong",
+                    salary_range="HK$85,000 - HK$110,000 per month",
+                    employment_type="Permanent",
+                    classification_native_id="technology",
+                    classification_label="Technology",
+                    job_ref="JN-122026-777",
+                    consultant_name="Alex Chan",
+                )
+            ],
+            has_more=False,
+        )
+
+    async def fetch_job_detail(
+        self,
+        client: httpx.AsyncClient,
+        card: Mapping[str, Any],
+        *,
+        browser_runner: Any = None,
+    ) -> JobDetailData:
+        del client, browser_runner
+        return self.build_agency_detail(
+            source_job_id=str(card["source_job_id"]),
+            source_url=str(card["source_url"]),
+            title=str(card["title"]),
+            description="Lead cloud infrastructure engineering for a Tier-1 bank client in Hong Kong.",
+            location="Central, Hong Kong",
+            salary_range="HK$85,000 - HK$110,000 per month",
+            employment_type="Permanent",
+            classification_id="michael_page:technology",
+            classification_label="Technology",
+            job_ref="JN-122026-777",
+            consultant_name="Alex Chan",
+        )
+
+
+class _BlockedConnector(BaseSourceConnector):
+    source_site = "robert_walters"
+
+    def categories(self) -> tuple[ConnectorCategory, ...]:
+        return (ConnectorCategory(native_id="all", label="All Jobs"),)
+
+    async def fetch_listing_page(
+        self,
+        client: httpx.AsyncClient,
+        target: Mapping[str, Any],
+        page: int,
+        *,
+        browser_runner: Any = None,
+    ) -> ListingPageResult:
+        del client, target, page, browser_runner
+        raise SourceBlockedError(
+            "Cloudflare Turnstile challenge encountered",
+            source_site=self.source_site,
+            classification="waf_challenge",
+            blocked_url="https://www.robertwalters.com.hk/jobs.html",
+            http_status=403,
+        )
+
+
+def test_generic_flow_listing_and_feed_hydrated_detail(stage9_session_factory):
+    connector = _FakeFeedHydratedConnector()
+    adapter = GenericSourceClassificationAdapter("hkstp", connector_factory=lambda: connector)
+    catalog = adapter.discover()
+    assert len(catalog.nodes) == 1
+    targets = adapter.compile(catalog.nodes[0])
+    assert targets[0].adapter == "hkstp.catalog"
+
+    db = stage9_session_factory()
+    crawl_job = CrawlJob(
+        id=uuid4(),
+        source_site="hkstp",
+        request_payload={"crawl_phase": "listing"},
+        status="running",
+        trigger_type="manual",
+    )
+    db.add(crawl_job)
+    db.commit()
+    crawl_job_id = str(crawl_job.id)
+    db.close()
+
+    listing_result = asyncio.run(
+        generic_source_crawl_flow.fn(
+            source_site="hkstp",
+            crawl_phase="listing",
+            query_targets=[{"parameters": targets[0].payload, "classification_id": targets[0].classification_id}],
+            max_pages=2,
+            crawl_job_id=crawl_job_id,
+            session_factory=stage9_session_factory,
+            connector=connector,
+            sync_meilisearch=False,
+            enable_pacing=False,
+        )
+    )
+    assert listing_result["status"] == "completed"
+    assert listing_result["listings_staged"] == 1
+
+    detail_result = asyncio.run(
+        generic_source_crawl_flow.fn(
+            source_site="hkstp",
+            crawl_phase="detail",
+            crawl_job_id=crawl_job_id,
+            session_factory=stage9_session_factory,
+            connector=connector,
+            sync_meilisearch=False,
+            enable_pacing=False,
+        )
+    )
+    assert detail_result["status"] == "completed"
+    assert detail_result["jobs_created"] == 1
+    assert detail_result["detail_hydrated_count"] == 1
+    assert detail_result["detail_fetched_count"] == 0
+    assert connector.detail_fetch_calls == 0
+
+    db = stage9_session_factory()
+    try:
+        job = db.query(Job).filter(Job.source_site == "hkstp").one()
+        assert job.title == "AI Research Engineer"
+        assert job.country_code == "HK"
+        assert job.salary_min == 45000
+        assert job.salary_max == 60000
+        assert job.effective_salary_currency == "HKD"
+        listing = db.query(CrawlJobListing).filter(CrawlJobListing.source_site == "hkstp").one()
+        assert listing.detail_status == "completed"
+    finally:
+        db.close()
+
+
+def test_generic_flow_agency_adr0012_attribution_and_manual_action_block(stage9_session_factory):
+    connector = _FakeAgencyConnector()
+    db = stage9_session_factory()
+    crawl_job = CrawlJob(
+        id=uuid4(),
+        source_site="michael_page",
+        request_payload={"crawl_phase": "listing"},
+        status="running",
+        trigger_type="manual",
+    )
+    db.add(crawl_job)
+    db.commit()
+    crawl_job_id = str(crawl_job.id)
+    db.close()
+
+    asyncio.run(
+        generic_source_crawl_flow.fn(
+            source_site="michael_page",
+            crawl_phase="listing",
+            max_pages=1,
+            crawl_job_id=crawl_job_id,
+            session_factory=stage9_session_factory,
+            connector=connector,
+            sync_meilisearch=False,
+            enable_pacing=False,
+        )
+    )
+    detail_result = asyncio.run(
+        generic_source_crawl_flow.fn(
+            source_site="michael_page",
+            crawl_phase="detail",
+            crawl_job_id=crawl_job_id,
+            session_factory=stage9_session_factory,
+            connector=connector,
+            sync_meilisearch=False,
+            enable_pacing=False,
+        )
+    )
+    assert detail_result["jobs_created"] == 1
+
+    db = stage9_session_factory()
+    try:
+        job = db.query(Job).filter(Job.source_site == "michael_page").one()
+        assert job.company.name == "Michael Page"
+        assert job.company.source_company_id == "agency"
+        assert job.company.industry is None
+        employer = db.get(CanonicalEmployer, job.company.canonical_employer_id)
+        assert employer is not None
+        assert employer.employer_kind == "agency"
+        assert job.raw_data["job_ref"] == "JN-122026-777"
+        assert job.raw_data["consultant_name"] == "Alex Chan"
+        assert CanonicalEmployerService(db).detect_kind("Morgan Philips Hong Kong") == "agency"
+    finally:
+        db.close()
+
+    # Verify canonical builder never leaks client industry for agency specs
+    canonical = build_generic_canonical_job(
+        "hays",
+        {
+            "source_job_id": "123",
+            "title": "DevOps Engineer",
+            "company_name": "Wrong Client Name",
+            "source_industry_label": "Financial Services",
+        },
+    )
+    company_data = build_generic_company_data(canonical)
+    assert company_data["name"] == "Hays"
+    assert company_data["source_company_id"] == "agency"
+    assert company_data["industry"] is None
+
+    # Verify WAF challenge translates to ManualActionRequiredError cleanly
+    blocked_connector = _BlockedConnector()
+    spec = get_source_spec("robert_walters")
+    assert spec is not None and spec.is_browser_backed
+    with pytest.raises(ManualActionRequiredError) as exc_info:
+        asyncio.run(
+            generic_source_crawl_flow.fn(
+                source_site="hkstp",  # use HTTP transport to avoid spawning real Playwright in unit test
+                crawl_phase="listing",
+                max_pages=1,
+                session_factory=stage9_session_factory,
+                connector=blocked_connector,
+                sync_meilisearch=False,
+                enable_pacing=False,
+            )
+        )
+    assert exc_info.value.classification == "waf_challenge"
+    assert "robertwalters.com.hk" in (exc_info.value.blocked_url or "")

@@ -811,7 +811,9 @@ def test_settings_api_browser_budget_lightweight_mode_and_dual_presets(
     assert body["global_browser_worker_budget"] == DEFAULT_GLOBAL_BROWSER_WORKER_BUDGET == 6
     assert body["active_browser_workers"] == 0
     assert body["queued_browser_workers"] == 0
-    assert len(body["items"]) == 5
+    from app.services.source_sites import ACTIVE_CRAWL_SOURCE_SITES
+
+    assert len(body["items"]) == len(ACTIVE_CRAWL_SOURCE_SITES)
     for row in body["items"]:
         assert row["lightweight_page_mode"] is False
 

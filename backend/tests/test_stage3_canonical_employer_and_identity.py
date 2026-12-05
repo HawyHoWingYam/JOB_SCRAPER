@@ -598,20 +598,17 @@ def test_cross_source_duplicate_folding_is_non_destructive_and_country_scoped():
 
 
 def test_centralized_source_registry_urls_contracts_and_widened_orm_constraints(stage3_db):
-    assert SUPPORTED_SOURCE_SITES == (
+    legacy_sources = (
         "jobsdb",
         "ctgoodjobs",
         "offertoday",
         "jobstreet_sg",
         "linkedin",
     )
-    assert ACTIVE_CRAWL_SOURCE_SITES == (
-        "jobsdb",
-        "ctgoodjobs",
-        "offertoday",
-        "jobstreet_sg",
-        "linkedin",
-    )
+    assert SUPPORTED_SOURCE_SITES[:5] == legacy_sources
+    assert ACTIVE_CRAWL_SOURCE_SITES[:5] == legacy_sources
+    assert set(legacy_sources).issubset(SUPPORTED_SOURCE_SITES)
+    assert set(legacy_sources).issubset(ACTIVE_CRAWL_SOURCE_SITES)
     assert DOMAIN_SUPPORTED_SOURCE_SITES == SUPPORTED_SOURCE_SITES
     assert list_supported_source_sites() == SUPPORTED_SOURCE_SITES
     assert is_supported_source_site("jobstreet_sg")
@@ -686,8 +683,8 @@ def test_centralized_source_registry_urls_contracts_and_widened_orm_constraints(
 
         db.add(
             SourceClassification(
-                source_site="bogus_board",
-                classification_id="bogus_board:1",
+                source_site="INVALID_UPPER",
+                classification_id="INVALID_UPPER:1",
                 native_id="1",
                 label="Invalid",
                 depth=0,

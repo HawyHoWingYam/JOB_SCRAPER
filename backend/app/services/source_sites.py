@@ -15,9 +15,14 @@ SUPPORTED_SOURCE_SITES: tuple[str, ...] = tuple(spec.key for spec in ALL_SOURCE_
 # Active crawlable external sources in the current stage.
 ACTIVE_CRAWL_SOURCE_SITES: tuple[str, ...] = SUPPORTED_SOURCE_SITES
 
-# Portable SQL CHECK expression used by ORM metadata (works on both PostgreSQL & SQLite);
-# Alembic migration 0010 enforces the stricter PostgreSQL regex `^[a-z][a-z0-9_]{1,31}$`.
+# Historical 5-source CHECK expression preserved strictly for immutable Alembic migration 0004.
 SOURCE_SITE_CHECK_SQL: str = (
+    "source_site IN ('jobsdb', 'ctgoodjobs', 'offertoday', 'jobstreet_sg', 'linkedin')"
+)
+
+# Portable SQL slug CHECK expression used by ORM metadata (ADR-0017; works on both
+# PostgreSQL & SQLite). Alembic migration 0010 enforces PostgreSQL regex `^[a-z][a-z0-9_]{1,31}$`.
+SOURCE_SITE_SLUG_CHECK_SQL: str = (
     "source_site IS NOT NULL "
     "AND length(trim(source_site)) >= 2 "
     "AND length(source_site) <= 32 "
