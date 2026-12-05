@@ -30,9 +30,18 @@ from app.scraper.manual_action import (
     derive_source_browser_profile_path,
     resolve_manual_action_cdp_connect_host,
 )
+from app.scraper.proxy_rotation import (
+    ProxyLease,
+    SourceProxyRuntime,
+    build_source_proxy_runtime,
+    get_active_source_proxy_runtime,
+)
 from app.sources.seek.config import SeekSiteConfig, get_seek_site_config
 from app.sources.seek.parsers import parse_seek_detail_page
-from app.services.crawl_cancellation_token import NoopCrawlCancellationToken
+from app.services.crawl_cancellation_token import (
+    CrawlCancellationRequested,
+    NoopCrawlCancellationToken,
+)
 
 
 PageContentFetcher = Callable[[str], Awaitable[str]]
@@ -76,6 +85,7 @@ class JobsDBBrowserDetailScraper:
         executable_path: str | None = None,
         navigation_timeout_ms: int | None = None,
         cancellation_token=None,
+        proxy_runtime: SourceProxyRuntime | None = None,
     ):
         self.request_payload = dict(request_payload or {})
         raw_source = (
@@ -125,6 +135,12 @@ class JobsDBBrowserDetailScraper:
         self._resolved_user_data_dir: Path | None = None
         self._profile_scope = PROFILE_SCOPE_FIXED
         self._stale_profile_retry_attempted = False
+        self._proxy_runtime: SourceProxyRuntime = (
+            proxy_runtime
+            or get_active_source_proxy_runtime(self.source_site)
+            or build_source_proxy_runtime(self.source_site, settings_obj=settings)
+        )
+        self._proxy_lease: ProxyLease | None = None
 
     async def __aenter__(self):
         if self.page_content_fetcher is None and self.sync_page_content_fetcher is None:
@@ -184,7 +200,17 @@ class JobsDBBrowserDetailScraper:
                 url=url,
             )
         )
-        html = await self._fetch_page_content(url)
+        try:
+            html = await self._fetch_page_content(url)
+        except (ManualActionRequiredError, CrawlCancellationRequested):
+            raise
+        except Exception:
+            if self._proxy_runtime.enabled:
+                await self._proxy_runtime.report_network_failure(
+                    stage="detail_page",
+                    lease=self._proxy_lease,
+                )
+            raise
         # Strip Cloudflare's passive precursor script URL included on normal HTTP 200 SEEK pages
         # so it does not trigger a false-positive waf_challenge classification.
         sanitized_html = (html or "").replace(
@@ -213,6 +239,18 @@ class JobsDBBrowserDetailScraper:
                     "reason": "interstitial_marker",
                 }
             )
+            if self._proxy_runtime.enabled:
+                if self._last_response_status in {403, 429}:
+                    await self._proxy_runtime.report_http_failure(
+                        stage="detail_page",
+                        lease=self._proxy_lease,
+                        status_code=self._last_response_status,
+                    )
+                else:
+                    await self._proxy_runtime.report_challenge(
+                        stage="detail_page",
+                        lease=self._proxy_lease,
+                    )
             logger.warning(
                 build_scrape_log_event(
                     "SCRAPE_DETAIL_MANUAL_ACTION",
@@ -235,6 +273,11 @@ class JobsDBBrowserDetailScraper:
                 resume_context=self._browser_resume_context(),
             )
             raise manual_action
+        if self._proxy_runtime.enabled:
+            await self._proxy_runtime.report_success(
+                stage="detail_page",
+                lease=self._proxy_lease,
+            )
         if self._last_response_status in {404, 410}:
             raise SeekDetailTerminalUnavailableError(
                 source_site=self.source_site,
@@ -300,13 +343,20 @@ class JobsDBBrowserDetailScraper:
             },
         )
 
-        launch_kwargs = {
+        launch_kwargs: dict[str, Any] = {
             "headless": self.crawl_mode == "headless",
         }
         if self.executable_path:
             launch_kwargs["executable_path"] = self.executable_path
         else:
             launch_kwargs["channel"] = self.browser_channel
+        if self._proxy_runtime.enabled:
+            self._proxy_lease = asyncio.run(self._proxy_runtime.acquire_lease())
+            proxy_config = self._proxy_runtime.build_playwright_proxy_config(
+                self._proxy_lease
+            )
+            if proxy_config is not None:
+                launch_kwargs["proxy"] = proxy_config
 
         profile_path = self._resolve_user_data_dir()
         try:
@@ -346,16 +396,7 @@ class JobsDBBrowserDetailScraper:
             )
         self._sync_context = launch_result.context
         self._sync_context.set_default_navigation_timeout(self.navigation_timeout_ms)
-        pages = list(self._sync_context.pages or [])
-        same_origin = next(
-            (p for p in pages if str(getattr(p, "url", "") or "").startswith(self.base_url)),
-            None,
-        )
-        web_page = next(
-            (p for p in pages if str(getattr(p, "url", "") or "").startswith(("http://", "https://"))),
-            None,
-        )
-        self._sync_page = same_origin or web_page or self._sync_context.new_page()
+        self._sync_page = self._select_reusable_page(self._sync_context)
         self._runtime_started = True
 
     def _attach_to_live_browser(self) -> None:
@@ -423,16 +464,7 @@ class JobsDBBrowserDetailScraper:
             )
 
         self._sync_context.set_default_navigation_timeout(self.navigation_timeout_ms)
-        pages = list(self._sync_context.pages or [])
-        same_origin = next(
-            (p for p in pages if str(getattr(p, "url", "") or "").startswith(self.base_url)),
-            None,
-        )
-        web_page = next(
-            (p for p in pages if str(getattr(p, "url", "") or "").startswith(("http://", "https://"))),
-            None,
-        )
-        self._sync_page = same_origin or web_page or self._sync_context.new_page()
+        self._sync_page = self._select_reusable_page(self._sync_context)
         self._wait_for_timeout_with_cancellation(1500)
         logger.info(
             build_scrape_log_event(
@@ -446,6 +478,45 @@ class JobsDBBrowserDetailScraper:
                 debug_port=session.debug_port,
             )
         )
+
+    _INTERNAL_TAB_PREFIXES = (
+        "devtools://",
+        "chrome://",
+        "chrome-extension://",
+        "edge://",
+    )
+
+    def _select_reusable_page(self, context: Any):
+        pages = list(context.pages or [])
+        same_origin = next(
+            (p for p in pages if str(getattr(p, "url", "") or "").startswith(self.base_url)),
+            None,
+        )
+        if same_origin is not None:
+            return same_origin
+        web_page = next(
+            (
+                p
+                for p in pages
+                if str(getattr(p, "url", "") or "").startswith(("http://", "https://"))
+            ),
+            None,
+        )
+        if web_page is not None:
+            return web_page
+        non_internal = next(
+            (
+                p
+                for p in pages
+                if not str(getattr(p, "url", "") or "").startswith(
+                    self._INTERNAL_TAB_PREFIXES
+                )
+            ),
+            None,
+        )
+        if non_internal is not None:
+            return non_internal
+        return context.new_page()
 
     def _stop_sync_runtime(self) -> None:
         if self._sync_browser is None and self._sync_context is not None:
@@ -461,6 +532,7 @@ class JobsDBBrowserDetailScraper:
         self._last_page_url = None
         self._last_response_status = None
         self._last_response_headers = None
+        self._proxy_lease = None
 
     async def _cleanup_failed_startup(self, loop) -> None:
         if self._executor is None:

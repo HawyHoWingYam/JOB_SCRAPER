@@ -126,6 +126,19 @@ def test_runtime_capabilities_report_in_process_search_and_recommendations(
         "_source_capabilities",
         dict,
     )
+    monkeypatch.setattr(
+        runtime_capabilities_service,
+        "_probe_meilisearch_health",
+        lambda: {
+            "available": True,
+            "configured": True,
+            "url": "http://127.0.0.1:7700",
+            "index_name": "jobs",
+            "embedding_backend": "gemini",
+            "vector_support": True,
+            "reason": None,
+        },
+    )
 
     capabilities = runtime_capabilities_service.build_runtime_capabilities()
 

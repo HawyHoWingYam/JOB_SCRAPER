@@ -29,7 +29,7 @@ AUTHORITATIVE_SOURCE_WRITERS = {
     ),
     (
         "scripts/jobsdb_standalone_crawl.py",
-        "run_detail_phase",
+        "_persist_seek_detail_job",
         "project_source_attributes",
     ),
 }
@@ -73,7 +73,7 @@ def test_standalone_source_writers_project_between_job_upsert_and_commit():
     writers = (
         (
             BACKEND_ROOT / "scripts" / "jobsdb_standalone_crawl.py",
-            "run_detail_phase",
+            "_persist_seek_detail_job",
         ),
         (
             BACKEND_ROOT / "scripts" / "ctgoodjobs_standalone_crawl.py",

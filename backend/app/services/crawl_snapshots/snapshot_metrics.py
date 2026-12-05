@@ -705,10 +705,17 @@ def extract_snapshot_metrics(
             detail_run_manual_action_required,
         )
     )
+    has_explicit_jobs_saved = (
+        "jobs_saved" in metrics and metrics.get("jobs_saved") is not None
+    )
     detail_saved_count = (
-        _max_count(jobs_saved, detail_run_completed, detail_snapshot_fetched_count)
-        if normalized_source_site in {"ctgoodjobs", "jobsdb", "jobstreet_sg"}
-        else jobs_saved
+        jobs_saved
+        if detail_snapshot_cutoff_at is not None and has_explicit_jobs_saved
+        else (
+            _max_count(jobs_saved, detail_run_completed, detail_snapshot_fetched_count)
+            if normalized_source_site in {"ctgoodjobs", "jobsdb", "jobstreet_sg"}
+            else jobs_saved
+        )
     )
     detail_fetched = detail_fetched_count
     ai_run_id = event_payload.get("ai_run_id") or metrics.get("ai_run_id")

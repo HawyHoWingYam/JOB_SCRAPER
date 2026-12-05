@@ -20,7 +20,7 @@ A multi-region (**Hong Kong** & **Singapore**), multi-source job intelligence pl
 |-------|------------|
 | **Frontend** | React 19, TypeScript (strict), Vite, Tailwind CSS v4, `shadcn/ui` (Radix UI), TanStack Query, TanStack Router (hash history + legacy redirects), TanStack Table, TanStack Virtual, Recharts, OpenAPI codegen (`openapi-typescript` / `openapi-fetch`) |
 | **Backend** | Python 3.12, FastAPI, SQLAlchemy, Pydantic v2 |
-| **Database & Migrations** | PostgreSQL 15 (`pgvector/pgvector:pg15`), Alembic (`0001_initial` through `0006_linkedin_social_leads`) |
+| **Database & Migrations** | PostgreSQL 15 (`pgvector/pgvector:pg15`), Alembic (`0001_initial` through `0008_worker_concurrency`) |
 | **Search** | Meilisearch `v1.13` (`127.0.0.1:7700`) — instant lexical, semantic, and hybrid search across Title, Company, and Description with faceted filtering and cross-source duplicate folding |
 | **AI Gateway** | LiteLLM + PydanticAI (Anthropic, Google Gemini, Zhipu, OpenAI-compatible custom providers) supporting interactive runs and **50%-cheaper Batch API** execution |
 | **Orchestration** | Prefect 3 (`prefect-server` Web UI at `http://127.0.0.1:4200`, `default` and `crawler` work pools) |
@@ -34,7 +34,7 @@ The SPA is organized into a Dual-Zone 5-Workspace workstation plus Settings:
   - **Jobs** (`#/jobs`): Sticky Meilisearch bar, collapsible left Facet Rail (`Country HK/SG`, `Source`, 2-level `Company Industry`, 1-click `Direct Employers Only`, `Fold Duplicate Sources`, `Skill`, `Company`, `Effective Currency` & `Normalized Monthly Salary`, `Saved/Recent Searches`), virtualized list, Master-Detail split preview with `J`/`K` keyboard stepping, `Hiring Contact Evidence` cards for promoted social posts, 1-click **Enrich This Job**, and `+ Add Job` / `Edit Job` slide-over drawer.
   - **Companies** (`#/companies`): Global **Canonical Employers** grouped across sources and HK/SG, unlocked search/filters during active AI runs, 1-click links into filtered `Jobs`, and inline operator overrides for 2-level `Company Industry` and `employer_kind` (`direct` | `agency`).
 - **System Ops**
-  - **Collection** (`#/collection`): Unified 4-tab control plane — `Automations` (schedules & one-off dispatch), `Crawl Runs` (live status, Prefect 3 Web UI run links, interactive local Host Helper verification browser recovery controls, collapsible `Technical Details`), `Keywords` (inline toggle/add/edit/delete + bulk CSV preview/confirm for OfferToday & LinkedIn), and `Pacing & Proxy` (per-source pacing with 1-click **Polite Anti-Rate-Limit Pacing Preset** & proxy policy status).
+  - **Collection** (`#/collection`): Unified 4-tab control plane — `Automations` (schedules & one-off dispatch), `Crawl Runs` (live status, Prefect 3 Web UI run links, interactive local Host Helper multi-window verification browser recovery controls, collapsible `Technical Details`), `Keywords` (inline toggle/add/edit/delete + bulk CSV preview/confirm for OfferToday & LinkedIn), and `Pacing & Proxy` (separate per-source **Listing Pacing** and **Detail Pacing** cards, **Isolated Multi-Worker Concurrency** `1–10` per `ADR-0015`, 1-click **Polite Anti-Rate-Limit Pacing Preset**, & proxy policy status).
   - **AI & Leads** (`#/ai-leads`): Unified Job AI Enrichment & Canonical Employer AI consoles (with interactive vs **50% Batch API** mode) plus the **LinkedIn Lead Inbox** (`Review`, `Match Employer`, `Promote to Jobs`, `Dismiss`, and opt-in auto-promote toggle).
 - **Footer**
   - **Settings** (`#/settings`): `LLM Providers`, `Proxy Policy`, `Search & Orchestration` (Meilisearch & Prefect 3 status), and `Lead Inbox Policy`.
@@ -58,7 +58,7 @@ docker compose --profile crawler up -d prefect-worker-crawler
 python3 backend/scripts/serve_prefect_flows.py    # Windows: py -3 backend\scripts\serve_prefect_flows.py
 ```
 
-Tip: Before running large multi-source sweeps, open **Collection -> Pacing & Proxy** (`#/collection?tab=pacing`) and click **Apply Polite Preset (All Sources)** (or per-source **Polite Preset**) to apply widened anti-rate-limit intervals and burst pauses (`JobsDB`/`JobStreet SG` `4-8s / 10 / 60s`, `CTgoodjobs` `3.5-7s / 12 / 60s`, `LinkedIn` `5-10s / 8 / 90s`, `OfferToday` `2.5-5s / 15 / 45s`).
+Tip: Before running large multi-source sweeps, open **Collection -> Pacing & Proxy** (`#/collection?tab=pacing`) to configure independent **Listing Pacing**, **Detail Pacing**, and **Isolated Multi-Worker Concurrency (`1–10`)**, or click **Apply Polite Preset (All Sources)** to apply widened anti-rate-limit intervals, burst pauses, and conservative concurrency (`1`).
 
 ### Local Service Endpoints
 
@@ -74,7 +74,7 @@ Tip: Before running large multi-source sweeps, open **Collection -> Pacing & Pro
 
 ## Database Migrations & Search Indexing
 
-Schema upgrades are managed by **Alembic** (`backend/alembic/versions/0001` through `0006`). The `db-migrate` service runs `python /app/scripts/migrate_db.py` automatically on `docker compose up`.
+Schema upgrades are managed by **Alembic** (`backend/alembic/versions/0001` through `0008`). The `db-migrate` service runs `python /app/scripts/migrate_db.py` automatically on `docker compose up`.
 
 ```bash
 # Run migrations explicitly against the configured DATABASE_URL
@@ -96,7 +96,7 @@ py -3 backend\scripts\prepare_headed_crawl_worker_host.py --serve
 python3 backend/scripts/prepare_headed_crawl_worker_host.py --serve
 ```
 
-Once the helper is running, **Collection -> Crawl Runs** shows **Helper Connected** and unlocks the 1-2-3 recovery toolbar:
+Once the helper is running, **Collection -> Crawl Runs** shows **Helper Connected** and unlocks the 1-2-3 recovery toolbar (supporting up to `1–10` isolated windows on distinct CDP ports when detail concurrency `> 1`):
 1. Click **Open Verification Browser** to launch the dedicated profile directly on the blocked URL (automatically selects `Reuse Open Browser` in `Resume Strategy`).
 2. Complete verification in the desktop browser window and optionally click **Verify Browser Ready** to confirm the live session.
 3. Click **Resume with Strategy** (or **Close Browser Windows** first before switching to `Fresh Browser Profile`).

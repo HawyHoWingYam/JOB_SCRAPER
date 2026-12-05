@@ -14,3 +14,8 @@
 - [x] 2.3 Implement pluggable cookieless `PostDiscoveryProvider` (`SerperBraveSerpProvider` + public `/posts/` JSON-LD fetcher over residential proxy, and `ApifyCookielessPostsProvider`)
 - [x] 2.4 Implement the 3-stage `Prefect` + `PydanticAI` lead triage pipeline: (a) fast intent gate discarding `#OpenToWork` noise, (b) outbound JobsDB/JobStreet/LinkedIn job URL router, and (c) multi-vacancy text + poster-image OCR extractor writing `pending_review` rows with structured `Hiring Contact Evidence` (and honoring opt-in `auto_promote_high_confidence_leads` strictly when `confidence >= 0.90` and `Canonical Employer` `employer_kind == "direct"`)
 - [x] 2.5 Extend `JobEnrichmentEvidence` with a `social_post` branch reading `social_post_job_evidence`; expose Lead Inbox REST APIs (`GET /api/leads`, `POST /api/leads/{id}/promote` creating `Job Origin = "social_post"` locking ONLY operator-edited fields as `Operator-Authored Job Facts` while keeping untouched AI fields enrichable and syncing Meilisearch, `POST /api/leads/{id}/dismiss`); add end-to-end tests covering noise rejection, multi-role extraction, `Hiring Contact Evidence`, selective fact locking, and opt-in auto-promotion
+
+## Status Note on Task 1.3
+
+- `backend/app/sources/linkedin/request.py` fully implements `rotating_request` proxy routing (`SourceProxyRuntime`), strict HTTP `429` / `999` / `403` and `200 OK` `/authwall` DOM-marker detection (`classify_linkedin_guest_response`), and immediate strike-1 lease quarantine (verified by `backend/tests/test_stage5_linkedin_jobs.py`), using standard `httpx.AsyncClient` rather than `curl_cffi` TLS fingerprint impersonation (see Stage 2 compliance boundary note).
+

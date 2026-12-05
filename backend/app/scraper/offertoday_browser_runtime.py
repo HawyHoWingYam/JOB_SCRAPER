@@ -20,6 +20,12 @@ from app.scraper.manual_action import (
     build_session_recovery_manual_action,
     resolve_manual_action_cdp_connect_host,
 )
+from app.scraper.proxy_rotation import (
+    ProxyLease,
+    SourceProxyRuntime,
+    build_source_proxy_runtime,
+    get_active_source_proxy_runtime,
+)
 from app.sources.offertoday.constants import (
     OFFERTODAY_BASE_URL,
     OFFERTODAY_COMMON_HEADERS,
@@ -103,6 +109,7 @@ class OfferTodayBrowserRuntime:
         navigation_timeout_ms: int | None = None,
         request_timeout_ms: int | None = None,
         cancellation_token=None,
+        proxy_runtime: SourceProxyRuntime | None = None,
     ) -> None:
         self.headed = headed
         self.auth_state_path = auth_state_path
@@ -123,6 +130,22 @@ class OfferTodayBrowserRuntime:
         if self.request_timeout_ms <= 0:
             raise ValueError("OfferToday browser request timeout must be positive")
         self.cancellation_token = cancellation_token or NoopCrawlCancellationToken()
+        resolved_proxy_runtime = (
+            proxy_runtime
+            or get_active_source_proxy_runtime("offertoday")
+            or build_source_proxy_runtime("offertoday", settings_obj=settings)
+        )
+        if resolved_proxy_runtime.source_site != "offertoday" or resolved_proxy_runtime.mode not in {
+            "direct",
+            "direct_or_static_only",
+        }:
+            raise ValueError(
+                "OfferTodayBrowserRuntime strictly enforces direct_or_static_only proxy policy "
+                "and rejects rotating or sticky residential proxy pools"
+            )
+        resolved_proxy_runtime.policy.validate_provider(resolved_proxy_runtime.provider)
+        self._proxy_runtime: SourceProxyRuntime = resolved_proxy_runtime
+        self._proxy_lease: ProxyLease | None = None
         self._playwright = None
         self._browser = None
         self._context = None
@@ -185,6 +208,7 @@ class OfferTodayBrowserRuntime:
         self._owns_browser = False
         self._runtime_started = False
         self._context_id = None
+        self._proxy_lease = None
 
     async def restart_after_stalled_query(self) -> None:
         """Open one fresh browser/source session for bounded stall recovery."""
@@ -419,11 +443,23 @@ class OfferTodayBrowserRuntime:
         return smoke_result
 
     async def _launch_fresh_profile(self) -> None:
+        proxy_config: dict[str, str] | None = None
+        if self._proxy_runtime.enabled:
+            self._proxy_lease = await self._proxy_runtime.acquire_lease()
+            proxy_config = self._proxy_runtime.build_playwright_proxy_config(
+                self._proxy_lease
+            )
+
         if not self.headed:
             launch_args = ["--no-sandbox", "--disable-dev-shm-usage"]
+            headless_launch_kwargs: dict[str, Any] = {
+                "headless": True,
+                "args": launch_args,
+            }
+            if proxy_config is not None:
+                headless_launch_kwargs["proxy"] = proxy_config
             self._browser = await self._playwright.chromium.launch(
-                headless=True,
-                args=launch_args,
+                **headless_launch_kwargs,
             )
             context_kwargs: dict[str, Any] = {
                 "user_agent": (
@@ -448,6 +484,8 @@ class OfferTodayBrowserRuntime:
             launch_kwargs["executable_path"] = self.executable_path
         else:
             launch_kwargs["channel"] = self.browser_channel
+        if proxy_config is not None:
+            launch_kwargs["proxy"] = proxy_config
         try:
             launch_result = await launch_persistent_context_with_fallback_async(
                 self._playwright.chromium,

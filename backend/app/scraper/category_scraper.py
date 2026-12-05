@@ -27,6 +27,12 @@ from app.scraper.manual_action import (
     derive_source_browser_profile_path,
     resolve_manual_action_cdp_connect_host,
 )
+from app.scraper.proxy_rotation import (
+    ProxyLease,
+    SourceProxyRuntime,
+    build_source_proxy_runtime,
+    get_active_source_proxy_runtime,
+)
 from app.sources.jobsdb.request import build_jobsdb_search_params
 from app.sources.seek.config import SeekSiteConfig, get_seek_site_config
 from app.sources.seek.parsers import (
@@ -478,6 +484,65 @@ class _VerifiedBrowserCDPListingClient:
         )
 
 
+class _ProxiedHttpxListingClient:
+    """Standard httpx listing client backed by SourceProxyRuntime (sticky/direct)."""
+
+    def __init__(
+        self,
+        *,
+        proxy_runtime: SourceProxyRuntime,
+        timeout_s: float | None = None,
+    ) -> None:
+        self._proxy_runtime = proxy_runtime
+        self._timeout_s = (
+            float(timeout_s)
+            if timeout_s is not None
+            else float(proxy_runtime.request_timeout_s)
+        )
+        self._client: httpx.AsyncClient | None = None
+        self._client_lease_id: str | None = None
+        self.last_lease: ProxyLease | None = None
+
+    async def __aenter__(self) -> "_ProxiedHttpxListingClient":
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+        self._client_lease_id = None
+
+    async def _ensure_client_for_lease(self, lease: ProxyLease | None) -> httpx.AsyncClient:
+        lease_id = lease.lease_id if lease is not None else None
+        if self._client is not None and self._client_lease_id == lease_id:
+            return self._client
+        if self._client is not None:
+            await self._client.aclose()
+        self._client = httpx.AsyncClient(
+            timeout=self._timeout_s,
+            trust_env=False,
+            **self._proxy_runtime.build_httpx_client_kwargs(lease),
+        )
+        self._client_lease_id = lease_id
+        return self._client
+
+    async def get(
+        self,
+        url: str,
+        *,
+        params: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> httpx.Response:
+        lease = await self._proxy_runtime.acquire_lease()
+        self.last_lease = lease
+        client = await self._ensure_client_for_lease(lease)
+        merged_headers = self._proxy_runtime.merge_request_headers(dict(headers or {}))
+        return await client.get(url, params=params, headers=merged_headers)
+
+
 class CategoryListScraper:
     """Scrapes job listings from SEEK APAC sites (JobsDB HK / JobStreet SG) by category."""
 
@@ -494,6 +559,7 @@ class CategoryListScraper:
         browser_channel: str | None = None,
         browser_profile_path: str | None = None,
         cdp_client_factory: Callable[..., Any] | None = None,
+        proxy_runtime: SourceProxyRuntime | None = None,
     ):
         self.site_config: SeekSiteConfig = get_seek_site_config(source_site)
         self.source_site: str = self.site_config.source_site
@@ -522,6 +588,15 @@ class CategoryListScraper:
         self.browser_channel = browser_channel
         self.browser_profile_path = browser_profile_path
         self._cdp_client_factory = cdp_client_factory
+        self._proxy_runtime = proxy_runtime
+
+    def _resolve_proxy_runtime(self) -> SourceProxyRuntime:
+        if self._proxy_runtime is not None:
+            return self._proxy_runtime
+        active = get_active_source_proxy_runtime(self.source_site)
+        if active is not None:
+            return active
+        return build_source_proxy_runtime(self.source_site, settings_obj=settings)
 
     def _open_listing_client(self):
         if self.resume_strategy == RESUME_STRATEGY_REUSE_OPEN_BROWSER:
@@ -532,6 +607,9 @@ class CategoryListScraper:
                 browser_channel=self.browser_channel,
                 browser_profile_path=self.browser_profile_path,
             )
+        proxy_runtime = self._resolve_proxy_runtime()
+        if proxy_runtime.enabled:
+            return _ProxiedHttpxListingClient(proxy_runtime=proxy_runtime)
         return httpx.AsyncClient(timeout=30.0)
 
     async def fetch_page(
@@ -573,6 +651,7 @@ class CategoryListScraper:
                     page=page,
                     page_url=page_url,
                 )
+            proxy_runtime = self._resolve_proxy_runtime()
             max_retries = max(int(settings.scraper_max_retries), 0)
             for attempt in range(1, max_retries + 2):
                 try:
@@ -583,6 +662,11 @@ class CategoryListScraper:
                     )
                     break
                 except JOBSDB_RETRYABLE_TRANSPORT_ERRORS as exc:
+                    if proxy_runtime.enabled:
+                        await proxy_runtime.report_network_failure(
+                            stage="listing_page",
+                            lease=getattr(client, "last_lease", None),
+                        )
                     if attempt > max_retries:
                         raise
                     delay = float(2 ** (attempt - 1))
@@ -599,6 +683,7 @@ class CategoryListScraper:
                         )
                     )
                     await self.sleep(delay)
+            active_lease = getattr(client, "last_lease", None)
             content_type = str(response.headers.get("content-type") or "").lower()
             access_text = (
                 ""
@@ -613,6 +698,19 @@ class CategoryListScraper:
                 headers=response.headers,
             )
             if access_evidence is not None:
+                if proxy_runtime.enabled:
+                    blocked_status = access_evidence.status_code or response.status_code
+                    if blocked_status in {403, 429}:
+                        await proxy_runtime.report_http_failure(
+                            stage="listing_page",
+                            lease=active_lease,
+                            status_code=blocked_status,
+                        )
+                    else:
+                        await proxy_runtime.report_challenge(
+                            stage="listing_page",
+                            lease=active_lease,
+                        )
                 raise build_session_recovery_manual_action(
                     source_site=self.source_site,
                     stage="category_page",
@@ -624,11 +722,25 @@ class CategoryListScraper:
                     classification=access_evidence.classification,
                     evidence=access_evidence.to_payload(),
                 )
-            response.raise_for_status()
             try:
-                return response.json()
+                response.raise_for_status()
+            except httpx.HTTPStatusError:
+                if proxy_runtime.enabled:
+                    await proxy_runtime.report_http_failure(
+                        stage="listing_page",
+                        lease=active_lease,
+                        status_code=response.status_code,
+                    )
+                raise
+            try:
+                payload = response.json()
             except ValueError as exc:
                 if self._looks_like_interstitial_response(response):
+                    if proxy_runtime.enabled:
+                        await proxy_runtime.report_challenge(
+                            stage="listing_page",
+                            lease=active_lease,
+                        )
                     raise build_session_recovery_manual_action(
                         source_site=self.source_site,
                         stage="category_page",
@@ -642,6 +754,12 @@ class CategoryListScraper:
                         },
                     ) from exc
                 raise
+            if proxy_runtime.enabled:
+                await proxy_runtime.report_success(
+                    stage="listing_page",
+                    lease=active_lease,
+                )
+            return payload
         finally:
             if should_close and managed_client is not None:
                 await managed_client.__aexit__(None, None, None)

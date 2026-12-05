@@ -21,7 +21,7 @@ from app.scraper.proxy_rotation import (
     get_active_ctgoodjobs_proxy_runtime,
     get_active_source_proxy_runtime,
 )
-from app.utils.anti_detection import ExponentialBackoff, get_random_user_agent
+from app.utils.anti_detection import ExponentialBackoff, get_document_headers
 
 logger = logging.getLogger(__name__)
 
@@ -75,22 +75,7 @@ def looks_like_interstitial_html(html: str) -> bool:
 
 
 def build_document_headers(*, referer: str | None = None) -> dict[str, str]:
-    return {
-        "User-Agent": get_random_user_agent(),
-        "Accept": (
-            "text/html,application/xhtml+xml,application/xml;q=0.9,"
-            "image/avif,image/webp,image/apng,*/*;q=0.8"
-        ),
-        "Accept-Language": "en-HK,en;q=0.9,zh-HK;q=0.8,zh;q=0.7",
-        "Accept-Encoding": "gzip, deflate, br",
-        "Cache-Control": "max-age=0",
-        "Connection": "keep-alive",
-        "Referer": referer or f"{CTGOODJOBS_BASE_URL}/",
-        "Sec-Fetch-Dest": "document",
-        "Sec-Fetch-Mode": "navigate",
-        "Sec-Fetch-Site": "same-origin",
-        "Upgrade-Insecure-Requests": "1",
-    }
+    return get_document_headers(referer=referer or f"{CTGOODJOBS_BASE_URL}/")
 
 
 def _create_http_client(

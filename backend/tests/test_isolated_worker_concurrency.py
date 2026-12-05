@@ -924,6 +924,19 @@ def test_ctgoodjobs_detail_pool_launches_isolated_workers_for_slots_2_and_3(
         )
         monkeypatch.setattr(
             ct_crawl,
+            "_categories_by_id",
+            lambda: {
+                "ctgoodjobs:001": ct_crawl._PublishedCTGoodJobsCategory(
+                    source_classification_id="ctgoodjobs:001",
+                    ctgoodjobs_id="001",
+                    name="Accounting",
+                    slug="accounting",
+                    url="https://jobs.ctgoodjobs.hk/jobs/accounting",
+                )
+            },
+        )
+        monkeypatch.setattr(
+            ct_crawl,
             "_validate_ctgoodjobs_storage_contract",
             lambda *_a, **_kw: None,
         )

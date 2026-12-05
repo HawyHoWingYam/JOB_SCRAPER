@@ -548,3 +548,323 @@ def test_ctgoodjobs_browser_scraper_loads_standard_sync_playwright() -> None:
 
     assert browser_scraper_module._load_sync_playwright() is sync_playwright
 
+
+@pytest.mark.asyncio
+async def test_category_list_scraper_uses_sticky_proxy_runtime_and_reports_health(
+    monkeypatch,
+) -> None:
+    from app.scraper import category_scraper as category_scraper_module
+    from app.scraper.category_scraper import CategoryListScraper
+
+    clock = _MutableClock(datetime(2026, 7, 2, 12, 0, tzinfo=UTC))
+    runtime = build_source_proxy_runtime(
+        "jobstreet_sg",
+        SimpleNamespace(
+            jobstreet_sg_proxy_mode="sticky_session",
+            jobstreet_sg_proxy_url=None,
+            proxy_residential_gateway_url="http://user-{session_id}:secret@res.example.com:8000",
+            proxy_sticky_ttl_minutes=20,
+            proxy_quarantine_minutes_challenge=15,
+            proxy_quarantine_minutes_network=10,
+        ),
+        clock=clock,
+    )
+
+    created_clients: list[dict[str, object]] = []
+    responses = iter(
+        [
+            httpx.Response(
+                200,
+                json={"data": [{"id": "sg-1"}], "totalCount": 1, "pageSize": 32},
+                request=httpx.Request("GET", "https://sg.jobstreet.com/api/jobsearch/v5/search"),
+            ),
+            httpx.Response(
+                429,
+                text="Too many requests",
+                request=httpx.Request("GET", "https://sg.jobstreet.com/api/jobsearch/v5/search"),
+            ),
+        ]
+    )
+
+    class _FakeHttpxClient:
+        def __init__(self, **kwargs) -> None:
+            created_clients.append(dict(kwargs))
+            self.closed = False
+
+        async def get(self, url: str, *, params=None, headers=None) -> httpx.Response:
+            return next(responses)
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr(category_scraper_module.httpx, "AsyncClient", _FakeHttpxClient)
+
+    scraper = CategoryListScraper(
+        source_site="jobstreet_sg",
+        proxy_runtime=runtime,
+    )
+    async with scraper._open_listing_client() as client:
+        page1 = await scraper.fetch_page(1200, page=1, client=client)
+        assert page1["totalCount"] == 1
+        first_lease = runtime.active_sticky_lease
+        assert first_lease is not None
+        assert created_clients[0]["proxy"] == first_lease.proxy_url
+
+        # Second request within TTL reuses the exact same sticky lease & httpx client
+        with pytest.raises(ManualActionRequiredError) as exc_info:
+            await scraper.fetch_page(1200, page=2, client=client)
+        assert exc_info.value.classification == "ip_blocked"
+        assert len(created_clients) == 1
+
+    metrics = runtime.metrics_snapshot()
+    assert metrics["proxy_requests_success"] == 1
+    assert metrics["proxy_requests_http_fail"] == 1
+
+
+@pytest.mark.asyncio
+async def test_job_detail_scraper_uses_sticky_proxy_runtime_and_reports_health(
+    monkeypatch,
+) -> None:
+    from app.scraper import job_detail_scraper as detail_scraper_module
+    from app.scraper.job_detail_scraper import JobDetailScraper
+
+    clock = _MutableClock(datetime(2026, 7, 2, 12, 0, tzinfo=UTC))
+    runtime = build_source_proxy_runtime(
+        "jobsdb",
+        SimpleNamespace(
+            jobsdb_proxy_mode="sticky_session",
+            jobsdb_proxy_url=None,
+            proxy_residential_gateway_url="http://user-{session_id}:secret@res.example.com:8000",
+            proxy_sticky_ttl_minutes=20,
+            proxy_quarantine_minutes_challenge=15,
+            proxy_quarantine_minutes_network=10,
+        ),
+        clock=clock,
+    )
+
+    created_kwargs: list[dict[str, object]] = []
+
+    class _FakeHttpxClient:
+        def __init__(self, **kwargs) -> None:
+            created_kwargs.append(dict(kwargs))
+
+        async def get(self, url: str, *, headers=None, follow_redirects=True) -> httpx.Response:
+            return httpx.Response(
+                200,
+                text="<html><body>ok</body></html>",
+                request=httpx.Request("GET", url),
+            )
+
+        async def aclose(self) -> None:
+            return None
+
+    monkeypatch.setattr(detail_scraper_module.httpx, "AsyncClient", _FakeHttpxClient)
+    monkeypatch.setattr(
+        detail_scraper_module,
+        "parse_seek_detail_page",
+        lambda html, *, job_id, site_config: {"job_id": job_id, "source_site": site_config.source_site},
+    )
+
+    scraper = JobDetailScraper(source_site="jobsdb", proxy_runtime=runtime)
+    detail = await scraper.fetch_job_detail("888001")
+    assert detail == {"job_id": "888001", "source_site": "jobsdb"}
+    assert runtime.active_sticky_lease is not None
+    assert created_kwargs[0]["proxy"] == runtime.active_sticky_lease.proxy_url
+    assert runtime.metrics_snapshot()["proxy_requests_success"] == 1
+
+
+@pytest.mark.asyncio
+async def test_jobsdb_browser_detail_scraper_injects_sticky_playwright_proxy(
+    monkeypatch,
+    tmp_path,
+) -> None:
+    from app.scraper import jobsdb_browser_detail_scraper as jobsdb_browser_module
+    from app.scraper.jobsdb_browser_detail_scraper import JobsDBBrowserDetailScraper
+
+    clock = _MutableClock(datetime(2026, 7, 2, 12, 0, tzinfo=UTC))
+    runtime = build_source_proxy_runtime(
+        "jobsdb",
+        SimpleNamespace(
+            jobsdb_proxy_mode="sticky_session",
+            jobsdb_proxy_url=None,
+            proxy_residential_gateway_url="http://user-{session_id}:s3cr3t@res.example.com:8000",
+            proxy_sticky_ttl_minutes=20,
+            proxy_quarantine_minutes_challenge=15,
+            proxy_quarantine_minutes_network=10,
+        ),
+        clock=clock,
+    )
+
+    captured_launch: dict[str, object] = {}
+
+    class _FakePage:
+        url = "https://hk.jobsdb.com/job/123"
+
+        def goto(self, url, **_kwargs):
+            return SimpleNamespace(status=200, all_headers=lambda: {})
+
+        def wait_for_timeout(self, _ms):
+            return None
+
+        def title(self):
+            return "Engineer - JobsDB"
+
+        def content(self):
+            return "<html><body>ok</body></html>"
+
+    class _FakeContext:
+        pages = [_FakePage()]
+
+        def set_default_navigation_timeout(self, _ms):
+            return None
+
+        def close(self):
+            return None
+
+    class _FakePlaywright:
+        chromium = object()
+
+        def stop(self):
+            return None
+
+    class _FakeSyncPlaywrightFactory:
+        def start(self):
+            return _FakePlaywright()
+
+    def fake_launch_persistent_context(_chromium, **kwargs):
+        captured_launch.update(kwargs)
+        return SimpleNamespace(context=_FakeContext(), attempted_fallback=False)
+
+    monkeypatch.setattr(
+        "playwright.sync_api.sync_playwright",
+        lambda: _FakeSyncPlaywrightFactory(),
+    )
+    monkeypatch.setattr(
+        jobsdb_browser_module,
+        "launch_persistent_context_with_fallback",
+        fake_launch_persistent_context,
+    )
+    monkeypatch.setattr(
+        jobsdb_browser_module,
+        "parse_seek_detail_page",
+        lambda html, *, job_id, site_config: {"job_id": job_id},
+    )
+
+    scraper = JobsDBBrowserDetailScraper(
+        source_site="jobsdb",
+        request_payload={"crawl_mode": "headless", "crawl_job_id": "job-proxy-1"},
+        user_data_dir=str(tmp_path / "profile"),
+        proxy_runtime=runtime,
+    )
+    async with scraper:
+        result = await scraper.fetch_job_detail("123")
+    assert result == {"job_id": "123"}
+    extra_kwargs = captured_launch["extra_launch_kwargs"]
+    assert isinstance(extra_kwargs, dict)
+    assert extra_kwargs["proxy"]["server"] == "http://res.example.com:8000"
+    assert extra_kwargs["proxy"]["username"].startswith("user-jobsdb-")
+    assert extra_kwargs["proxy"]["password"] == "s3cr3t"
+    assert runtime.metrics_snapshot()["proxy_requests_success"] == 1
+
+
+@pytest.mark.asyncio
+async def test_offertoday_browser_runtime_enforces_direct_or_static_only_policy(
+    monkeypatch,
+) -> None:
+    from app.scraper.offertoday_browser_runtime import OfferTodayBrowserRuntime
+
+    rotating_runtime = build_source_proxy_runtime(
+        "linkedin",
+        SimpleNamespace(
+            linkedin_proxy_mode="rotating_request",
+            linkedin_proxy_url="http://user-{session_id}:pass@res.example.com:8000",
+        ),
+    )
+    with pytest.raises(ValueError, match="direct_or_static_only"):
+        OfferTodayBrowserRuntime(headed=False, proxy_runtime=rotating_runtime)
+
+    static_runtime = build_source_proxy_runtime(
+        "offertoday",
+        SimpleNamespace(
+            offertoday_proxy_mode="direct_or_static_only",
+            offertoday_static_proxy_url="http://hkuser:hkpass@hk-isp.example.com:9000",
+        ),
+    )
+    captured_launch_kwargs: dict[str, object] = {}
+
+    class _FakePage:
+        url = "https://www.offertoday.com/hk/search"
+
+        async def goto(self, *_args, **_kwargs):
+            return None
+
+    class _FakeContext:
+        pages = [_FakePage()]
+
+        def set_default_navigation_timeout(self, _ms):
+            return None
+
+        async def close(self):
+            return None
+
+    class _FakeBrowser:
+        async def new_context(self, **_kwargs):
+            return _FakeContext()
+
+        async def close(self):
+            return None
+
+    class _FakeChromium:
+        async def launch(self, **kwargs):
+            captured_launch_kwargs.update(kwargs)
+            return _FakeBrowser()
+
+    class _FakeAsyncPlaywright:
+        chromium = _FakeChromium()
+
+        async def stop(self):
+            return None
+
+    class _FakeAsyncPlaywrightFactory:
+        async def start(self):
+            return _FakeAsyncPlaywright()
+
+    monkeypatch.setattr(
+        "playwright.async_api.async_playwright",
+        lambda: _FakeAsyncPlaywrightFactory(),
+    )
+
+    runtime = OfferTodayBrowserRuntime(headed=False, proxy_runtime=static_runtime)
+    async with runtime:
+        assert captured_launch_kwargs["proxy"] == {
+            "server": "http://hk-isp.example.com:9000",
+            "username": "hkuser",
+            "password": "hkpass",
+        }
+
+
+def test_ctgoodjobs_document_headers_follow_anti_detection_client_hint_rules(
+    monkeypatch,
+) -> None:
+    from app.utils import anti_detection
+
+    safari_ua = (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
+    )
+    monkeypatch.setattr(anti_detection, "get_random_user_agent", lambda: safari_ua)
+    safari_headers = html_fetcher.build_document_headers(referer="https://jobs.ctgoodjobs.hk/jobs")
+    assert safari_headers["User-Agent"] == safari_ua
+    assert safari_headers["Referer"] == "https://jobs.ctgoodjobs.hk/jobs"
+    assert "sec-ch-ua" not in safari_headers
+
+    chrome_ua = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36"
+    )
+    monkeypatch.setattr(anti_detection, "get_random_user_agent", lambda: chrome_ua)
+    chrome_headers = html_fetcher.build_document_headers()
+    assert chrome_headers["User-Agent"] == chrome_ua
+    assert chrome_headers["sec-ch-ua"].startswith('"Google Chrome";v="135"')
+
+

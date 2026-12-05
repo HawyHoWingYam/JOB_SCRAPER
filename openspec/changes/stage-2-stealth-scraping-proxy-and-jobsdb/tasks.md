@@ -23,3 +23,11 @@
 
 - [x] 4.1 Split `backend/app/services/crawl_job_runtime.py` (2,217 LOC) and `backend/app/services/crawl_task_snapshot_service.py` (1,518 LOC) into focused cohesive modules without breaking public API schemas
 - [ ] 4.2 Run full backend test suite (`pytest -q backend/tests`, `ruff check`) and execute a bounded live JobsDB listing + detail smoke test inside Docker confirming headless completion without host helper dependency
+
+## Status & Compliance Boundary Note
+
+- **Completed (Standard HTTP / Playwright + Generalized Proxy Policy)**:
+  - Coherent browser headers (`backend/app/utils/anti_detection.py`, wired into `CategoryListScraper`, `JobDetailScraper`, and `ctgoodjobs/html_fetcher.py`), 4-way access-block classification (`access_block.py` / `manual_action.py`), modularized runtime & snapshot services (`crawl_runtime/`, `crawl_snapshots/`), and full 5-source `SourceProxyRuntime` wiring (`CategoryListScraper`, `JobDetailScraper`, `JobsDBBrowserDetailScraper`, `CTGoodJobsBrowserPageScraper`, `ctgoodjobs/html_fetcher.py`, `OfferTodayBrowserRuntime` enforcing `direct_or_static_only`, and `sources/linkedin/request.py`), all verified by `ruff check app tests` and `pytest -q tests`.
+- **Intentionally Deferred / Out of Scope**:
+  - Tasks `1.1`, `1.3`, `1.4`, `2.1`, `2.2`, and the `StealthHttpTransport`/`cf_clearance` portions of `3.2` specify automated Cloudflare Turnstile solving (`scrapling` `solve_cloudflare=True`), CDP/Turnstile anti-bot evasion (`patchright`), and TLS fingerprint spoofing (`curl_cffi` impersonation). Per Stage 7's explicit scope boundary (`Automatic CAPTCHA/Turnstile solving or anti-bot bypass` is out of scope), standard `httpx` + standard `playwright` + operator-assisted `manual_action_required` recovery are retained instead.
+
