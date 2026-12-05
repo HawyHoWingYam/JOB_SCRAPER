@@ -12,6 +12,10 @@ from app.crawl_modes import resolve_crawl_mode
 from app.manual_actions.live_browser_registry import get_live_browser_registry
 from app.scraper.access_block import classify_public_access_evidence
 from app.scraper.browser_launch import launch_persistent_context_with_fallback
+from app.scraper.browser_lightweight import (
+    install_sync_lightweight_routes,
+    should_enable_lightweight_page_mode,
+)
 from app.scraper.log_events import build_scrape_log_event
 from app.scraper.browser_profile_recovery import (
     PROFILE_SCOPE_FIXED,
@@ -86,6 +90,7 @@ class JobsDBBrowserDetailScraper:
         navigation_timeout_ms: int | None = None,
         cancellation_token=None,
         proxy_runtime: SourceProxyRuntime | None = None,
+        lightweight_page_mode: bool | None = None,
     ):
         self.request_payload = dict(request_payload or {})
         raw_source = (
@@ -122,6 +127,11 @@ class JobsDBBrowserDetailScraper:
             else settings.jobsdb_headed_navigation_timeout_ms
         )
         self.cancellation_token = cancellation_token or NoopCrawlCancellationToken()
+        self.lightweight_page_mode = (
+            bool(lightweight_page_mode)
+            if lightweight_page_mode is not None
+            else bool(self.request_payload.get("lightweight_page_mode", False))
+        )
         self._executor: ThreadPoolExecutor | None = None
         self._runtime_started = False
         self._sync_playwright = None
@@ -396,6 +406,12 @@ class JobsDBBrowserDetailScraper:
             )
         self._sync_context = launch_result.context
         self._sync_context.set_default_navigation_timeout(self.navigation_timeout_ms)
+        if should_enable_lightweight_page_mode(
+            lightweight_page_mode=self.lightweight_page_mode,
+            crawl_mode=self.crawl_mode,
+            resume_strategy=self.resume_strategy,
+        ):
+            install_sync_lightweight_routes(self._sync_context)
         self._sync_page = self._select_reusable_page(self._sync_context)
         self._runtime_started = True
 
@@ -567,7 +583,7 @@ class JobsDBBrowserDetailScraper:
             else None
         )
         if self._last_response_status not in {404, 410}:
-            self._wait_for_timeout_with_cancellation(3000)
+            self._wait_until_detail_ready_or_timeout(timeout_ms=3000, poll_interval_ms=100)
         self._last_page_title = self._sync_page.title()
         self._last_page_url = str(getattr(self._sync_page, "url", url) or url)
         all_headers = getattr(response, "all_headers", None)
@@ -577,6 +593,65 @@ class JobsDBBrowserDetailScraper:
             else None
         )
         return self._sync_page.content()
+
+    def _is_detail_page_ready_sync(self) -> bool:
+        evaluate_fn = getattr(self._sync_page, "evaluate", None)
+        if callable(evaluate_fn):
+            try:
+                ready = evaluate_fn(
+                    """() => {
+                        if (window.SEEK_REDUX_DATA) return true;
+                        const title = (document.title || '').toLowerCase();
+                        if (
+                            title.includes('just a moment') ||
+                            title.includes('attention required') ||
+                            title.includes('404')
+                        ) return true;
+                        const html = document.documentElement ? document.documentElement.innerHTML : '';
+                        if (html.includes('window.SEEK_REDUX_DATA')) return true;
+                        const body = (document.body ? document.body.innerText : '').toLowerCase();
+                        if (
+                            body.includes('this job is no longer available') ||
+                            body.includes('this job ad has expired') ||
+                            body.includes('job is no longer advertised') ||
+                            body.includes('sorry, you have been blocked') ||
+                            body.includes('verify you are human') ||
+                            body.includes('we couldn\\'t find that page')
+                        ) return true;
+                        return false;
+                    }"""
+                )
+                return bool(ready)
+            except Exception:
+                return False
+        content_fn = getattr(self._sync_page, "content", None)
+        if callable(content_fn):
+            try:
+                html = str(content_fn() or "")
+                if "window.SEEK_REDUX_DATA" in html:
+                    return True
+                if self._looks_like_interstitial(html) or self._looks_like_unavailable_page(html):
+                    return True
+            except Exception:
+                return False
+        return False
+
+    def _wait_until_detail_ready_or_timeout(
+        self,
+        *,
+        timeout_ms: int = 3000,
+        poll_interval_ms: int = 100,
+    ) -> None:
+        remaining_ms = max(int(timeout_ms), 0)
+        step_ms = max(int(poll_interval_ms), 25)
+        while remaining_ms > 0:
+            self.cancellation_token.raise_if_cancelled()
+            if self._is_detail_page_ready_sync():
+                return
+            slice_ms = min(remaining_ms, step_ms)
+            self._sync_page.wait_for_timeout(slice_ms)
+            remaining_ms -= slice_ms
+        self.cancellation_token.raise_if_cancelled()
 
     def _wait_for_timeout_with_cancellation(self, timeout_ms: int) -> None:
         remaining_ms = max(int(timeout_ms), 0)

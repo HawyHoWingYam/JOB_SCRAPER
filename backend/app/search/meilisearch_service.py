@@ -8,7 +8,8 @@ import logging
 import math
 import re
 from collections import defaultdict
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from threading import Lock
@@ -2522,6 +2523,122 @@ def delete_job_id_best_effort(
         return False
 
 
+_SUPPRESS_POST_COMMIT_SYNC_KEY = "_meilisearch_suppress_post_commit_sync"
+DEFAULT_BULK_MEILISEARCH_BATCH_SIZE = 25
+
+
+@contextmanager
+def suppress_post_commit_meilisearch_sync(db: Session):
+    """Suppress per-item after_commit Meilisearch syncs inside a bulk write session."""
+    info = getattr(db, "info", None)
+    if not isinstance(info, dict):
+        yield
+        return
+    previous = bool(info.get(_SUPPRESS_POST_COMMIT_SYNC_KEY, False))
+    info[_SUPPRESS_POST_COMMIT_SYNC_KEY] = True
+    try:
+        yield
+    finally:
+        info[_SUPPRESS_POST_COMMIT_SYNC_KEY] = previous
+        if not previous:
+            info.pop(_SUPPRESS_POST_COMMIT_SYNC_KEY, None)
+
+
+class BatchedMeilisearchSyncBuffer:
+    """Thread-safe batching buffer for bulk crawl Meilisearch synchronization (ADR-0016)."""
+
+    def __init__(
+        self,
+        *,
+        batch_size: int = DEFAULT_BULK_MEILISEARCH_BATCH_SIZE,
+        session_factory: Callable[[], Session] | None = None,
+        sync_fn: Callable[[Session, Sequence[UUID]], Any] | None = None,
+    ) -> None:
+        self.batch_size = max(int(batch_size), 1)
+        self._session_factory = session_factory
+        self._sync_fn = sync_fn
+        self._lock = Lock()
+        self._pending: list[UUID] = []
+        self._pending_set: set[UUID] = set()
+        self.total_flushed: int = 0
+        self.flush_calls: int = 0
+
+    @property
+    def pending_count(self) -> int:
+        with self._lock:
+            return len(self._pending)
+
+    def add(self, job_id: UUID | str | None) -> int:
+        if job_id is None:
+            return 0
+        try:
+            parsed = job_id if isinstance(job_id, UUID) else UUID(str(job_id))
+        except (TypeError, ValueError):
+            return 0
+
+        batch_to_flush: list[UUID] | None = None
+        with self._lock:
+            if parsed not in self._pending_set:
+                self._pending.append(parsed)
+                self._pending_set.add(parsed)
+            if len(self._pending) >= self.batch_size:
+                batch_to_flush = self._pending[: self.batch_size]
+                self._pending = self._pending[self.batch_size :]
+                for item in batch_to_flush:
+                    self._pending_set.discard(item)
+
+        if batch_to_flush:
+            return self._flush_batch(batch_to_flush)
+        return 0
+
+    def flush(self) -> int:
+        with self._lock:
+            if not self._pending:
+                return 0
+            batch_to_flush = list(self._pending)
+            self._pending.clear()
+            self._pending_set.clear()
+        return self._flush_batch(batch_to_flush)
+
+    def _flush_batch(self, batch: list[UUID]) -> int:
+        if not batch:
+            return 0
+        session_factory = self._session_factory
+        if session_factory is None:
+            from app.database import SessionLocal
+
+            session_factory = SessionLocal
+        sync_fn = self._sync_fn or sync_job_ids_best_effort
+        db = session_factory()
+        try:
+            sync_fn(db, batch)
+            with self._lock:
+                self.total_flushed += len(batch)
+                self.flush_calls += 1
+            return len(batch)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Batched Meilisearch sync failed (non-fatal) count=%s error=%s",
+                len(batch),
+                exc,
+            )
+            return 0
+        finally:
+            db.close()
+
+    def __enter__(self) -> "BatchedMeilisearchSyncBuffer":
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.flush()
+
+    async def __aenter__(self) -> "BatchedMeilisearchSyncBuffer":
+        return self
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        self.flush()
+
+
 def _ensure_post_commit_hooks(db: Session) -> None:
     if db.info.get(_POST_COMMIT_HOOK_INSTALLED_KEY):
         return
@@ -2534,6 +2651,8 @@ def _ensure_post_commit_hooks(db: Session) -> None:
         pending_companies: list[UUID] = list(
             dict.fromkeys(session.info.pop(_POST_COMMIT_COMPANY_IDS_KEY, []))
         )
+        if session.info.get(_SUPPRESS_POST_COMMIT_SYNC_KEY):
+            return
         if not pending_jobs and not pending_companies:
             return
         if _is_sqlite_session(session):
@@ -2573,7 +2692,7 @@ def _ensure_post_commit_hooks(db: Session) -> None:
 
 def schedule_post_commit_job_sync(db: Session, job_id: UUID) -> None:
     """Queue a Job UUID to sync to Meilisearch once the current transaction commits."""
-    if _is_sqlite_session(db):
+    if _is_sqlite_session(db) or db.info.get(_SUPPRESS_POST_COMMIT_SYNC_KEY):
         return
     _ensure_post_commit_hooks(db)
     pending = db.info.setdefault(_POST_COMMIT_JOB_IDS_KEY, [])
@@ -2583,7 +2702,7 @@ def schedule_post_commit_job_sync(db: Session, job_id: UUID) -> None:
 
 def schedule_post_commit_company_sync(db: Session, company_id: UUID) -> None:
     """Queue a Company UUID to re-sync its jobs to Meilisearch once committed."""
-    if _is_sqlite_session(db):
+    if _is_sqlite_session(db) or db.info.get(_SUPPRESS_POST_COMMIT_SYNC_KEY):
         return
     _ensure_post_commit_hooks(db)
     pending = db.info.setdefault(_POST_COMMIT_COMPANY_IDS_KEY, [])
@@ -2598,6 +2717,8 @@ __all__ = [
     "MEILISEARCH_SEARCHABLE_ATTRIBUTES",
     "MEILISEARCH_SORTABLE_ATTRIBUTES",
     "MEILISEARCH_TYPO_TOLERANCE",
+    "BatchedMeilisearchSyncBuffer",
+    "DEFAULT_BULK_MEILISEARCH_BATCH_SIZE",
     "DeterministicHashVectorProvider",
     "GeminiEmbeddingProvider",
     "MeilisearchScopeSearchResult",
@@ -2619,6 +2740,7 @@ __all__ = [
     "resolve_scope_effective_salary_currency",
     "schedule_post_commit_company_sync",
     "schedule_post_commit_job_sync",
+    "suppress_post_commit_meilisearch_sync",
     "sync_company_jobs_best_effort",
     "sync_job_id_best_effort",
     "sync_job_ids_best_effort",

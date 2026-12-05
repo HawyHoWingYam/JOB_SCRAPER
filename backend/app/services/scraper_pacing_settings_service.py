@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 import logging
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -410,9 +410,13 @@ class ScraperPacingSettingsService:
             self.db.flush()
         return clamped
 
-    def get_browser_worker_budget_snapshot(self) -> dict[str, int]:
+    def get_browser_worker_budget_snapshot(
+        self,
+        *,
+        now: datetime | None = None,
+    ) -> dict[str, int]:
         budget = self.get_global_browser_worker_budget()
-        now = datetime.utcnow()
+        effective_now = now or datetime.now(timezone.utc).replace(tzinfo=None)
         active_count = 0
         queued_count = 0
         try:
@@ -420,7 +424,7 @@ class ScraperPacingSettingsService:
                 self.db.query(BrowserWorkerSlotLease)
                 .filter(
                     BrowserWorkerSlotLease.status == "active",
-                    BrowserWorkerSlotLease.expires_at > now,
+                    BrowserWorkerSlotLease.expires_at > effective_now,
                 )
                 .count()
             )
@@ -428,7 +432,7 @@ class ScraperPacingSettingsService:
                 self.db.query(BrowserWorkerSlotLease)
                 .filter(
                     BrowserWorkerSlotLease.status == "queued",
-                    BrowserWorkerSlotLease.expires_at > now,
+                    BrowserWorkerSlotLease.expires_at > effective_now,
                 )
                 .count()
             )

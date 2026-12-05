@@ -71,7 +71,14 @@ from app.services.offertoday_detail_pipeline import (  # noqa: E402
     OfferTodayDetailPipeline,
     OfferTodayDetailTarget,
 )
+from app.scraper.browser_worker_budget import (  # noqa: E402
+    get_browser_worker_budget_coordinator,
+)
 from app.scraper.offertoday_browser_runtime import OfferTodayBrowserRuntime  # noqa: E402
+from app.search.meilisearch_service import (  # noqa: E402
+    BatchedMeilisearchSyncBuffer,
+    DEFAULT_BULK_MEILISEARCH_BATCH_SIZE,
+)
 from app.crawl_control.contracts import (  # noqa: E402
     OfferTodayAdaptiveQueryTargetParametersV1,
     OfferTodayKeywordQueryTargetParametersV1,
@@ -387,6 +394,9 @@ def _apply_request_payload_defaults(args, request_payload: dict[str, Any]) -> No
         request_payload.get("detail_concurrency"),
         default=1,
     )
+    args.lightweight_page_mode = bool(
+        request_payload.get("lightweight_page_mode", False)
+    )
 
 
 def _apply_listing_runtime_plan(
@@ -442,6 +452,9 @@ def _apply_detail_runtime_plan(
     args.detail_concurrency = clamp_worker_count(
         getattr(runtime_plan, "detail_concurrency", 1),
         default=1,
+    )
+    args.lightweight_page_mode = bool(
+        getattr(runtime_plan, "lightweight_page_mode", False)
     )
     args.manual_action_browser_channel = ""
     args.manual_action_browser_profile_path = ""
@@ -571,6 +584,8 @@ def _build_runtime_request_payload(
         )
         if detail_concurrency > 1:
             payload["detail_concurrency"] = detail_concurrency
+        if bool(getattr(args, "lightweight_page_mode", False)):
+            payload["lightweight_page_mode"] = True
     return payload
 
 
@@ -1476,6 +1491,7 @@ def _build_offertoday_worker_runtime(
         browser_channel=getattr(base_runtime, "browser_channel", None),
         user_data_dir=base_profile or None,
         cancellation_token=cancellation_token,
+        lightweight_page_mode=bool(getattr(args, "lightweight_page_mode", False)),
     )
 
 
@@ -1696,13 +1712,22 @@ async def _run_listing_phase(
                     if worker_idx == 1:
                         await _drain_with_runtime(browser_runtime)
                     else:
-                        async with _build_offertoday_worker_runtime(
-                            args,
-                            base_runtime=browser_runtime,
-                            worker_index=worker_idx,
-                            override_profile_path=override_profile,
-                            cancellation_token=worker_token,
-                        ) as worker_runtime:
+                        async with (
+                            get_browser_worker_budget_coordinator().acquire_slot(
+                                source_site="offertoday",
+                                crawl_job_id=str(crawl_job_id),
+                                worker_index=worker_idx,
+                                cancellation_token=worker_token,
+                                coordinator=coordinator,
+                            ),
+                            _build_offertoday_worker_runtime(
+                                args,
+                                base_runtime=browser_runtime,
+                                worker_index=worker_idx,
+                                override_profile_path=override_profile,
+                                cancellation_token=worker_token,
+                            ) as worker_runtime,
+                        ):
                             await worker_runtime.require_healthy_session()
                             await _drain_with_runtime(worker_runtime)
                 except WorkerPoolStopped:
@@ -2325,6 +2350,9 @@ async def _run_detail_phase(
             encrypted_job_id=encrypted_job_id,
         )
 
+    meilisearch_sync_buffer = BatchedMeilisearchSyncBuffer(
+        batch_size=DEFAULT_BULK_MEILISEARCH_BATCH_SIZE,
+    )
     custom_pipeline_provided = pipeline is not None
     if pipeline is None:
         from app.database import SessionLocal
@@ -2348,6 +2376,7 @@ async def _run_detail_phase(
             max_attempts=3,
             retry_delays_seconds=(1.0, 2.0),
             detail_pacing_controller=detail_pacing_controller,
+            meilisearch_sync_buffer=meilisearch_sync_buffer,
         )
 
     total_targets = int(detail_load_result.target_rows)
@@ -2548,27 +2577,190 @@ async def _run_detail_phase(
         min(requested_detail_concurrency, total_targets) if total_targets > 0 else 1
     )
 
-    if effective_detail_concurrency <= 1:
-        for index, runtime_target in enumerate(detail_load_result.targets, start=1):
-            try:
-                stop_info = await _process_one_ot_target(
-                    active_pipeline=pipeline,
-                    active_fetch_detail=fetch_detail,
-                    active_token=cancellation_token,
-                    index=index,
-                    runtime_target=runtime_target,
-                    worker_index=1,
+    try:
+        if effective_detail_concurrency <= 1:
+            for index, runtime_target in enumerate(detail_load_result.targets, start=1):
+                try:
+                    stop_info = await _process_one_ot_target(
+                        active_pipeline=pipeline,
+                        active_fetch_detail=fetch_detail,
+                        active_token=cancellation_token,
+                        index=index,
+                        runtime_target=runtime_target,
+                        worker_index=1,
+                    )
+                except CrawlCancellationRequested:
+                    raise
+                except Exception:
+                    log_detail_done("failed")
+                    raise
+                if stop_info is not None:
+                    manual_payload = _build_result_manual_action_payload(
+                        crawl_phase="detail",
+                        classification=stop_info["classification"],
+                        evidence=stop_info["evidence"],
+                        request_payload=request_payload,
+                    )
+                    crawl_runtime.merge_metrics(
+                        crawl_job_id=crawl_job_id,
+                        metrics_patch=build_metrics_patch(),
+                    )
+                    crawl_runtime.mark_manual_action_required(
+                        crawl_job_id=crawl_job_id,
+                        source_site="offertoday",
+                        request_payload=request_payload,
+                        payload=manual_payload,
+                        error_message=str(manual_payload["message"]),
+                    )
+                    log_detail_done("manual_action_required")
+                    return build_result(
+                        stop_batch=True,
+                        stop_reason="manual_action_required",
+                    )
+        else:
+            from app.database import SessionLocal
+            from app.repositories.company_repository import CompanyRepository
+            from app.repositories.job_repository import JobRepository
+
+            if args.resume_strategy == RESUME_STRATEGY_REUSE_OPEN_BROWSER:
+                base_profile = str(
+                    getattr(args, "manual_action_browser_profile_path", "")
+                    or settings.offertoday_headed_browser_user_data_dir
                 )
-            except CrawlCancellationRequested:
-                raise
-            except Exception:
-                log_detail_done("failed")
-                raise
-            if stop_info is not None:
+                live_profiles = discover_reusable_worker_profiles(
+                    base_profile,
+                    requested_workers=effective_detail_concurrency,
+                )
+                worker_slots = (
+                    [(idx, prof) for idx, prof in enumerate(live_profiles, start=1)]
+                    if live_profiles
+                    else [(1, base_profile)]
+                )
+            else:
+                worker_slots = [
+                    (idx, None) for idx in range(1, effective_detail_concurrency + 1)
+                ]
+
+            logger.info(
+                "Starting isolated OfferToday detail worker pool crawl_job_id=%s workers=%s targets=%s",
+                crawl_job_id,
+                len(worker_slots),
+                total_targets,
+            )
+            coordinator = IsolatedWorkerPoolCoordinator()
+            work_queue: asyncio.Queue[tuple[int, dict[str, Any]]] = asyncio.Queue()
+            for index, runtime_target in enumerate(detail_load_result.targets, start=1):
+                work_queue.put_nowait((index, runtime_target))
+            first_stop_info: dict[str, Any] = {}
+
+            async def _ot_detail_worker(
+                worker_idx: int,
+                override_profile: str | None,
+            ) -> None:
+                if not await coordinator.wait_stagger(
+                    worker_idx,
+                    cancellation_token=cancellation_token,
+                ):
+                    return
+                worker_token = CoordinatorCancellationToken(
+                    cancellation_token,
+                    coordinator,
+                )
+                worker_pacing = build_detail_pacing_controller(
+                    request_payload=request_payload,
+                    crawl_job_id=crawl_job_id if worker_idx == 1 else None,
+                    crawl_runtime=crawl_runtime,
+                    cancellation_owner=worker_token,
+                    session_factory=SessionLocal,
+                )
+                worker_pipeline = OfferTodayDetailPipeline(
+                    session_factory=SessionLocal,
+                    crawl_runtime=crawl_runtime,
+                    company_repository=CompanyRepository(),
+                    job_repository=JobRepository(),
+                    sleep=worker_token.sleep,
+                    clock=time.monotonic,
+                    max_attempts=3,
+                    retry_delays_seconds=(1.0, 2.0),
+                    detail_pacing_controller=worker_pacing,
+                    meilisearch_sync_buffer=meilisearch_sync_buffer,
+                )
+
+                async def _drain(active_runtime: OfferTodayBrowserRuntime) -> None:
+                    async def _worker_fetch_detail(*, job_id: str, encrypted_job_id: str):
+                        worker_token.raise_if_cancelled()
+                        return await _fetch_detail_json_with_identifiers(
+                            active_runtime,
+                            job_id=job_id,
+                            encrypted_job_id=encrypted_job_id,
+                        )
+
+                    while not coordinator.should_stop():
+                        try:
+                            idx, tgt = work_queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            return
+                        stop_info = await _process_one_ot_target(
+                            active_pipeline=worker_pipeline,
+                            active_fetch_detail=_worker_fetch_detail,
+                            active_token=worker_token,
+                            index=idx,
+                            runtime_target=tgt,
+                            worker_index=worker_idx,
+                        )
+                        if stop_info is not None:
+                            if not first_stop_info:
+                                first_stop_info.update(stop_info)
+                            coordinator.stop_event.set()
+                            return
+
+                try:
+                    if worker_idx == 1:
+                        await _drain(browser_runtime)
+                    else:
+                        async with (
+                            get_browser_worker_budget_coordinator().acquire_slot(
+                                source_site="offertoday",
+                                crawl_job_id=str(crawl_job_id),
+                                worker_index=worker_idx,
+                                cancellation_token=worker_token,
+                                coordinator=coordinator,
+                            ),
+                            _build_offertoday_worker_runtime(
+                                args,
+                                base_runtime=browser_runtime,
+                                worker_index=worker_idx,
+                                override_profile_path=override_profile,
+                                cancellation_token=worker_token,
+                            ) as worker_runtime,
+                        ):
+                            await worker_runtime.require_healthy_session()
+                            await _drain(worker_runtime)
+                except WorkerPoolStopped:
+                    return
+                except CrawlCancellationRequested:
+                    coordinator.signal_cancel()
+                    return
+                except ManualActionRequiredError as exc:
+                    coordinator.signal_manual_action(exc)
+                    return
+                except Exception as exc:
+                    coordinator.signal_error(exc)
+                    return
+
+            await asyncio.gather(
+                *(
+                    _ot_detail_worker(idx, override_profile)
+                    for idx, override_profile in worker_slots
+                )
+            )
+            if coordinator.cancelled:
+                raise CrawlCancellationRequested()
+            if first_stop_info:
                 manual_payload = _build_result_manual_action_payload(
                     crawl_phase="detail",
-                    classification=stop_info["classification"],
-                    evidence=stop_info["evidence"],
+                    classification=first_stop_info["classification"],
+                    evidence=first_stop_info["evidence"],
                     request_payload=request_payload,
                 )
                 crawl_runtime.merge_metrics(
@@ -2587,192 +2779,42 @@ async def _run_detail_phase(
                     stop_batch=True,
                     stop_reason="manual_action_required",
                 )
-    else:
-        from app.database import SessionLocal
-        from app.repositories.company_repository import CompanyRepository
-        from app.repositories.job_repository import JobRepository
+            if coordinator.first_manual_action is not None:
+                log_detail_done("manual_action_required")
+                raise coordinator.first_manual_action
+            if coordinator.first_unexpected_error is not None:
+                log_detail_done("failed")
+                raise coordinator.first_unexpected_error
 
-        if args.resume_strategy == RESUME_STRATEGY_REUSE_OPEN_BROWSER:
-            base_profile = str(
-                getattr(args, "manual_action_browser_profile_path", "")
-                or settings.offertoday_headed_browser_user_data_dir
-            )
-            live_profiles = discover_reusable_worker_profiles(
-                base_profile,
-                requested_workers=effective_detail_concurrency,
-            )
-            worker_slots = (
-                [(idx, prof) for idx, prof in enumerate(live_profiles, start=1)]
-                if live_profiles
-                else [(1, base_profile)]
-            )
-        else:
-            worker_slots = [
-                (idx, None) for idx in range(1, effective_detail_concurrency + 1)
-            ]
-
-        logger.info(
-            "Starting isolated OfferToday detail worker pool crawl_job_id=%s workers=%s targets=%s",
-            crawl_job_id,
-            len(worker_slots),
-            total_targets,
-        )
-        coordinator = IsolatedWorkerPoolCoordinator()
-        work_queue: asyncio.Queue[tuple[int, dict[str, Any]]] = asyncio.Queue()
-        for index, runtime_target in enumerate(detail_load_result.targets, start=1):
-            work_queue.put_nowait((index, runtime_target))
-        first_stop_info: dict[str, Any] = {}
-
-        async def _ot_detail_worker(
-            worker_idx: int,
-            override_profile: str | None,
-        ) -> None:
-            if not await coordinator.wait_stagger(
-                worker_idx,
-                cancellation_token=cancellation_token,
-            ):
-                return
-            worker_token = CoordinatorCancellationToken(
-                cancellation_token,
-                coordinator,
-            )
-            worker_pacing = build_detail_pacing_controller(
-                request_payload=request_payload,
-                crawl_job_id=crawl_job_id if worker_idx == 1 else None,
-                crawl_runtime=crawl_runtime,
-                cancellation_owner=worker_token,
-                session_factory=SessionLocal,
-            )
-            worker_pipeline = OfferTodayDetailPipeline(
-                session_factory=SessionLocal,
-                crawl_runtime=crawl_runtime,
-                company_repository=CompanyRepository(),
-                job_repository=JobRepository(),
-                sleep=worker_token.sleep,
-                clock=time.monotonic,
-                max_attempts=3,
-                retry_delays_seconds=(1.0, 2.0),
-                detail_pacing_controller=worker_pacing,
-            )
-
-            async def _drain(active_runtime: OfferTodayBrowserRuntime) -> None:
-                async def _worker_fetch_detail(*, job_id: str, encrypted_job_id: str):
-                    worker_token.raise_if_cancelled()
-                    return await _fetch_detail_json_with_identifiers(
-                        active_runtime,
-                        job_id=job_id,
-                        encrypted_job_id=encrypted_job_id,
-                    )
-
-                while not coordinator.should_stop():
-                    try:
-                        idx, tgt = work_queue.get_nowait()
-                    except asyncio.QueueEmpty:
-                        return
-                    stop_info = await _process_one_ot_target(
-                        active_pipeline=worker_pipeline,
-                        active_fetch_detail=_worker_fetch_detail,
-                        active_token=worker_token,
-                        index=idx,
-                        runtime_target=tgt,
-                        worker_index=worker_idx,
-                    )
-                    if stop_info is not None:
-                        if not first_stop_info:
-                            first_stop_info.update(stop_info)
-                        coordinator.stop_event.set()
-                        return
-
+        phase_result = build_result(stop_batch=False)
+        completed_payload = {
+            **dict(completion_payload or {}),
+            "detail_outcomes": dict(phase_result.outcome_counts),
+            "jobs_created": phase_result.jobs_created,
+            "jobs_updated": phase_result.jobs_updated,
+            "jobs_reconciled": phase_result.jobs_reconciled,
+            "terminal_unavailable": phase_result.terminal_unavailable,
+            "persist_failure": phase_result.persist_failure,
+        }
+        completed_metrics = {
+            **dict(completion_metrics or {}),
+            **build_metrics_patch(),
+        }
+        if finalize_crawl:
             try:
-                if worker_idx == 1:
-                    await _drain(browser_runtime)
-                else:
-                    async with _build_offertoday_worker_runtime(
-                        args,
-                        base_runtime=browser_runtime,
-                        worker_index=worker_idx,
-                        override_profile_path=override_profile,
-                        cancellation_token=worker_token,
-                    ) as worker_runtime:
-                        await worker_runtime.require_healthy_session()
-                        await _drain(worker_runtime)
-            except WorkerPoolStopped:
-                return
-            except CrawlCancellationRequested:
-                coordinator.signal_cancel()
-                return
-            except ManualActionRequiredError as exc:
-                coordinator.signal_manual_action(exc)
-                return
-            except Exception as exc:
-                coordinator.signal_error(exc)
-                return
-
-        await asyncio.gather(
-            *(
-                _ot_detail_worker(idx, override_profile)
-                for idx, override_profile in worker_slots
-            )
-        )
-        if coordinator.cancelled:
-            raise CrawlCancellationRequested()
-        if first_stop_info:
-            manual_payload = _build_result_manual_action_payload(
-                crawl_phase="detail",
-                classification=first_stop_info["classification"],
-                evidence=first_stop_info["evidence"],
-                request_payload=request_payload,
-            )
-            crawl_runtime.merge_metrics(
-                crawl_job_id=crawl_job_id,
-                metrics_patch=build_metrics_patch(),
-            )
-            crawl_runtime.mark_manual_action_required(
-                crawl_job_id=crawl_job_id,
-                source_site="offertoday",
-                request_payload=request_payload,
-                payload=manual_payload,
-                error_message=str(manual_payload["message"]),
-            )
-            log_detail_done("manual_action_required")
-            return build_result(
-                stop_batch=True,
-                stop_reason="manual_action_required",
-            )
-        if coordinator.first_manual_action is not None:
-            log_detail_done("manual_action_required")
-            raise coordinator.first_manual_action
-        if coordinator.first_unexpected_error is not None:
-            log_detail_done("failed")
-            raise coordinator.first_unexpected_error
-
-    phase_result = build_result(stop_batch=False)
-    completed_payload = {
-        **dict(completion_payload or {}),
-        "detail_outcomes": dict(phase_result.outcome_counts),
-        "jobs_created": phase_result.jobs_created,
-        "jobs_updated": phase_result.jobs_updated,
-        "jobs_reconciled": phase_result.jobs_reconciled,
-        "terminal_unavailable": phase_result.terminal_unavailable,
-        "persist_failure": phase_result.persist_failure,
-    }
-    completed_metrics = {
-        **dict(completion_metrics or {}),
-        **build_metrics_patch(),
-    }
-    if finalize_crawl:
-        try:
-            crawl_runtime.mark_completed(
-                crawl_job_id=crawl_job_id,
-                source_site="offertoday",
-                payload=completed_payload,
-                metrics=completed_metrics,
-            )
-        except Exception:
-            log_detail_done("failed")
-            raise
-    log_detail_done("completed")
-    return phase_result
+                crawl_runtime.mark_completed(
+                    crawl_job_id=crawl_job_id,
+                    source_site="offertoday",
+                    payload=completed_payload,
+                    metrics=completed_metrics,
+                )
+            except Exception:
+                log_detail_done("failed")
+                raise
+        log_detail_done("completed")
+        return phase_result
+    finally:
+        await asyncio.to_thread(meilisearch_sync_buffer.flush)
 
 
 async def _run_detail_recovery(
@@ -3387,14 +3429,23 @@ async def main(argv: Sequence[str] | None = None) -> int:
             )
 
         args.cancellation_token.raise_if_cancelled()
-        async with OfferTodayBrowserRuntime(
-            headed=args.headed,
-            auth_state_path=str(auth_state_path) if auth_state_path else None,
-            resume_strategy=args.resume_strategy,
-            browser_channel=reuse_browser_channel,
-            user_data_dir=reuse_browser_profile_path,
-            cancellation_token=args.cancellation_token,
-        ) as runtime:
+        async with (
+            get_browser_worker_budget_coordinator().acquire_slot(
+                source_site="offertoday",
+                crawl_job_id=str(cj_id),
+                worker_index=1,
+                cancellation_token=args.cancellation_token,
+            ),
+            OfferTodayBrowserRuntime(
+                headed=args.headed,
+                auth_state_path=str(auth_state_path) if auth_state_path else None,
+                resume_strategy=args.resume_strategy,
+                browser_channel=reuse_browser_channel,
+                user_data_dir=reuse_browser_profile_path,
+                cancellation_token=args.cancellation_token,
+                lightweight_page_mode=bool(getattr(args, "lightweight_page_mode", False)),
+            ) as runtime,
+        ):
             page = runtime._page
             if page is None:
                 raise RuntimeError("OfferToday browser runtime did not create a page")

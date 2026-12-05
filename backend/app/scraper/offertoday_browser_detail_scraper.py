@@ -47,6 +47,7 @@ class OfferTodayBrowserDetailScraper:
         auth_state_path: str | None = None,
         headed: bool = False,
         manual_verification_timeout_seconds: int = 180,
+        lightweight_page_mode: bool | None = None,
     ) -> None:
         self.request_payload = dict(request_payload or {})
         self.resume_strategy = (
@@ -56,6 +57,11 @@ class OfferTodayBrowserDetailScraper:
         self.auth_state_path = auth_state_path
         self.headed = headed
         self.manual_verification_timeout_seconds = manual_verification_timeout_seconds
+        self.lightweight_page_mode = (
+            bool(lightweight_page_mode)
+            if lightweight_page_mode is not None
+            else bool(self.request_payload.get("lightweight_page_mode", False))
+        )
         self._runtime: OfferTodayBrowserRuntime | None = None
         self._page = None
 
@@ -69,6 +75,7 @@ class OfferTodayBrowserDetailScraper:
                 headed=self.headed,
                 auth_state_path=self.auth_state_path,
                 resume_strategy=self.resume_strategy,
+                lightweight_page_mode=self.lightweight_page_mode,
             )
             self._runtime = runtime
             try:
