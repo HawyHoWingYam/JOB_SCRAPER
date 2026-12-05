@@ -495,8 +495,8 @@ ALL_SOURCE_SPECS: tuple[SourceSpec, ...] = (
         balanced_listing_pacing=_BROWSER_WAF_BALANCED_LISTING,
         balanced_listing_concurrency=1,
         balanced_detail_concurrency=2,
-        base_job_url="https://www.cyberport.hk/en/about_cyberport/careers",
-        default_blocked_url="https://www.cyberport.hk/en/about_cyberport/careers",
+        base_job_url="https://www.cyberport.hk/en/news/career_opportunities/",
+        default_blocked_url="https://www.cyberport.hk/en/news/career_opportunities/",
     ),
     # ------------------------------------------------------------------
     # Recruitment Agencies / Headhunters (10, ADR-0012 employer_kind=agency)

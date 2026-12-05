@@ -35,7 +35,7 @@ from app.sources.connectors.base import (
 )
 
 CYBERPORT_BASE_URL = "https://www.cyberport.hk"
-CYBERPORT_CAREERS_PATH = "/en/about_cyberport/careers"
+CYBERPORT_CAREERS_PATH = "/en/news/career_opportunities/"
 CYBERPORT_CAREERS_URL = f"{CYBERPORT_BASE_URL}{CYBERPORT_CAREERS_PATH}"
 CYBERPORT_COMPANY_NAME = "Hong Kong Cyberport Management Company Limited"
 CYBERPORT_DEFAULT_LOCATION = "Cyberport, Hong Kong"
@@ -43,12 +43,6 @@ CYBERPORT_DEFAULT_LOCATION = "Cyberport, Hong Kong"
 CYBERPORT_CATEGORIES: tuple[tuple[str, str, str, str | None], ...] = (
     ("all", "All Cyberport Careers", CYBERPORT_CAREERS_PATH, None),
     ("corporate", "Cyberport Corporate", CYBERPORT_CAREERS_PATH, None),
-    (
-        "community",
-        "Cyberport Community & Startups",
-        "/en/about_cyberport/careers/community",
-        "community",
-    ),
 )
 
 _CATEGORY_BY_ID: dict[str, tuple[str, str, str | None]] = {
@@ -64,6 +58,10 @@ _NAV_PATH_EXCLUSIONS = frozenset(
     {
         "/en/about_cyberport/careers",
         "/en/about_cyberport/careers/",
+        "/en/news/career_opportunities",
+        "/en/news/career_opportunities/",
+        "/zh-hk/news/career_opportunities/",
+        "/zh-cn/news/career_opportunities/",
         "/zh_tw/about_cyberport/careers",
         "/zh_cn/about_cyberport/careers",
     }
@@ -232,10 +230,16 @@ def parse_cyberport_listing(
     card_nodes = soup.select(
         ".career-item, .job-item, .job-card, .vacancy-item, "
         "article.job, .career-list .accordion-item, .jobs-list li, "
-        "table.career-table tbody tr, table.job-table tbody tr"
+        "table.career-table tbody tr, table.job-table tbody tr, "
+        "ul li.border-b-2"
     )
     for node in card_nodes:
-        link = node.select_one("a[href]")
+        is_tailwind_accordion = (
+            node.name == "li" and "border-b-2" in (node.get("class") or [])
+        )
+        if is_tailwind_accordion and node.find(["h2", "h3", "h4"]) is None:
+            continue
+        link = None if is_tailwind_accordion else node.select_one("a[href]")
         title_el = (
             node.select_one(
                 ".job-title, .career-title, .vacancy-title, "
@@ -276,6 +280,12 @@ def parse_cyberport_listing(
         )
 
         inline_desc = html_to_text(str(desc_el)) if desc_el is not None else None
+        if inline_desc is None and is_tailwind_accordion:
+            full_item_text = html_to_text(str(node)) or ""
+            if full_item_text.startswith(title):
+                full_item_text = full_item_text[len(title) :].strip()
+            if len(full_item_text) >= 100:
+                inline_desc = full_item_text
         has_full = bool(inline_desc and len(inline_desc) >= 60)
 
         company_name = (

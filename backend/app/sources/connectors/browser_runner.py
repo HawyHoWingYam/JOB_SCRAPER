@@ -99,27 +99,32 @@ class GenericBrowserSourceRunner:
 
             user_data_dir = self._resolve_profile_dir()
             headless = self.crawl_mode != "headed"
-            launch_kwargs: dict[str, Any] = {
-                "headless": headless,
+            extra_launch_kwargs: dict[str, Any] = {
                 "user_agent": DEFAULT_HTTP_HEADERS["User-Agent"],
                 "locale": "en-HK",
                 "viewport": {"width": 1366, "height": 900},
                 "args": ["--disable-blink-features=AutomationControlled"],
             }
             if self.proxy_config:
-                launch_kwargs["proxy"] = self.proxy_config
+                extra_launch_kwargs["proxy"] = self.proxy_config
 
-            self._context, _channel = await launch_persistent_context_with_fallback_async(
+            launch_result = await launch_persistent_context_with_fallback_async(
                 self._playwright.chromium,
-                user_data_dir,
-                channel=settings.jobsdb_headed_browser_channel if not headless else None,
-                **launch_kwargs,
+                user_data_dir=user_data_dir,
+                browser_channel=(
+                    settings.jobsdb_headed_browser_channel if not headless else None
+                ),
+                executable_path=None,
+                headless=headless,
+                extra_launch_kwargs=extra_launch_kwargs,
             )
+            self._context = launch_result.context
             if should_enable_lightweight_page_mode(
-                source_site=self.source_site,
+                lightweight_page_mode=self.lightweight_page_mode,
                 crawl_mode=self.crawl_mode,
-                enabled=self.lightweight_page_mode,
-                reuse_open_browser=self.reuse_open_browser,
+                resume_strategy=(
+                    "reuse_open_browser" if self.reuse_open_browser else None
+                ),
             ):
                 await install_async_lightweight_routes(self._context)
             return self

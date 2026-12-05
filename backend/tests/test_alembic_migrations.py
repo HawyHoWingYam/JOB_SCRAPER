@@ -34,7 +34,7 @@ from scripts.migrate_db import (
 )
 from tests.db_test_helpers import bootstrap_database, ensure_schema_indexes
 
-HEAD_REVISION = "0009_browser_budget_lightweight"
+HEAD_REVISION = "0010_source_site_slug_checks"
 assert len(HEAD_REVISION) <= 32  # alembic_version.version_num is VARCHAR(32) on PostgreSQL
 
 RETIRED_UPGRADE_INDEX_NAMES = (

@@ -554,20 +554,12 @@ def test_task_control_board_returns_normalized_automation_and_run_rows(
     assert board_response.status_code == 200
     board = board_response.json()
     assert board["selected_source"] == "jobsdb"
-    assert board_sources == [
-        "jobsdb",
-        "ctgoodjobs",
-        "offertoday",
-        "jobstreet_sg",
-        "linkedin",
-    ]
-    assert [item["source_site"] for item in board["source_summaries"]] == [
-        "jobsdb",
-        "ctgoodjobs",
-        "offertoday",
-        "jobstreet_sg",
-        "linkedin",
-    ]
+    from app.services.source_sites import ACTIVE_CRAWL_SOURCE_SITES
+
+    assert board_sources == list(ACTIVE_CRAWL_SOURCE_SITES)
+    assert [item["source_site"] for item in board["source_summaries"]] == list(
+        ACTIVE_CRAWL_SOURCE_SITES
+    )
     assert "catalog_health" not in board["source_summaries"][0]
     assert board["needs_attention"] == []
     assert len(board["active_runs"]) == 1

@@ -525,7 +525,7 @@ def test_registry_and_classification_adapter_for_all_ecosystem_connectors(
     assert connector.payload_hydrates_detail is hydrates
 
     cats = connector.categories()
-    assert len(cats) >= 3
+    assert len(cats) >= 2
     native_ids = [cat.native_id for cat in cats]
     assert "all" in native_ids
     assert len(native_ids) == len(set(native_ids))
@@ -977,8 +977,8 @@ def test_cyberport_parsers_html_cards_jsonld_and_detail() -> None:
 
 
 async def test_cyberport_browser_runner_and_cloudflare_block_handling() -> None:
-    listing_url = "https://www.cyberport.hk/en/about_cyberport/careers"
-    page2_url = "https://www.cyberport.hk/en/about_cyberport/careers?page=2"
+    listing_url = "https://www.cyberport.hk/en/news/career_opportunities/"
+    page2_url = "https://www.cyberport.hk/en/news/career_opportunities/?page=2"
     detail_url = "https://www.cyberport.hk/en/about_cyberport/careers/cp-2026-101"
 
     runner = _StubBrowserRunner(
