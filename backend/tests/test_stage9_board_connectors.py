@@ -1,0 +1,1154 @@
+"""Offline unit tests for Slice B: 10 Hong Kong Job Board connectors (Issue #351)."""
+
+from __future__ import annotations
+
+import json
+import math
+from typing import Any
+
+import httpx
+import pytest
+
+from app.sources.connectors import get_connector
+from app.sources.connectors.base import SourceBlockedError
+from app.sources.connectors.boards import (
+    CPJobsConnector,
+    EFinancialCareersConnector,
+    GlassdoorHKConnector,
+    IndeedHKConnector,
+    JobMarketHKConnector,
+    JumpMingPaoConnector,
+    MoovupConnector,
+    RecruitHKConnector,
+    WantedlyHKConnector,
+    WellfoundHKConnector,
+)
+from app.sources.connectors.boards.cpjobs import (
+    parse_cpjobs_detail_html,
+    parse_cpjobs_listing_html,
+)
+from app.sources.connectors.boards.efinancialcareers import (
+    parse_efinancialcareers_detail_html,
+    parse_efinancialcareers_search_payload,
+)
+from app.sources.connectors.boards.glassdoor_hk import parse_glassdoor_hk_rows
+from app.sources.connectors.boards.indeed_hk import parse_indeed_hk_rows
+from app.sources.connectors.boards.jobmarket_hk import (
+    parse_jobmarket_hk_detail_payload,
+    parse_jobmarket_hk_search_payload,
+)
+from app.sources.connectors.boards.jump_mingpao import (
+    parse_jump_mingpao_detail_html,
+    parse_jump_mingpao_listing_html,
+)
+from app.sources.connectors.boards.moovup import (
+    parse_moovup_detail_payload,
+    parse_moovup_search_payload,
+)
+from app.sources.connectors.boards.recruit_hk import (
+    extract_recruit_postback_payload,
+    parse_recruit_hk_detail_html,
+    parse_recruit_hk_listing_html,
+)
+from app.sources.connectors.boards.wantedly import (
+    parse_wantedly_detail_html,
+    parse_wantedly_listing_html,
+)
+from app.sources.connectors.boards.wellfound import (
+    parse_wellfound_detail_html,
+    parse_wellfound_listing_html,
+)
+from app.sources.connectors.browser_runner import BrowserFetchResult
+from app.sources.contracts import build_generic_canonical_job
+
+ALL_BOARD_KEYS = (
+    "indeed_hk",
+    "glassdoor_hk",
+    "efinancialcareers",
+    "cpjobs",
+    "jobmarket_hk",
+    "recruit_hk",
+    "moovup",
+    "wantedly",
+    "jump_mingpao",
+    "wellfound",
+)
+
+CLOUDFLARE_CHALLENGE_HTML = """<!doctype html>
+<html>
+<head><title>Just a moment...</title></head>
+<body><div id="cf-browser-verification">Checking your browser</div></body>
+</html>"""
+
+
+class _FakeBrowserRunner:
+    def __init__(self, responses: dict[str, BrowserFetchResult]) -> None:
+        self.responses = responses
+        self.requested_urls: list[str] = []
+
+    async def fetch_page(
+        self,
+        url: str,
+        *,
+        wait_selector: str | None = None,
+        wait_ms: int = 1200,
+    ) -> BrowserFetchResult:
+        del wait_selector, wait_ms
+        self.requested_urls.append(url)
+        if url in self.responses:
+            return self.responses[url]
+        for key, result in self.responses.items():
+            if key in url:
+                return result
+        return BrowserFetchResult(html="<html><body>Not found</body></html>", final_url=url, status_code=404)
+
+
+def _mock_client(handler: Any) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+# ---------------------------------------------------------------------------
+# 0. Registry & Category Contract Checks
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("source_key", ALL_BOARD_KEYS)
+def test_board_connector_registry_and_categories(source_key: str) -> None:
+    connector = get_connector(source_key)
+    assert connector.source_site == source_key
+    categories = connector.categories()
+    assert len(categories) >= 5
+    native_ids = [cat.native_id for cat in categories]
+    assert len(native_ids) == len(set(native_ids)), f"Duplicate native_id in {source_key}"
+    assert all(cat.label.strip() for cat in categories)
+    assert all(cat.country_code == "HK" for cat in categories)
+
+
+# ---------------------------------------------------------------------------
+# 1 & 2. Indeed HK & Glassdoor HK (JobSpySourceConnector)
+# ---------------------------------------------------------------------------
+
+
+async def test_indeed_hk_connector_listing_hydration_and_canonical() -> None:
+    calls: list[dict[str, Any]] = []
+
+    def fake_scrape_jobs(**kwargs: Any) -> list[dict[str, Any]]:
+        calls.append(kwargs)
+        return [
+            {
+                "id": "in-abc12345",
+                "title": "Senior Python Engineer",
+                "company": "FinTech HK Limited",
+                "location": "Central, Hong Kong",
+                "job_url": "https://hk.indeed.com/viewjob?jk=abc12345",
+                "job_url_direct": "https://careers.fintech.hk/jobs/1",
+                "description": "Build low-latency Python services in Hong Kong.",
+                "min_amount": 65000.0,
+                "max_amount": 85000.0,
+                "currency": "HKD",
+                "interval": "monthly",
+                "job_type": "fulltime",
+                "date_posted": "2026-12-04",
+                "is_remote": True,
+                "company_industry": "Financial Services",
+            },
+            {
+                "id": math.nan,
+                "title": "Backend Engineer",
+                "company": "CloudPay HK",
+                "location": math.nan,
+                "job_url": "https://hk.indeed.com/viewjob?jk=xyz999",
+                "description": "Scale payment APIs.",
+                "min_amount": math.nan,
+                "max_amount": math.nan,
+                "is_remote": False,
+            },
+        ]
+
+    connector = IndeedHKConnector(scrape_fn=fake_scrape_jobs)
+    assert connector.source_site == "indeed_hk"
+    assert connector.jobspy_site == "indeed"
+
+    # Pure helper check
+    parsed_cards = parse_indeed_hk_rows(fake_scrape_jobs())
+    assert len(parsed_cards) == 2
+    assert parsed_cards[0].source_job_id == "abc12345"
+    assert parsed_cards[1].source_job_id == "xyz999"
+
+    async with _mock_client(lambda req: httpx.Response(200)) as client:
+        page = await connector.fetch_listing_page(
+            client,
+            {"native_id": "it_tech", "classification_id": "indeed_hk:it_tech", "classification_name": "Technology & IT"},
+            page=1,
+        )
+        assert len(page.cards) == 2
+        assert page.has_more is False
+        assert calls[-1]["site_name"] == ["indeed"]
+        assert calls[-1]["country_indeed"] == "Hong Kong"
+
+        first_payload = page.cards[0].to_listing_payload()
+        detail = await connector.fetch_job_detail(client, first_payload)
+        assert detail.source_job_id == "abc12345"
+        assert detail.salary_range == "HKD 65,000 - 85,000 per month"
+        assert detail.work_arrangement == "Remote"
+
+        canonical = build_generic_canonical_job("indeed_hk", detail.to_parsed_job())
+        assert canonical.source_site == "indeed_hk"
+        assert canonical.source_job_id == "abc12345"
+        assert canonical.company_name == "FinTech HK Limited"
+
+
+async def test_glassdoor_hk_connector_and_block_handling() -> None:
+    def fake_scrape_jobs(**kwargs: Any) -> list[dict[str, Any]]:
+        assert kwargs["site_name"] == ["glassdoor"]
+        assert kwargs["offset"] == 25
+        return [
+            {
+                "id": "gd-100998877",
+                "title": "Quantitative Analyst",
+                "company": "Pacific Quant Partners",
+                "location": "Hong Kong",
+                "job_url": "https://www.glassdoor.com.hk/job-listing/j?jl=100998877",
+                "description": "Statistical arbitrage modeling and Python backtesting.",
+                "min_amount": 900000,
+                "max_amount": 1300000,
+                "currency": "HKD",
+                "interval": "yearly",
+                "job_type": "fulltime",
+                "date_posted": "2026-12-03",
+                "is_remote": False,
+            }
+        ]
+
+    connector = GlassdoorHKConnector(scrape_fn=fake_scrape_jobs)
+    assert connector.source_site == "glassdoor_hk"
+    assert connector.jobspy_site == "glassdoor"
+
+    cards = parse_glassdoor_hk_rows(fake_scrape_jobs(site_name=["glassdoor"], offset=25))
+    assert cards[0].source_job_id == "100998877"
+
+    async with _mock_client(lambda req: httpx.Response(200)) as client:
+        page = await connector.fetch_listing_page(
+            client,
+            {"native_id": "banking_finance", "classification_name": "Banking & Finance"},
+            page=2,
+        )
+        assert len(page.cards) == 1
+        detail = await connector.fetch_job_detail(client, page.cards[0].to_listing_payload())
+        canonical = build_generic_canonical_job("glassdoor_hk", detail.to_parsed_job())
+        assert canonical.source_site == "glassdoor_hk"
+        assert canonical.source_job_id == "100998877"
+        assert canonical.salary_range == "HKD 900,000 - 1,300,000 per annum"
+
+    def blocked_scrape(**kwargs: Any) -> list[dict[str, Any]]:
+        del kwargs
+        raise RuntimeError("HTTP 403 Cloudflare challenge blocked request")
+
+    blocked_connector = GlassdoorHKConnector(scrape_fn=blocked_scrape)
+    async with _mock_client(lambda req: httpx.Response(200)) as client:
+        with pytest.raises(SourceBlockedError) as exc_info:
+            await blocked_connector.fetch_listing_page(client, {"native_id": "all_hk"}, page=1)
+        assert exc_info.value.source_site == "glassdoor_hk"
+
+
+# ---------------------------------------------------------------------------
+# 3. eFinancialCareers HK
+# ---------------------------------------------------------------------------
+
+
+async def test_efinancialcareers_connector_listing_detail_and_waf() -> None:
+    search_json = {
+        "data": [
+            {
+                "id": "MN19Tx5boNqK4l1E",
+                "jobId": "24835140",
+                "detailsPageUrl": "/jobs-Hong_Kong-Hong_Kong-C_Developer.id24835140",
+                "title": "C++ Developer (Quant Trading)",
+                "companyName": "Sanderson-iKas",
+                "jobLocation": {"displayName": "Hong Kong", "city": "Hong Kong", "country": "Hong Kong"},
+                "salary": "HKD1200000 - HKD2500000 per annum",
+                "employmentType": "Full time",
+                "positionType": "Permanent",
+                "workArrangementType": "In-Office",
+                "postedDate": "2026-12-05T06:10:41.233Z",
+                "sectors": ["INFORMATION_TECHNOLOGY/ARCHITECTURE_AND_DESIGN"],
+                "description": "<p>Build ultra-low latency C++ trading infrastructure.</p>",
+            }
+        ],
+        "meta": {"currentPage": 1, "pageSize": 20, "pageCount": 5, "totalResults": 95},
+    }
+    detail_html = """<!doctype html><html><head>
+    <script type="application/ld+json">{
+      "@context": "https://schema.org",
+      "@type": "JobPosting",
+      "title": "C++ Developer (Quant Trading) | Hong Kong, HK | In-Office",
+      "identifier": {"@type": "PropertyValue", "value": "24835140"},
+      "url": "https://www.efinancialcareers.hk/jobs-Hong_Kong-Hong_Kong-C_Developer.id24835140",
+      "datePosted": "2026-12-05T06:10:41.233Z",
+      "employmentType": "FULL_TIME",
+      "hiringOrganization": {"@type": "Organization", "name": "Sanderson-iKas"},
+      "jobLocation": {"@type": "Place", "address": {"addressLocality": "Hong Kong", "addressCountry": "HK"}},
+      "description": "<p>Full mission-critical trading platform responsibilities and C++20 skills.</p>"
+    }</script>
+    </head><body><h1>C++ Developer</h1></body></html>"""
+
+    # Pure parsers
+    parsed_page = parse_efinancialcareers_search_payload(
+        search_json,
+        page=1,
+        classification_id="efinancialcareers:INFORMATION_TECHNOLOGY",
+        classification_name="Technology",
+    )
+    assert len(parsed_page.cards) == 1
+    assert parsed_page.has_more is True
+    assert parsed_page.next_page == 2
+    assert parsed_page.total_count == 95
+    assert parsed_page.cards[0].source_job_id == "24835140"
+
+    parsed_detail = parse_efinancialcareers_detail_html(
+        detail_html,
+        source_url=parsed_page.cards[0].source_url,
+        fallback_card=parsed_page.cards[0].to_listing_payload(),
+    )
+    assert parsed_detail.title == "C++ Developer (Quant Trading)"
+    assert parsed_detail.salary_range == "HKD1200000 - HKD2500000 per annum"
+    assert parsed_detail.work_arrangement == "In-Office"
+    assert "C++20 skills" in (parsed_detail.description or "")
+
+    captured_params: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "job-search-api.efinancialcareers.com" in str(request.url):
+            captured_params.update(dict(request.url.params))
+            return httpx.Response(200, json=search_json)
+        return httpx.Response(200, text=detail_html)
+
+    connector = EFinancialCareersConnector()
+    async with _mock_client(handler) as client:
+        page = await connector.fetch_listing_page(
+            client,
+            {"native_id": "INFORMATION_TECHNOLOGY", "classification_name": "Technology"},
+            page=1,
+        )
+        assert captured_params["filters.sectors"] == "INFORMATION_TECHNOLOGY"
+        assert captured_params["countryCode"] == "HK"
+        detail = await connector.fetch_job_detail(client, page.cards[0].to_listing_payload())
+        canonical = build_generic_canonical_job("efinancialcareers", detail.to_parsed_job())
+        assert canonical.source_site == "efinancialcareers"
+        assert canonical.source_job_id == "24835140"
+        assert canonical.source_classification_id == "efinancialcareers:INFORMATION_TECHNOLOGY"
+
+    async with _mock_client(
+        lambda req: httpx.Response(403, text=CLOUDFLARE_CHALLENGE_HTML, headers={"cf-mitigated": "challenge"})
+    ) as blocked_client:
+        with pytest.raises(SourceBlockedError):
+            await connector.fetch_listing_page(blocked_client, {"native_id": "all_hk"}, page=1)
+
+
+# ---------------------------------------------------------------------------
+# 4. cpjobs HK
+# ---------------------------------------------------------------------------
+
+
+async def test_cpjobs_connector_listing_detail_and_waf() -> None:
+    listing_html = """<!doctype html><html><body>
+      <a href="/hk/en/job/cl-technical-services-ltd-4285382">Quick Preview</a>
+      <a href="/hk/en/job/cl-technical-services-ltd-4285382">
+        <div>
+          <h3>Application Architect (Kowloon City, over $60K)</h3>
+          <p>CL Technical Services Ltd.</p>
+          <p><span>Kowloon City</span></p>
+          <div>
+            <span>Information Technology</span>
+            <span>Full Time</span>
+            <span>1 day ago</span>
+          </div>
+        </div>
+      </a>
+      <a href="/hk/en/job/senior-java-backend-developer-4285435">
+        <div>
+          <h3>Senior Java Backend Developer</h3>
+          <p>Pacific Digital Bank</p>
+          <p><span>Quarry Bay</span></p>
+          <div>
+            <span>Information Technology</span>
+            <span>Full Time</span>
+            <span>2 days ago</span>
+          </div>
+        </div>
+      </a>
+      <a rel="next" href="/hk/en/industry/information-technology-jobs?page=2">Next →</a>
+    </body></html>"""
+
+    detail_html = """<!doctype html><html><head>
+    <script type="application/ld+json">[{
+      "@context": "https://schema.org",
+      "@type": "JobPosting",
+      "title": "Application Architect (Kowloon City, over $60K)",
+      "description": "<p><strong>Job Duties:</strong></p><ul><li>Lead enterprise architecture review.</li></ul>",
+      "datePosted": "2026-12-04",
+      "employmentType": "FULL_TIME",
+      "hiringOrganization": {"@type": "Organization", "name": "CL Technical Services Ltd."},
+      "jobLocation": {"@type": "Place", "address": {"addressLocality": "Kowloon City", "addressCountry": "HK"}},
+      "baseSalary": {"@type": "MonetaryAmount", "currency": "HKD", "value": {"minValue": 60000, "maxValue": 75000, "unitText": "MONTH"}}
+    }]</script>
+    </head><body><h1>Application Architect</h1></body></html>"""
+
+    parsed_page = parse_cpjobs_listing_html(
+        listing_html,
+        page=1,
+        classification_id="cpjobs:information-technology-jobs",
+        classification_name="Information Technology",
+    )
+    assert len(parsed_page.cards) == 2
+    assert parsed_page.has_more is True
+    assert parsed_page.next_page == 2
+    assert parsed_page.cards[0].source_job_id == "4285382"
+    assert parsed_page.cards[0].title == "Application Architect (Kowloon City, over $60K)"
+    assert parsed_page.cards[0].company_name == "CL Technical Services Ltd."
+    assert parsed_page.cards[0].location == "Kowloon City"
+    assert parsed_page.cards[0].employment_type == "Full Time"
+    assert parsed_page.cards[0].posted_date == "1 day ago"
+
+    parsed_detail = parse_cpjobs_detail_html(
+        detail_html,
+        source_url=parsed_page.cards[0].source_url,
+        fallback_card=parsed_page.cards[0].to_listing_payload(),
+    )
+    assert parsed_detail.salary_range == "HKD 60000 - 75000 per month"
+    assert "enterprise architecture review" in (parsed_detail.description or "")
+
+    connector = CPJobsConnector()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "/hk/en/job/" in str(request.url):
+            return httpx.Response(200, text=detail_html)
+        return httpx.Response(200, text=listing_html)
+
+    async with _mock_client(handler) as client:
+        page = await connector.fetch_listing_page(
+            client,
+            {"native_id": "information-technology-jobs", "classification_name": "Information Technology"},
+            page=1,
+        )
+        detail = await connector.fetch_job_detail(client, page.cards[0].to_listing_payload())
+        canonical = build_generic_canonical_job("cpjobs", detail.to_parsed_job())
+        assert canonical.source_site == "cpjobs"
+        assert canonical.source_job_id == "4285382"
+        assert canonical.company_name == "CL Technical Services Ltd."
+
+    async with _mock_client(lambda req: httpx.Response(403, text=CLOUDFLARE_CHALLENGE_HTML)) as blocked_client:
+        with pytest.raises(SourceBlockedError):
+            await connector.fetch_listing_page(blocked_client, {"native_id": "all_hk"}, page=1)
+
+
+# ---------------------------------------------------------------------------
+# 5. JobMarket HK
+# ---------------------------------------------------------------------------
+
+
+async def test_jobmarket_hk_connector_listing_detail_and_waf() -> None:
+    item_payload = {
+        "_id": "6afe7092f53e1cd7fbba255b",
+        "jobTitle": "Senior Wealth Planning Manager",
+        "jobMarketRef": "OL04004452",
+        "shortId": 4004452,
+        "postStartDate": "2026-12-03T16:00:00.000Z",
+        "jobDesc1": "<p>Manage HNW client portfolios in Hong Kong.</p>",
+        "jobDesc2": "<ul><li>IIQE Papers 1, 3, 5 preferred.</li></ul>",
+        "jobIndustry": "4",
+        "workplace": "hybrid",
+        "employmentTypeList": ["full-time"],
+        "salaryFrom": 35000,
+        "salaryTo": 55000,
+        "salaryType": "M",
+        "careerLevel": "middle",
+        "qualificationID": "bachelor-degree",
+        "minimumYearExperience": 2,
+        "company": {
+            "_id": "6a30e0ef5d5bc7303861a194",
+            "companyDisplayName": "AXA China Region Insurance Company Limited",
+            "companyAddress": "Tsim Sha Tsui, Kowloon",
+        },
+    }
+    search_payload = {"code": 200, "success": True, "data": [item_payload]}
+    search_headers = {
+        "x-pagination-current-page": "1",
+        "x-pagination-last-page": "12",
+        "x-pagination-total": "180",
+    }
+    detail_payload = {"code": 200, "success": True, "data": item_payload}
+
+    parsed_page = parse_jobmarket_hk_search_payload(
+        search_payload,
+        headers=search_headers,
+        page=1,
+        classification_id="jobmarket_hk:4",
+        classification_name="Banking / Finance / Investment",
+    )
+    assert len(parsed_page.cards) == 1
+    assert parsed_page.has_more is True
+    assert parsed_page.next_page == 2
+    assert parsed_page.total_count == 180
+    assert parsed_page.cards[0].salary_range == "HKD 35,000 - 55,000 per month"
+    assert parsed_page.cards[0].work_arrangement == "Hybrid"
+    assert parsed_page.cards[0].source_industry_label == "Banking / Finance / Investment"
+
+    parsed_detail = parse_jobmarket_hk_detail_payload(
+        detail_payload,
+        fallback_card=parsed_page.cards[0].to_listing_payload(),
+    )
+    assert parsed_detail.company_name == "AXA China Region Insurance Company Limited"
+    assert "IIQE Papers" in (parsed_detail.description or "")
+
+    captured_urls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_urls.append(str(request.url))
+        if "/api/app/jobs/search/es" in str(request.url):
+            return httpx.Response(200, json=search_payload, headers=search_headers)
+        return httpx.Response(200, json=detail_payload)
+
+    connector = JobMarketHKConnector()
+    async with _mock_client(handler) as client:
+        page = await connector.fetch_listing_page(
+            client,
+            {"native_id": "4", "classification_name": "Banking / Finance / Investment"},
+            page=1,
+        )
+        assert "jobIndustry%5B%5D=4" in captured_urls[0] or "jobIndustry[]=4" in captured_urls[0]
+        detail = await connector.fetch_job_detail(client, page.cards[0].to_listing_payload())
+        canonical = build_generic_canonical_job("jobmarket_hk", detail.to_parsed_job())
+        assert canonical.source_site == "jobmarket_hk"
+        assert canonical.source_job_id == "6afe7092f53e1cd7fbba255b"
+        assert canonical.source_url == "https://www.jobmarket.com.hk/en/Jobs/Details/6afe7092f53e1cd7fbba255b"
+
+    async with _mock_client(lambda req: httpx.Response(429, text="Rate limited")) as blocked_client:
+        with pytest.raises(SourceBlockedError):
+            await connector.fetch_listing_page(blocked_client, {"native_id": "all_hk"}, page=1)
+
+
+# ---------------------------------------------------------------------------
+# 6. Recruit.com.hk (ASP.NET PostBack + Lenient JSON-LD)
+# ---------------------------------------------------------------------------
+
+
+async def test_recruit_hk_connector_postback_and_lenient_json_ld() -> None:
+    page1_html = """<!doctype html><html><body>
+      <form method="post" action="/job-category/it/26000">
+        <input type="hidden" name="__VIEWSTATE" value="STATE_PAGE_1" />
+        <input type="hidden" name="__EVENTVALIDATION" value="VALID_1" />
+        <div class="result-count">325</div>
+        <table>
+          <tr class="box JobGrid" id="L0605401170">
+            <td class="title-company-col">
+              <a class="title" href="/job-detail/public-bank-hong-kong-limited/compliance-manager/L0605401170">Deputy Compliance Manager</a>
+              <a class="company" href="/company/public-bank">Public Bank (Hong Kong) Limited</a>
+            </td>
+            <td class="edu-col">Bachelor</td>
+            <td class="salary-col">--</td>
+            <td class="exp-col">5</td>
+            <td class="post-date-col">2026-12-05</td>
+          </tr>
+        </table>
+        <span id="pagerBottom">
+          <span class="CurrentPage">1</span>
+          <a class="PageNumber" href="javascript:__doPostBack('pagerBottom$ctl01$ctl01','')">2</a>
+          <a class="next-page PageNumber" href="javascript:__doPostBack('pagerBottom$ctl02$ctl00','')">Next</a>
+        </span>
+      </form>
+    </body></html>"""
+
+    page2_html = """<!doctype html><html><body>
+      <form method="post" action="/job-category/it/26000">
+        <input type="hidden" name="__VIEWSTATE" value="STATE_PAGE_2" />
+        <table>
+          <tr class="box JobGrid" id="L0608736491">
+            <td class="title-company-col">
+              <a class="title" href="/job-detail/acme-hk/software-engineer/L0608736491">Software Engineer</a>
+              <a class="company" href="/company/acme">Acme HK Ltd</a>
+            </td>
+            <td class="edu-col">Degree</td>
+            <td class="salary-col">HK$40,000 - $50,000</td>
+            <td class="exp-col">3</td>
+            <td class="post-date-col">2026-12-04</td>
+          </tr>
+        </table>
+        <span id="pagerBottom">
+          <a class="next-page PageNumber" disabled="disabled">Next</a>
+        </span>
+      </form>
+    </body></html>"""
+
+    # Intentionally contains literal raw newlines inside JSON-LD description (real Recruit.com.hk quirk!)
+    detail_html = (
+        '<!doctype html><html><head><script type="application/ld+json">{\n'
+        '  "@context": "http://schema.org",\n'
+        '  "@type": "JobPosting",\n'
+        '  "title": "Deputy Compliance Manager",\n'
+        '  "industry": "Banking / Finance / Securities",\n'
+        '  "occupationalCategory": "Compliance",\n'
+        '  "url": "https://www.recruit.com.hk/job-detail/public-bank-hong-kong-limited/compliance-manager/L0605401170",\n'
+        '  "datePosted": "2026-12-05T00:00:00+08:00",\n'
+        '  "employmentType": ["FULL_TIME"],\n'
+        '  "baseSalary": {"@type": "MonetaryAmount", "currency": "HKD", "value": {"@type": "QuantitativeValue", "value": "N/A", "unitText": "MONTH"}},\n'
+        '  "hiringOrganization": {"@type": "Organization", "name": "Public Bank (Hong Kong) Limited"},\n'
+        '  "jobLocation": [{"@type": "Place", "address": {"streetAddress": "Central", "addressLocality": "Hong Kong"}}],\n'
+        '  "description": "<ul>\r\n<li>Assist in HKMA compliance monitoring.</li>\r\n<li>Review AML policies.</li></ul>"\n'
+        "}</script></head><body></body></html>"
+    )
+
+    p1 = parse_recruit_hk_listing_html(page1_html, page=1, classification_id="recruit_hk:11000")
+    assert len(p1.cards) == 1
+    assert p1.cards[0].source_job_id == "L0605401170"
+    assert p1.cards[0].salary_range is None
+    assert p1.total_count == 325
+    assert p1.has_more is True
+
+    postback = extract_recruit_postback_payload(page1_html, target_page=2)
+    assert postback is not None
+    assert postback["__VIEWSTATE"] == "STATE_PAGE_1"
+    assert postback["__EVENTTARGET"] == "pagerBottom$ctl01$ctl01"
+
+    parsed_detail = parse_recruit_hk_detail_html(
+        detail_html,
+        source_url=p1.cards[0].source_url,
+        fallback_card=p1.cards[0].to_listing_payload(),
+    )
+    assert parsed_detail.salary_range is None  # N/A cleaned out
+    assert parsed_detail.location == "Central, Hong Kong"
+    assert "HKMA compliance monitoring" in (parsed_detail.description or "")
+
+    post_bodies: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "/job-detail/" in str(request.url):
+            return httpx.Response(200, text=detail_html)
+        if request.method == "POST":
+            post_bodies.append(request.content.decode("utf-8"))
+            return httpx.Response(200, text=page2_html)
+        return httpx.Response(200, text=page1_html)
+
+    connector = RecruitHKConnector()
+    async with _mock_client(handler) as client:
+        res1 = await connector.fetch_listing_page(client, {"native_id": "11000"}, page=1)
+        res2 = await connector.fetch_listing_page(client, {"native_id": "11000"}, page=2)
+        assert res1.cards[0].source_job_id == "L0605401170"
+        assert res2.cards[0].source_job_id == "L0608736491"
+        assert res2.cards[0].salary_range == "HK$40,000 - $50,000"
+        assert res2.has_more is False
+        assert post_bodies and "STATE_PAGE_1" in post_bodies[0]
+
+        detail = await connector.fetch_job_detail(client, res1.cards[0].to_listing_payload())
+        canonical = build_generic_canonical_job("recruit_hk", detail.to_parsed_job())
+        assert canonical.source_site == "recruit_hk"
+        assert canonical.source_job_id == "L0605401170"
+
+    async with _mock_client(lambda req: httpx.Response(403, text=CLOUDFLARE_CHALLENGE_HTML)) as blocked_client:
+        with pytest.raises(SourceBlockedError):
+            await connector.fetch_listing_page(blocked_client, {"native_id": "26000"}, page=1)
+
+
+# ---------------------------------------------------------------------------
+# 7. Moovup HK (Anonymous Token + GraphQL)
+# ---------------------------------------------------------------------------
+
+
+async def test_moovup_connector_graphql_token_refresh_and_waf() -> None:
+    search_resp = {
+        "data": {
+            "job_search": {
+                "total": 45,
+                "result": [
+                    {
+                        "_id": "c33e12cf-5bbb-40a5-83f9-2b485c40ff6b",
+                        "job_name": "國際採購專員",
+                        "employment": "FullTime",
+                        "from_hourly_rate": None,
+                        "to_hourly_rate": None,
+                        "from_monthly_rate": 20000.0,
+                        "to_monthly_rate": 30000.0,
+                        "address": [{"district_name": "Kwai Chung", "district_short_code": "000030"}],
+                        "company": {"name": "Mooyi International Holding Limited"},
+                        "slug": [
+                            {"locale": "en", "value": "full-time-procurement-specialist-in-kwai-chung"},
+                            {"locale": "zh-hant", "value": "全職-國際採購專員-葵涌"},
+                        ],
+                    },
+                    {
+                        "_id": "a6f3d306-cabc-4a56-b377-35070eae8d2d",
+                        "job_name": "Event Promoter",
+                        "employment": "Temp",
+                        "from_hourly_rate": 70.0,
+                        "to_hourly_rate": 85.0,
+                        "from_monthly_rate": None,
+                        "to_monthly_rate": None,
+                        "address": [{"district_name": "Wan Chai"}],
+                        "company": {"name": "Event Co HK"},
+                        "slug": [],
+                    },
+                ],
+            }
+        }
+    }
+    detail_resp = {
+        "data": {
+            "get_jobs": [
+                {
+                    "_id": "c33e12cf-5bbb-40a5-83f9-2b485c40ff6b",
+                    "published_at": "2026-12-02T03:20:45Z",
+                    "job_name": "國際採購專員",
+                    "job_description": "負責公司海外業務的日常採購跟進及供應商管理。",
+                    "employment": "FullTime",
+                    "from_monthly_rate": 20000.0,
+                    "to_monthly_rate": 30000.0,
+                    "address": [{"address": "永恆工業大廈", "district_name": "Kwai Chung"}],
+                    "company": {
+                        "_id": "comp-56e52",
+                        "name": "Mooyi International Holding Limited",
+                        "about": "Global food supply chain distributor in Hong Kong.",
+                    },
+                    "job_types": [{"category": "Office", "name": "Procurement", "short_code": "cb"}],
+                    "allowances": [{"name": "Meal Allowance", "description": "HK$50/day"}],
+                    "slug": [{"locale": "en", "value": "full-time-procurement-specialist-in-kwai-chung"}],
+                }
+            ]
+        }
+    }
+
+    parsed_page = parse_moovup_search_payload(search_resp, page=1, page_size=20)
+    assert len(parsed_page.cards) == 2
+    assert parsed_page.has_more is True
+    assert parsed_page.total_count == 45
+    assert parsed_page.cards[0].salary_range == "HKD 20,000 - 30,000 per month"
+    assert parsed_page.cards[1].salary_range == "HKD 70 - 85 per hour"
+    assert parsed_page.cards[0].source_url == (
+        "https://moovup.com/hk/en/job/full-time-procurement-specialist-in-kwai-chung/"
+        "c33e12cf-5bbb-40a5-83f9-2b485c40ff6b/"
+    )
+
+    parsed_detail = parse_moovup_detail_payload(
+        detail_resp,
+        fallback_card=parsed_page.cards[0].to_listing_payload(),
+    )
+    assert "Meal Allowance: HK$50/day" in (parsed_detail.description or "")
+    assert "Global food supply chain" in (parsed_detail.description or "")
+
+    token_fetches = 0
+    graphql_attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal token_fetches, graphql_attempts
+        if str(request.url).endswith("/create-anonymous"):
+            token_fetches += 1
+            return httpx.Response(200, json={"access_token": f"tok-{token_fetches}"})
+        body = json.loads(request.content.decode("utf-8"))
+        graphql_attempts += 1
+        # Simulate expired cached token once to verify clean auto-refresh
+        if request.headers.get("Authorization") == "Bearer expired-tok":
+            return httpx.Response(401, json={"errors": [{"message": "Unauthorized"}]})
+        if "get_jobs" in body.get("query", ""):
+            return httpx.Response(200, json=detail_resp)
+        return httpx.Response(200, json=search_resp)
+
+    connector = MoovupConnector(anonymous_token="expired-tok")
+    async with _mock_client(handler) as client:
+        page = await connector.fetch_listing_page(
+            client,
+            {"native_id": "full_time", "classification_name": "Full-Time Jobs"},
+            page=1,
+        )
+        assert token_fetches == 1
+        assert graphql_attempts == 2
+        detail = await connector.fetch_job_detail(client, page.cards[0].to_listing_payload())
+        canonical = build_generic_canonical_job("moovup", detail.to_parsed_job())
+        assert canonical.source_site == "moovup"
+        assert canonical.source_job_id == "c33e12cf-5bbb-40a5-83f9-2b485c40ff6b"
+        assert canonical.employment_type == "Full-time"
+
+    async with _mock_client(
+        lambda req: httpx.Response(403, text=CLOUDFLARE_CHALLENGE_HTML)
+    ) as blocked_client:
+        with pytest.raises(SourceBlockedError):
+            await MoovupConnector().fetch_listing_page(blocked_client, {"native_id": "all_hk"}, page=1)
+
+
+# ---------------------------------------------------------------------------
+# 8. Wantedly HK
+# ---------------------------------------------------------------------------
+
+
+async def test_wantedly_hk_connector_next_data_detail_graph_and_waf() -> None:
+    next_data = {
+        "props": {
+            "pageProps": {
+                "__apollo": {
+                    "graphqlGatewayInitialState": {
+                        "ROOT_QUERY": {
+                            "projectIndexPageJobPostIndex": {
+                                'searchedJobPostsUsingOffset({"input":{"pageNumber":1,"pageSize":10}})': {
+                                    "totalCount": 26,
+                                    "jobPosts": [
+                                        {"jobPost": {"__ref": 'JobPost:{"id":"1115482"}'}},
+                                    ],
+                                }
+                            }
+                        },
+                        'JobPost:{"id":"1115482"}': {
+                            "id": "1115482",
+                            "title": "Cross-border Tech Product Director (Hong Kong & Tokyo)",
+                            "publishedAt": "2026-12-01T09:00:00Z",
+                            "occupationName": "Project Manager",
+                            "hiringTypes": [{"key": "mid_career"}],
+                            "featureTags": [{"key": "full_remote", "label": "Remote OK"}],
+                            "detailDescription": {
+                                "plainBody": "Lead Hong Kong and APAC creative tech collaborations."
+                            },
+                            "company": {"__ref": 'Company:{"id":"9001"}'},
+                        },
+                        'Company:{"id":"9001"}': {
+                            "id": "9001",
+                            "name": "Loftwork Asia HK",
+                        },
+                    }
+                }
+            }
+        }
+    }
+    listing_html = (
+        f'<!doctype html><html><body>'
+        f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(next_data)}</script>'
+        f"</body></html>"
+    )
+    detail_ld = {
+        "@context": "https://schema.org",
+        "@graph": [
+            {
+                "@type": "Organization",
+                "@id": "https://www.wantedly.com/companies/loftwork#organization",
+                "name": "Loftwork Asia HK",
+            },
+            {
+                "@type": "JobPosting",
+                "@id": "https://www.wantedly.com/projects/1115482#jobposting",
+                "identifier": "1115482",
+                "title": "Project Manager",
+                "description": "Full project scope for Hong Kong product innovation.",
+                "datePosted": "2026-12-01T09:00:00Z",
+                "employmentType": "FULL_TIME",
+                "occupationalCategory": "Product Management",
+                "hiringOrganization": {
+                    "@id": "https://www.wantedly.com/companies/loftwork#organization"
+                },
+                "jobLocation": {
+                    "@type": "Place",
+                    "address": {"addressLocality": "Hong Kong", "addressCountry": "HK"},
+                },
+                "url": "https://www.wantedly.com/projects/1115482",
+            },
+        ],
+    }
+    detail_html = (
+        f'<!doctype html><html><head>'
+        f'<script type="application/ld+json">{json.dumps(detail_ld)}</script>'
+        f"</head><body></body></html>"
+    )
+
+    parsed_page = parse_wantedly_listing_html(
+        listing_html,
+        page=1,
+        classification_id="wantedly:all_hk",
+        classification_name="All Hong Kong (English)",
+    )
+    assert len(parsed_page.cards) == 1
+    assert parsed_page.total_count == 26
+    assert parsed_page.has_more is True
+    assert parsed_page.cards[0].source_job_id == "1115482"
+    assert parsed_page.cards[0].company_name == "Loftwork Asia HK"
+    assert parsed_page.cards[0].work_arrangement == "Remote"
+
+    parsed_detail = parse_wantedly_detail_html(
+        detail_html,
+        source_url=parsed_page.cards[0].source_url,
+        fallback_card=parsed_page.cards[0].to_listing_payload(),
+    )
+    assert parsed_detail.company_name == "Loftwork Asia HK"
+    assert parsed_detail.title == "Cross-border Tech Product Director (Hong Kong & Tokyo)"
+    assert "Lead Hong Kong and APAC creative tech collaborations" in (parsed_detail.description or "")
+
+    captured_params: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "/projects/1115482" in str(request.url):
+            return httpx.Response(200, text=detail_html)
+        captured_params.update(dict(request.url.params))
+        return httpx.Response(200, text=listing_html)
+
+    connector = WantedlyHKConnector()
+    async with _mock_client(handler) as client:
+        page = await connector.fetch_listing_page(
+            client,
+            {"native_id": "jp__engineering", "classification_name": "Engineering"},
+            page=1,
+        )
+        assert captured_params["new"] == "true"
+        assert captured_params["occupationTypes"] == "jp__engineering"
+        detail = await connector.fetch_job_detail(client, page.cards[0].to_listing_payload())
+        canonical = build_generic_canonical_job("wantedly", detail.to_parsed_job())
+        assert canonical.source_site == "wantedly"
+        assert canonical.source_job_id == "1115482"
+
+    async with _mock_client(lambda req: httpx.Response(403, text=CLOUDFLARE_CHALLENGE_HTML)) as blocked_client:
+        with pytest.raises(SourceBlockedError):
+            await connector.fetch_listing_page(blocked_client, {"native_id": "all_hk"}, page=1)
+
+
+# ---------------------------------------------------------------------------
+# 9. JUMP (Ming Pao) — Browser-backed + WAF/Turnstile safety
+# ---------------------------------------------------------------------------
+
+
+async def test_jump_mingpao_browser_connector_and_cloudflare_block() -> None:
+    listing_html = """<!doctype html><html><body>
+      <div class="job-item">
+        <a href="/job/detail/Jobs/987654">Registered Social Worker (Youth Services)</a>
+        <span class="company-name">Hong Kong Youth Association</span>
+        <span class="location">Wan Chai</span>
+        <span class="salary">HK$32,000 - $42,000</span>
+        <span class="employment-type">Full-time</span>
+        <time class="post-date">2026-12-04</time>
+      </div>
+      <a rel="next" href="/job/search/Jobs?keyword=Social+Worker&page=2">Next</a>
+    </body></html>"""
+
+    detail_html = """<!doctype html><html><body>
+      <h1>Registered Social Worker (Youth Services)</h1>
+      <div class="company-name">Hong Kong Youth Association</div>
+      <div class="job-location">Wan Chai, Hong Kong</div>
+      <div class="job-salary">HK$32,000 - $42,000 per month</div>
+      <div class="job-description">
+        <p>Provide casework, group work, and community outreach programs for youths in Hong Kong. Registered Social Worker (RSW) required.</p>
+      </div>
+    </body></html>"""
+
+    parsed_page = parse_jump_mingpao_listing_html(
+        listing_html,
+        page=1,
+        classification_id="jump_mingpao:social_welfare",
+        classification_name="Social Services & NGO",
+    )
+    assert len(parsed_page.cards) == 1
+    assert parsed_page.has_more is True
+    assert parsed_page.cards[0].source_job_id == "987654"
+    assert parsed_page.cards[0].company_name == "Hong Kong Youth Association"
+
+    parsed_detail = parse_jump_mingpao_detail_html(
+        detail_html,
+        source_url=parsed_page.cards[0].source_url,
+        fallback_card=parsed_page.cards[0].to_listing_payload(),
+    )
+    assert "Registered Social Worker (RSW)" in (parsed_detail.description or "")
+
+    fake_browser = _FakeBrowserRunner(
+        {
+            "/job/search/Jobs": BrowserFetchResult(
+                html=listing_html,
+                final_url="https://jump.mingpao.com/job/search/Jobs?keyword=Social+Worker&page=2",
+                status_code=200,
+            ),
+            "/job/detail/Jobs/987654": BrowserFetchResult(
+                html=detail_html,
+                final_url="https://jump.mingpao.com/job/detail/Jobs/987654",
+                status_code=200,
+            ),
+        }
+    )
+
+    connector = JumpMingPaoConnector()
+    async with _mock_client(lambda req: httpx.Response(500)) as client:
+        page = await connector.fetch_listing_page(
+            client,
+            {"native_id": "social_welfare", "classification_name": "Social Services & NGO"},
+            page=2,
+            browser_runner=fake_browser,
+        )
+        assert "keyword=Social+Worker" in fake_browser.requested_urls[0]
+        assert "page=2" in fake_browser.requested_urls[0]
+        detail = await connector.fetch_job_detail(
+            client,
+            page.cards[0].to_listing_payload(),
+            browser_runner=fake_browser,
+        )
+        canonical = build_generic_canonical_job("jump_mingpao", detail.to_parsed_job())
+        assert canonical.source_site == "jump_mingpao"
+        assert canonical.source_job_id == "987654"
+
+    # Cloudflare Turnstile challenge via browser_runner raises SourceBlockedError cleanly!
+    blocked_browser = _FakeBrowserRunner(
+        {
+            "jump.mingpao.com": BrowserFetchResult(
+                html=CLOUDFLARE_CHALLENGE_HTML,
+                final_url="https://jump.mingpao.com/job/search/Jobs",
+                status_code=403,
+            )
+        }
+    )
+    async with _mock_client(lambda req: httpx.Response(500)) as client:
+        with pytest.raises(SourceBlockedError) as exc_info:
+            await connector.fetch_listing_page(
+                client,
+                {"native_id": "all_hk"},
+                page=1,
+                browser_runner=blocked_browser,
+            )
+        assert exc_info.value.source_site == "jump_mingpao"
+        assert exc_info.value.classification == "waf_challenge"
+
+
+# ---------------------------------------------------------------------------
+# 10. Wellfound HK — Browser-backed + __NEXT_DATA__ Apollo + JSON-LD + WAF
+# ---------------------------------------------------------------------------
+
+
+async def test_wellfound_hk_browser_connector_apollo_detail_and_waf() -> None:
+    next_data = {
+        "props": {
+            "pageProps": {
+                "apolloState": {
+                    "data": {
+                        "ROOT_QUERY": {
+                            "talent": {"totalCount": 60, "pageInfo": {"hasNextPage": True}}
+                        },
+                        "StartupResult:11212187": {
+                            "__typename": "StartupResult",
+                            "id": "11212187",
+                            "name": "basil & friends",
+                            "slug": "basilfriends",
+                            "highConcept": "Engineering autonomous AI digital twins",
+                            "companySize": "SIZE_1_10",
+                            "highlightedJobListings": [
+                                {"__ref": "JobListingSearchResult:4688482"}
+                            ],
+                        },
+                        "JobListingSearchResult:4688482": {
+                            "__typename": "JobListingSearchResult",
+                            "id": "4688482",
+                            "title": "Founding AI Engineer, Generative Digital Twins",
+                            "slug": "founding-ai-engineer-generative-digital-twins",
+                            "compensation": "$60k – $120k • 0.5% – 3.0%",
+                            "jobType": "full-time",
+                            "liveStartAt": 1796066039,
+                            "locationNames": ["Hong Kong"],
+                            "primaryRoleTitle": "Software Engineer",
+                            "remote": True,
+                            "remoteConfig": {"kind": "ONSITE_OR_REMOTE"},
+                            "yearsExperienceMin": 3,
+                            "yearsExperienceMax": None,
+                        },
+                    }
+                }
+            }
+        }
+    }
+    listing_html = (
+        f'<!doctype html><html><body>'
+        f'<script id="__NEXT_DATA__" type="application/json">{json.dumps(next_data)}</script>'
+        f"</body></html>"
+    )
+    detail_html = """<!doctype html><html><head>
+    <script type="application/ld+json">{
+      "@context": "http://schema.org/",
+      "@type": "JobPosting",
+      "title": "Founding AI Engineer, Generative Digital Twins",
+      "identifier": {"@type": "PropertyValue", "value": "4688482"},
+      "employmentType": "FULL_TIME",
+      "industry": "Hardware, Artificial Intelligence",
+      "datePosted": "2026-12-01",
+      "hiringOrganization": {"@type": "Organization", "name": "basil & friends"},
+      "jobLocation": {"@type": "Place", "address": {"addressCountry": "Hong Kong"}},
+      "description": "<p>Build multimodal generative AI models with PyTorch in Hong Kong.</p>"
+    }</script>
+    </head><body><h1>Founding AI Engineer</h1></body></html>"""
+
+    parsed_page = parse_wellfound_listing_html(
+        listing_html,
+        page=1,
+        classification_id="wellfound:software_engineer",
+        classification_name="Software Engineer",
+    )
+    assert len(parsed_page.cards) == 1
+    assert parsed_page.has_more is True
+    assert parsed_page.total_count == 60
+    card = parsed_page.cards[0]
+    assert card.source_job_id == "4688482"
+    assert card.company_name == "basil & friends"
+    assert card.salary_range == "$60k – $120k • 0.5% – 3.0%"
+    assert card.work_arrangement == "Hybrid / Remote"
+    assert card.source_url == (
+        "https://wellfound.com/jobs/4688482-founding-ai-engineer-generative-digital-twins"
+    )
+    assert card.posted_date is not None and card.posted_date.startswith("2026-")
+
+    parsed_detail = parse_wellfound_detail_html(
+        detail_html,
+        source_url=card.source_url,
+        fallback_card=card.to_listing_payload(),
+    )
+    assert "PyTorch" in (parsed_detail.description or "")
+    assert parsed_detail.source_industry_label == "Hardware, Artificial Intelligence"
+
+    fake_browser = _FakeBrowserRunner(
+        {
+            "/role/l/software-engineer/hong-kong": BrowserFetchResult(
+                html=listing_html,
+                final_url="https://wellfound.com/role/l/software-engineer/hong-kong?page=2",
+                status_code=200,
+            ),
+            "/jobs/4688482": BrowserFetchResult(
+                html=detail_html,
+                final_url=card.source_url,
+                status_code=200,
+            ),
+        }
+    )
+
+    connector = WellfoundHKConnector()
+    async with _mock_client(lambda req: httpx.Response(500)) as client:
+        page = await connector.fetch_listing_page(
+            client,
+            {"native_id": "software_engineer", "classification_name": "Software Engineer"},
+            page=2,
+            browser_runner=fake_browser,
+        )
+        assert fake_browser.requested_urls[0] == (
+            "https://wellfound.com/role/l/software-engineer/hong-kong?page=2"
+        )
+        detail = await connector.fetch_job_detail(
+            client,
+            page.cards[0].to_listing_payload(),
+            browser_runner=fake_browser,
+        )
+        canonical = build_generic_canonical_job("wellfound", detail.to_parsed_job())
+        assert canonical.source_site == "wellfound"
+        assert canonical.source_job_id == "4688482"
+        assert canonical.company_name == "basil & friends"
+
+    blocked_browser = _FakeBrowserRunner(
+        {
+            "wellfound.com": BrowserFetchResult(
+                html=CLOUDFLARE_CHALLENGE_HTML,
+                final_url="https://wellfound.com/location/hong-kong",
+                status_code=403,
+            )
+        }
+    )
+    async with _mock_client(lambda req: httpx.Response(500)) as client:
+        with pytest.raises(SourceBlockedError) as exc_info:
+            await connector.fetch_listing_page(
+                client,
+                {"native_id": "all_hk"},
+                page=1,
+                browser_runner=blocked_browser,
+            )
+        assert exc_info.value.source_site == "wellfound"
+        assert exc_info.value.classification == "waf_challenge"

@@ -1,0 +1,480 @@
+"""Wantedly Hong Kong connector (Next.js __NEXT_DATA__ Apollo state + JSON-LD detail)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+import json
+import re
+from typing import Any
+
+from bs4 import BeautifulSoup
+import httpx
+
+from app.sources.connectors.base import (
+    BaseSourceConnector,
+    ConnectorCategory,
+    JobDetailData,
+    ListingCard,
+    ListingPageResult,
+    clean_text,
+    extract_main_description,
+    extract_next_data,
+    html_to_text,
+    normalize_url,
+    parse_json_ld_to_detail,
+    stable_slug_id,
+)
+
+WANTEDLY_BASE_URL = "https://www.wantedly.com"
+WANTEDLY_PROJECTS_URL = f"{WANTEDLY_BASE_URL}/projects"
+WANTEDLY_PAGE_SIZE = 10
+
+# Verified occupationTypeTrees root keys from Wantedly Apollo availableSearchItems
+WANTEDLY_HK_CATEGORIES: tuple[tuple[str, str, str, str | None], ...] = (
+    # (native_id, label, keyword, occupation_type)
+    ("all_hk", "All Hong Kong (English)", "Hong Kong", None),
+    ("hk_zh", "All Hong Kong (香港)", "香港", None),
+    ("jp__engineering", "Engineering", "香港", "jp__engineering"),
+    ("jp__design_and_art", "Art / Design", "香港", "jp__design_and_art"),
+    (
+        "jp__pm_and_web_direction",
+        "Project / Product Management",
+        "香港",
+        "jp__pm_and_web_direction",
+    ),
+    ("jp__marketing", "Marketing / Public Relations", "香港", "jp__marketing"),
+    ("jp__sales", "Sales / Business Development", "香港", "jp__sales"),
+    ("jp__corporate", "Corporate", "香港", "jp__corporate"),
+    ("jp__consulting", "Consulting", "香港", "jp__consulting"),
+)
+
+_PROJECT_HREF_RE = re.compile(r"/projects/(\d+)")
+
+_HIRING_TYPE_LABELS: dict[str, str] = {
+    "mid_career": "Full-time (Mid-career)",
+    "newgrad": "New Graduate",
+    "internship": "Internship",
+    "part_time": "Part-time / Contract",
+    "freelance": "Freelance",
+    "side_job": "Side Job",
+}
+
+
+def _resolve_apollo_ref(
+    node: Any,
+    state: Mapping[str, Any],
+) -> Mapping[str, Any] | None:
+    if isinstance(node, Mapping):
+        ref = node.get("__ref")
+        if isinstance(ref, str) and ref in state and isinstance(state[ref], Mapping):
+            return state[ref]
+        return node
+    return None
+
+
+def _format_wantedly_hiring_types(raw: Any) -> str | None:
+    if not isinstance(raw, list):
+        return clean_text(raw)
+    labels: list[str] = []
+    for item in raw:
+        key = (
+            clean_text(item.get("key") or item.get("name"))
+            if isinstance(item, Mapping)
+            else clean_text(item)
+        )
+        if not key:
+            continue
+        label = _HIRING_TYPE_LABELS.get(key.lower(), key.replace("_", " ").title())
+        if label not in labels:
+            labels.append(label)
+    return ", ".join(labels) or None
+
+
+def _extract_wantedly_work_arrangement(job_post: Mapping[str, Any]) -> str | None:
+    tags = job_post.get("featureTags")
+    if isinstance(tags, list):
+        for tag in tags:
+            text = (
+                f"{tag.get('key', '')} {tag.get('name', '')} {tag.get('label', '')}"
+                if isinstance(tag, Mapping)
+                else str(tag or "")
+            ).lower()
+            if "full_remote" in text or "リモート" in text or "remote" in text:
+                return "Remote"
+    return None
+
+
+def parse_wantedly_listing_html(
+    raw_html: str,
+    *,
+    base_url: str = WANTEDLY_BASE_URL,
+    page: int = 1,
+    classification_id: str | None = None,
+    classification_name: str | None = None,
+) -> ListingPageResult:
+    """Parse Wantedly /projects SSR HTML (__NEXT_DATA__ Apollo state + HTML fallback)."""
+    cards: list[ListingCard] = []
+    seen_ids: set[str] = set()
+    total_count: int | None = None
+
+    next_data = extract_next_data(raw_html)
+    if next_data is not None:
+        gql = (
+            next_data.get("props", {})
+            .get("pageProps", {})
+            .get("__apollo", {})
+            .get("graphqlGatewayInitialState")
+        )
+        if isinstance(gql, Mapping):
+            root_query = gql.get("ROOT_QUERY") if isinstance(gql.get("ROOT_QUERY"), Mapping) else {}
+            index_node = (
+                root_query.get("projectIndexPageJobPostIndex")
+                if isinstance(root_query.get("projectIndexPageJobPostIndex"), Mapping)
+                else {}
+            )
+
+            ordered_posts: list[Mapping[str, Any]] = []
+            for key, val in index_node.items():
+                if "searchedJobPosts" in str(key) and isinstance(val, Mapping):
+                    raw_total = val.get("totalCount")
+                    if isinstance(raw_total, (int, float)):
+                        total_count = int(raw_total)
+                    for entry in val.get("jobPosts") or []:
+                        if not isinstance(entry, Mapping):
+                            continue
+                        resolved = _resolve_apollo_ref(entry.get("jobPost"), gql)
+                        if resolved is not None:
+                            ordered_posts.append(resolved)
+                    break
+
+            # Fallback to scanning JobPost:* keys directly if root query key is absent.
+            if not ordered_posts:
+                for key, val in gql.items():
+                    if str(key).startswith("JobPost:") and isinstance(val, Mapping):
+                        ordered_posts.append(val)
+
+            for post in ordered_posts:
+                pid = clean_text(post.get("id"))
+                title = clean_text(post.get("title"))
+                if not pid or not title or pid in seen_ids:
+                    continue
+                seen_ids.add(pid)
+
+                company = _resolve_apollo_ref(post.get("company"), gql) or {}
+                company_name = clean_text(company.get("name"))
+                desc_obj = post.get("detailDescription")
+                description = (
+                    clean_text(desc_obj.get("plainBody"))
+                    if isinstance(desc_obj, Mapping)
+                    else html_to_text(str(desc_obj or ""))
+                )
+                if isinstance(desc_obj, Mapping) and desc_obj.get("plainBody"):
+                    description = str(desc_obj["plainBody"]).strip() or description
+
+                cards.append(
+                    ListingCard(
+                        source_job_id=pid,
+                        source_url=f"{base_url.rstrip('/')}/projects/{pid}",
+                        title=title,
+                        company_name=company_name,
+                        location="Hong Kong",
+                        employment_type=_format_wantedly_hiring_types(post.get("hiringTypes")),
+                        posted_date=clean_text(post.get("publishedAt")),
+                        description=description,
+                        source_classification_id=classification_id,
+                        source_classification_name=classification_name,
+                        work_arrangement=_extract_wantedly_work_arrangement(post),
+                        source_industry_label=clean_text(post.get("occupationName")),
+                        raw_data={
+                            "occupation_name": clean_text(post.get("occupationName")),
+                            "total_entries_count": post.get("totalEntriesCount"),
+                            "total_bookmarks_count": post.get("totalBookmarksCount"),
+                        },
+                        has_full_detail=False,
+                    )
+                )
+
+    # HTML fallback if __NEXT_DATA__ wasn't present or yielded zero cards.
+    if not cards:
+        soup = BeautifulSoup(raw_html or "", "html.parser")
+        for anchor in soup.find_all("a", href=_PROJECT_HREF_RE):
+            href = str(anchor.get("href") or "").strip()
+            match = _PROJECT_HREF_RE.search(href)
+            if not match:
+                continue
+            pid = match.group(1)
+            if pid in seen_ids:
+                continue
+            title = clean_text(anchor.get_text(" ", strip=True))
+            if not title or len(title) < 4:
+                continue
+            seen_ids.add(pid)
+            cards.append(
+                ListingCard(
+                    source_job_id=pid,
+                    source_url=normalize_url(f"/projects/{pid}", base_url),
+                    title=title,
+                    location="Hong Kong",
+                    source_classification_id=classification_id,
+                    source_classification_name=classification_name,
+                    has_full_detail=False,
+                )
+            )
+
+    if total_count is not None:
+        has_more = (page * WANTEDLY_PAGE_SIZE) < total_count and bool(cards)
+    else:
+        has_more = len(cards) >= WANTEDLY_PAGE_SIZE
+
+    return ListingPageResult(
+        cards=cards,
+        has_more=has_more,
+        next_page=(page + 1) if has_more else None,
+        total_count=total_count,
+    )
+
+
+def _extract_wantedly_json_ld(raw_html: str) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
+    """Extract JobPosting and @id->node index from Wantedly JSON-LD @graph."""
+    if not raw_html or "ld+json" not in raw_html.lower():
+        return None, {}
+    soup = BeautifulSoup(raw_html, "html.parser")
+    by_id: dict[str, dict[str, Any]] = {}
+    job_posting: dict[str, Any] | None = None
+
+    for script in soup.find_all("script", attrs={"type": re.compile(r"ld\+json", re.I)}):
+        raw_text = (script.string or script.get_text() or "").strip()
+        if not raw_text:
+            continue
+        try:
+            parsed = json.loads(raw_text)
+        except json.JSONDecodeError:
+            continue
+        nodes: list[Any] = []
+        if isinstance(parsed, dict) and isinstance(parsed.get("@graph"), list):
+            nodes.extend(parsed["@graph"])
+        elif isinstance(parsed, list):
+            nodes.extend(parsed)
+        else:
+            nodes.append(parsed)
+
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            node_id = node.get("@id")
+            if isinstance(node_id, str) and node_id:
+                by_id[node_id] = node
+            node_type = node.get("@type")
+            types = node_type if isinstance(node_type, list) else [node_type]
+            if any(str(t or "").strip().lower() == "jobposting" for t in types):
+                job_posting = node
+
+    return job_posting, by_id
+
+
+def parse_wantedly_detail_html(
+    raw_html: str,
+    *,
+    source_url: str,
+    fallback_card: Mapping[str, Any] | None = None,
+) -> JobDetailData:
+    """Parse Wantedly /projects/{id} detail HTML (JSON-LD @graph + Apollo + HTML fallback)."""
+    card = fallback_card or {}
+    match = _PROJECT_HREF_RE.search(source_url or "")
+    fallback_id = (
+        str(card.get("source_job_id") or "").strip()
+        or (match.group(1) if match else stable_slug_id("wantedly", source_url))
+    )
+    fallback_title = clean_text(card.get("title")) or ""
+
+    # Also inspect __NEXT_DATA__ on detail page for rich title/company/description.
+    apollo_title: str | None = None
+    apollo_company: str | None = None
+    apollo_desc: str | None = None
+    next_data = extract_next_data(raw_html)
+    if next_data is not None:
+        gql = (
+            next_data.get("props", {})
+            .get("pageProps", {})
+            .get("__apollo", {})
+            .get("graphqlGatewayInitialState")
+        )
+        if isinstance(gql, Mapping):
+            for key, val in gql.items():
+                if str(key).startswith("JobPost:") and isinstance(val, Mapping):
+                    apollo_title = apollo_title or clean_text(val.get("title"))
+                    comp = _resolve_apollo_ref(val.get("company"), gql)
+                    if comp is not None:
+                        apollo_company = apollo_company or clean_text(comp.get("name"))
+                    desc_obj = val.get("detailDescription")
+                    if isinstance(desc_obj, Mapping) and desc_obj.get("plainBody"):
+                        apollo_desc = str(desc_obj["plainBody"]).strip()
+                    break
+
+    posting, graph_by_id = _extract_wantedly_json_ld(raw_html)
+    if posting is not None:
+        # Resolve @id reference in hiringOrganization (common on Wantedly @graph).
+        resolved_posting = dict(posting)
+        org = resolved_posting.get("hiringOrganization")
+        if isinstance(org, Mapping) and "@id" in org and "name" not in org:
+            ref_node = graph_by_id.get(str(org["@id"]))
+            if ref_node is not None:
+                resolved_posting["hiringOrganization"] = ref_node
+
+        detail = parse_json_ld_to_detail(
+            resolved_posting,
+            fallback_id=fallback_id,
+            fallback_url=source_url,
+            fallback_title=fallback_title,
+        )
+        # Prefer card/Apollo full project title if JSON-LD uses a generic role title.
+        resolved_title = apollo_title or fallback_title or detail.title
+        resolved_company = (
+            detail.company_name
+            or apollo_company
+            or clean_text(card.get("company_name"))
+        )
+        card_desc = str(card.get("description") or "").strip() or None
+        desc_candidates = [
+            d for d in (apollo_desc, detail.description, card_desc) if d
+        ]
+        resolved_desc = max(desc_candidates, key=len) if desc_candidates else None
+        return JobDetailData(
+            source_job_id=fallback_id or detail.source_job_id,
+            source_url=detail.source_url or source_url,
+            title=resolved_title,
+            description=resolved_desc,
+            company_name=resolved_company,
+            location=detail.location or clean_text(card.get("location")) or "Hong Kong",
+            salary_range=detail.salary_range or clean_text(card.get("salary_range")),
+            employment_type=detail.employment_type or clean_text(card.get("employment_type")),
+            posted_date=detail.posted_date or clean_text(card.get("posted_date")),
+            source_classification_id=clean_text(card.get("source_classification_id")),
+            source_classification_name=clean_text(card.get("source_classification_name")),
+            work_arrangement=detail.work_arrangement or clean_text(card.get("work_arrangement")),
+            source_industry_label=(
+                clean_text(resolved_posting.get("occupationalCategory"))
+                or detail.source_industry_label
+                or clean_text(card.get("source_industry_label"))
+            ),
+            raw_data={**dict(card), **detail.raw_data},
+        )
+
+    soup = BeautifulSoup(raw_html or "", "html.parser")
+    h1 = soup.find("h1")
+    title = (
+        apollo_title
+        or (clean_text(h1.get_text(" ", strip=True)) if h1 else None)
+        or fallback_title
+    )
+    description = (
+        apollo_desc
+        or extract_main_description(soup, selectors=(".project-description", "section"))
+        or (str(card.get("description") or "").strip() or None)
+    )
+    return JobDetailData(
+        source_job_id=fallback_id,
+        source_url=source_url,
+        title=title or fallback_title,
+        description=description,
+        company_name=apollo_company or clean_text(card.get("company_name")),
+        location=clean_text(card.get("location")) or "Hong Kong",
+        salary_range=clean_text(card.get("salary_range")),
+        employment_type=clean_text(card.get("employment_type")),
+        posted_date=clean_text(card.get("posted_date")),
+        source_classification_id=clean_text(card.get("source_classification_id")),
+        source_classification_name=clean_text(card.get("source_classification_name")),
+        work_arrangement=clean_text(card.get("work_arrangement")),
+        source_industry_label=clean_text(card.get("source_industry_label")),
+        raw_data=dict(card),
+    )
+
+
+class WantedlyHKConnector(BaseSourceConnector):
+    """Direct HTTP connector for Wantedly Hong Kong listings."""
+
+    source_site = "wantedly"
+
+    def categories(self) -> tuple[ConnectorCategory, ...]:
+        return tuple(
+            ConnectorCategory(
+                native_id=native_id,
+                label=label,
+                query_kind="occupation" if occ else "keyword",
+                search_term=keyword,
+                country_code="HK",
+            )
+            for native_id, label, keyword, occ in WANTEDLY_HK_CATEGORIES
+        )
+
+    async def fetch_listing_page(
+        self,
+        client: httpx.AsyncClient,
+        target: Mapping[str, Any],
+        page: int,
+        *,
+        browser_runner: Any = None,
+    ) -> ListingPageResult:
+        del browser_runner
+        native_id = str(target.get("native_id") or "all_hk").strip()
+        classification_id = str(
+            target.get("classification_id") or f"{self.source_site}:{native_id}"
+        )
+        classification_name = str(target.get("classification_name") or native_id)
+        page_num = max(1, int(page))
+
+        keyword = str(target.get("search_term") or "").strip()
+        occupation_type: str | None = None
+        for cat_id, _label, cat_kw, cat_occ in WANTEDLY_HK_CATEGORIES:
+            if cat_id == native_id:
+                if not keyword:
+                    keyword = cat_kw
+                occupation_type = cat_occ
+                break
+        if not keyword:
+            keyword = "Hong Kong"
+
+        params: dict[str, Any] = {
+            "new": "true",
+            "keywords": keyword,
+            "order": "recent",
+            "page": page_num,
+        }
+        if occupation_type:
+            params["occupationTypes"] = occupation_type
+
+        raw_html, _final_url = await self.get_html(
+            client,
+            WANTEDLY_PROJECTS_URL,
+            params=params,
+        )
+        return parse_wantedly_listing_html(
+            raw_html,
+            base_url=WANTEDLY_BASE_URL,
+            page=page_num,
+            classification_id=classification_id,
+            classification_name=classification_name,
+        )
+
+    async def fetch_job_detail(
+        self,
+        client: httpx.AsyncClient,
+        card: Mapping[str, Any],
+        *,
+        browser_runner: Any = None,
+    ) -> JobDetailData:
+        del browser_runner
+        source_url = str(
+            card.get("source_url") or card.get("canonical_job_url") or ""
+        ).strip()
+        if not source_url:
+            job_id = str(card.get("source_job_id") or "").strip()
+            if not job_id:
+                raise ValueError("wantedly card is missing source_url and source_job_id")
+            source_url = f"{WANTEDLY_BASE_URL}/projects/{job_id}"
+        raw_html, final_url = await self.get_html(client, source_url)
+        return parse_wantedly_detail_html(
+            raw_html,
+            source_url=final_url or source_url,
+            fallback_card=card,
+        )

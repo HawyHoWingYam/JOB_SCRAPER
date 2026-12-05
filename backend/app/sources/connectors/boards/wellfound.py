@@ -1,0 +1,420 @@
+"""Wellfound Hong Kong connector (browser-backed, __NEXT_DATA__ Apollo + JSON-LD detail)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import datetime, timezone
+import re
+from typing import Any
+from urllib.parse import urlencode
+
+from bs4 import BeautifulSoup
+import httpx
+
+from app.sources.connectors.base import (
+    BaseSourceConnector,
+    ConnectorCategory,
+    JobDetailData,
+    ListingCard,
+    ListingPageResult,
+    clean_text,
+    extract_json_ld_job_postings,
+    extract_main_description,
+    extract_next_data,
+    normalize_url,
+    parse_json_ld_to_detail,
+    stable_slug_id,
+)
+
+WELLFOUND_BASE_URL = "https://wellfound.com"
+
+# Verified Wellfound HK location and role-location paths
+WELLFOUND_HK_CATEGORIES: tuple[tuple[str, str, str], ...] = (
+    ("all_hk", "All Hong Kong Startup Jobs", "/location/hong-kong"),
+    ("software_engineer", "Software Engineer", "/role/l/software-engineer/hong-kong"),
+    ("product_manager", "Product Manager", "/role/l/product-manager/hong-kong"),
+    ("designer", "Designer", "/role/l/designer/hong-kong"),
+    ("data_scientist", "Data Scientist", "/role/l/data-scientist/hong-kong"),
+    ("devops", "DevOps & Infrastructure", "/role/l/devops/hong-kong"),
+    ("marketing", "Marketing", "/role/l/marketing/hong-kong"),
+    ("sales", "Sales", "/role/l/sales/hong-kong"),
+    ("operations", "Operations", "/role/l/operations/hong-kong"),
+    ("finance", "Finance", "/role/l/finance/hong-kong"),
+)
+
+_WELLFOUND_JOB_HREF_RE = re.compile(r"/jobs/(\d+)(?:-[^/?#]+)?", re.IGNORECASE)
+_WELLFOUND_JOB_TYPE_MAP: dict[str, str] = {
+    "full-time": "Full-time",
+    "full_time": "Full-time",
+    "part-time": "Part-time",
+    "part_time": "Part-time",
+    "contract": "Contract",
+    "internship": "Internship",
+    "cofounder": "Co-founder",
+}
+
+
+def _format_unix_timestamp(value: Any) -> str | None:
+    if not isinstance(value, (int, float)) or value <= 0:
+        return None
+    try:
+        dt = datetime.fromtimestamp(float(value), tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+    return dt.isoformat()
+
+
+def _format_wellfound_work_arrangement(job: Mapping[str, Any]) -> str | None:
+    remote_cfg = job.get("remoteConfig")
+    if isinstance(remote_cfg, Mapping):
+        kind = str(remote_cfg.get("kind") or "").upper()
+        if kind == "REMOTE_ONLY":
+            return "Remote"
+        if kind == "ONSITE_OR_REMOTE":
+            return "Hybrid / Remote"
+        if kind == "ONSITE_ONLY":
+            return "On-site"
+    if job.get("remote") is True:
+        return "Remote"
+    if job.get("remote") is False:
+        return "On-site"
+    return None
+
+
+def _format_wellfound_job_type(value: Any) -> str | None:
+    raw = clean_text(value)
+    if not raw:
+        return None
+    return _WELLFOUND_JOB_TYPE_MAP.get(raw.lower(), raw.replace("-", " ").title())
+
+
+def _extract_apollo_data(next_data: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    if not isinstance(next_data, Mapping):
+        return {}
+    page_props = (
+        next_data.get("props", {}).get("pageProps", {})
+        if isinstance(next_data.get("props"), Mapping)
+        else {}
+    )
+    if not isinstance(page_props, Mapping):
+        return {}
+    apollo_state = page_props.get("apolloState")
+    if isinstance(apollo_state, Mapping):
+        nested = apollo_state.get("data")
+        if isinstance(nested, Mapping):
+            return nested
+        return apollo_state
+    return {}
+
+
+def parse_wellfound_listing_html(
+    raw_html: str,
+    *,
+    base_url: str = WELLFOUND_BASE_URL,
+    page: int = 1,
+    classification_id: str | None = None,
+    classification_name: str | None = None,
+) -> ListingPageResult:
+    """Parse Wellfound HK listing HTML (__NEXT_DATA__ Apollo state + HTML fallback)."""
+    cards: list[ListingCard] = []
+    seen_ids: set[str] = set()
+    total_count: int | None = None
+    apollo_has_next: bool | None = None
+
+    next_data = extract_next_data(raw_html)
+    apollo = _extract_apollo_data(next_data)
+
+    if apollo:
+        # Map JobListingSearchResult:<id> -> parent StartupResult metadata.
+        startup_by_job_ref: dict[str, Mapping[str, Any]] = {}
+        ordered_job_refs: list[str] = []
+
+        for key, value in apollo.items():
+            if not isinstance(value, Mapping):
+                continue
+            if str(key).startswith("StartupResult:"):
+                for ref_obj in value.get("highlightedJobListings") or []:
+                    if isinstance(ref_obj, Mapping) and isinstance(ref_obj.get("__ref"), str):
+                        ref = ref_obj["__ref"]
+                        startup_by_job_ref[ref] = value
+                        if ref not in ordered_job_refs:
+                            ordered_job_refs.append(ref)
+
+        # Include any standalone JobListingSearchResult:* entries not linked via StartupResult.
+        for key in apollo:
+            if str(key).startswith("JobListingSearchResult:") and key not in ordered_job_refs:
+                ordered_job_refs.append(str(key))
+
+        # Check ROOT_QUERY for pagination metadata if present.
+        root_query = apollo.get("ROOT_QUERY")
+        if isinstance(root_query, Mapping):
+            for val in root_query.values():
+                if isinstance(val, Mapping):
+                    page_info = val.get("pageInfo") or val.get("pagination")
+                    if isinstance(page_info, Mapping):
+                        if isinstance(page_info.get("hasNextPage"), bool):
+                            apollo_has_next = page_info["hasNextPage"]
+                    if isinstance(val.get("totalCount"), (int, float)):
+                        total_count = int(val["totalCount"])
+                    elif isinstance(val.get("total"), (int, float)):
+                        total_count = int(val["total"])
+
+        for ref in ordered_job_refs:
+            job = apollo.get(ref)
+            if not isinstance(job, Mapping):
+                continue
+            job_id = clean_text(job.get("id"))
+            title = clean_text(job.get("title"))
+            if not job_id or not title or job_id in seen_ids:
+                continue
+            seen_ids.add(job_id)
+
+            slug = clean_text(job.get("slug"))
+            job_path = f"/jobs/{job_id}-{slug}" if slug else f"/jobs/{job_id}"
+            source_url = normalize_url(job_path, base_url)
+
+            startup = startup_by_job_ref.get(ref) or {}
+            company_name = clean_text(startup.get("name"))
+            locations = job.get("locationNames")
+            if isinstance(locations, list):
+                loc_str = ", ".join(
+                    clean_text(loc) for loc in locations if clean_text(loc)
+                )
+            else:
+                loc_str = clean_text(locations)
+
+            cards.append(
+                ListingCard(
+                    source_job_id=job_id,
+                    source_url=source_url,
+                    title=title,
+                    company_name=company_name,
+                    location=loc_str or "Hong Kong",
+                    salary_range=clean_text(job.get("compensation")),
+                    employment_type=_format_wellfound_job_type(job.get("jobType")),
+                    posted_date=_format_unix_timestamp(job.get("liveStartAt")),
+                    source_classification_id=classification_id,
+                    source_classification_name=classification_name,
+                    work_arrangement=_format_wellfound_work_arrangement(job),
+                    source_industry_label=clean_text(job.get("primaryRoleTitle")),
+                    raw_data={
+                        "wellfound_slug": slug,
+                        "startup_id": clean_text(startup.get("id")),
+                        "startup_slug": clean_text(startup.get("slug")),
+                        "source_company_id": clean_text(startup.get("id")),
+                        "high_concept": clean_text(startup.get("highConcept")),
+                        "company_size": clean_text(startup.get("companySize")),
+                        "primary_role_title": clean_text(job.get("primaryRoleTitle")),
+                        "years_experience_min": job.get("yearsExperienceMin"),
+                        "years_experience_max": job.get("yearsExperienceMax"),
+                    },
+                    has_full_detail=False,
+                )
+            )
+
+    # Fallback to HTML anchors if Apollo state wasn't present.
+    soup = BeautifulSoup(raw_html or "", "html.parser")
+    if not cards:
+        for anchor in soup.find_all("a", href=_WELLFOUND_JOB_HREF_RE):
+            href = str(anchor.get("href") or "").strip()
+            match = _WELLFOUND_JOB_HREF_RE.search(href)
+            if not match:
+                continue
+            job_id = match.group(1)
+            title = clean_text(anchor.get_text(" ", strip=True))
+            if not title or job_id in seen_ids:
+                continue
+            seen_ids.add(job_id)
+            cards.append(
+                ListingCard(
+                    source_job_id=job_id,
+                    source_url=normalize_url(href, base_url),
+                    title=title,
+                    location="Hong Kong",
+                    source_classification_id=classification_id,
+                    source_classification_name=classification_name,
+                    raw_data={"href": href},
+                    has_full_detail=False,
+                )
+            )
+
+    next_page_num = page + 1
+    has_next_link = (
+        soup.find("a", attrs={"rel": lambda v: v and "next" in v}) is not None
+        or soup.find("a", href=re.compile(rf"[?&]page={next_page_num}(?:&|$)")) is not None
+    )
+    if apollo_has_next is not None:
+        has_more = bool(cards) and apollo_has_next
+    elif has_next_link:
+        has_more = bool(cards)
+    else:
+        has_more = len(cards) >= 15
+
+    return ListingPageResult(
+        cards=cards,
+        has_more=has_more,
+        next_page=next_page_num if has_more else None,
+        total_count=total_count,
+    )
+
+
+def parse_wellfound_detail_html(
+    raw_html: str,
+    *,
+    source_url: str,
+    fallback_card: Mapping[str, Any] | None = None,
+) -> JobDetailData:
+    """Parse Wellfound job detail HTML (JSON-LD JobPosting primary + HTML fallback)."""
+    card = fallback_card or {}
+    match = _WELLFOUND_JOB_HREF_RE.search(source_url or "")
+    fallback_id = (
+        str(card.get("source_job_id") or "").strip()
+        or (match.group(1) if match else stable_slug_id("wellfound", source_url))
+    )
+    fallback_title = clean_text(card.get("title")) or ""
+
+    postings = extract_json_ld_job_postings(raw_html)
+    if postings:
+        detail = parse_json_ld_to_detail(
+            postings[0],
+            fallback_id=fallback_id,
+            fallback_url=source_url,
+            fallback_title=fallback_title,
+        )
+        return JobDetailData(
+            source_job_id=fallback_id or detail.source_job_id,
+            source_url=detail.source_url or source_url,
+            title=detail.title or fallback_title,
+            description=detail.description,
+            company_name=detail.company_name or clean_text(card.get("company_name")),
+            location=detail.location or clean_text(card.get("location")) or "Hong Kong",
+            salary_range=detail.salary_range or clean_text(card.get("salary_range")),
+            employment_type=detail.employment_type or clean_text(card.get("employment_type")),
+            posted_date=detail.posted_date or clean_text(card.get("posted_date")),
+            source_classification_id=clean_text(card.get("source_classification_id")),
+            source_classification_name=clean_text(card.get("source_classification_name")),
+            work_arrangement=detail.work_arrangement or clean_text(card.get("work_arrangement")),
+            source_industry_label=(
+                detail.source_industry_label or clean_text(card.get("source_industry_label"))
+            ),
+            raw_data={**dict(card), **detail.raw_data},
+        )
+
+    soup = BeautifulSoup(raw_html or "", "html.parser")
+    h1 = soup.find("h1")
+    title = clean_text(h1.get_text(" ", strip=True)) if h1 else fallback_title
+    description = extract_main_description(
+        soup,
+        selectors=(
+            "[data-test='JobDescription']",
+            ".job-description",
+            "main",
+        ),
+    )
+    return JobDetailData(
+        source_job_id=fallback_id,
+        source_url=source_url,
+        title=title or fallback_title,
+        description=description,
+        company_name=clean_text(card.get("company_name")),
+        location=clean_text(card.get("location")) or "Hong Kong",
+        salary_range=clean_text(card.get("salary_range")),
+        employment_type=clean_text(card.get("employment_type")),
+        posted_date=clean_text(card.get("posted_date")),
+        source_classification_id=clean_text(card.get("source_classification_id")),
+        source_classification_name=clean_text(card.get("source_classification_name")),
+        work_arrangement=clean_text(card.get("work_arrangement")),
+        source_industry_label=clean_text(card.get("source_industry_label")),
+        raw_data=dict(card),
+    )
+
+
+class WellfoundHKConnector(BaseSourceConnector):
+    """Browser-backed connector for Wellfound Hong Kong startup jobs.
+
+    Uses `self.get_html(..., browser_runner=browser_runner)` and surfaces any
+    Cloudflare/DataDome challenge cleanly via `SourceBlockedError` without ever
+    attempting CAPTCHA bypass.
+    """
+
+    source_site = "wellfound"
+
+    def categories(self) -> tuple[ConnectorCategory, ...]:
+        return tuple(
+            ConnectorCategory(
+                native_id=native_id,
+                label=label,
+                query_kind="role" if native_id != "all_hk" else "location",
+                url_path=url_path,
+                country_code="HK",
+            )
+            for native_id, label, url_path in WELLFOUND_HK_CATEGORIES
+        )
+
+    def _build_listing_url(self, target: Mapping[str, Any], page: int) -> str:
+        url_path = str(target.get("url_path") or "").strip()
+        if not url_path:
+            native_id = str(target.get("native_id") or "all_hk").strip()
+            for cat_id, _label, path in WELLFOUND_HK_CATEGORIES:
+                if cat_id == native_id:
+                    url_path = path
+                    break
+        base = normalize_url(url_path or "/location/hong-kong", WELLFOUND_BASE_URL)
+        if page > 1:
+            sep = "&" if "?" in base else "?"
+            return f"{base}{sep}{urlencode({'page': page})}"
+        return base
+
+    async def fetch_listing_page(
+        self,
+        client: httpx.AsyncClient,
+        target: Mapping[str, Any],
+        page: int,
+        *,
+        browser_runner: Any = None,
+    ) -> ListingPageResult:
+        native_id = str(target.get("native_id") or "all_hk").strip()
+        classification_id = str(
+            target.get("classification_id") or f"{self.source_site}:{native_id}"
+        )
+        classification_name = str(target.get("classification_name") or native_id)
+        page_num = max(1, int(page))
+
+        url = self._build_listing_url(target, page_num)
+        raw_html, _final_url = await self.get_html(
+            client,
+            url,
+            browser_runner=browser_runner,
+            wait_selector="script#__NEXT_DATA__, a[href*='/jobs/']",
+        )
+        return parse_wellfound_listing_html(
+            raw_html,
+            base_url=WELLFOUND_BASE_URL,
+            page=page_num,
+            classification_id=classification_id,
+            classification_name=classification_name,
+        )
+
+    async def fetch_job_detail(
+        self,
+        client: httpx.AsyncClient,
+        card: Mapping[str, Any],
+        *,
+        browser_runner: Any = None,
+    ) -> JobDetailData:
+        source_url = str(
+            card.get("source_url") or card.get("canonical_job_url") or ""
+        ).strip()
+        if not source_url:
+            raise ValueError("wellfound card is missing source_url")
+        raw_html, final_url = await self.get_html(
+            client,
+            source_url,
+            browser_runner=browser_runner,
+            wait_selector="script[type='application/ld+json'], h1",
+        )
+        return parse_wellfound_detail_html(
+            raw_html,
+            source_url=final_url or source_url,
+            fallback_card=card,
+        )
