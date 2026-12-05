@@ -14,7 +14,6 @@ import {
   hasActiveOrCancellingRuns,
   isActiveOrCancellingStatus,
   MANUAL_ACTION_HELPER_URL,
-  type ActiveSourceSite,
   type AutomationCreateRequest,
   type AutomationDeleteImpact,
   type AutomationDeleteReviewGrant,
@@ -83,7 +82,7 @@ export function keywordPackBasePath(source: KeywordSourceSite): string {
 // Tab 1: Automations & Task Control Board
 // ---------------------------------------------------------------------------
 
-export function useTaskControlBoardQuery(sourceSite: ActiveSourceSite) {
+export function useTaskControlBoardQuery(sourceSite: string) {
   return useQuery<QueryWithRequestId<TaskControlBoardProjection>>({
     queryKey: ['collection', 'board', sourceSite],
     queryFn: async ({ signal }) => {
@@ -103,7 +102,7 @@ export function useTaskControlBoardQuery(sourceSite: ActiveSourceSite) {
 }
 
 export function useSourceClassificationsQuery(
-  sourceSite: ActiveSourceSite,
+  sourceSite: string,
   enabled = true,
 ) {
   return useQuery<SourceClassificationsResponse>({
@@ -856,7 +855,7 @@ export function useUpdateScraperPacingMutation() {
   return useMutation<
     ScraperPacingSettings,
     unknown,
-    { sourceSite: ActiveSourceSite; payload: ScraperPacingSettingsUpdate }
+    { sourceSite: string; payload: ScraperPacingSettingsUpdate }
   >({
     mutationFn: async ({ sourceSite, payload }) => {
       return (await apiFetchJson(
@@ -877,7 +876,7 @@ export function useUpdateScraperPacingMutation() {
 
 export function useResetScraperPacingMutation() {
   const queryClient = useQueryClient();
-  return useMutation<ScraperPacingSettings, unknown, ActiveSourceSite>({
+  return useMutation<ScraperPacingSettings, unknown, string>({
     mutationFn: async (sourceSite) => {
       return (await apiFetchJson(
         apiPath(
@@ -943,7 +942,7 @@ export function useApplyAllPolitePacingMutation() {
 
 export function useApplySourcePolitePacingMutation() {
   const queryClient = useQueryClient();
-  return useMutation<ScraperPacingSettings, unknown, ActiveSourceSite>({
+  return useMutation<ScraperPacingSettings, unknown, string>({
     mutationFn: async (sourceSite) => {
       return (await apiFetchJson(
         apiPath(
@@ -985,7 +984,7 @@ export function useApplyAllBalancedPacingMutation() {
 
 export function useApplySourceBalancedPacingMutation() {
   const queryClient = useQueryClient();
-  return useMutation<ScraperPacingSettings, unknown, ActiveSourceSite>({
+  return useMutation<ScraperPacingSettings, unknown, string>({
     mutationFn: async (sourceSite) => {
       return (await apiFetchJson(
         apiPath(

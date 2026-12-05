@@ -1,26 +1,13 @@
 import type { components } from '@/api/generated/schema';
+import type { KnownSourceOriginKey } from '@/lib/sourceCatalog';
 
 export type RetrievalMode = 'hybrid' | 'lexical' | 'semantic';
 
 export type CountryCode = 'ALL' | 'HK' | 'SG';
 
-export type SourceSiteKey =
-  | 'jobsdb'
-  | 'ctgoodjobs'
-  | 'offertoday'
-  | 'jobstreet_sg'
-  | 'linkedin'
-  | 'manual'
-  | 'social_post';
+export type SourceSiteKey = KnownSourceOriginKey | (string & {});
 
-export type BackendSourceSite =
-  | 'jobsdb'
-  | 'jobstreet_sg'
-  | 'ctgoodjobs'
-  | 'offertoday'
-  | 'linkedin'
-  | 'manual'
-  | 'social_post';
+export type BackendSourceSite = KnownSourceOriginKey;
 
 export type EffectiveCurrency = '' | 'HKD' | 'SGD' | 'USD';
 

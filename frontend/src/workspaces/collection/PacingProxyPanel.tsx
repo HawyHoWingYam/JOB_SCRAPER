@@ -21,8 +21,12 @@ import {
   TechnicalDetails,
 } from '@/components/ui';
 import {
-  ACTIVE_SOURCES,
-  BALANCED_PACING_PRESETS,
+  FALLBACK_SOURCE_CATALOG,
+  groupSources,
+  useSourceCatalog,
+  type SourceCatalogEntry,
+} from '@/lib/sourceCatalog';
+import {
   DEFAULT_ALLOWED_PROXY_MODES,
   DEFAULT_GLOBAL_BROWSER_WORKER_BUDGET,
   DEFAULT_PACING_VALUES,
@@ -30,14 +34,13 @@ import {
   MAX_GLOBAL_BROWSER_WORKER_BUDGET,
   MAX_WORKER_CONCURRENCY,
   MIN_GLOBAL_BROWSER_WORKER_BUDGET,
-  POLITE_PACING_PRESETS,
   extractErrorInfo,
   formatListingPacingPresetSummary,
   formatPacingPresetSummary,
   formatProxyModeLabel,
   getProxyModeBadgeVariant,
   isBrowserBackedSource,
-  type ActiveSourceSite,
+  toSourceMetadata,
   type ProxySourcePolicy,
   type ScraperPacingSettingsUpdate,
 } from './types';
@@ -103,17 +106,18 @@ function toDraft(values: ScraperPacingSettingsUpdate): PacingDraft {
   };
 }
 
-function buildInitialDrafts(): Record<ActiveSourceSite, PacingDraft> {
-  return {
-    jobsdb: toDraft(DEFAULT_PACING_VALUES),
-    jobstreet_sg: toDraft(DEFAULT_PACING_VALUES),
-    ctgoodjobs: toDraft(DEFAULT_PACING_VALUES),
-    offertoday: toDraft(DEFAULT_PACING_VALUES),
-    linkedin: toDraft(DEFAULT_PACING_VALUES),
-  };
+function buildInitialDrafts(
+  sources: readonly SourceCatalogEntry[] = FALLBACK_SOURCE_CATALOG.sources,
+): Record<string, PacingDraft> {
+  const drafts: Record<string, PacingDraft> = {};
+  for (const source of sources) {
+    drafts[source.key] = toDraft(DEFAULT_PACING_VALUES);
+  }
+  return drafts;
 }
 
 export function PacingProxyPanel() {
+  const sourceCatalog = useSourceCatalog();
   const pacingQuery = useScraperPacingQuery();
   const proxyPolicyQuery = useProxyPolicyQuery();
   const updatePacingMutation = useUpdateScraperPacingMutation();
@@ -124,8 +128,11 @@ export function PacingProxyPanel() {
   const applyAllBalancedMutation = useApplyAllBalancedPacingMutation();
   const applySourceBalancedMutation = useApplySourceBalancedPacingMutation();
 
-  const [drafts, setDrafts] =
-    React.useState<Record<ActiveSourceSite, PacingDraft>>(buildInitialDrafts);
+  const [activeGroup, setActiveGroup] = React.useState<string>('boards');
+  const [sourceSearch, setSourceSearch] = React.useState<string>('');
+  const [drafts, setDrafts] = React.useState<Record<string, PacingDraft>>(() =>
+    buildInitialDrafts(sourceCatalog.sources),
+  );
   const [browserBudgetDraft, setBrowserBudgetDraft] = React.useState<string>(
     String(DEFAULT_GLOBAL_BROWSER_WORKER_BUDGET),
   );
@@ -138,8 +145,23 @@ export function PacingProxyPanel() {
     text: string;
   } | null>(null);
   const [sourceFeedback, setSourceFeedback] = React.useState<
-    Partial<Record<ActiveSourceSite, { kind: 'success' | 'error'; text: string }>>
+    Record<string, { kind: 'success' | 'error'; text: string }>
   >({});
+
+  // Seed default drafts for any newly discovered dynamic capability sources
+  React.useEffect(() => {
+    setDrafts((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const source of sourceCatalog.sources) {
+        if (!(source.key in next)) {
+          next[source.key] = toDraft(DEFAULT_PACING_VALUES);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [sourceCatalog.sources]);
 
   // Sync loaded pacing settings and global browser budget into editable drafts
   React.useEffect(() => {
@@ -153,8 +175,8 @@ export function PacingProxyPanel() {
     setDrafts((prev) => {
       const next = { ...prev };
       for (const item of items) {
-        const key = item.source_site.trim().toLowerCase() as ActiveSourceSite;
-        if (key in next) {
+        const key = item.source_site.trim().toLowerCase();
+        if (key) {
           next[key] = toDraft(item);
         }
       }
@@ -163,14 +185,14 @@ export function PacingProxyPanel() {
   }, [pacingQuery.data]);
 
   const updateField = (
-    sourceSite: ActiveSourceSite,
+    sourceSite: string,
     field: PacingStringField,
     value: string,
   ) => {
     setDrafts((prev) => ({
       ...prev,
       [sourceSite]: {
-        ...prev[sourceSite],
+        ...(prev[sourceSite] ?? toDraft(DEFAULT_PACING_VALUES)),
         [field]: value,
       },
     }));
@@ -183,13 +205,13 @@ export function PacingProxyPanel() {
   };
 
   const updateLightweightMode = (
-    sourceSite: ActiveSourceSite,
+    sourceSite: string,
     enabled: boolean,
   ) => {
     setDrafts((prev) => ({
       ...prev,
       [sourceSite]: {
-        ...prev[sourceSite],
+        ...(prev[sourceSite] ?? toDraft(DEFAULT_PACING_VALUES)),
         lightweight_page_mode: enabled,
       },
     }));
@@ -235,8 +257,8 @@ export function PacingProxyPanel() {
     }
   };
 
-  const handleSavePacing = async (sourceSite: ActiveSourceSite) => {
-    const draft = drafts[sourceSite];
+  const handleSavePacing = async (sourceSite: string) => {
+    const draft = drafts[sourceSite] ?? toDraft(DEFAULT_PACING_VALUES);
     const minStr = draft.interval_min_seconds.trim();
     const maxStr = draft.interval_max_seconds.trim();
     const burstSizeStr = draft.burst_size.trim();
@@ -434,7 +456,7 @@ export function PacingProxyPanel() {
           listing_burst_pause_seconds: listingBurstPause,
           listing_concurrency: listingConcurrency,
           detail_concurrency: detailConcurrency,
-          lightweight_page_mode: isBrowserBackedSource(sourceSite)
+          lightweight_page_mode: isBrowserBackedSource(sourceSite, sourceCatalog)
             ? draft.lightweight_page_mode
             : false,
         },
@@ -452,7 +474,7 @@ export function PacingProxyPanel() {
     }
   };
 
-  const handleResetPacing = async (sourceSite: ActiveSourceSite) => {
+  const handleResetPacing = async (sourceSite: string) => {
     setSectionFeedback(null);
     try {
       const reset = await resetPacingMutation.mutateAsync(sourceSite);
@@ -477,8 +499,8 @@ export function PacingProxyPanel() {
       setDrafts((prev) => {
         const next = { ...prev };
         for (const item of result.items ?? []) {
-          const key = item.source_site.trim().toLowerCase() as ActiveSourceSite;
-          if (key in next) {
+          const key = item.source_site.trim().toLowerCase();
+          if (key) {
             next[key] = toDraft(item);
           }
         }
@@ -496,7 +518,7 @@ export function PacingProxyPanel() {
     }
   };
 
-  const handleApplySourcePolitePreset = async (sourceSite: ActiveSourceSite) => {
+  const handleApplySourcePolitePreset = async (sourceSite: string) => {
     setSectionFeedback(null);
     try {
       const updated = await applySourcePoliteMutation.mutateAsync(sourceSite);
@@ -524,8 +546,8 @@ export function PacingProxyPanel() {
       setDrafts((prev) => {
         const next = { ...prev };
         for (const item of result.items ?? []) {
-          const key = item.source_site.trim().toLowerCase() as ActiveSourceSite;
-          if (key in next) {
+          const key = item.source_site.trim().toLowerCase();
+          if (key) {
             next[key] = toDraft(item);
           }
         }
@@ -543,9 +565,7 @@ export function PacingProxyPanel() {
     }
   };
 
-  const handleApplySourceBalancedPreset = async (
-    sourceSite: ActiveSourceSite,
-  ) => {
+  const handleApplySourceBalancedPreset = async (sourceSite: string) => {
     setSectionFeedback(null);
     try {
       const updated = await applySourceBalancedMutation.mutateAsync(sourceSite);
@@ -564,6 +584,27 @@ export function PacingProxyPanel() {
       }));
     }
   };
+
+  const groupedCatalogSources = React.useMemo(
+    () => groupSources(sourceCatalog.sources, sourceCatalog),
+    [sourceCatalog],
+  );
+
+  const visibleCatalogSources = React.useMemo(() => {
+    const query = sourceSearch.trim().toLowerCase();
+    const base =
+      query || activeGroup === 'all'
+        ? sourceCatalog.sources
+        : (groupedCatalogSources.find((group) => group.key === activeGroup)
+            ?.items ?? sourceCatalog.sources);
+    if (!query) return base;
+    return base.filter(
+      (entry) =>
+        entry.label.toLowerCase().includes(query) ||
+        entry.key.toLowerCase().includes(query) ||
+        entry.groupLabel.toLowerCase().includes(query),
+    );
+  }, [activeGroup, groupedCatalogSources, sourceCatalog.sources, sourceSearch]);
 
   const pacingError = pacingQuery.error
     ? extractErrorInfo(pacingQuery.error)
@@ -601,7 +642,7 @@ export function PacingProxyPanel() {
             <Button
               size="sm"
               variant="secondary"
-              title="Apply balanced throughput pacing and recommended Isolated Crawl Worker concurrency across all 5 active Sources (JobsDB/JobStreet SG 2-4s conc=3, CTgoodjobs/OfferToday 2-4s conc=2, LinkedIn Jobs 3-6s conc=4)"
+              title={`Apply balanced throughput pacing and recommended Isolated Crawl Worker concurrency across all ${sourceCatalog.sources.length} active Sources`}
               onClick={() => void handleApplyAllBalancedPreset()}
               disabled={
                 applyAllBalancedMutation.isPending ||
@@ -624,7 +665,7 @@ export function PacingProxyPanel() {
             <Button
               size="sm"
               variant="secondary"
-              title="Apply widened anti-rate-limit request intervals and burst pauses across all 5 active Sources (JobsDB 4-8s, JobStreet SG 4-8s, CTgoodjobs 3.5-7s, LinkedIn 5-10s, OfferToday 2.5-5s)"
+              title={`Apply widened anti-rate-limit request intervals and burst pauses across all ${sourceCatalog.sources.length} active Sources`}
               onClick={() => void handleApplyAllPolitePreset()}
               disabled={
                 applyAllPoliteMutation.isPending ||
@@ -736,8 +777,7 @@ export function PacingProxyPanel() {
           <p className="text-xs text-ink-secondary">
             Hard cross-Source ceiling on concurrent browser-backed Isolated
             Crawl Workers. Budget updates apply immediately to active and queued
-            browser workers, while HTTP-only LinkedIn Jobs bypasses browser
-            slots.
+            browser workers, while HTTP-only Sources bypass browser slots.
           </p>
 
           {budgetFeedback && (
@@ -805,22 +845,81 @@ export function PacingProxyPanel() {
           </div>
         )}
 
+        {/* Source Group Filter & Search Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface-0/50 px-3 py-2">
+          <div
+            role="group"
+            aria-label="Filter pacing sources by group"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            <button
+              type="button"
+              aria-pressed={activeGroup === 'all'}
+              onClick={() => setActiveGroup('all')}
+              className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors ${
+                activeGroup === 'all'
+                  ? 'border-brand/50 bg-brand/15 text-ink-primary'
+                  : 'border-border-subtle bg-surface-1 text-ink-secondary hover:border-border-strong hover:text-ink-primary'
+              }`}
+            >
+              <span>All</span>
+              <span className="text-[11px] text-ink-muted">
+                {sourceCatalog.sources.length}
+              </span>
+            </button>
+            {groupedCatalogSources.map((group) => {
+              const active = activeGroup === group.key;
+              return (
+                <button
+                  key={group.key}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setActiveGroup(group.key)}
+                  className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors ${
+                    active
+                      ? 'border-brand/50 bg-brand/15 text-ink-primary'
+                      : 'border-border-subtle bg-surface-1 text-ink-secondary hover:border-border-strong hover:text-ink-primary'
+                  }`}
+                >
+                  <span>{group.label}</span>
+                  <span className="text-[11px] text-ink-muted">
+                    {group.items.length}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <Input
+            type="search"
+            aria-label="Filter pacing sources"
+            placeholder="Filter sources…"
+            value={sourceSearch}
+            onChange={(e) => setSourceSearch(e.target.value)}
+            className="h-8 w-full max-w-xs text-xs"
+          />
+        </div>
+
         {pacingQuery.isLoading && !pacingQuery.data ? (
           <div className="flex items-center gap-2 rounded-lg border border-border-subtle bg-surface-1 p-5 text-sm text-ink-secondary">
             <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             <span>Loading scraper pacing settings…</span>
           </div>
+        ) : visibleCatalogSources.length === 0 ? (
+          <div className="rounded-lg border border-border-subtle bg-surface-1 p-5 text-sm text-ink-secondary">
+            No Sources match “{sourceSearch}”.
+          </div>
         ) : (
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            {ACTIVE_SOURCES.map((source) => {
-              const draft = drafts[source.value];
+            {visibleCatalogSources.map((entry) => {
+              const source = toSourceMetadata(entry);
+              const draft = drafts[source.value] ?? toDraft(DEFAULT_PACING_VALUES);
               const feedback = sourceFeedback[source.value];
-              const browserBacked = isBrowserBackedSource(source.value);
-              const politePreset = POLITE_PACING_PRESETS[source.value];
+              const browserBacked = entry.isBrowserBacked;
+              const politePreset = entry.politePacing;
               const politeSummary = formatPacingPresetSummary(politePreset);
               const politeListingSummary =
                 formatListingPacingPresetSummary(politePreset);
-              const balancedPreset = BALANCED_PACING_PRESETS[source.value];
+              const balancedPreset = entry.balancedPacing;
               const balancedSummary = formatPacingPresetSummary(balancedPreset);
               const balancedListingSummary =
                 formatListingPacingPresetSummary(balancedPreset);
@@ -860,11 +959,14 @@ export function PacingProxyPanel() {
                   className="flex flex-col gap-3 rounded-lg border border-border-subtle bg-surface-1 p-4"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="text-sm font-semibold text-ink-primary">
                         {source.label}
                       </span>
                       <Badge variant="secondary">{source.market}</Badge>
+                      {source.isAgency && (
+                        <Badge variant="outline">Agency</Badge>
+                      )}
                     </div>
                   </div>
 
@@ -1324,14 +1426,17 @@ export function PacingProxyPanel() {
             </div>
 
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-              {ACTIVE_SOURCES.map((source) => {
+              {visibleCatalogSources.map((entry) => {
+                const source = toSourceMetadata(entry);
                 const rawPolicy: ProxySourcePolicy | undefined =
                   proxyPolicy.sources[source.value];
-                const mode = rawPolicy?.mode ?? 'direct';
+                const mode = rawPolicy?.mode ?? entry.defaultProxyMode ?? 'direct';
                 const allowedModes =
                   rawPolicy?.allowed_modes && rawPolicy.allowed_modes.length > 0
                     ? rawPolicy.allowed_modes
-                    : DEFAULT_ALLOWED_PROXY_MODES[source.value];
+                    : entry.allowedProxyModes.length > 0
+                      ? entry.allowedProxyModes
+                      : (DEFAULT_ALLOWED_PROXY_MODES[source.value] ?? ['direct']);
                 const activeLeases = rawPolicy?.active_lease_count ?? 0;
                 const quarantinedLeases =
                   rawPolicy?.quarantined_lease_count ?? 0;

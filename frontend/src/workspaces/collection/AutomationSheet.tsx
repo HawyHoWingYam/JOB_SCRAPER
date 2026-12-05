@@ -13,6 +13,7 @@ import {
   SheetTitle,
   TechnicalDetails,
 } from '@/components/ui';
+import { useSourceCatalog } from '@/lib/sourceCatalog';
 import {
   extractErrorInfo,
   formatDateTime,
@@ -26,6 +27,7 @@ import {
   type AutomationRow,
   type DetailSettings,
   type DispatchPlanPreparation,
+  type DynamicSourceSite,
   type ListingSettings,
   type OneOffRunRequest,
 } from './types';
@@ -40,15 +42,19 @@ import {
 } from './useCollectionQueries';
 
 export type AutomationSheetTarget =
-  | { kind: 'create'; sourceSite: ActiveSourceSite }
+  | { kind: 'create'; sourceSite: DynamicSourceSite }
   | {
       kind: 'edit';
-      sourceSite: ActiveSourceSite;
+      sourceSite: DynamicSourceSite;
       automationId: string;
       initialRow: AutomationRow;
     }
-  | { kind: 'one_off'; sourceSite: ActiveSourceSite }
-  | { kind: 'run_saved'; sourceSite: ActiveSourceSite; automation: AutomationRow };
+  | { kind: 'one_off'; sourceSite: DynamicSourceSite }
+  | {
+      kind: 'run_saved';
+      sourceSite: DynamicSourceSite;
+      automation: AutomationRow;
+    };
 
 export interface AutomationSheetProps {
   target: AutomationSheetTarget | null;
@@ -69,8 +75,9 @@ export function AutomationSheet({
   onDispatched,
 }: AutomationSheetProps) {
   const open = target !== null;
-  const sourceSite: ActiveSourceSite = target?.sourceSite ?? 'jobsdb';
-  const sourceMeta = getSourceMetadata(sourceSite);
+  const sourceCatalog = useSourceCatalog();
+  const sourceSite: DynamicSourceSite = target?.sourceSite ?? 'jobsdb';
+  const sourceMeta = getSourceMetadata(sourceSite, sourceCatalog);
   const editAutomationId = target?.kind === 'edit' ? target.automationId : null;
 
   const classificationsQuery = useSourceClassificationsQuery(sourceSite, open);
@@ -128,7 +135,7 @@ export function AutomationSheet({
   // Reset form state whenever the sheet target opens or changes
   React.useEffect(() => {
     if (!target) return;
-    const meta = getSourceMetadata(target.sourceSite);
+    const meta = getSourceMetadata(target.sourceSite, sourceCatalog);
     setValidationError(null);
     setReviewResult(null);
     setPreparedPlan(null);
@@ -276,14 +283,14 @@ export function AutomationSheet({
         return null;
       }
       return {
-        source_site: sourceSite,
+        source_site: sourceSite as ActiveSourceSite,
         mode: 'selected',
         classification_ids: [selectedClassificationIds[0]],
       };
     }
     if (scopeMode === 'all') {
       return {
-        source_site: sourceSite,
+        source_site: sourceSite as ActiveSourceSite,
         mode: 'all',
         classification_ids: [],
       };
@@ -295,7 +302,7 @@ export function AutomationSheet({
       return null;
     }
     return {
-      source_site: sourceSite,
+      source_site: sourceSite as ActiveSourceSite,
       mode: 'selected',
       classification_ids: selectedClassificationIds,
     };
@@ -500,12 +507,12 @@ export function AutomationSheet({
 
   const sheetTitle =
     target?.kind === 'create'
-      ? `New ${formatSourceLabel(sourceSite)} Schedule`
+      ? `New ${formatSourceLabel(sourceSite, sourceCatalog)} Schedule`
       : target?.kind === 'edit'
         ? `Edit ${target.initialRow.name}`
         : target?.kind === 'run_saved'
           ? `Run ${target.automation.name}`
-          : `Run Once — ${formatSourceLabel(sourceSite)}`;
+          : `Run Once — ${formatSourceLabel(sourceSite, sourceCatalog)}`;
 
   const sheetDescription =
     target?.kind === 'create'
@@ -582,7 +589,10 @@ export function AutomationSheet({
                   {target.automation.name}
                 </span>
                 <Badge variant="outline">
-                  {formatSourceLabel(target.automation.source_site)}
+                  {formatSourceLabel(
+                    target.automation.source_site,
+                    sourceCatalog,
+                  )}
                 </Badge>
               </div>
               <p className="mt-1 text-xs text-ink-secondary">
@@ -603,7 +613,7 @@ export function AutomationSheet({
                         setName(e.target.value);
                         invalidatePreview();
                       }}
-                      placeholder={`Daily ${formatSourceLabel(sourceSite)} Listings`}
+                      placeholder={`Daily ${formatSourceLabel(sourceSite, sourceCatalog)} Listings`}
                     />
                   </label>
                   <label className="grid gap-1.5 text-xs font-medium text-ink-secondary">
@@ -657,7 +667,7 @@ export function AutomationSheet({
 
               {!sourceMeta.supportedCrawlModes.includes('headed') && (
                 <p className="text-[11px] text-ink-muted">
-                  {formatSourceLabel(sourceSite)} uses polite headless crawling
+                  {formatSourceLabel(sourceSite, sourceCatalog)} uses polite headless crawling
                   and opens a visible verification browser automatically if
                   paused for manual verification.
                 </p>
@@ -714,7 +724,7 @@ export function AutomationSheet({
                     ) : activeClassifications.length === 0 ? (
                       <p className="text-xs text-ink-muted">
                         No active categories returned for{' '}
-                        {formatSourceLabel(sourceSite)}.
+                        {formatSourceLabel(sourceSite, sourceCatalog)}.
                       </p>
                     ) : (
                       activeClassifications.map((cls) => {

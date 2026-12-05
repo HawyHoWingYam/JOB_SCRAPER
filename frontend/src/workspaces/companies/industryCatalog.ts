@@ -1,3 +1,9 @@
+import {
+  FALLBACK_SOURCE_CATALOG,
+  buildSourceLabelMap,
+  formatSourceDisplayLabel,
+  getSourceCountryCode,
+} from '@/lib/sourceCatalog';
 import type {
   ApiErrorInfo,
   CanonicalEmployerView,
@@ -10,15 +16,10 @@ import type {
   RawCompanyRecord,
 } from './types';
 
-export const SOURCE_SITE_LABELS: Record<string, string> = {
-  jobsdb: 'JobsDB',
-  jobstreet_sg: 'JobStreet SG',
-  ctgoodjobs: 'CTGoodJobs',
-  offertoday: 'OfferToday',
-  linkedin: 'LinkedIn',
-  manual: 'Manual',
-  social_post: 'Social Post',
-};
+export const SOURCE_SITE_LABELS: Record<string, string> = buildSourceLabelMap(
+  FALLBACK_SOURCE_CATALOG,
+  { includeNonSourceOrigins: true, useOriginLabel: true },
+);
 
 /**
  * Fallback curated 2-level bilingual Company Industry Taxonomy (18 L1 / 70 L2)
@@ -498,8 +499,9 @@ export function formatIndustryDisplay(
 }
 
 export function formatSourceSiteLabel(site: string): string {
-  const key = site.trim().toLowerCase();
-  return SOURCE_SITE_LABELS[key] ?? site;
+  return formatSourceDisplayLabel(site, FALLBACK_SOURCE_CATALOG, {
+    useOriginLabel: true,
+  });
 }
 
 export function normalizeEmployerKind(value: string | null | undefined): EmployerKind {
@@ -535,9 +537,9 @@ export function inferCountryCode(input: {
   if (explicit) return explicit;
 
   const site = readString(input.source_site)?.toLowerCase();
-  if (site === 'jobstreet_sg') return 'SG';
-  if (site === 'jobsdb' || site === 'ctgoodjobs' || site === 'offertoday') {
-    return 'HK';
+  if (site && site !== 'linkedin') {
+    const catalogCountry = getSourceCountryCode(site);
+    if (catalogCountry) return catalogCountry;
   }
 
   const loc = readString(input.location)?.toLowerCase() ?? '';

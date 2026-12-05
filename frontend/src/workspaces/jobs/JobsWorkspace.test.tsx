@@ -1349,4 +1349,76 @@ describe('JobsWorkspace', () => {
     expect(exitGuards.every((guard) => guard() === true)).toBe(true);
     expect(confirmSpy).not.toHaveBeenCalled();
   });
+
+  it('organizes JobsFacetRail sources into collapsible groups with Job Boards and Other Origins expanded by default and filters by agency/ecosystem sources', async () => {
+    const api = installMockApi();
+    const user = userEvent.setup();
+
+    renderJobsWorkspace();
+    await screen.findByRole('listbox', { name: 'Job postings' });
+
+    const sourcesGroup = screen.getByRole('group', { name: 'Job sources' });
+
+    // Job Boards and Other Origins are expanded by default (legacy sources + Manual + Social Post immediately visible)
+    expect(
+      within(sourcesGroup).getByRole('button', { name: /JobsDB/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(sourcesGroup).getByRole('button', { name: /CTGoodJobs/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(sourcesGroup).getByRole('button', { name: /OfferToday/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(sourcesGroup).getByRole('button', { name: /LinkedIn/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(sourcesGroup).getByRole('button', { name: /Manual/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(sourcesGroup).getByRole('button', { name: /Social Post/i }),
+    ).toBeInTheDocument();
+
+    // Ecosystems and Agencies start collapsed to keep the left rail scannable
+    const ecosystemsToggle = within(sourcesGroup).getByRole('button', {
+      name: /HK Public & Tech Ecosystems/i,
+    });
+    const agenciesToggle = within(sourcesGroup).getByRole('button', {
+      name: /Recruitment Agencies/i,
+    });
+    expect(ecosystemsToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(agenciesToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(
+      within(sourcesGroup).queryByRole('button', { name: /Michael Page HK/i }),
+    ).not.toBeInTheDocument();
+
+    // Expanding Recruitment Agencies reveals agency source pills and triggers search filter
+    await user.click(agenciesToggle);
+    expect(agenciesToggle).toHaveAttribute('aria-expanded', 'true');
+    const michaelPageBtn = within(sourcesGroup).getByRole('button', {
+      name: /Michael Page HK/i,
+    });
+    await user.click(michaelPageBtn);
+
+    await waitFor(() => {
+      const latest = api.searchCalls[api.searchCalls.length - 1];
+      const layers = (
+        latest?.body as {
+          scope?: { layers?: Array<{ structured_filters?: Record<string, unknown> }> };
+        }
+      )?.scope?.layers;
+      expect(layers?.[0]?.structured_filters).toMatchObject({
+        source_site: 'michael_page',
+      });
+    });
+
+    // Expanding HK Public & Tech Ecosystems reveals ecosystem source pills
+    await user.click(ecosystemsToggle);
+    expect(ecosystemsToggle).toHaveAttribute('aria-expanded', 'true');
+    expect(
+      within(sourcesGroup).getByRole('button', {
+        name: /HKSTP Park Companies/i,
+      }),
+    ).toBeInTheDocument();
+  });
 });

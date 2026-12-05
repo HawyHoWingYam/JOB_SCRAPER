@@ -1803,7 +1803,7 @@ describe('CollectionWorkspace', () => {
 
     renderCollectionWorkspace({ initialTab: 'automations', onTabChange });
 
-    // Automations tab is visible by default with all 5 active sources
+    // Automations tab is visible by default with canonical Job Boards sources
     expect(await screen.findByText('Morning jobsdb sweep')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /JobsDB/i })).toBeInTheDocument();
     expect(
@@ -1816,7 +1816,7 @@ describe('CollectionWorkspace', () => {
       screen.getByRole('button', { name: /OfferToday/i }),
     ).toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: /LinkedIn Jobs/i }),
+      screen.getByRole('button', { name: /LinkedIn/i }),
     ).toBeInTheDocument();
 
     // Quiet Health: zero defensive telemetry banners or review lockouts
@@ -1854,8 +1854,8 @@ describe('CollectionWorkspace', () => {
 
     expect(await screen.findByText('Morning jobsdb sweep')).toBeInTheDocument();
 
-    // Switch source to LinkedIn Jobs
-    await user.click(screen.getByRole('button', { name: /LinkedIn Jobs/i }));
+    // Switch source to LinkedIn
+    await user.click(screen.getByRole('button', { name: /LinkedIn/i }));
     expect(
       await screen.findByText('Morning linkedin sweep'),
     ).toBeInTheDocument();
@@ -2215,22 +2215,22 @@ describe('CollectionWorkspace', () => {
 
     renderCollectionWorkspace({ initialTab: 'pacing' });
 
-    // All 5 active sources appear in Scraper Pacing & Proxy Policy
+    // Canonical Job Boards sources appear in Scraper Pacing & Proxy Policy
     expect(
-      await screen.findByLabelText('LinkedIn Jobs Min Interval'),
+      await screen.findByLabelText('LinkedIn Min Interval'),
     ).toHaveValue(2);
 
     // Update LinkedIn detail + listing pacing independently & Save
-    const minInput = screen.getByLabelText('LinkedIn Jobs Min Interval');
+    const minInput = screen.getByLabelText('LinkedIn Min Interval');
     await user.clear(minInput);
     await user.type(minInput, '3');
     const listingMinInput = screen.getByLabelText(
-      'LinkedIn Jobs Listing Min Interval',
+      'LinkedIn Listing Min Interval',
     );
     await user.clear(listingMinInput);
     await user.type(listingMinInput, '7');
     await user.click(
-      screen.getByRole('button', { name: /Save LinkedIn Jobs pacing/i }),
+      screen.getByRole('button', { name: /Save LinkedIn pacing/i }),
     );
     await waitFor(() => {
       const putCall = calls.find(
@@ -2248,7 +2248,7 @@ describe('CollectionWorkspace', () => {
 
     // Reset LinkedIn pacing
     await user.click(
-      screen.getByRole('button', { name: /Reset LinkedIn Jobs pacing/i }),
+      screen.getByRole('button', { name: /Reset LinkedIn pacing/i }),
     );
     await waitFor(() => {
       expect(
@@ -2272,7 +2272,7 @@ describe('CollectionWorkspace', () => {
     expect(within(jobsdbProxyCard).getByText('2')).toBeInTheDocument();
 
     const linkedinProxyCard = screen.getByLabelText(
-      'LinkedIn Jobs proxy policy',
+      'LinkedIn proxy policy',
     );
     expect(
       within(linkedinProxyCard).getByText('Rotating Request'),
@@ -2336,10 +2336,10 @@ describe('CollectionWorkspace', () => {
     );
     expect(screen.getByLabelText('JobsDB Listing Burst Size')).toHaveValue(5);
     expect(screen.getByLabelText('JobsDB Listing Burst Pause')).toHaveValue(60);
-    expect(screen.getByLabelText('LinkedIn Jobs Min Interval')).toHaveValue(5);
-    expect(screen.getByLabelText('LinkedIn Jobs Max Interval')).toHaveValue(10);
-    expect(screen.getByLabelText('LinkedIn Jobs Burst Size')).toHaveValue(8);
-    expect(screen.getByLabelText('LinkedIn Jobs Burst Pause')).toHaveValue(90);
+    expect(screen.getByLabelText('LinkedIn Min Interval')).toHaveValue(5);
+    expect(screen.getByLabelText('LinkedIn Max Interval')).toHaveValue(10);
+    expect(screen.getByLabelText('LinkedIn Burst Size')).toHaveValue(8);
+    expect(screen.getByLabelText('LinkedIn Burst Pause')).toHaveValue(90);
     expect(screen.getByLabelText('OfferToday Min Interval')).toHaveValue(2.5);
     expect(screen.getByLabelText('OfferToday Max Interval')).toHaveValue(5);
 
@@ -2608,7 +2608,7 @@ describe('CollectionWorkspace', () => {
     await user.click(within(editDialog).getByRole('button', { name: /^Cancel$/i }));
 
     // Switch to LinkedIn -> Run Once hides Headed option and shows polite headless helper note
-    await user.click(screen.getByRole('button', { name: /LinkedIn Jobs/i }));
+    await user.click(screen.getByRole('button', { name: /LinkedIn/i }));
     await user.click(screen.getByRole('button', { name: /Run Once/i }));
     const liDialog = await screen.findByRole('dialog');
     const browserModeSelect = within(liDialog).getByLabelText('Browser Mode');
@@ -3115,7 +3115,7 @@ describe('CollectionWorkspace', () => {
     renderCollectionWorkspace({ initialTab: 'pacing' });
 
     const jobsdbCard = await screen.findByLabelText('JobsDB pacing settings');
-    const linkedinCard = screen.getByLabelText('LinkedIn Jobs pacing settings');
+    const linkedinCard = screen.getByLabelText('LinkedIn pacing settings');
 
     // Lightweight Page Mode switch is visible for JobsDB and hidden for HTTP-only LinkedIn
     const lightweightSwitch = within(jobsdbCard).getByRole('switch', {
@@ -3166,7 +3166,7 @@ describe('CollectionWorkspace', () => {
     expect(screen.getByLabelText('JobsDB Burst Size')).toHaveValue(25);
     expect(screen.getByLabelText('JobsDB Burst Pause')).toHaveValue(20);
     expect(screen.getByLabelText('JobsDB Detail Concurrency')).toHaveValue(3);
-    expect(screen.getByLabelText('LinkedIn Jobs Detail Concurrency')).toHaveValue(
+    expect(screen.getByLabelText('LinkedIn Detail Concurrency')).toHaveValue(
       4,
     );
     expect(lightweightSwitch).toHaveAttribute('aria-checked', 'false');
@@ -3227,5 +3227,218 @@ describe('CollectionWorkspace', () => {
     expect(frozenNotice).toHaveTextContent(
       'Per-source concurrency and Lightweight Page Mode are frozen on active runs; changes apply to newly launched runs. Global Browser Worker Budget updates apply live.',
     );
+  });
+
+  it('renders grouped 30-source UI across Automations, Multi-Source Launch (group quick-select & HTTP-only chip), Crawl Runs optgroups, and Pacing filters', async () => {
+    const { fetchMock: baseMock } = createApiMock();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (
+          url === '/api/dispatch-plans/multi-source/backlog-summary' &&
+          method === 'GET'
+        ) {
+          return jsonResponse({
+            global_browser_worker_budget: 6,
+            active_browser_workers: 1,
+            queued_browser_workers: 0,
+            sources: [
+              {
+                source_site: 'jobsdb',
+                label: 'JobsDB',
+                group: 'boards',
+                group_label: 'Job Boards',
+                is_agency: false,
+                payload_hydrates_detail: false,
+                pending_detail_count: 50,
+                has_active_detail_conflict: false,
+                active_detail_crawl_job_id: null,
+                active_run_count: 0,
+                default_crawl_mode: 'headless',
+                supported_crawl_modes: ['headless', 'headed'],
+                default_max_pages: 3,
+                listing_concurrency: 2,
+                detail_concurrency: 3,
+                lightweight_page_mode: false,
+                is_browser_backed: true,
+              },
+              {
+                source_site: 'hkstp',
+                label: 'HKSTP Park Companies',
+                group: 'ecosystems',
+                group_label: 'HK Public & Tech Ecosystems',
+                is_agency: false,
+                payload_hydrates_detail: true,
+                pending_detail_count: 25,
+                has_active_detail_conflict: false,
+                active_detail_crawl_job_id: null,
+                active_run_count: 0,
+                default_crawl_mode: 'headless',
+                supported_crawl_modes: ['headless'],
+                default_max_pages: 1,
+                listing_concurrency: 2,
+                detail_concurrency: 4,
+                lightweight_page_mode: false,
+                is_browser_backed: false,
+              },
+              {
+                source_site: 'michael_page',
+                label: 'Michael Page HK',
+                group: 'agencies',
+                group_label: 'Recruitment Agencies',
+                is_agency: true,
+                payload_hydrates_detail: false,
+                pending_detail_count: 40,
+                has_active_detail_conflict: false,
+                active_detail_crawl_job_id: null,
+                active_run_count: 0,
+                default_crawl_mode: 'headless',
+                supported_crawl_modes: ['headless'],
+                default_max_pages: 5,
+                listing_concurrency: 2,
+                detail_concurrency: 4,
+                lightweight_page_mode: false,
+                is_browser_backed: false,
+              },
+              {
+                source_site: 'robert_walters',
+                label: 'Robert Walters HK',
+                group: 'agencies',
+                group_label: 'Recruitment Agencies',
+                is_agency: true,
+                payload_hydrates_detail: false,
+                pending_detail_count: 15,
+                has_active_detail_conflict: false,
+                active_detail_crawl_job_id: null,
+                active_run_count: 0,
+                default_crawl_mode: 'headless',
+                supported_crawl_modes: ['headless', 'headed'],
+                default_max_pages: 5,
+                listing_concurrency: 1,
+                detail_concurrency: 2,
+                lightweight_page_mode: false,
+                is_browser_backed: true,
+              },
+            ],
+          });
+        }
+        return baseMock(input, init);
+      }),
+    );
+
+    const user = userEvent.setup();
+    renderCollectionWorkspace({ initialTab: 'automations' });
+
+    expect(await screen.findByText('Morning jobsdb sweep')).toBeInTheDocument();
+
+    // AutomationsPanel group pills switch cleanly across all 30 sources
+    const groupBar = screen.getByRole('group', { name: 'Source Groups' });
+    await user.click(
+      within(groupBar).getByRole('button', { name: /Recruitment Agencies/i }),
+    );
+    expect(
+      screen.getByRole('button', { name: /Michael Page HK/i }),
+    ).toBeInTheDocument();
+    await user.click(
+      within(groupBar).getByRole('button', {
+        name: /HK Public & Tech Ecosystems/i,
+      }),
+    );
+    expect(
+      screen.getByRole('button', { name: /HKSTP Park Companies/i }),
+    ).toBeInTheDocument();
+
+    // Open Multi-Source Launch dialog and verify grouped headers, badges & quick-select controls
+    await user.click(
+      screen.getByRole('button', { name: /Multi-Source Launch/i }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    expect(await within(dialog).findByText('Job Boards')).toBeInTheDocument();
+    expect(
+      within(dialog).getByText('HK Public & Tech Ecosystems'),
+    ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText('Recruitment Agencies'),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText('Feed-Hydrated')).toBeInTheDocument();
+    expect(within(dialog).getAllByText('Agency')).toHaveLength(2);
+
+    // Per-group Select Group / Deselect Group toggle
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: 'Select Recruitment Agencies',
+      }),
+    );
+    expect(within(dialog).getByLabelText('Select Michael Page HK')).toBeChecked();
+    expect(
+      within(dialog).getByLabelText('Select Robert Walters HK'),
+    ).toBeChecked();
+    expect(within(dialog).getByLabelText('Select JobsDB')).not.toBeChecked();
+
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: 'Deselect Recruitment Agencies',
+      }),
+    );
+    expect(
+      within(dialog).getByLabelText('Select Michael Page HK'),
+    ).not.toBeChecked();
+
+    // Select All HTTP-only selects only 0-slot HTTP sources
+    await user.click(
+      within(dialog).getByRole('button', { name: /Select All HTTP-only/i }),
+    );
+    expect(
+      within(dialog).getByLabelText('Select HKSTP Park Companies'),
+    ).toBeChecked();
+    expect(within(dialog).getByLabelText('Select Michael Page HK')).toBeChecked();
+    expect(within(dialog).getByLabelText('Select JobsDB')).not.toBeChecked();
+    expect(
+      within(dialog).getByLabelText('Select Robert Walters HK'),
+    ).not.toBeChecked();
+
+    // Clear resets all selections
+    await user.click(within(dialog).getByRole('button', { name: /^Clear$/i }));
+    expect(
+      within(dialog).getByLabelText('Select HKSTP Park Companies'),
+    ).not.toBeChecked();
+    expect(
+      within(dialog).getByLabelText('Select Michael Page HK'),
+    ).not.toBeChecked();
+
+    await user.click(within(dialog).getByRole('button', { name: /^Cancel$/i }));
+
+    // Crawl Runs tab uses grouped <optgroup> in source filter select
+    await user.click(screen.getByRole('tab', { name: /Crawl Runs/i }));
+    const runSourceSelect = await screen.findByLabelText(
+      'Filter runs by source',
+    );
+    const optgroups = Array.from(
+      runSourceSelect.querySelectorAll('optgroup'),
+    ).map((el) => el.label);
+    expect(optgroups).toEqual([
+      'Job Boards',
+      'HK Public & Tech Ecosystems',
+      'Recruitment Agencies',
+    ]);
+
+    // Pacing & Proxy tab supports switching to Recruitment Agencies and filtering sources
+    await user.click(screen.getByRole('tab', { name: /Pacing & Proxy/i }));
+    const pacingGroupBar = await screen.findByRole('group', {
+      name: 'Filter pacing sources by group',
+    });
+    await user.click(
+      within(pacingGroupBar).getByRole('button', {
+        name: /Recruitment Agencies/i,
+      }),
+    );
+    expect(
+      screen.getByLabelText('Michael Page HK pacing settings'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByLabelText('Robert Walters HK pacing settings'),
+    ).toBeInTheDocument();
   });
 });

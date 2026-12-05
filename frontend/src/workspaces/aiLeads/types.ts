@@ -1,4 +1,8 @@
 import type { components } from '@/api/generated/schema';
+import {
+  FALLBACK_SOURCE_CATALOG,
+  formatSourceDisplayLabel,
+} from '@/lib/sourceCatalog';
 
 export type AiLeadsTab = 'jobs' | 'employers' | 'leads';
 export type ExecutionMode = 'interactive' | 'batch';
@@ -308,17 +312,8 @@ export function extractApiError(error: unknown): ApiErrorSummary {
 }
 
 export function formatSourceSiteLabel(sourceSite?: string | null): string {
-  const normalized = String(sourceSite ?? '')
-    .trim()
-    .toLowerCase();
-  const labels: Record<string, string> = {
-    jobsdb: 'JobsDB',
-    jobstreet_sg: 'JobStreet SG',
-    ctgoodjobs: 'CTgoodjobs',
-    offertoday: 'OfferToday',
-    linkedin: 'LinkedIn',
-    social_post: 'Social Posts',
-    manual: 'Manual',
-  };
-  return labels[normalized] ?? (sourceSite || 'Unknown');
+  return formatSourceDisplayLabel(sourceSite, FALLBACK_SOURCE_CATALOG, {
+    pluralSocialPost: true,
+    emptyFallback: 'Unknown',
+  });
 }

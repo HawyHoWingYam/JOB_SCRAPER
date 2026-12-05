@@ -2104,7 +2104,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international";
         };
         /** AutomationConfigurationV1 */
         AutomationConfigurationV1: {
@@ -2307,7 +2307,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international";
             /**
              * Updated At
              * Format: date-time
@@ -2414,7 +2414,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international";
             /** Summary */
             summary: string;
             /** Title */
@@ -2430,7 +2430,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international";
             /**
              * State
              * @enum {string}
@@ -2757,7 +2757,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international";
             /** Started At */
             started_at?: string | null;
             /** Status */
@@ -3267,7 +3267,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international";
             /**
              * Trigger Kind
              * @enum {string}
@@ -3384,7 +3384,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international";
             /** Status Metadata */
             status_metadata?: {
                 [key: string]: string | number | boolean | null;
@@ -3491,6 +3491,25 @@ export interface components {
             regions: string[];
             /** Source Classifications */
             source_classifications: components["schemas"]["SourceClassificationOption"][];
+        };
+        /** GenericSourceQueryTargetParametersV1 */
+        GenericSourceQueryTargetParametersV1: {
+            /**
+             * Country Code
+             * @default HK
+             */
+            country_code: string;
+            /** Native Id */
+            native_id: string;
+            /**
+             * Query Kind
+             * @default category
+             */
+            query_kind: string;
+            /** Search Term */
+            search_term?: string | null;
+            /** Url Path */
+            url_path?: string | null;
         };
         /** GlobalBrowserBudgetResponse */
         GlobalBrowserBudgetResponse: {
@@ -3969,7 +3988,7 @@ export interface components {
              * Job Origin
              * @description Alias fallback mapped to source_site when source_site is unset
              */
-            job_origin?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "manual" | "social_post") | null;
+            job_origin?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international" | "manual" | "social_post") | null;
             /** Location */
             location?: string | null;
             /** Posted Date From */
@@ -3997,9 +4016,9 @@ export interface components {
             /** Source Classification Ids */
             source_classification_ids?: string[] | null;
             /** Source Site */
-            source_site?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "manual" | "social_post") | null;
+            source_site?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international" | "manual" | "social_post") | null;
             /** Source Sites */
-            source_sites?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "manual" | "social_post")[] | null;
+            source_sites?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international" | "manual" | "social_post")[] | null;
             /** Technology Ids */
             technology_ids?: string[] | null;
         };
@@ -4550,7 +4569,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international";
             /** Stage */
             stage?: string | null;
             /**
@@ -4655,8 +4674,24 @@ export interface components {
             default_max_pages: number;
             /** Detail Concurrency */
             detail_concurrency: number;
+            /**
+             * Group
+             * @default boards
+             * @enum {string}
+             */
+            group: "boards" | "ecosystems" | "agencies";
+            /**
+             * Group Label
+             * @default Job Boards
+             */
+            group_label: string;
             /** Has Active Detail Conflict */
             has_active_detail_conflict: boolean;
+            /**
+             * Is Agency
+             * @default false
+             */
+            is_agency: boolean;
             /** Is Browser Backed */
             is_browser_backed: boolean;
             /** Label */
@@ -4665,13 +4700,18 @@ export interface components {
             lightweight_page_mode: boolean;
             /** Listing Concurrency */
             listing_concurrency: number;
+            /**
+             * Payload Hydrates Detail
+             * @default false
+             */
+            payload_hydrates_detail: boolean;
             /** Pending Detail Count */
             pending_detail_count: number;
             /**
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international";
             /** Supported Crawl Modes */
             supported_crawl_modes: ("headless" | "headed")[];
         };
@@ -4690,7 +4730,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international";
         };
         /** MultiSourceLaunchDispatchRequestV1 */
         MultiSourceLaunchDispatchRequestV1: {
@@ -4723,7 +4763,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international";
             /**
              * Status
              * @enum {string}
@@ -4827,7 +4867,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international";
             /**
              * Status
              * @enum {string}
@@ -4848,7 +4888,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international";
         };
         /** NewCompanyChoiceSchema */
         NewCompanyChoiceSchema: {
@@ -5144,7 +5184,7 @@ export interface components {
             /** Classification Id */
             classification_id: string;
             /** Parameters */
-            parameters: components["schemas"]["JobsDBQueryTargetParametersV1"] | components["schemas"]["CTgoodjobsQueryTargetParametersV1"] | components["schemas"]["OfferTodayQueryTargetParametersV1"] | components["schemas"]["OfferTodayKeywordQueryTargetParametersV1"] | components["schemas"]["OfferTodayAdaptiveQueryTargetParametersV1"] | components["schemas"]["LinkedInQueryTargetParametersV1"];
+            parameters: components["schemas"]["JobsDBQueryTargetParametersV1"] | components["schemas"]["CTgoodjobsQueryTargetParametersV1"] | components["schemas"]["OfferTodayQueryTargetParametersV1"] | components["schemas"]["OfferTodayKeywordQueryTargetParametersV1"] | components["schemas"]["OfferTodayAdaptiveQueryTargetParametersV1"] | components["schemas"]["LinkedInQueryTargetParametersV1"] | components["schemas"]["GenericSourceQueryTargetParametersV1"];
             /** Query Target Fingerprint */
             query_target_fingerprint: string;
         };
@@ -5227,7 +5267,7 @@ export interface components {
              * Source Site
              * @enum {string}
              */
-            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
+            source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international";
             /** Warnings */
             warnings?: components["schemas"]["CrawlScopeWarningV1"][];
         };
@@ -5576,7 +5616,7 @@ export interface components {
              * Selected Source
              * @enum {string}
              */
-            selected_source: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
+            selected_source: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international";
             /** Source Summaries */
             source_summaries: components["schemas"]["BoardSourceSummaryV2"][];
             /** Upcoming */
@@ -7794,9 +7834,9 @@ export interface operations {
                 /** @description Full-text search query */
                 q?: string | null;
                 /** @description Filter by job source site */
-                source_site?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "manual" | "social_post" | "") | null;
+                source_site?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international" | "manual" | "social_post") | "" | null;
                 /** @description Filter by multiple job source sites */
-                source_sites?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "manual" | "social_post")[] | null;
+                source_sites?: ("jobsdb" | "jobstreet_sg" | "ctgoodjobs" | "offertoday" | "linkedin" | "indeed_hk" | "glassdoor_hk" | "efinancialcareers" | "cpjobs" | "jobmarket_hk" | "recruit_hk" | "moovup" | "wantedly" | "jump_mingpao" | "wellfound" | "hkstp" | "hkstp_careers" | "jobs_gov_hk" | "gov_csb" | "cyberport" | "michael_page" | "hays" | "randstad" | "robert_half" | "robert_walters" | "adecco_hk" | "ambition_hk" | "morgan_mckinley" | "morgan_philips" | "links_international" | "manual" | "social_post")[] | null;
                 /** @description Filter by job origin (mapped as fallback to source_site) */
                 job_origin?: string | null;
                 /** @description Filter by Company UUID (expands to sibling companies sharing canonical_employer_id) */

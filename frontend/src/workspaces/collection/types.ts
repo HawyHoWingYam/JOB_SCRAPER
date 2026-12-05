@@ -1,21 +1,35 @@
 import { ApiRequestError } from '@/api/client';
 import type { components } from '@/api/generated/schema';
+import {
+  FALLBACK_SOURCE_CATALOG,
+  formatSourceDisplayLabel,
+  getFallbackAllowedProxyModes,
+  getFallbackPacingPresets,
+  getSourceEntry,
+  isBrowserBackedSourceKey,
+  type SourceCatalog,
+  type SourceCatalogEntry,
+  type SourceGroupKey,
+} from '@/lib/sourceCatalog';
 
 export type CollectionTab = 'automations' | 'runs' | 'keywords' | 'pacing';
 
 export type ActiveSourceSite =
-  | 'jobsdb'
-  | 'jobstreet_sg'
-  | 'ctgoodjobs'
-  | 'offertoday'
-  | 'linkedin';
+  components['schemas']['AuthoredCrawlScopeV1']['source_site'];
+
+export type DynamicSourceSite = ActiveSourceSite | (string & {});
 
 export type KeywordSourceSite = 'offertoday' | 'linkedin';
 
 export interface SourceMetadata {
-  value: ActiveSourceSite;
+  value: DynamicSourceSite;
   label: string;
   market: string;
+  group: SourceGroupKey;
+  groupLabel: string;
+  isBrowserBacked: boolean;
+  isAgency: boolean;
+  payloadHydratesDetail: boolean;
   defaultCrawlMode: 'headless' | 'headed';
   supportedCrawlModes: readonly ('headless' | 'headed')[];
   defaultPageDepth: number;
@@ -23,54 +37,28 @@ export interface SourceMetadata {
   requiresSingleClassification?: boolean;
 }
 
-export const ACTIVE_SOURCES: readonly SourceMetadata[] = [
-  {
-    value: 'jobsdb',
-    label: 'JobsDB',
-    market: 'HK',
-    defaultCrawlMode: 'headless',
-    supportedCrawlModes: ['headless', 'headed'],
-    defaultPageDepth: 3,
-    defaultRunPageCap: 500,
-  },
-  {
-    value: 'jobstreet_sg',
-    label: 'JobStreet SG',
-    market: 'SG',
-    defaultCrawlMode: 'headless',
-    supportedCrawlModes: ['headless', 'headed'],
-    defaultPageDepth: 3,
-    defaultRunPageCap: 500,
-  },
-  {
-    value: 'ctgoodjobs',
-    label: 'CTgoodjobs',
-    market: 'HK',
-    defaultCrawlMode: 'headed',
-    supportedCrawlModes: ['headless', 'headed'],
-    defaultPageDepth: 3,
-    defaultRunPageCap: 500,
-  },
-  {
-    value: 'offertoday',
-    label: 'OfferToday',
-    market: 'HK',
-    defaultCrawlMode: 'headless',
-    supportedCrawlModes: ['headless', 'headed'],
-    defaultPageDepth: 3,
-    defaultRunPageCap: 300,
-    requiresSingleClassification: true,
-  },
-  {
-    value: 'linkedin',
-    label: 'LinkedIn Jobs',
-    market: 'HK / SG',
-    defaultCrawlMode: 'headless',
-    supportedCrawlModes: ['headless'],
-    defaultPageDepth: 3,
-    defaultRunPageCap: 1500,
-  },
-] as const;
+export function toSourceMetadata(entry: SourceCatalogEntry): SourceMetadata {
+  return {
+    value: entry.key,
+    label: entry.label,
+    market: entry.key === 'linkedin' ? 'HK / SG' : entry.countryCode,
+    group: entry.group,
+    groupLabel: entry.groupLabel,
+    isBrowserBacked: entry.isBrowserBacked,
+    isAgency: entry.isAgency,
+    payloadHydratesDetail: entry.payloadHydratesDetail,
+    defaultCrawlMode: entry.defaultCrawlMode,
+    supportedCrawlModes: entry.supportedCrawlModes,
+    defaultPageDepth: entry.defaultMaxPages,
+    defaultRunPageCap: entry.defaultRunPageCap,
+    ...(entry.requiresSingleClassification
+      ? { requiresSingleClassification: true }
+      : {}),
+  };
+}
+
+export const ACTIVE_SOURCES: readonly SourceMetadata[] =
+  FALLBACK_SOURCE_CATALOG.sources.map(toSourceMetadata);
 
 export const KEYWORD_ENABLED_LIMIT = 150;
 export const MAX_WORKER_CONCURRENCY = 10;
@@ -79,8 +67,11 @@ export const MIN_GLOBAL_BROWSER_WORKER_BUDGET = 1;
 export const MAX_GLOBAL_BROWSER_WORKER_BUDGET = 16;
 export const DEFAULT_GLOBAL_BROWSER_WORKER_BUDGET = 6;
 
-export function isBrowserBackedSource(source: ActiveSourceSite): boolean {
-  return source !== 'linkedin';
+export function isBrowserBackedSource(
+  source: string,
+  catalog: SourceCatalog = FALLBACK_SOURCE_CATALOG,
+): boolean {
+  return isBrowserBackedSourceKey(source, catalog);
 }
 
 export const DEFAULT_PACING_VALUES: ScraperPacingValues = {
@@ -100,144 +91,20 @@ export const DEFAULT_PACING_VALUES: ScraperPacingValues = {
 export const POLITE_PACING_PRESETS: Record<
   ActiveSourceSite,
   ScraperPacingValues
-> = {
-  jobsdb: {
-    interval_min_seconds: 4,
-    interval_max_seconds: 8,
-    burst_size: 10,
-    burst_pause_seconds: 60,
-    listing_interval_min_seconds: 15,
-    listing_interval_max_seconds: 25,
-    listing_burst_size: 5,
-    listing_burst_pause_seconds: 60,
-    listing_concurrency: 1,
-    detail_concurrency: 1,
-    lightweight_page_mode: false,
-  },
-  jobstreet_sg: {
-    interval_min_seconds: 4,
-    interval_max_seconds: 8,
-    burst_size: 10,
-    burst_pause_seconds: 60,
-    listing_interval_min_seconds: 15,
-    listing_interval_max_seconds: 25,
-    listing_burst_size: 5,
-    listing_burst_pause_seconds: 60,
-    listing_concurrency: 1,
-    detail_concurrency: 1,
-    lightweight_page_mode: false,
-  },
-  ctgoodjobs: {
-    interval_min_seconds: 3.5,
-    interval_max_seconds: 7,
-    burst_size: 12,
-    burst_pause_seconds: 60,
-    listing_interval_min_seconds: 4,
-    listing_interval_max_seconds: 8,
-    listing_burst_size: 10,
-    listing_burst_pause_seconds: 60,
-    listing_concurrency: 1,
-    detail_concurrency: 1,
-    lightweight_page_mode: false,
-  },
-  linkedin: {
-    interval_min_seconds: 5,
-    interval_max_seconds: 10,
-    burst_size: 8,
-    burst_pause_seconds: 90,
-    listing_interval_min_seconds: 6,
-    listing_interval_max_seconds: 12,
-    listing_burst_size: 6,
-    listing_burst_pause_seconds: 90,
-    listing_concurrency: 1,
-    detail_concurrency: 1,
-    lightweight_page_mode: false,
-  },
-  offertoday: {
-    interval_min_seconds: 2.5,
-    interval_max_seconds: 5,
-    burst_size: 15,
-    burst_pause_seconds: 45,
-    listing_interval_min_seconds: 3,
-    listing_interval_max_seconds: 6,
-    listing_burst_size: 15,
-    listing_burst_pause_seconds: 45,
-    listing_concurrency: 1,
-    detail_concurrency: 1,
-    lightweight_page_mode: false,
-  },
-};
+> &
+  Record<string, ScraperPacingValues> = getFallbackPacingPresets(
+  'polite',
+) as Record<ActiveSourceSite, ScraperPacingValues> &
+  Record<string, ScraperPacingValues>;
 
 export const BALANCED_PACING_PRESETS: Record<
   ActiveSourceSite,
   ScraperPacingValues
-> = {
-  jobsdb: {
-    interval_min_seconds: 2,
-    interval_max_seconds: 4,
-    burst_size: 25,
-    burst_pause_seconds: 20,
-    listing_interval_min_seconds: 12,
-    listing_interval_max_seconds: 20,
-    listing_burst_size: 6,
-    listing_burst_pause_seconds: 45,
-    listing_concurrency: 2,
-    detail_concurrency: 3,
-    lightweight_page_mode: false,
-  },
-  jobstreet_sg: {
-    interval_min_seconds: 2,
-    interval_max_seconds: 4,
-    burst_size: 25,
-    burst_pause_seconds: 20,
-    listing_interval_min_seconds: 12,
-    listing_interval_max_seconds: 20,
-    listing_burst_size: 6,
-    listing_burst_pause_seconds: 45,
-    listing_concurrency: 2,
-    detail_concurrency: 3,
-    lightweight_page_mode: false,
-  },
-  ctgoodjobs: {
-    interval_min_seconds: 2,
-    interval_max_seconds: 4,
-    burst_size: 20,
-    burst_pause_seconds: 30,
-    listing_interval_min_seconds: 3,
-    listing_interval_max_seconds: 6,
-    listing_burst_size: 12,
-    listing_burst_pause_seconds: 45,
-    listing_concurrency: 2,
-    detail_concurrency: 2,
-    lightweight_page_mode: false,
-  },
-  offertoday: {
-    interval_min_seconds: 2,
-    interval_max_seconds: 4,
-    burst_size: 20,
-    burst_pause_seconds: 30,
-    listing_interval_min_seconds: 2.5,
-    listing_interval_max_seconds: 5,
-    listing_burst_size: 15,
-    listing_burst_pause_seconds: 45,
-    listing_concurrency: 1,
-    detail_concurrency: 2,
-    lightweight_page_mode: false,
-  },
-  linkedin: {
-    interval_min_seconds: 3,
-    interval_max_seconds: 6,
-    burst_size: 12,
-    burst_pause_seconds: 45,
-    listing_interval_min_seconds: 4,
-    listing_interval_max_seconds: 8,
-    listing_burst_size: 8,
-    listing_burst_pause_seconds: 60,
-    listing_concurrency: 2,
-    detail_concurrency: 4,
-    lightweight_page_mode: false,
-  },
-};
+> &
+  Record<string, ScraperPacingValues> = getFallbackPacingPresets(
+  'balanced',
+) as Record<ActiveSourceSite, ScraperPacingValues> &
+  Record<string, ScraperPacingValues>;
 
 export function formatPacingPresetSummary(
   preset: ScraperPacingValues,
@@ -261,13 +128,12 @@ export const MANUAL_ACTION_HELPER_COMMANDS = {
   unix: 'python3 backend/scripts/prepare_headed_crawl_worker_host.py --serve',
 } as const;
 
-export const DEFAULT_ALLOWED_PROXY_MODES: Record<ActiveSourceSite, string[]> = {
-  jobsdb: ['direct', 'sticky_session'],
-  jobstreet_sg: ['direct', 'sticky_session'],
-  ctgoodjobs: ['direct', 'rotating_request'],
-  offertoday: ['direct', 'direct_or_static_only'],
-  linkedin: ['direct', 'rotating_request'],
-};
+export const DEFAULT_ALLOWED_PROXY_MODES: Record<ActiveSourceSite, string[]> &
+  Record<string, string[]> = getFallbackAllowedProxyModes() as Record<
+  ActiveSourceSite,
+  string[]
+> &
+  Record<string, string[]>;
 
 // Generated OpenAPI schema aliases
 export type TaskControlBoardProjection =
@@ -522,26 +388,36 @@ export function extractErrorInfo(error: unknown): RequestErrorInfo {
   };
 }
 
-export function getSourceMetadata(sourceSite: string): SourceMetadata {
+export function getSourceMetadata(
+  sourceSite: string,
+  catalog: SourceCatalog = FALLBACK_SOURCE_CATALOG,
+): SourceMetadata {
+  const entry = getSourceEntry(sourceSite, catalog);
+  if (entry) {
+    return toSourceMetadata(entry);
+  }
   const normalized = sourceSite.trim().toLowerCase();
-  return (
-    ACTIVE_SOURCES.find((item) => item.value === normalized) ?? {
-      value: 'jobsdb',
-      label: sourceSite,
-      market: 'HK',
-      defaultCrawlMode: 'headless',
-      supportedCrawlModes: ['headless', 'headed'],
-      defaultPageDepth: 3,
-      defaultRunPageCap: 500,
-    }
-  );
+  return {
+    value: normalized || 'jobsdb',
+    label: formatSourceDisplayLabel(sourceSite, catalog),
+    market: 'HK',
+    group: 'boards',
+    groupLabel: catalog.groupLabels.boards ?? 'Job Boards',
+    isBrowserBacked: false,
+    isAgency: false,
+    payloadHydratesDetail: false,
+    defaultCrawlMode: 'headless',
+    supportedCrawlModes: ['headless'],
+    defaultPageDepth: 5,
+    defaultRunPageCap: 200,
+  };
 }
 
-export function formatSourceLabel(sourceSite: string): string {
-  const found = ACTIVE_SOURCES.find(
-    (item) => item.value === sourceSite.trim().toLowerCase(),
-  );
-  return found ? found.label : sourceSite;
+export function formatSourceLabel(
+  sourceSite: string,
+  catalog: SourceCatalog = FALLBACK_SOURCE_CATALOG,
+): string {
+  return formatSourceDisplayLabel(sourceSite, catalog);
 }
 
 const ACTIVE_CRAWL_STATUSES = new Set([

@@ -8,6 +8,8 @@ import {
   Play,
   RefreshCw,
   Sparkles,
+  X,
+  Zap,
 } from 'lucide-react';
 import {
   Badge,
@@ -22,10 +24,14 @@ import {
   NativeSelect,
 } from '@/components/ui';
 import {
+  getSourceEntry,
+  groupSources,
+  useSourceCatalog,
+} from '@/lib/sourceCatalog';
+import {
   extractErrorInfo,
   formatSourceLabel,
   formatStatusLabel,
-  type ActiveSourceSite,
   type MultiSourceBacklogSummaryRowV1,
   type MultiSourceLaunchDispatchItemV1,
   type MultiSourceLaunchDispatchResponseV1,
@@ -146,13 +152,14 @@ export function MultiSourceLaunchDialog({
   onOpenChange,
   onInspectRun,
 }: MultiSourceLaunchDialogProps) {
+  const sourceCatalog = useSourceCatalog();
   const backlogSummaryQuery = useMultiSourceBacklogSummaryQuery(open);
   const previewMutation = useMultiSourceLaunchPreviewMutation();
   const dispatchMutation = useMultiSourceLaunchDispatchMutation();
 
   const [phase, setPhase] = React.useState<LaunchPhase>('detail');
   const [drafts, setDrafts] = React.useState<
-    Partial<Record<ActiveSourceSite, SourceLaunchDraft>>
+    Record<string, SourceLaunchDraft>
   >({});
   const [previewResult, setPreviewResult] =
     React.useState<MultiSourceLaunchPreviewResponseV1 | null>(null);
@@ -248,10 +255,77 @@ export function MultiSourceLaunchDialog({
     setRequestError(null);
   };
 
+  const handleSelectAllHttpOnly = () => {
+    setDrafts((prev) => {
+      const next = { ...prev };
+      for (const row of summarySources) {
+        const existing = prev[row.source_site] ?? buildDefaultDraft(row);
+        next[row.source_site] = {
+          ...existing,
+          selected: !row.is_browser_backed,
+        };
+      }
+      return next;
+    });
+    setPreviewResult(null);
+    setDispatchResult(null);
+    setValidationError(null);
+    setRequestError(null);
+  };
+
+  const handleClearSelection = () => {
+    setDrafts((prev) => {
+      const next = { ...prev };
+      for (const row of summarySources) {
+        const existing = prev[row.source_site] ?? buildDefaultDraft(row);
+        next[row.source_site] = {
+          ...existing,
+          selected: false,
+        };
+      }
+      return next;
+    });
+    setPreviewResult(null);
+    setDispatchResult(null);
+    setValidationError(null);
+    setRequestError(null);
+  };
+
+  const handleToggleGroupSelection = (
+    rows: readonly MultiSourceBacklogSummaryRowV1[],
+    select: boolean,
+  ) => {
+    setDrafts((prev) => {
+      const next = { ...prev };
+      for (const row of rows) {
+        const existing = prev[row.source_site] ?? buildDefaultDraft(row);
+        next[row.source_site] = {
+          ...existing,
+          selected: select,
+        };
+      }
+      return next;
+    });
+    setPreviewResult(null);
+    setDispatchResult(null);
+    setValidationError(null);
+    setRequestError(null);
+  };
+
+  const groupedSummarySources = React.useMemo(
+    () => groupSources(summarySources, sourceCatalog),
+    [summarySources, sourceCatalog],
+  );
+
   const selectedRows = summarySources.filter((row) => getDraft(row).selected);
   const eligibleBacklogCount = summarySources.filter(
     (row) => row.pending_detail_count > 0 && !row.has_active_detail_conflict,
   ).length;
+  const httpOnlyCount = summarySources.filter(
+    (row) => !row.is_browser_backed,
+  ).length;
+  const tableColumnCount =
+    4 + (showDetailControls ? 1 : 0) + (showListingControls ? 1 : 0);
 
   const readyDispatchItems: MultiSourceLaunchDispatchItemV1[] = React.useMemo(
     () =>
@@ -494,7 +568,7 @@ export function MultiSourceLaunchDialog({
                   {dispatchResult.results.map((row) => (
                     <tr key={`${row.source_site}:${row.plan_id}`}>
                       <td className="px-3 py-2.5 font-medium text-ink-primary">
-                        {formatSourceLabel(row.source_site)}
+                        {formatSourceLabel(row.source_site, sourceCatalog)}
                       </td>
                       <td className="px-3 py-2.5">
                         <Badge
@@ -581,19 +655,38 @@ export function MultiSourceLaunchDialog({
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                   Select All Backlogged Sources
                 </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={httpOnlyCount === 0}
+                  onClick={handleSelectAllHttpOnly}
+                  title={`Select all HTTP-only Sources requiring 0 browser slots (${httpOnlyCount} available)`}
+                >
+                  <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                  Select All HTTP-only
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={selectedRows.length === 0}
+                  onClick={handleClearSelection}
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                  Clear
+                </Button>
               </div>
             </div>
 
-            {/* Per-Source Configuration Table */}
+            {/* Per-Source Configuration Table (Grouped by Source Group) */}
             {backlogSummaryQuery.isLoading && !backlogSummary ? (
               <div className="flex items-center gap-2 rounded-md border border-border-subtle bg-surface-0/60 p-5 text-sm text-ink-secondary">
                 <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                 <span>Loading Source backlogs…</span>
               </div>
             ) : (
-              <div className="overflow-x-auto rounded-md border border-border-subtle bg-surface-0/50">
+              <div className="max-h-[46vh] overflow-auto rounded-md border border-border-subtle bg-surface-0/50">
                 <table className="w-full border-collapse text-left text-xs">
-                  <thead>
+                  <thead className="sticky top-0 z-10 bg-surface-1">
                     <tr className="border-b border-border-subtle text-ink-muted">
                       <th className="px-3 py-2 font-medium">Source</th>
                       <th className="px-3 py-2 font-medium">Backlog &amp; State</th>
@@ -608,124 +701,204 @@ export function MultiSourceLaunchDialog({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border-subtle">
-                    {summarySources.map((row) => {
-                      const draft = getDraft(row);
+                    {groupedSummarySources.map((group) => {
+                      const groupSelectedCount = group.items.filter(
+                        (item) => getDraft(item).selected,
+                      ).length;
+                      const allGroupSelected =
+                        group.items.length > 0 &&
+                        groupSelectedCount === group.items.length;
+
                       return (
-                        <tr
-                          key={row.source_site}
-                          className={
-                            draft.selected
-                              ? 'bg-brand/5'
-                              : 'hover:bg-surface-2/30'
-                          }
-                        >
-                          <td className="px-3 py-2.5 align-middle">
-                            <label className="flex cursor-pointer items-center gap-2 font-medium text-ink-primary">
-                              <input
-                                type="checkbox"
-                                aria-label={`Select ${row.label}`}
-                                checked={draft.selected}
-                                onChange={(e) =>
-                                  updateSourceDraft(row, {
-                                    selected: e.target.checked,
-                                  })
-                                }
-                                className="h-4 w-4 accent-brand"
-                              />
-                              <span>{row.label}</span>
-                            </label>
-                          </td>
-                          <td className="px-3 py-2.5 align-middle">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge
-                                variant={
-                                  row.pending_detail_count > 0
-                                    ? 'default'
-                                    : 'secondary'
-                                }
-                              >
-                                {row.pending_detail_count} pending
-                              </Badge>
-                              {row.has_active_detail_conflict && (
-                                <Badge variant="warning">
-                                  Active Detail Conflict
-                                </Badge>
-                              )}
-                            </div>
-                          </td>
-                          <td className="px-3 py-2.5 align-middle">
-                            <NativeSelect
-                              aria-label={`${row.label} Crawl Mode`}
-                              value={draft.crawlMode}
-                              onChange={(e) =>
-                                updateSourceDraft(row, {
-                                  crawlMode: e.target.value as
-                                    | 'headless'
-                                    | 'headed',
-                                })
-                              }
-                              className="h-8 min-w-28 text-xs"
+                        <React.Fragment key={group.key}>
+                          <tr
+                            data-source-group={group.key}
+                            className="bg-surface-2/65"
+                          >
+                            <td
+                              colSpan={tableColumnCount}
+                              className="px-3 py-1.5"
                             >
-                              {row.supported_crawl_modes.map((mode) => (
-                                <option key={mode} value={mode}>
-                                  {formatStatusLabel(mode)}
-                                </option>
-                              ))}
-                            </NativeSelect>
-                          </td>
-                          {showDetailControls && (
-                            <td className="px-3 py-2.5 align-middle">
-                              <Input
-                                type="number"
-                                min={1}
-                                max={100000}
-                                step={1}
-                                placeholder="All"
-                                aria-label={`${row.label} Detail Cap`}
-                                value={draft.detailRunCap}
-                                onChange={(e) =>
-                                  updateSourceDraft(row, {
-                                    detailRunCap: e.target.value,
-                                  })
-                                }
-                                className="h-8 w-24 text-xs"
-                              />
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-primary">
+                                    {group.label}
+                                  </span>
+                                  <Badge variant="secondary">
+                                    {groupSelectedCount > 0
+                                      ? `${groupSelectedCount} / ${group.items.length}`
+                                      : `${group.items.length}`}
+                                  </Badge>
+                                </div>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  aria-label={
+                                    allGroupSelected
+                                      ? `Deselect ${group.label}`
+                                      : `Select ${group.label}`
+                                  }
+                                  onClick={() =>
+                                    handleToggleGroupSelection(
+                                      group.items,
+                                      !allGroupSelected,
+                                    )
+                                  }
+                                  className="h-6 min-h-6 px-2 text-[11px]"
+                                >
+                                  {allGroupSelected
+                                    ? 'Deselect Group'
+                                    : 'Select Group'}
+                                </Button>
+                              </div>
                             </td>
-                          )}
-                          {showListingControls && (
-                            <td className="px-3 py-2.5 align-middle">
-                              <Input
-                                type="number"
-                                min={1}
-                                max={100}
-                                step={1}
-                                aria-label={`${row.label} Max Pages`}
-                                value={draft.maxPages}
-                                onChange={(e) =>
-                                  updateSourceDraft(row, {
-                                    maxPages: e.target.value,
-                                  })
-                                }
-                                className="h-8 w-24 text-xs"
-                              />
-                            </td>
-                          )}
-                          <td className="px-3 py-2.5 align-middle">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge
-                                variant={
-                                  row.is_browser_backed ? 'outline' : 'secondary'
+                          </tr>
+                          {group.items.map((row) => {
+                            const draft = getDraft(row);
+                            const catalogEntry = getSourceEntry(
+                              row.source_site,
+                              sourceCatalog,
+                            );
+                            const isAgency =
+                              row.is_agency ?? catalogEntry?.isAgency ?? false;
+                            const payloadHydratesDetail =
+                              row.payload_hydrates_detail ??
+                              catalogEntry?.payloadHydratesDetail ??
+                              false;
+
+                            return (
+                              <tr
+                                key={row.source_site}
+                                className={
+                                  draft.selected
+                                    ? 'bg-brand/5'
+                                    : 'hover:bg-surface-2/30'
                                 }
                               >
-                                {formatSourceSlotLabel(row, phase)}
-                              </Badge>
-                              {row.is_browser_backed &&
-                                row.lightweight_page_mode && (
-                                  <Badge variant="outline">Lightweight</Badge>
+                                <td className="px-3 py-2 align-middle">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <label className="flex cursor-pointer items-center gap-2 font-medium text-ink-primary">
+                                      <input
+                                        type="checkbox"
+                                        aria-label={`Select ${row.label}`}
+                                        checked={draft.selected}
+                                        onChange={(e) =>
+                                          updateSourceDraft(row, {
+                                            selected: e.target.checked,
+                                          })
+                                        }
+                                        className="h-4 w-4 accent-brand"
+                                      />
+                                      <span>{row.label}</span>
+                                    </label>
+                                    {isAgency && (
+                                      <Badge variant="outline">Agency</Badge>
+                                    )}
+                                    {payloadHydratesDetail && (
+                                      <Badge variant="secondary">
+                                        Feed-Hydrated
+                                      </Badge>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-3 py-2 align-middle">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <Badge
+                                      variant={
+                                        row.pending_detail_count > 0
+                                          ? 'default'
+                                          : 'secondary'
+                                      }
+                                    >
+                                      {row.pending_detail_count} pending
+                                    </Badge>
+                                    {row.has_active_detail_conflict && (
+                                      <Badge variant="warning">
+                                        Active Detail Conflict
+                                      </Badge>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-3 py-2 align-middle">
+                                  <NativeSelect
+                                    aria-label={`${row.label} Crawl Mode`}
+                                    value={draft.crawlMode}
+                                    onChange={(e) =>
+                                      updateSourceDraft(row, {
+                                        crawlMode: e.target.value as
+                                          | 'headless'
+                                          | 'headed',
+                                      })
+                                    }
+                                    className="h-8 min-w-28 text-xs"
+                                  >
+                                    {row.supported_crawl_modes.map((mode) => (
+                                      <option key={mode} value={mode}>
+                                        {formatStatusLabel(mode)}
+                                      </option>
+                                    ))}
+                                  </NativeSelect>
+                                </td>
+                                {showDetailControls && (
+                                  <td className="px-3 py-2 align-middle">
+                                    <Input
+                                      type="number"
+                                      min={1}
+                                      max={100000}
+                                      step={1}
+                                      placeholder="All"
+                                      aria-label={`${row.label} Detail Cap`}
+                                      value={draft.detailRunCap}
+                                      onChange={(e) =>
+                                        updateSourceDraft(row, {
+                                          detailRunCap: e.target.value,
+                                        })
+                                      }
+                                      className="h-8 w-24 text-xs"
+                                    />
+                                  </td>
                                 )}
-                            </div>
-                          </td>
-                        </tr>
+                                {showListingControls && (
+                                  <td className="px-3 py-2 align-middle">
+                                    <Input
+                                      type="number"
+                                      min={1}
+                                      max={100}
+                                      step={1}
+                                      aria-label={`${row.label} Max Pages`}
+                                      value={draft.maxPages}
+                                      onChange={(e) =>
+                                        updateSourceDraft(row, {
+                                          maxPages: e.target.value,
+                                        })
+                                      }
+                                      className="h-8 w-24 text-xs"
+                                    />
+                                  </td>
+                                )}
+                                <td className="px-3 py-2 align-middle">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <Badge
+                                      variant={
+                                        row.is_browser_backed
+                                          ? 'outline'
+                                          : 'secondary'
+                                      }
+                                    >
+                                      {formatSourceSlotLabel(row, phase)}
+                                    </Badge>
+                                    {row.is_browser_backed &&
+                                      row.lightweight_page_mode && (
+                                        <Badge variant="outline">
+                                          Lightweight
+                                        </Badge>
+                                      )}
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </React.Fragment>
                       );
                     })}
                   </tbody>
@@ -815,7 +988,10 @@ export function MultiSourceLaunchDialog({
                           <td className="px-3 py-2.5">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="font-medium text-ink-primary">
-                                {formatSourceLabel(row.source_site)}
+                                {formatSourceLabel(
+                                  row.source_site,
+                                  sourceCatalog,
+                                )}
                               </span>
                               <Badge variant="outline">
                                 {formatStatusLabel(row.crawl_phase)}

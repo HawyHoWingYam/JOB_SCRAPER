@@ -27,8 +27,8 @@ import {
   NativeSelect,
   TechnicalDetails,
 } from '@/components/ui';
+import { groupSources, useSourceCatalog } from '@/lib/sourceCatalog';
 import {
-  ACTIVE_SOURCES,
   MANUAL_ACTION_HELPER_COMMANDS,
   extractErrorInfo,
   extractFailedAttentionState,
@@ -83,6 +83,11 @@ export function CrawlRunsPanel({
   focusedRunId = null,
   onClearFocusedRun,
 }: CrawlRunsPanelProps) {
+  const sourceCatalog = useSourceCatalog();
+  const groupedSources = React.useMemo(
+    () => groupSources(sourceCatalog.sources, sourceCatalog),
+    [sourceCatalog],
+  );
   const [sourceFilter, setSourceFilter] = React.useState<string>('all');
   const [statusFilter, setStatusFilter] = React.useState<string>('all');
   const [timeRange, setTimeRange] = React.useState<string>('all');
@@ -437,7 +442,7 @@ export function CrawlRunsPanel({
       {/* Filter Controls */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="w-40">
+          <div className="w-52">
             <NativeSelect
               aria-label="Filter runs by source"
               value={sourceFilter}
@@ -447,10 +452,14 @@ export function CrawlRunsPanel({
               }}
             >
               <option value="all">All Sources</option>
-              {ACTIVE_SOURCES.map((source) => (
-                <option key={source.value} value={source.value}>
-                  {source.label}
-                </option>
+              {groupedSources.map((group) => (
+                <optgroup key={group.key} label={group.label}>
+                  {group.items.map((source) => (
+                    <option key={source.key} value={source.key}>
+                      {source.label}
+                    </option>
+                  ))}
+                </optgroup>
               ))}
             </NativeSelect>
           </div>
@@ -595,7 +604,7 @@ export function CrawlRunsPanel({
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="text-sm font-semibold text-ink-primary">
-                          {formatSourceLabel(task.source_site)}
+                          {formatSourceLabel(task.source_site, sourceCatalog)}
                         </span>
                         <Badge variant="outline">
                           {formatStatusLabel(task.crawl_phase)}
@@ -673,7 +682,7 @@ export function CrawlRunsPanel({
                 <div className="flex flex-col gap-1.5">
                   <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-base font-semibold text-ink-primary">
-                      {formatSourceLabel(effectiveSource)} ·{' '}
+                      {formatSourceLabel(effectiveSource, sourceCatalog)} ·{' '}
                       {formatStatusLabel(effectivePhase)}
                     </h3>
                     <Badge variant={getStatusBadgeVariant(effectiveStatus)}>
