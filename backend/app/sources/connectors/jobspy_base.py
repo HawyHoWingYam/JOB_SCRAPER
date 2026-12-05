@@ -1,0 +1,275 @@
+"""Shared HTTP-only python-jobspy connector base for Indeed HK & Glassdoor HK."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Mapping
+import math
+import re
+from typing import Any
+from urllib.parse import parse_qs, urlsplit
+
+import httpx
+
+from app.sources.connectors.base import (
+    BaseSourceConnector,
+    ConnectorCategory,
+    ListingCard,
+    ListingPageResult,
+    SourceBlockedError,
+    clean_text,
+    stable_slug_id,
+)
+
+HK_JOBSPY_VERTICALS: tuple[tuple[str, str, str], ...] = (
+    ("it_tech", "Technology & IT", "software engineer OR developer OR IT"),
+    ("banking_finance", "Banking & Finance", "banking OR finance OR investment"),
+    ("accounting", "Accounting & Audit", "accountant OR audit OR tax"),
+    ("sales_marketing", "Sales & Marketing", "sales OR marketing"),
+    ("engineering", "Engineering", "engineer"),
+    ("operations", "Operations & Supply Chain", "operations OR supply chain OR logistics"),
+    ("hr_admin", "HR & Administration", "human resources OR admin"),
+    ("design_product", "Product & Design", "product manager OR designer"),
+    ("legal_compliance", "Legal & Compliance", "legal OR compliance OR counsel"),
+    ("healthcare", "Healthcare & Life Sciences", "healthcare OR nurse OR medical"),
+    ("all_hk", "All Hong Kong (General)", ""),
+)
+
+
+def _is_nan(value: Any) -> bool:
+    return isinstance(value, float) and math.isnan(value)
+
+
+def _safe_str(value: Any) -> str | None:
+    if value is None or _is_nan(value):
+        return None
+    text = str(value).strip()
+    if not text or text.lower() in {"nan", "none", "nat"}:
+        return None
+    return text
+
+
+def _format_jobspy_salary(row: Mapping[str, Any]) -> str | None:
+    min_amount = row.get("min_amount")
+    max_amount = row.get("max_amount")
+    currency = _safe_str(row.get("currency")) or ""
+    interval = _safe_str(row.get("interval")) or ""
+    min_val = None if min_amount is None or _is_nan(min_amount) else min_amount
+    max_val = None if max_amount is None or _is_nan(max_amount) else max_amount
+    if min_val is None and max_val is None:
+        return None
+    interval_map = {
+        "yearly": "per annum",
+        "monthly": "per month",
+        "weekly": "per week",
+        "daily": "per day",
+        "hourly": "per hour",
+    }
+    period = interval_map.get(interval.lower(), interval)
+    prefix = f"{currency} " if currency else ""
+    suffix = f" {period}" if period else ""
+    if min_val is not None and max_val is not None:
+        return clean_text(f"{prefix}{int(min_val):,} - {int(max_val):,}{suffix}")
+    val = min_val if min_val is not None else max_val
+    return clean_text(f"{prefix}{int(val):,}{suffix}")
+
+
+def extract_jobspy_native_id(jobspy_site: str, row: Mapping[str, Any]) -> str:
+    raw_id = _safe_str(row.get("id"))
+    if raw_id:
+        cleaned = re.sub(r"^(?:in|gd|li|zr)-", "", raw_id, flags=re.IGNORECASE)
+        if cleaned:
+            return cleaned
+    job_url = _safe_str(row.get("job_url")) or ""
+    if job_url:
+        parsed = urlsplit(job_url)
+        qs = parse_qs(parsed.query)
+        for key in ("jk", "jl", "jobListingId", "id"):
+            if key in qs and qs[key]:
+                return qs[key][0]
+    return stable_slug_id(
+        jobspy_site,
+        _safe_str(row.get("title")),
+        _safe_str(row.get("company")),
+        job_url,
+    )
+
+
+class JobSpySourceConnector(BaseSourceConnector):
+    """HTTP-only connector backed by python-jobspy with feed-hydrated details."""
+
+    payload_hydrates_detail: bool = True
+    jobspy_site: str = ""
+    location_query: str = "Hong Kong"
+    country_indeed: str = "Hong Kong"
+    results_per_page: int = 25
+    hours_old: int = 168
+
+    def __init__(
+        self,
+        *,
+        scrape_fn: Callable[..., Any] | None = None,
+        proxies: list[str] | None = None,
+    ) -> None:
+        self._scrape_fn = scrape_fn
+        self._proxies = list(proxies or [])
+
+    def categories(self) -> tuple[ConnectorCategory, ...]:
+        return tuple(
+            ConnectorCategory(
+                native_id=native_id,
+                label=label,
+                query_kind="jobspy_vertical",
+                search_term=search_term,
+                country_code="HK",
+            )
+            for native_id, label, search_term in HK_JOBSPY_VERTICALS
+        )
+
+    def _call_scrape_jobs(
+        self,
+        *,
+        search_term: str,
+        offset: int,
+        results_wanted: int,
+        proxies: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        if self._scrape_fn is not None:
+            scrape_fn = self._scrape_fn
+        else:
+            from jobspy import scrape_jobs as scrape_fn
+
+        kwargs: dict[str, Any] = {
+            "site_name": [self.jobspy_site],
+            "search_term": search_term or "Hong Kong",
+            "location": self.location_query,
+            "results_wanted": results_wanted,
+            "offset": offset,
+            "hours_old": self.hours_old,
+            "country_indeed": self.country_indeed,
+            "verbose": 0,
+        }
+        resolved_proxies = proxies or self._proxies
+        if resolved_proxies:
+            kwargs["proxies"] = resolved_proxies
+
+        df = scrape_fn(**kwargs)
+        if df is None:
+            return []
+        if hasattr(df, "to_dict"):
+            return list(df.to_dict(orient="records"))
+        if isinstance(df, list):
+            return [dict(item) for item in df if isinstance(item, Mapping)]
+        return []
+
+    def parse_jobspy_rows(
+        self,
+        rows: list[Mapping[str, Any]],
+        *,
+        classification_id: str | None = None,
+        classification_name: str | None = None,
+    ) -> list[ListingCard]:
+        cards: list[ListingCard] = []
+        seen_ids: set[str] = set()
+        for row in rows:
+            title = clean_text(_safe_str(row.get("title")))
+            if not title:
+                continue
+            source_job_id = extract_jobspy_native_id(self.jobspy_site, row)
+            if not source_job_id or source_job_id in seen_ids:
+                continue
+            seen_ids.add(source_job_id)
+
+            source_url = _safe_str(row.get("job_url")) or _safe_str(row.get("job_url_direct")) or ""
+            description = _safe_str(row.get("description"))
+            company_name = clean_text(_safe_str(row.get("company")))
+            location = clean_text(_safe_str(row.get("location"))) or "Hong Kong"
+            salary_range = _format_jobspy_salary(row)
+            employment_type = clean_text(_safe_str(row.get("job_type")))
+            posted_date = _safe_str(row.get("date_posted"))
+            is_remote = row.get("is_remote")
+            work_arrangement = "Remote" if is_remote is True else None
+            company_industry = clean_text(_safe_str(row.get("company_industry")))
+
+            safe_raw: dict[str, Any] = {
+                "jobspy_site": self.jobspy_site,
+                "job_url_direct": _safe_str(row.get("job_url_direct")),
+                "company_url": _safe_str(row.get("company_url")),
+                "company_url_direct": _safe_str(row.get("company_url_direct")),
+                "is_remote": bool(is_remote) if isinstance(is_remote, bool) else None,
+                "job_level": _safe_str(row.get("job_level")),
+                "job_function": _safe_str(row.get("job_function")),
+            }
+            cards.append(
+                ListingCard(
+                    source_job_id=source_job_id,
+                    source_url=source_url,
+                    title=title,
+                    company_name=company_name,
+                    location=location,
+                    salary_range=salary_range,
+                    employment_type=employment_type,
+                    posted_date=posted_date,
+                    description=description,
+                    source_classification_id=classification_id,
+                    source_classification_name=classification_name,
+                    work_arrangement=work_arrangement,
+                    source_industry_label=company_industry,
+                    raw_data=safe_raw,
+                    has_full_detail=True,
+                )
+            )
+        return cards
+
+    async def fetch_listing_page(
+        self,
+        client: httpx.AsyncClient,
+        target: Mapping[str, Any],
+        page: int,
+        *,
+        browser_runner: Any = None,
+    ) -> ListingPageResult:
+        del client, browser_runner
+        native_id = str(target.get("native_id") or "all_hk").strip()
+        search_term = str(target.get("search_term") or "").strip()
+        if not search_term and native_id != "all_hk":
+            for cat in self.categories():
+                if cat.native_id == native_id and cat.search_term:
+                    search_term = cat.search_term
+                    break
+
+        classification_id = str(
+            target.get("classification_id") or f"{self.source_site}:{native_id}"
+        )
+        classification_name = str(target.get("classification_name") or native_id)
+        offset = max(0, (page - 1) * self.results_per_page)
+
+        try:
+            rows = await asyncio.to_thread(
+                self._call_scrape_jobs,
+                search_term=search_term,
+                offset=offset,
+                results_wanted=self.results_per_page,
+            )
+        except Exception as exc:  # noqa: BLE001
+            msg = str(exc).lower()
+            if any(token in msg for token in ("403", "429", "captcha", "cloudflare", "blocked")):
+                raise SourceBlockedError(
+                    f"{self.source_site} jobspy request blocked: {exc}",
+                    source_site=self.source_site,
+                    classification="waf_challenge",
+                    evidence={"error": str(exc)[:300]},
+                ) from exc
+            raise
+
+        cards = self.parse_jobspy_rows(
+            rows,
+            classification_id=classification_id,
+            classification_name=classification_name,
+        )
+        has_more = len(rows) >= self.results_per_page
+        return ListingPageResult(
+            cards=cards,
+            has_more=has_more,
+            next_page=(page + 1) if has_more else None,
+        )
