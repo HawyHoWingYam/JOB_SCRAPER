@@ -44,10 +44,17 @@ def install_sync_lightweight_routes(context_or_page: Any) -> bool:
         resource_type = str(
             getattr(getattr(route, "request", None), "resource_type", "") or ""
         ).strip().lower()
-        if resource_type in LIGHTWEIGHT_BLOCKED_RESOURCE_TYPES:
-            route.abort()
-        else:
-            route.continue_()
+        try:
+            if resource_type in LIGHTWEIGHT_BLOCKED_RESOURCE_TYPES:
+                route.abort()
+            else:
+                route.continue_()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug(
+                "Ignoring sync lightweight route error resource_type=%s: %s",
+                resource_type,
+                exc,
+            )
 
     route_fn("**/*", _handle_route)
     return True
@@ -63,10 +70,17 @@ async def install_async_lightweight_routes(context_or_page: Any) -> bool:
         resource_type = str(
             getattr(getattr(route, "request", None), "resource_type", "") or ""
         ).strip().lower()
-        if resource_type in LIGHTWEIGHT_BLOCKED_RESOURCE_TYPES:
-            await route.abort()
-        else:
-            await route.continue_()
+        try:
+            if resource_type in LIGHTWEIGHT_BLOCKED_RESOURCE_TYPES:
+                await route.abort()
+            else:
+                await route.continue_()
+        except Exception as exc:  # noqa: BLE001
+            logger.debug(
+                "Ignoring async lightweight route error resource_type=%s: %s",
+                resource_type,
+                exc,
+            )
 
     await route_fn("**/*", _handle_route)
     return True

@@ -25,7 +25,10 @@ from app.scraper.manual_action import (
     ManualActionRequiredError,
     derive_source_browser_profile_path,
 )
-from app.search.meilisearch_service import sync_job_id_best_effort
+from app.search.meilisearch_service import (
+    sync_job_id_best_effort,
+    sync_job_ids_best_effort,
+)
 from app.services.crawl_job_cancellation_service import CrawlJobCancellationService
 from app.utils.time import utc_now
 from app.workflows.ingest_service import JobIngestService
@@ -148,16 +151,34 @@ def sync_meilisearch_task(
     *,
     session_factory: Any = None,
 ) -> dict[str, Any]:
-    """Sync persisted job IDs to Meilisearch best-effort."""
+    """Sync persisted job IDs to Meilisearch in a single batched upsert (ADR-0016)."""
     synced_ids: list[str] = []
     if not job_ids:
         return {"synced_count": 0, "job_ids": synced_ids}
 
+    parsed_uuids: list[UUID] = []
+    fallback_strings: list[str] = []
+    seen_uuids: set[UUID] = set()
+    for raw_id in job_ids:
+        try:
+            uid = raw_id if isinstance(raw_id, UUID) else UUID(str(raw_id))
+            if uid not in seen_uuids:
+                seen_uuids.add(uid)
+                parsed_uuids.append(uid)
+        except (TypeError, ValueError):
+            text_id = str(raw_id)
+            if text_id and text_id not in fallback_strings:
+                fallback_strings.append(text_id)
+
     db = (session_factory or SessionLocal)()
     try:
-        for job_id in job_ids:
-            if sync_job_id_best_effort(db, str(job_id)):
-                synced_ids.append(str(job_id))
+        if parsed_uuids:
+            synced_count = sync_job_ids_best_effort(db, parsed_uuids)
+            if synced_count > 0:
+                synced_ids.extend(str(uid) for uid in parsed_uuids)
+        for text_id in fallback_strings:
+            if sync_job_id_best_effort(db, text_id):
+                synced_ids.append(text_id)
     finally:
         db.close()
     return {"synced_count": len(synced_ids), "job_ids": synced_ids}
@@ -940,6 +961,20 @@ def crawl_dispatch_flow(
                 job_uuid,
             )
         raise
+    finally:
+        try:
+            from app.scraper.browser_worker_budget import (
+                get_browser_worker_budget_coordinator,
+            )
+
+            get_browser_worker_budget_coordinator().release_all_for_crawl_job_sync(
+                str(job_uuid)
+            )
+        except Exception:  # noqa: BLE001
+            logger.debug(
+                "Best-effort browser budget cleanup skipped on flow exit crawl_job_id=%s",
+                job_uuid,
+            )
 
 
 @flow(name="scheduled-automation-dispatch-flow", log_prints=True)

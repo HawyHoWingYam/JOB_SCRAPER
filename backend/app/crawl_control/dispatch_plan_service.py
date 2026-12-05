@@ -368,6 +368,7 @@ class DispatchPlanService:
         *,
         confirmation_token: str | None,
         expected_plan_fingerprint: str | None = None,
+        expected_source_site: str | None = None,
     ) -> tuple[CrawlDispatchPlan, DispatchPlanSnapshotV1]:
         """Lock and validate a prepared plan without committing its transaction."""
 
@@ -397,6 +398,16 @@ class DispatchPlanService:
             raise DispatchPlanFingerprintMismatchError(
                 plan_id=plan_id,
                 crawl_job_id=None,
+            )
+        if (
+            expected_source_site is not None
+            and str(snapshot.content.source_site).strip().lower()
+            != str(expected_source_site).strip().lower()
+        ):
+            raise DispatchPlanStaleError(
+                "Dispatch Plan does not match the requested Source",
+                plan_id=plan_id,
+                reason="source_mismatch",
             )
         return plan, snapshot
 
@@ -852,7 +863,13 @@ class DispatchPlanService:
                 )
             )
 
-        if content.crawl_phase == "detail":
+        if content.crawl_phase == "listing":
+            capabilities["lightweight_page_mode"] = bool(
+                ScraperPacingSettingsService(self.db).resolve_lightweight_page_mode(
+                    content.source_site
+                )
+            )
+        elif content.crawl_phase == "detail":
             resolved_pacing = ScraperPacingSettingsService(self.db).resolve(
                 content.source_site,
                 for_update=True,

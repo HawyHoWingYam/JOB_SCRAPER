@@ -414,6 +414,9 @@ def _apply_listing_runtime_plan(
     args.headed = runtime_plan.crawl_mode == "headed"
     args.crawl_phase = "listing"
     args.skip_existing = True
+    args.lightweight_page_mode = bool(
+        getattr(runtime_plan, "lightweight_page_mode", False)
+    )
     resume_context = getattr(runtime_plan, "resume_context", None)
     args.is_resume = resume_context is not None
     args.manual_action_browser_channel = ""
@@ -1712,6 +1715,8 @@ async def _run_listing_phase(
                     if worker_idx == 1:
                         await _drain_with_runtime(browser_runtime)
                     else:
+                        if cond_queue.empty() or coordinator.should_stop():
+                            return
                         async with (
                             get_browser_worker_budget_coordinator().acquire_slot(
                                 source_site="offertoday",
@@ -1719,6 +1724,7 @@ async def _run_listing_phase(
                                 worker_index=worker_idx,
                                 cancellation_token=worker_token,
                                 coordinator=coordinator,
+                                stop_waiting_if=cond_queue.empty,
                             ),
                             _build_offertoday_worker_runtime(
                                 args,
@@ -2718,6 +2724,8 @@ async def _run_detail_phase(
                     if worker_idx == 1:
                         await _drain(browser_runtime)
                     else:
+                        if work_queue.empty() or coordinator.should_stop():
+                            return
                         async with (
                             get_browser_worker_budget_coordinator().acquire_slot(
                                 source_site="offertoday",
@@ -2725,6 +2733,7 @@ async def _run_detail_phase(
                                 worker_index=worker_idx,
                                 cancellation_token=worker_token,
                                 coordinator=coordinator,
+                                stop_waiting_if=work_queue.empty,
                             ),
                             _build_offertoday_worker_runtime(
                                 args,

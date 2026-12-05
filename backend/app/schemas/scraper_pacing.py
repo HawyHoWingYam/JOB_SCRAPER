@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class DetailPacingConfig(BaseModel):
@@ -83,6 +83,13 @@ class GlobalBrowserBudgetUpdate(BaseModel):
         ge=MIN_GLOBAL_BROWSER_WORKER_BUDGET,
         le=MAX_GLOBAL_BROWSER_WORKER_BUDGET,
     )
+
+    @field_validator("global_browser_worker_budget", mode="before")
+    @classmethod
+    def reject_boolean_budget(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("global_browser_worker_budget must be an integer")
+        return value
 
 
 class GlobalBrowserBudgetResponse(BaseModel):

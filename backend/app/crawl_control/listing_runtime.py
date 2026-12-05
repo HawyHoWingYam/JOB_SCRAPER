@@ -40,6 +40,7 @@ class ListingRuntimePlan:
     run_page_cap: int
     targets: tuple[ListingRuntimeTarget, ...]
     resume_context: ExecutionResumeContextV1 | None = None
+    lightweight_page_mode: bool = False
 
     def __post_init__(self) -> None:
         if not self.targets:
@@ -85,7 +86,7 @@ class ListingRuntimePlan:
         )
 
     def audit_payload(self) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "dispatch_plan_id": str(self.dispatch_plan_id),
             "dispatch_plan_fingerprint": self.dispatch_plan_fingerprint,
             "query_target_count": self.query_target_count,
@@ -93,6 +94,9 @@ class ListingRuntimePlan:
             "estimated_max_pages": self.estimated_max_pages,
             "run_page_cap": self.run_page_cap,
         }
+        if self.lightweight_page_mode:
+            payload["lightweight_page_mode"] = True
+        return payload
 
 
 @dataclass(slots=True)
@@ -167,6 +171,13 @@ def build_listing_runtime_plan(
         )
         for target in content.resolved_scope.query_targets
     )
+    raw_lightweight = snapshot.readiness.capabilities.get("lightweight_page_mode")
+    lightweight_page_mode = (
+        bool(raw_lightweight)
+        if isinstance(raw_lightweight, bool)
+        and str(content.source_site).strip().lower() != "linkedin"
+        else False
+    )
     return ListingRuntimePlan(
         crawl_job_id=authority.crawl_job_id,
         dispatch_plan_id=snapshot.plan_id,
@@ -177,4 +188,5 @@ def build_listing_runtime_plan(
         run_page_cap=content.listing_settings.run_page_cap,
         targets=targets,
         resume_context=resume_context,
+        lightweight_page_mode=lightweight_page_mode,
     )

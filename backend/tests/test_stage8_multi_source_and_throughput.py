@@ -118,6 +118,7 @@ def test_global_browser_budget_elastic_4_plus_4_with_pause_release_and_linkedin_
     db = stage8_db_factory()
     try:
         ScraperPacingSettingsService(db).set_global_browser_worker_budget(6)
+        db.commit()
     finally:
         db.close()
 
@@ -1016,3 +1017,227 @@ def test_jobsdb_run_detail_phase_flushes_batched_meilisearch_buffer_on_manual_ac
     asyncio.run(_run())
     assert persist_sync_flags == [False]
     assert flushed_batches == [[job1_id]]
+
+
+def test_worker_pool_stop_waiting_if_prevents_deadlock_when_budget_is_1(
+    stage8_db_factory,
+) -> None:
+    """C1 regression: worker 1 holding slot 1/1 drains queue while worker 2 aborts waiting cleanly."""
+    db = stage8_db_factory()
+    try:
+        ScraperPacingSettingsService(db).set_global_browser_worker_budget(1)
+        db.commit()
+    finally:
+        db.close()
+
+    budget_coord = GlobalBrowserWorkerBudgetCoordinator(
+        session_factory=stage8_db_factory,
+        poll_interval_seconds=0.02,
+    )
+
+    async def _run() -> None:
+        work_queue: asyncio.Queue[str] = asyncio.Queue()
+        work_queue.put_nowait("item-1")
+        worker2_queued = asyncio.Event()
+        worker2_launched_browser = False
+
+        async with budget_coord.acquire_slot(
+            source_site="ctgoodjobs",
+            crawl_job_id="deadlock-guard-run",
+            worker_index=1,
+        ):
+            async def _worker1() -> None:
+                await worker2_queued.wait()
+                work_queue.get_nowait()
+
+            async def _worker2() -> None:
+                nonlocal worker2_launched_browser
+                try:
+                    async with budget_coord.acquire_slot(
+                        source_site="ctgoodjobs",
+                        crawl_job_id="deadlock-guard-run",
+                        worker_index=2,
+                        stop_waiting_if=work_queue.empty,
+                    ):
+                        worker2_launched_browser = True
+                except WorkerPoolStopped:
+                    return
+
+            t2 = asyncio.create_task(_worker2())
+            for _ in range(30):
+                if budget_coord.snapshot_sync()["queued_browser_workers"] == 1:
+                    worker2_queued.set()
+                    break
+                await asyncio.sleep(0.02)
+            assert worker2_queued.is_set()
+            await asyncio.wait_for(asyncio.gather(_worker1(), t2), timeout=2.0)
+
+        assert worker2_launched_browser is False
+        assert budget_coord.snapshot_sync()["active_browser_workers"] == 0
+        assert budget_coord.snapshot_sync()["queued_browser_workers"] == 0
+
+    asyncio.run(_run())
+
+
+def test_acquire_slot_asyncio_cancel_mid_acquire_leaves_zero_leaked_leases(
+    stage8_db_factory,
+) -> None:
+    """H1 regression: cancelling a task mid-DB-acquire waits & deletes the lease cleanly."""
+    import threading
+
+    entered_thread = threading.Event()
+    allow_commit = threading.Event()
+
+    budget_coord = GlobalBrowserWorkerBudgetCoordinator(
+        session_factory=stage8_db_factory,
+        poll_interval_seconds=0.02,
+    )
+    orig_acquire = budget_coord._try_acquire_or_enqueue_sync
+
+    def _slow_acquire(**kwargs):
+        entered_thread.set()
+        allow_commit.wait(timeout=2.0)
+        return orig_acquire(**kwargs)
+
+    budget_coord._try_acquire_or_enqueue_sync = _slow_acquire  # type: ignore[method-assign]
+
+    async def _run() -> None:
+        async def _worker() -> None:
+            async with budget_coord.acquire_slot(
+                source_site="jobsdb",
+                crawl_job_id="cancel-race-run",
+                worker_index=1,
+            ):
+                await asyncio.sleep(10)
+
+        task = asyncio.create_task(_worker())
+        for _ in range(50):
+            if entered_thread.is_set():
+                break
+            await asyncio.sleep(0.01)
+        assert entered_thread.is_set()
+        task.cancel()
+        allow_commit.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=2.0)
+
+        snap = budget_coord.snapshot_sync()
+        assert snap["active_browser_workers"] == 0
+        assert snap["queued_browser_workers"] == 0
+
+    asyncio.run(_run())
+
+
+def test_sync_meilisearch_task_batches_uuids_via_sync_job_ids_best_effort(
+    stage8_db_factory,
+    monkeypatch,
+) -> None:
+    """LinkedIn / crawl_flows sync_meilisearch_task uses 1 batched sync_job_ids_best_effort call."""
+    import app.workflows.crawl_flows as crawl_flows
+
+    batch_calls: list[list[UUID]] = []
+    single_calls: list[str] = []
+
+    monkeypatch.setattr(
+        crawl_flows,
+        "sync_job_ids_best_effort",
+        lambda _db, uuids: batch_calls.append(list(uuids)) or len(uuids),
+    )
+    monkeypatch.setattr(
+        crawl_flows,
+        "sync_job_id_best_effort",
+        lambda _db, jid: single_calls.append(str(jid)) or True,
+    )
+
+    uuids = [uuid4() for _ in range(5)]
+    res = crawl_flows.sync_meilisearch_task.fn(
+        [str(u) for u in uuids],
+        session_factory=stage8_db_factory,
+    )
+    assert len(batch_calls) == 1
+    assert batch_calls[0] == uuids
+    assert single_calls == []
+    assert res["synced_count"] == 5
+    assert res["job_ids"] == [str(u) for u in uuids]
+
+
+def test_prefect_sync_browser_worker_concurrency_limit_patch_and_create() -> None:
+    """PrefectOrchestrator mirrors global browser budget via PATCH or 404 -> POST."""
+    from app.workflows.prefect_runtime import (
+        BROWSER_WORKERS_CONCURRENCY_LIMIT_NAME,
+        PrefectOrchestrator,
+    )
+
+    calls: list[tuple[str, str, dict]] = []
+
+    class _FakeResp:
+        def __init__(self, status_code: int) -> None:
+            self.status_code = status_code
+
+    class _FakeClient:
+        def __init__(self, patch_status: int, post_status: int = 201) -> None:
+            self.patch_status = patch_status
+            self.post_status = post_status
+
+        def patch(self, url: str, json: dict):
+            calls.append(("PATCH", url, json))
+            return _FakeResp(self.patch_status)
+
+        def post(self, url: str, json: dict):
+            calls.append(("POST", url, json))
+            return _FakeResp(self.post_status)
+
+        def close(self) -> None:
+            return None
+
+    orch = PrefectOrchestrator(enabled=True, api_url="http://prefect.local/api")
+    orch._client = lambda: _FakeClient(patch_status=204)  # type: ignore[method-assign]
+    assert orch.sync_browser_worker_concurrency_limit(9) is True
+    assert calls[-1][0] == "PATCH"
+    assert BROWSER_WORKERS_CONCURRENCY_LIMIT_NAME in calls[-1][1]
+    assert calls[-1][2] == {"limit": 9, "active": True}
+
+    calls.clear()
+    orch._client = lambda: _FakeClient(patch_status=404, post_status=201)  # type: ignore[method-assign]
+    assert orch.sync_browser_worker_concurrency_limit(12) is True
+    assert [c[0] for c in calls] == ["PATCH", "POST"]
+    assert calls[1][2] == {
+        "name": BROWSER_WORKERS_CONCURRENCY_LIMIT_NAME,
+        "limit": 12,
+        "active": True,
+    }
+
+
+def test_stage8_contracts_and_lightweight_route_resilience() -> None:
+    """M1/M2 regression: reject boolean ints / over-long tokens and swallow closed-route errors."""
+    from pydantic import ValidationError
+    from app.crawl_control.contracts import (
+        MultiSourceLaunchDispatchItemV1,
+        MultiSourceLaunchSourceSpecV1,
+    )
+    from app.schemas.scraper_pacing import GlobalBrowserBudgetUpdate
+
+    with pytest.raises(ValidationError):
+        GlobalBrowserBudgetUpdate(global_browser_worker_budget=True)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        MultiSourceLaunchSourceSpecV1(source_site="jobsdb", detail_run_cap=True)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError):
+        MultiSourceLaunchDispatchItemV1(
+            source_site="jobsdb",
+            plan_id=uuid4(),
+            confirmation_token="x" * 300,
+            expected_plan_fingerprint="a" * 64,
+        )
+
+    # Closed page route error does not crash lightweight handler
+    handlers: list = []
+
+    class _ClosedCtx:
+        def route(self, _pattern: str, handler) -> None:
+            handlers.append(handler)
+
+    install_sync_lightweight_routes(_ClosedCtx())
+    broken_route = MagicMock()
+    broken_route.request.resource_type = "image"
+    broken_route.abort.side_effect = RuntimeError("Target page has been closed")
+    handlers[0](broken_route)  # Must not raise

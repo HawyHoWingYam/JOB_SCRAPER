@@ -8593,11 +8593,13 @@
         "additionalProperties": false,
         "properties": {
           "confirmation_token": {
+            "maxLength": 256,
             "minLength": 1,
             "title": "Confirmation Token",
             "type": "string"
           },
           "expected_plan_fingerprint": {
+            "maxLength": 128,
             "minLength": 1,
             "title": "Expected Plan Fingerprint",
             "type": "string"
@@ -8635,6 +8637,7 @@
             "items": {
               "$ref": "#/components/schemas/MultiSourceLaunchDispatchItemV1"
             },
+            "maxItems": 20,
             "minItems": 1,
             "title": "Items",
             "type": "array"
@@ -8757,6 +8760,7 @@
             "items": {
               "$ref": "#/components/schemas/MultiSourceLaunchSourceSpecV1"
             },
+            "maxItems": 20,
             "minItems": 1,
             "title": "Sources",
             "type": "array"
@@ -9013,6 +9017,7 @@
             "items": {
               "type": "string"
             },
+            "maxItems": 200,
             "title": "Classification Ids",
             "type": "array"
           },

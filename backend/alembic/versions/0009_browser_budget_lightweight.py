@@ -52,7 +52,8 @@ def upgrade() -> None:
         op.execute(
             sa.text(
                 "ALTER TABLE app_runtime_settings "
-                "ADD COLUMN IF NOT EXISTS global_browser_worker_budget INTEGER NOT NULL DEFAULT 6"
+                "ADD COLUMN IF NOT EXISTS global_browser_worker_budget INTEGER NOT NULL DEFAULT 6 "
+                "CHECK (global_browser_worker_budget >= 1 AND global_browser_worker_budget <= 16)"
             )
         )
         op.execute(
@@ -61,11 +62,37 @@ def upgrade() -> None:
                 "lease_id VARCHAR(64) PRIMARY KEY, "
                 "crawl_job_id VARCHAR(64) NOT NULL, "
                 "source_site VARCHAR(32) NOT NULL, "
-                "worker_index INTEGER NOT NULL DEFAULT 1, "
-                "status VARCHAR(16) NOT NULL DEFAULT 'active', "
+                "worker_index INTEGER NOT NULL DEFAULT 1 "
+                "CHECK (worker_index >= 1), "
+                "status VARCHAR(16) NOT NULL DEFAULT 'active' "
+                "CHECK (status IN ('active', 'queued')), "
                 "acquired_at TIMESTAMP WITHOUT TIME ZONE NOT NULL, "
                 "heartbeat_at TIMESTAMP WITHOUT TIME ZONE NOT NULL, "
                 "expires_at TIMESTAMP WITHOUT TIME ZONE NOT NULL)"
+            )
+        )
+        op.execute(
+            sa.text(
+                "CREATE INDEX IF NOT EXISTS ix_browser_worker_slot_leases_crawl_job_id "
+                "ON browser_worker_slot_leases (crawl_job_id)"
+            )
+        )
+        op.execute(
+            sa.text(
+                "CREATE INDEX IF NOT EXISTS ix_browser_worker_slot_leases_source_site "
+                "ON browser_worker_slot_leases (source_site)"
+            )
+        )
+        op.execute(
+            sa.text(
+                "CREATE INDEX IF NOT EXISTS ix_browser_worker_slot_leases_status_expires "
+                "ON browser_worker_slot_leases (status, expires_at)"
+            )
+        )
+        op.execute(
+            sa.text(
+                "CREATE INDEX IF NOT EXISTS ix_browser_worker_slot_leases_expires_at "
+                "ON browser_worker_slot_leases (expires_at)"
             )
         )
         return

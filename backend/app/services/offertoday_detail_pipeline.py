@@ -510,6 +510,7 @@ class OfferTodayDetailPipeline:
         canonical_job,
     ) -> OfferTodayDetailProcessResult:
         db = self.session_factory()
+        published_job_id = None
         try:
             with suppress_post_commit_meilisearch_sync(db):
                 company_data = build_offertoday_company_data(canonical_job)
@@ -528,12 +529,13 @@ class OfferTodayDetailPipeline:
                     skip_existing=False,
                     auto_commit=False,
                 )
+                published_job_id = published_job.id
                 if canonical_job.source_attribute_evidence is None:
                     raise ValueError(
                         "OfferToday canonical detail has no Source Job Attribute evidence"
                     )
                 SourceJobAttributes(db).project(
-                    published_job.id,
+                    published_job_id,
                     SourceJobAttributeEvidence.from_payload(
                         canonical_job.source_attribute_evidence
                     ),
@@ -543,7 +545,7 @@ class OfferTodayDetailPipeline:
                     listing_ids=target.listing_ids,
                     detail_crawl_job_id=detail_crawl_job_id,
                     detail_payload=detail_payload,
-                    published_job_id=published_job.id,
+                    published_job_id=published_job_id,
                 )
                 self.crawl_runtime.record_detail_persisted(
                     db,
@@ -552,14 +554,12 @@ class OfferTodayDetailPipeline:
                     encrypted_job_id=target.identity.encrypted_job_id,
                     encrypted_job_id_source=target.identity.encrypted_job_id_source,
                     listing_ids=target.listing_ids,
-                    published_job_id=published_job.id,
+                    published_job_id=published_job_id,
                     response_identity_hash=self._response_identity_hash(target.identity),
                 )
                 db.commit()
-            if self.meilisearch_sync_buffer is not None:
-                self.meilisearch_sync_buffer.add(published_job.id)
-            else:
-                sync_job_id_best_effort(db, published_job.id)
+            if self.meilisearch_sync_buffer is None:
+                sync_job_id_best_effort(db, published_job_id)
         except Exception as exc:
             db.rollback()
             error_message = self._persistence_failure_message(exc)
@@ -577,6 +577,9 @@ class OfferTodayDetailPipeline:
             )
         finally:
             db.close()
+
+        if self.meilisearch_sync_buffer is not None and published_job_id is not None:
+            self.meilisearch_sync_buffer.add(published_job_id)
 
         return OfferTodayDetailProcessResult(
             source_job_id=target.identity.job_id,

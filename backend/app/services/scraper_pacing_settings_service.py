@@ -364,11 +364,12 @@ class ScraperPacingSettingsService:
 
     def get_global_browser_worker_budget(self) -> int:
         try:
-            row = (
-                self.db.query(AppRuntimeSettings)
-                .filter(AppRuntimeSettings.id == 1)
-                .one_or_none()
-            )
+            with self.db.begin_nested():
+                row = (
+                    self.db.query(AppRuntimeSettings)
+                    .filter(AppRuntimeSettings.id == 1)
+                    .one_or_none()
+                )
         except SQLAlchemyError:
             return DEFAULT_GLOBAL_BROWSER_WORKER_BUDGET
         if row is None:
@@ -420,22 +421,23 @@ class ScraperPacingSettingsService:
         active_count = 0
         queued_count = 0
         try:
-            active_count = int(
-                self.db.query(BrowserWorkerSlotLease)
-                .filter(
-                    BrowserWorkerSlotLease.status == "active",
-                    BrowserWorkerSlotLease.expires_at > effective_now,
+            with self.db.begin_nested():
+                active_count = int(
+                    self.db.query(BrowserWorkerSlotLease)
+                    .filter(
+                        BrowserWorkerSlotLease.status == "active",
+                        BrowserWorkerSlotLease.expires_at > effective_now,
+                    )
+                    .count()
                 )
-                .count()
-            )
-            queued_count = int(
-                self.db.query(BrowserWorkerSlotLease)
-                .filter(
-                    BrowserWorkerSlotLease.status == "queued",
-                    BrowserWorkerSlotLease.expires_at > effective_now,
+                queued_count = int(
+                    self.db.query(BrowserWorkerSlotLease)
+                    .filter(
+                        BrowserWorkerSlotLease.status == "queued",
+                        BrowserWorkerSlotLease.expires_at > effective_now,
+                    )
+                    .count()
                 )
-                .count()
-            )
         except SQLAlchemyError:
             active_count = 0
             queued_count = 0

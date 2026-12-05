@@ -311,6 +311,7 @@ class CrawlJobDispatchService:
         confirmation_token: str | None,
         requested_by: str | None = None,
         expected_plan_fingerprint: str | None = None,
+        expected_source_site: str | None = None,
         automation: ScrapeSchedule | None = None,
     ) -> CrawlJobDispatchResult:
         """Consume a reviewed plan and create every durable run artifact once."""
@@ -321,6 +322,7 @@ class CrawlJobDispatchService:
                 plan_id,
                 confirmation_token=confirmation_token,
                 expected_plan_fingerprint=expected_plan_fingerprint,
+                expected_source_site=expected_source_site,
             )
             locked_automation, automation_snapshot = (
                 plan_service.lock_current_automation(
@@ -587,6 +589,19 @@ class CrawlJobDispatchService:
             )
         db.commit()
         db.refresh(crawl_job)
+        try:
+            from app.scraper.browser_worker_budget import (
+                get_browser_worker_budget_coordinator,
+            )
+
+            get_browser_worker_budget_coordinator().release_all_for_crawl_job_sync(
+                str(crawl_job.id)
+            )
+        except Exception:  # noqa: BLE001
+            logger.debug(
+                "Best-effort browser budget cleanup skipped on cancel crawl_job_id=%s",
+                crawl_job.id,
+            )
         return crawl_job
 
     def resume_crawl_job(
@@ -807,6 +822,9 @@ class CrawlJobDispatchService:
                     "max_pages": content.listing_settings.page_depth,
                     "page_depth": content.listing_settings.page_depth,
                     "run_page_cap": content.listing_settings.run_page_cap,
+                    "lightweight_page_mode": DispatchPlanService.lightweight_page_mode(
+                        snapshot
+                    ),
                 }
             )
             return payload
@@ -1247,35 +1265,16 @@ class CrawlJobDispatchService:
     ) -> MultiSourceLaunchDispatchResponseV1:
         """Independently dispatch each confirmed single-Source Dispatch Plan."""
 
-        plan_service = self._dispatch_plan_service_factory(db)
         results: list[MultiSourceLaunchDispatchResultRowV1] = []
 
         for item in request.items:
-            existing_plan = plan_service.repository.get(db, item.plan_id)
-            if (
-                existing_plan is not None
-                and str(existing_plan.source_site).strip().lower() != item.source_site
-            ):
-                db.rollback()
-                results.append(
-                    MultiSourceLaunchDispatchResultRowV1(
-                        source_site=item.source_site,
-                        plan_id=item.plan_id,
-                        status="failed",
-                        reason=(
-                            f"Dispatch Plan belongs to {existing_plan.source_site}, "
-                            f"not {item.source_site}"
-                        ),
-                    )
-                )
-                continue
-
             try:
                 dispatch_result = self.dispatch_prepared_plan(
                     db,
                     plan_id=item.plan_id,
                     confirmation_token=item.confirmation_token,
                     expected_plan_fingerprint=item.expected_plan_fingerprint,
+                    expected_source_site=item.source_site,
                     requested_by=requested_by,
                 )
             except (DetailRunConflictError, ActiveManualDetailCrawlConflict) as exc:

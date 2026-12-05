@@ -129,6 +129,7 @@ def _build_linkedin_meilisearch_sync_buffer(
             batch_size=DEFAULT_BULK_MEILISEARCH_BATCH_SIZE,
             session_factory=resolved_factory,
             sync_fn=_flush_batch,
+            manages_own_session=True,
         ),
         summary,
     )
@@ -1088,7 +1089,7 @@ async def _run_linkedin_detail_phase(
         listings_processed += 1
         ingested_job_ids.append(ingest_outcome["job_id"])
         if sync_buffer is not None:
-            sync_buffer.add(ingest_outcome["job_id"])
+            await asyncio.to_thread(sync_buffer.add, ingest_outcome["job_id"])
         action = ingest_outcome["action"]
         if action == "created":
             jobs_created += 1
@@ -1200,7 +1201,7 @@ async def _run_linkedin_detail_phase(
                 raise coordinator.first_unexpected_error
     finally:
         if sync_buffer is not None:
-            sync_buffer.flush()
+            await asyncio.to_thread(sync_buffer.flush)
     return {
         "status": "cancelled" if cancelled else "completed",
         "source_site": "linkedin",
@@ -1740,7 +1741,7 @@ async def linkedin_jobs_crawl_flow(
 
                 ingested_job_ids.append(ingest_outcome["job_id"])
                 if flow_sync_buffer is not None:
-                    flow_sync_buffer.add(ingest_outcome["job_id"])
+                    await asyncio.to_thread(flow_sync_buffer.add, ingest_outcome["job_id"])
                 action = ingest_outcome["action"]
                 if action == "created":
                     jobs_created += 1
@@ -1903,7 +1904,7 @@ async def linkedin_jobs_crawl_flow(
                 raise coordinator.first_unexpected_error
     finally:
         if flow_sync_buffer is not None:
-            flow_sync_buffer.flush()
+            await asyncio.to_thread(flow_sync_buffer.flush)
     return {
         "status": "cancelled" if cancelled else "completed",
         "source_site": "linkedin",

@@ -11,7 +11,7 @@ import logging
 from pathlib import Path
 import sys
 import time
-from typing import Any, AsyncIterator, Sequence
+from typing import Any, AsyncIterator, Callable, Sequence
 from uuid import UUID, uuid4
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(name)s] %(levelname)s: %(message)s")
@@ -222,6 +222,9 @@ def _apply_listing_runtime_plan(
     args.crawl_mode = runtime_plan.crawl_mode
     args.crawl_phase = "listing"
     args.skip_existing = True
+    args.lightweight_page_mode = bool(
+        getattr(runtime_plan, "lightweight_page_mode", False)
+    )
     resume_context = getattr(runtime_plan, "resume_context", None)
     args.is_resume = resume_context is not None
     args.manual_action_browser_channel = ""
@@ -935,6 +938,7 @@ async def run_listing_phase(args, crawl_runtime: CrawlJobRuntime) -> ListingBatc
                         worker_index=worker_idx,
                         cancellation_token=worker_token,
                         coordinator=coordinator,
+                        stop_waiting_if=category_queue.empty,
                     )
                     if is_browser_listing
                     else nullcontext()
@@ -1107,6 +1111,7 @@ async def _detail_scraper_context(
     override_profile_path: str | None = None,
     cancellation_token: Any | None = None,
     coordinator: IsolatedWorkerPoolCoordinator | None = None,
+    stop_waiting_if: Callable[[], bool] | None = None,
 ) -> AsyncIterator[Any]:
     source_site = _resolve_source_site(args)
     resolved_token = cancellation_token or resolve_cancellation_token(args)
@@ -1121,6 +1126,7 @@ async def _detail_scraper_context(
         worker_index=worker_index,
         cancellation_token=resolved_token,
         coordinator=coordinator,
+        stop_waiting_if=stop_waiting_if,
     ):
         async with JobsDBBrowserDetailScraper(
             source_site=source_site,
@@ -1676,12 +1682,15 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
                     cancellation_owner=worker_token,
                 )
                 try:
+                    if work_queue.empty() or coordinator.should_stop():
+                        return
                     async with _detail_scraper_context(
                         args,
                         worker_index=worker_idx,
                         override_profile_path=override_profile,
                         cancellation_token=worker_token,
                         coordinator=coordinator,
+                        stop_waiting_if=work_queue.empty,
                     ) as worker_scraper:
                         while not coordinator.should_stop():
                             try:

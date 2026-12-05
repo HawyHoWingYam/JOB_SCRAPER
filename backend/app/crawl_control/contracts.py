@@ -503,7 +503,14 @@ class MultiSourceLaunchSourceSpecV1(FrozenContract):
     crawl_mode: Literal["headless", "headed"] | None = None
     detail_run_cap: int | None = Field(default=None, ge=1, le=100_000)
     max_pages: int | None = Field(default=None, ge=1, le=100)
-    classification_ids: tuple[str, ...] = Field(default_factory=tuple)
+    classification_ids: tuple[str, ...] = Field(default_factory=tuple, max_length=200)
+
+    @field_validator("detail_run_cap", "max_pages", mode="before")
+    @classmethod
+    def reject_boolean_integers(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("Integer limit must not be a boolean")
+        return value
 
     @field_validator("source_site", mode="before")
     @classmethod
@@ -545,7 +552,7 @@ class MultiSourceLaunchSourceSpecV1(FrozenContract):
 
 class MultiSourceLaunchPreviewRequestV1(FrozenContract):
     phase: MultiSourceLaunchPhase
-    sources: list[MultiSourceLaunchSourceSpecV1] = Field(min_length=1)
+    sources: list[MultiSourceLaunchSourceSpecV1] = Field(min_length=1, max_length=20)
 
     @field_validator("sources")
     @classmethod
@@ -596,8 +603,8 @@ class MultiSourceLaunchPreviewResponseV1(FrozenContract):
 class MultiSourceLaunchDispatchItemV1(FrozenContract):
     source_site: SourceSite
     plan_id: UUID
-    confirmation_token: str = Field(min_length=1)
-    expected_plan_fingerprint: str = Field(min_length=1)
+    confirmation_token: str = Field(min_length=1, max_length=256)
+    expected_plan_fingerprint: str = Field(min_length=1, max_length=128)
 
     @field_validator("source_site", mode="before")
     @classmethod
@@ -606,7 +613,7 @@ class MultiSourceLaunchDispatchItemV1(FrozenContract):
 
 
 class MultiSourceLaunchDispatchRequestV1(FrozenContract):
-    items: list[MultiSourceLaunchDispatchItemV1] = Field(min_length=1)
+    items: list[MultiSourceLaunchDispatchItemV1] = Field(min_length=1, max_length=20)
 
 
 class MultiSourceLaunchDispatchResultRowV1(FrozenContract):

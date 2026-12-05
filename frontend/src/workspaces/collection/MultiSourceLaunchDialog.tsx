@@ -300,9 +300,13 @@ export function MultiSourceLaunchDialog({
         const capStr = draft.detailRunCap.trim();
         if (capStr !== '') {
           const parsedCap = Number(capStr);
-          if (!Number.isSafeInteger(parsedCap) || parsedCap < 1) {
+          if (
+            !Number.isSafeInteger(parsedCap) ||
+            parsedCap < 1 ||
+            parsedCap > 100000
+          ) {
             setValidationError(
-              `${row.label} Detail Cap must be a whole number of at least 1 (or leave blank for All).`,
+              `${row.label} Detail Cap must be a whole number between 1 and 100,000 (or leave blank for All).`,
             );
             return;
           }
@@ -318,10 +322,11 @@ export function MultiSourceLaunchDialog({
         if (
           !pagesStr ||
           !Number.isSafeInteger(parsedPages) ||
-          parsedPages < 1
+          parsedPages < 1 ||
+          parsedPages > 100
         ) {
           setValidationError(
-            `${row.label} Max Pages must be a whole number of at least 1.`,
+            `${row.label} Max Pages must be a whole number between 1 and 100.`,
           );
           return;
         }
@@ -673,6 +678,7 @@ export function MultiSourceLaunchDialog({
                               <Input
                                 type="number"
                                 min={1}
+                                max={100000}
                                 step={1}
                                 placeholder="All"
                                 aria-label={`${row.label} Detail Cap`}
@@ -691,6 +697,7 @@ export function MultiSourceLaunchDialog({
                               <Input
                                 type="number"
                                 min={1}
+                                max={100}
                                 step={1}
                                 aria-label={`${row.label} Max Pages`}
                                 value={draft.maxPages}
@@ -898,6 +905,7 @@ export function MultiSourceLaunchDialog({
                   disabled={
                     previewResult.ready_count === 0 ||
                     readyDispatchItems.length === 0 ||
+                    previewMutation.isPending ||
                     dispatchMutation.isPending
                   }
                   onClick={() => void handleDispatch()}

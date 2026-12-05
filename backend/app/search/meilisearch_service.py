@@ -2552,11 +2552,13 @@ class BatchedMeilisearchSyncBuffer:
         *,
         batch_size: int = DEFAULT_BULK_MEILISEARCH_BATCH_SIZE,
         session_factory: Callable[[], Session] | None = None,
-        sync_fn: Callable[[Session, Sequence[UUID]], Any] | None = None,
+        sync_fn: Callable[[Session | None, Sequence[UUID]], Any] | None = None,
+        manages_own_session: bool = False,
     ) -> None:
         self.batch_size = max(int(batch_size), 1)
         self._session_factory = session_factory
         self._sync_fn = sync_fn
+        self._manages_own_session = bool(manages_own_session)
         self._lock = Lock()
         self._pending: list[UUID] = []
         self._pending_set: set[UUID] = set()
@@ -2603,12 +2605,26 @@ class BatchedMeilisearchSyncBuffer:
     def _flush_batch(self, batch: list[UUID]) -> int:
         if not batch:
             return 0
+        sync_fn = self._sync_fn or sync_job_ids_best_effort
+        if self._manages_own_session and self._sync_fn is not None:
+            try:
+                sync_fn(None, batch)
+                with self._lock:
+                    self.total_flushed += len(batch)
+                    self.flush_calls += 1
+                return len(batch)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Batched Meilisearch sync failed (non-fatal) count=%s error=%s",
+                    len(batch),
+                    exc,
+                )
+                return 0
         session_factory = self._session_factory
         if session_factory is None:
             from app.database import SessionLocal
 
             session_factory = SessionLocal
-        sync_fn = self._sync_fn or sync_job_ids_best_effort
         db = session_factory()
         try:
             sync_fn(db, batch)
@@ -2636,7 +2652,9 @@ class BatchedMeilisearchSyncBuffer:
         return self
 
     async def __aexit__(self, exc_type, exc, tb) -> None:
-        self.flush()
+        import asyncio
+
+        await asyncio.to_thread(self.flush)
 
 
 def _ensure_post_commit_hooks(db: Session) -> None:
