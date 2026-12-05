@@ -808,4 +808,7 @@ class CrawlJobDispatchService:
         payload["detail_concurrency"] = DispatchPlanService.detail_concurrency(
             snapshot
         )
+        payload["lightweight_page_mode"] = DispatchPlanService.lightweight_page_mode(
+            snapshot
+        )
         return payload

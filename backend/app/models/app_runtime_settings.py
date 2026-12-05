@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, Column, DateTime, Integer, String, Text, text
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Integer, String, Text, text
 
 from app.database import Base
 
@@ -9,6 +9,12 @@ class AppRuntimeSettings(Base):
     """Singleton-style persisted runtime settings for AI configuration."""
 
     __tablename__ = "app_runtime_settings"
+    __table_args__ = (
+        CheckConstraint(
+            "global_browser_worker_budget >= 1 AND global_browser_worker_budget <= 16",
+            name="ck_app_runtime_settings_global_browser_worker_budget",
+        ),
+    )
 
     id = Column(Integer, primary_key=True, default=1)
     llm_provider = Column(String(32), nullable=True)
@@ -72,6 +78,12 @@ class AppRuntimeSettings(Base):
         nullable=False,
         default=False,
         server_default=text("false"),
+    )
+    global_browser_worker_budget = Column(
+        Integer,
+        nullable=False,
+        default=6,
+        server_default=text("6"),
     )
 
     updated_at = Column(

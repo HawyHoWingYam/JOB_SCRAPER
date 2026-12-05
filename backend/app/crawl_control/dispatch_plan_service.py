@@ -671,6 +671,12 @@ class DispatchPlanService:
         raw = snapshot.readiness.capabilities.get("detail_concurrency")
         return clamp_worker_concurrency(raw, default=1)
 
+    @staticmethod
+    def lightweight_page_mode(
+        snapshot: DispatchPlanSnapshotV1,
+    ) -> bool:
+        return bool(snapshot.readiness.capabilities.get("lightweight_page_mode", False))
+
     def get(self, plan_id: UUID) -> DispatchPlanSnapshotV1:
         try:
             plan = self.repository.get(self.db, plan_id, for_update=True)
@@ -855,6 +861,9 @@ class DispatchPlanService:
             for field in _DETAIL_PACING_CAPABILITY_FIELDS:
                 capabilities[f"detail_pacing_{field}"] = pacing[field]
             capabilities["detail_concurrency"] = int(resolved_pacing.concurrency)
+            capabilities["lightweight_page_mode"] = bool(
+                resolved_pacing.lightweight_page_mode
+            )
             if content.trigger_kind == "one_off":
                 conflicts = (
                     self.crawl_job_repository.list_active_manual_detail_jobs_for_update(

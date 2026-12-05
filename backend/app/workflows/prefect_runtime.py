@@ -28,6 +28,7 @@ LINKEDIN_POSTS_TRIAGE_DEPLOYMENT_NAME = (
 )
 DEFAULT_WORK_POOL = "default"
 CRAWLER_WORK_POOL = "crawler"
+BROWSER_WORKERS_CONCURRENCY_LIMIT_NAME = "browser-workers"
 DIRECT_SUPPORTED_HEADED_SOURCES = frozenset(ACTIVE_CRAWL_SOURCE_SITES)
 
 
@@ -644,6 +645,46 @@ class PrefectOrchestrator:
             "work_pools": base_pools,
             "reason": None,
         }
+
+    def sync_browser_worker_concurrency_limit(self, limit: int) -> bool:
+        """Best-effort mirror of Global Browser Worker Budget into Prefect 3 GCL."""
+        if not self.enabled or not self.api_url:
+            return False
+        clamped = max(1, min(int(limit), 16))
+        client = self._client()
+        try:
+            patch_resp = client.patch(
+                f"{self.api_url}/v2/concurrency_limits/{BROWSER_WORKERS_CONCURRENCY_LIMIT_NAME}",
+                json={"limit": clamped, "active": True},
+            )
+            if patch_resp.status_code in {200, 204}:
+                return True
+            if patch_resp.status_code == 404:
+                create_resp = client.post(
+                    f"{self.api_url}/v2/concurrency_limits/",
+                    json={
+                        "name": BROWSER_WORKERS_CONCURRENCY_LIMIT_NAME,
+                        "limit": clamped,
+                        "active": True,
+                    },
+                )
+                return create_resp.status_code in {200, 201}
+            return False
+        except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
+            logger.debug(
+                "Prefect browser-workers concurrency limit sync skipped: %s",
+                exc,
+            )
+            return False
+        finally:
+            self._close_if_owned(client)
+
+
+def get_prefect_orchestrator(
+    *,
+    timeout_seconds: float = 2.0,
+) -> PrefectOrchestrator:
+    return PrefectOrchestrator(timeout_seconds=timeout_seconds)
 
 
 def get_prefect_runtime_status(

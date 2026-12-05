@@ -34,6 +34,9 @@ class ListingPacingConfig(BaseModel):
 
 
 MAX_WORKER_CONCURRENCY = 10
+MIN_GLOBAL_BROWSER_WORKER_BUDGET = 1
+DEFAULT_GLOBAL_BROWSER_WORKER_BUDGET = 6
+MAX_GLOBAL_BROWSER_WORKER_BUDGET = 16
 
 
 class ScraperPacingSettingsUpdate(DetailPacingConfig):
@@ -47,6 +50,7 @@ class ScraperPacingSettingsUpdate(DetailPacingConfig):
     detail_concurrency: int | None = Field(
         default=None, ge=1, le=MAX_WORKER_CONCURRENCY
     )
+    lightweight_page_mode: bool | None = None
 
     @model_validator(mode="after")
     def validate_listing_interval_order(self) -> "ScraperPacingSettingsUpdate":
@@ -69,8 +73,34 @@ class ScraperPacingSettingsResponse(DetailPacingConfig):
     listing_burst_pause_seconds: float = Field(ge=0, le=3600)
     listing_concurrency: int = Field(ge=1, le=MAX_WORKER_CONCURRENCY)
     detail_concurrency: int = Field(ge=1, le=MAX_WORKER_CONCURRENCY)
+    lightweight_page_mode: bool = False
+
+
+class GlobalBrowserBudgetUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    global_browser_worker_budget: int = Field(
+        ge=MIN_GLOBAL_BROWSER_WORKER_BUDGET,
+        le=MAX_GLOBAL_BROWSER_WORKER_BUDGET,
+    )
+
+
+class GlobalBrowserBudgetResponse(BaseModel):
+    global_browser_worker_budget: int = Field(
+        ge=MIN_GLOBAL_BROWSER_WORKER_BUDGET,
+        le=MAX_GLOBAL_BROWSER_WORKER_BUDGET,
+    )
+    active_browser_workers: int = Field(default=0, ge=0)
+    queued_browser_workers: int = Field(default=0, ge=0)
 
 
 class ScraperPacingSettingsListResponse(BaseModel):
     items: list[ScraperPacingSettingsResponse]
     active_detail_task_count: int = Field(ge=0)
+    global_browser_worker_budget: int = Field(
+        default=DEFAULT_GLOBAL_BROWSER_WORKER_BUDGET,
+        ge=MIN_GLOBAL_BROWSER_WORKER_BUDGET,
+        le=MAX_GLOBAL_BROWSER_WORKER_BUDGET,
+    )
+    active_browser_workers: int = Field(default=0, ge=0)
+    queued_browser_workers: int = Field(default=0, ge=0)

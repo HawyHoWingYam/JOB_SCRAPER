@@ -671,6 +671,17 @@ def build_crawl_task_detail_projection(
             if normalized.get("detail_concurrency") is not None
             else None
         ),
+        lightweight_page_mode=(
+            bool(normalized["lightweight_page_mode"])
+            if normalized.get("lightweight_page_mode") is not None
+            else (
+                bool(normalized["request_payload"]["lightweight_page_mode"])
+                if isinstance(normalized.get("request_payload"), Mapping)
+                and normalized["request_payload"].get("lightweight_page_mode")
+                is not None
+                else None
+            )
+        ),
         listing_recovery=_listing_recovery(
             crawl_job=crawl_job,
             normalized=normalized,

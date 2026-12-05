@@ -34,7 +34,7 @@ from scripts.migrate_db import (
 )
 from tests.db_test_helpers import bootstrap_database, ensure_schema_indexes
 
-HEAD_REVISION = "0008_worker_concurrency"
+HEAD_REVISION = "0009_browser_budget_and_lightweight_mode"
 
 RETIRED_UPGRADE_INDEX_NAMES = (
     "ix_enrichment_runs_terminal_completed",
@@ -81,7 +81,8 @@ def test_alembic_config_and_initial_revision_are_valid() -> None:
     assert initial is not None
     assert initial.revision == INITIAL_REVISION
     assert initial.down_revision is None
-    assert len(Base.metadata.tables) == 50
+    assert len(Base.metadata.tables) == 51
+    assert "browser_worker_slot_leases" in Base.metadata.tables
     assert "job_embeddings" not in Base.metadata.tables
     assert "event_outbox" not in Base.metadata.tables
     assert "canonical_employers" in Base.metadata.tables
