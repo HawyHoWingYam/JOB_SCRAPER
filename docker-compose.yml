@@ -98,6 +98,8 @@ services:
       context: ./backend
       dockerfile: Dockerfile.worker
     command: python /app/scripts/migrate_db.py
+    volumes:
+      - ./backend:/app
     environment:
       DATABASE_URL: postgresql://admin:${POSTGRES_PASSWORD:-dev_password}@postgres-db:5432/jobsdb
       APP_SECRET_KEY: ${APP_SECRET_KEY:-}
@@ -136,6 +138,8 @@ services:
       context: ./backend
       dockerfile: Dockerfile.worker
     command: python /app/scripts/serve_prefect_flows.py --deploy
+    volumes:
+      - ./backend:/app
     environment:
       <<: *shared-runtime-env
     depends_on:
