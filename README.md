@@ -20,7 +20,7 @@ A multi-region (**Hong Kong** & **Singapore**), multi-source job intelligence pl
 |-------|------------|
 | **Frontend** | React 19, TypeScript (strict), Vite, Tailwind CSS v4, `shadcn/ui` (Radix UI), TanStack Query, TanStack Router (hash history + legacy redirects), TanStack Table, TanStack Virtual, Recharts, OpenAPI codegen (`openapi-typescript` / `openapi-fetch`) |
 | **Backend** | Python 3.12, FastAPI, SQLAlchemy, Pydantic v2 |
-| **Database & Migrations** | PostgreSQL 15 (`pgvector/pgvector:pg15`), Alembic (`0001_initial` through `0008_worker_concurrency`) |
+| **Database & Migrations** | PostgreSQL 15 (`pgvector/pgvector:pg15`), Alembic (`0001_initial` through `0009_browser_budget_lightweight`) |
 | **Search** | Meilisearch `v1.13` (`127.0.0.1:7700`) — instant lexical, semantic, and hybrid search across Title, Company, and Description with faceted filtering and cross-source duplicate folding |
 | **AI Gateway** | LiteLLM + PydanticAI (Anthropic, Google Gemini, Zhipu, OpenAI-compatible custom providers) supporting interactive runs and **50%-cheaper Batch API** execution |
 | **Orchestration** | Prefect 3 (`prefect-server` Web UI at `http://127.0.0.1:4200`, `default` and `crawler` work pools) |
@@ -34,7 +34,7 @@ The SPA is organized into a Dual-Zone 5-Workspace workstation plus Settings:
   - **Jobs** (`#/jobs`): Sticky Meilisearch bar, collapsible left Facet Rail (`Country HK/SG`, `Source`, 2-level `Company Industry`, 1-click `Direct Employers Only`, `Fold Duplicate Sources`, `Skill`, `Company`, `Effective Currency` & `Normalized Monthly Salary`, `Saved/Recent Searches`), virtualized list, Master-Detail split preview with `J`/`K` keyboard stepping, `Hiring Contact Evidence` cards for promoted social posts, 1-click **Enrich This Job**, and `+ Add Job` / `Edit Job` slide-over drawer.
   - **Companies** (`#/companies`): Global **Canonical Employers** grouped across sources and HK/SG, unlocked search/filters during active AI runs, 1-click links into filtered `Jobs`, and inline operator overrides for 2-level `Company Industry` and `employer_kind` (`direct` | `agency`).
 - **System Ops**
-  - **Collection** (`#/collection`): Unified 4-tab control plane — `Automations` (schedules & one-off dispatch), `Crawl Runs` (live status, Prefect 3 Web UI run links, interactive local Host Helper multi-window verification browser recovery controls, collapsible `Technical Details`), `Keywords` (inline toggle/add/edit/delete + bulk CSV preview/confirm for OfferToday & LinkedIn), and `Pacing & Proxy` (separate per-source **Listing Pacing** and **Detail Pacing** cards, **Isolated Multi-Worker Concurrency** `1–10` per `ADR-0015`, 1-click **Polite Anti-Rate-Limit Pacing Preset**, & proxy policy status).
+  - **Collection** (`#/collection`): Unified 4-tab control plane — `Automations` (schedules, single-Source one-off dispatch, and **Multi-Source Launch** fan-out dialog with 1-click *Select All Backlogged Sources*, per-Source readiness preview, and concurrent dispatch), `Crawl Runs` (live status, Prefect 3 Web UI run links, frozen-plan indicators, interactive local Host Helper multi-window verification browser recovery controls, collapsible `Technical Details`), `Keywords` (inline toggle/add/edit/delete + bulk CSV preview/confirm for OfferToday & LinkedIn), and `Pacing & Proxy` (live **Global Browser Worker Budget** `1–16` cap per `ADR-0016`, separate per-source **Listing Pacing** and **Detail Pacing** cards, **Isolated Multi-Worker Concurrency** `1–10` per `ADR-0015`, headless-only **Lightweight Page Mode** toggle, 1-click **Balanced** & **Polite** presets, & proxy policy status).
   - **AI & Leads** (`#/ai-leads`): Unified Job AI Enrichment & Canonical Employer AI consoles (with interactive vs **50% Batch API** mode) plus the **LinkedIn Lead Inbox** (`Review`, `Match Employer`, `Promote to Jobs`, `Dismiss`, and opt-in auto-promote toggle).
 - **Footer**
   - **Settings** (`#/settings`): `LLM Providers`, `Proxy Policy`, `Search & Orchestration` (Meilisearch & Prefect 3 status), and `Lead Inbox Policy`.
@@ -58,7 +58,7 @@ docker compose --profile crawler up -d prefect-worker-crawler
 python3 backend/scripts/serve_prefect_flows.py    # Windows: py -3 backend\scripts\serve_prefect_flows.py
 ```
 
-Tip: Before running large multi-source sweeps, open **Collection -> Pacing & Proxy** (`#/collection?tab=pacing`) to configure independent **Listing Pacing**, **Detail Pacing**, and **Isolated Multi-Worker Concurrency (`1–10`)**, or click **Apply Polite Preset (All Sources)** to apply widened anti-rate-limit intervals, burst pauses, and conservative concurrency (`1`).
+Tip: Before running large multi-source sweeps, open **Collection -> Pacing & Proxy** (`#/collection?tab=pacing`) to set your **Global Browser Worker Budget (`1–16`, default `6`)**, independent **Listing Pacing** / **Detail Pacing**, **Isolated Multi-Worker Concurrency (`1–10`)**, and optional headless-only **Lightweight Page Mode**, or apply 1-click **Balanced Preset** (multi-worker throughput) / **Polite Preset** (conservative `1`-worker anti-rate-limit defaults). Then use **Collection -> Automations -> Multi-Source Launch** to preview and dispatch independent single-Source runs across multiple Sources simultaneously.
 
 ### Local Service Endpoints
 
@@ -74,7 +74,7 @@ Tip: Before running large multi-source sweeps, open **Collection -> Pacing & Pro
 
 ## Database Migrations & Search Indexing
 
-Schema upgrades are managed by **Alembic** (`backend/alembic/versions/0001` through `0008`). The `db-migrate` service runs `python /app/scripts/migrate_db.py` automatically on `docker compose up`.
+Schema upgrades are managed by **Alembic** (`backend/alembic/versions/0001` through `0009`). The `db-migrate` service runs `python /app/scripts/migrate_db.py` automatically on `docker compose up`.
 
 ```bash
 # Run migrations explicitly against the configured DATABASE_URL
@@ -155,10 +155,10 @@ docker compose run --rm backend-api python -m pytest -q tests
 | `POST /api/jobs/search`, `POST /api/jobs/search/facets`, `POST /api/jobs/search/export` | Meilisearch job search (lexical/semantic/hybrid), facets, and CSV export |
 | `POST /api/jobs/manual`, `PATCH /api/jobs/manual/{job_id}` | Manual Job intake & editing (`Idempotency-Key`) |
 | `GET /api/companies`, `GET /api/companies/industries`, `PATCH /api/companies/{id}/classification` | Canonical Employers directory, 2-level bilingual industry catalog, and inline overrides |
-| `GET /api/task-control-board`, `POST /api/automations`, `POST /api/dispatch-plans` | Scheduled automations and frozen one-off crawl dispatch plans |
+| `GET /api/task-control-board`, `POST /api/automations`, `POST /api/dispatch-plans`, `GET/POST /api/dispatch-plans/multi-source/{backlog-summary,preview,dispatch}` | Scheduled automations, frozen single-Source dispatch plans, and fan-out Multi-Source Launch |
 | `GET /api/crawl-jobs/tasks`, `POST /api/crawl-jobs/{id}/resume` | Crawl run history, Prefect 3 links, and manual-action recovery |
 | `GET /api/{offertoday,linkedin}-keyword-packs`, `POST/PATCH/DELETE .../entries` | Inline & bulk CSV keyword pack management |
-| `GET/PUT /api/settings/scraper-pacing`, `POST /api/settings/scraper-pacing[/<source>]/polite-preset`, `GET /api/settings/proxy-policy` | Per-source pacing, 1-click polite anti-rate-limit presets & proxy routing status |
+| `GET/PUT /api/settings/scraper-pacing`, `PUT /api/settings/scraper-pacing/browser-budget`, `POST /api/settings/scraper-pacing[/<source>]/{polite-preset,balanced-preset}`, `GET /api/settings/proxy-policy` | Global Browser Worker Budget, per-source pacing/concurrency/lightweight mode, 1-click Polite & Balanced presets & proxy routing status |
 | `POST /api/ai/runs`, `POST /api/companies/enrichment-runs` | Job & Canonical Employer AI enrichment (interactive & 50% Batch API) |
 | `GET /api/leads`, `POST /api/leads/{id}/promote`, `POST /api/leads/{id}/dismiss` | LinkedIn Hiring Posts Lead Inbox triage |
 | `GET/PUT /api/settings/ai`, `GET /api/capabilities` | LLM providers, auto-promote policy, and runtime health capabilities |

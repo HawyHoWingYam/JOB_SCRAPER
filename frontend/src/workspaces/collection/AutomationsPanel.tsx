@@ -6,6 +6,7 @@ import {
   CalendarClock,
   ChevronRight,
   Edit3,
+  Layers,
   Loader2,
   Pause,
   Play,
@@ -32,6 +33,7 @@ import {
   AutomationSheet,
   type AutomationSheetTarget,
 } from './AutomationSheet';
+import { MultiSourceLaunchDialog } from './MultiSourceLaunchDialog';
 import {
   ACTIVE_SOURCES,
   extractErrorInfo,
@@ -72,6 +74,8 @@ export function AutomationsPanel({ onInspectRun }: AutomationsPanelProps) {
     React.useState<ActiveSourceSite>('jobsdb');
   const [sheetTarget, setSheetTarget] =
     React.useState<AutomationSheetTarget | null>(null);
+  const [multiSourceLaunchOpen, setMultiSourceLaunchOpen] =
+    React.useState(false);
   const [archivedOpen, setArchivedOpen] = React.useState(false);
   const [deleteDialogRow, setDeleteDialogRow] =
     React.useState<AutomationRow | null>(null);
@@ -285,6 +289,14 @@ export function AutomationsPanel({ onInspectRun }: AutomationsPanelProps) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => setMultiSourceLaunchOpen(true)}
+          >
+            <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+            Multi-Source Launch
+          </Button>
           <Button
             variant="secondary"
             size="sm"
@@ -812,6 +824,13 @@ export function AutomationsPanel({ onInspectRun }: AutomationsPanelProps) {
         target={sheetTarget}
         onClose={() => setSheetTarget(null)}
         onDispatched={onInspectRun}
+      />
+
+      {/* Multi-Source Launch Dialog */}
+      <MultiSourceLaunchDialog
+        open={multiSourceLaunchOpen}
+        onOpenChange={setMultiSourceLaunchOpen}
+        onInspectRun={onInspectRun}
       />
 
       {/* Permanent Delete Confirmation Dialog */}

@@ -2817,6 +2817,17 @@
               }
             ]
           },
+          "lightweight_page_mode": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lightweight Page Mode"
+          },
           "listing_recovery": {
             "anyOf": [
               {
@@ -4602,6 +4613,49 @@
           "industries"
         ],
         "title": "FilterOptionsResponse",
+        "type": "object"
+      },
+      "GlobalBrowserBudgetResponse": {
+        "properties": {
+          "active_browser_workers": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Active Browser Workers",
+            "type": "integer"
+          },
+          "global_browser_worker_budget": {
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "title": "Global Browser Worker Budget",
+            "type": "integer"
+          },
+          "queued_browser_workers": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Queued Browser Workers",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "global_browser_worker_budget"
+        ],
+        "title": "GlobalBrowserBudgetResponse",
+        "type": "object"
+      },
+      "GlobalBrowserBudgetUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "global_browser_worker_budget": {
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "title": "Global Browser Worker Budget",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "global_browser_worker_budget"
+        ],
+        "title": "GlobalBrowserBudgetUpdate",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -8396,6 +8450,631 @@
         "title": "ManualSocialPostIngestRequest",
         "type": "object"
       },
+      "MultiSourceBacklogSummaryResponseV1": {
+        "additionalProperties": false,
+        "properties": {
+          "active_browser_workers": {
+            "minimum": 0.0,
+            "title": "Active Browser Workers",
+            "type": "integer"
+          },
+          "global_browser_worker_budget": {
+            "minimum": 1.0,
+            "title": "Global Browser Worker Budget",
+            "type": "integer"
+          },
+          "queued_browser_workers": {
+            "minimum": 0.0,
+            "title": "Queued Browser Workers",
+            "type": "integer"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/MultiSourceBacklogSummaryRowV1"
+            },
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "global_browser_worker_budget",
+          "active_browser_workers",
+          "queued_browser_workers",
+          "sources"
+        ],
+        "title": "MultiSourceBacklogSummaryResponseV1",
+        "type": "object"
+      },
+      "MultiSourceBacklogSummaryRowV1": {
+        "additionalProperties": false,
+        "properties": {
+          "active_detail_crawl_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Detail Crawl Job Id"
+          },
+          "active_run_count": {
+            "minimum": 0.0,
+            "title": "Active Run Count",
+            "type": "integer"
+          },
+          "default_crawl_mode": {
+            "enum": [
+              "headless",
+              "headed"
+            ],
+            "title": "Default Crawl Mode",
+            "type": "string"
+          },
+          "default_max_pages": {
+            "minimum": 1.0,
+            "title": "Default Max Pages",
+            "type": "integer"
+          },
+          "detail_concurrency": {
+            "minimum": 1.0,
+            "title": "Detail Concurrency",
+            "type": "integer"
+          },
+          "has_active_detail_conflict": {
+            "title": "Has Active Detail Conflict",
+            "type": "boolean"
+          },
+          "is_browser_backed": {
+            "title": "Is Browser Backed",
+            "type": "boolean"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "lightweight_page_mode": {
+            "title": "Lightweight Page Mode",
+            "type": "boolean"
+          },
+          "listing_concurrency": {
+            "minimum": 1.0,
+            "title": "Listing Concurrency",
+            "type": "integer"
+          },
+          "pending_detail_count": {
+            "minimum": 0.0,
+            "title": "Pending Detail Count",
+            "type": "integer"
+          },
+          "source_site": {
+            "enum": [
+              "jobsdb",
+              "ctgoodjobs",
+              "offertoday",
+              "jobstreet_sg",
+              "linkedin"
+            ],
+            "title": "Source Site",
+            "type": "string"
+          },
+          "supported_crawl_modes": {
+            "items": {
+              "enum": [
+                "headless",
+                "headed"
+              ],
+              "type": "string"
+            },
+            "title": "Supported Crawl Modes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "source_site",
+          "label",
+          "pending_detail_count",
+          "has_active_detail_conflict",
+          "active_run_count",
+          "default_crawl_mode",
+          "supported_crawl_modes",
+          "default_max_pages",
+          "listing_concurrency",
+          "detail_concurrency",
+          "lightweight_page_mode",
+          "is_browser_backed"
+        ],
+        "title": "MultiSourceBacklogSummaryRowV1",
+        "type": "object"
+      },
+      "MultiSourceLaunchDispatchItemV1": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmation_token": {
+            "minLength": 1,
+            "title": "Confirmation Token",
+            "type": "string"
+          },
+          "expected_plan_fingerprint": {
+            "minLength": 1,
+            "title": "Expected Plan Fingerprint",
+            "type": "string"
+          },
+          "plan_id": {
+            "format": "uuid",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "source_site": {
+            "enum": [
+              "jobsdb",
+              "ctgoodjobs",
+              "offertoday",
+              "jobstreet_sg",
+              "linkedin"
+            ],
+            "title": "Source Site",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_site",
+          "plan_id",
+          "confirmation_token",
+          "expected_plan_fingerprint"
+        ],
+        "title": "MultiSourceLaunchDispatchItemV1",
+        "type": "object"
+      },
+      "MultiSourceLaunchDispatchRequestV1": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MultiSourceLaunchDispatchItemV1"
+            },
+            "minItems": 1,
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "MultiSourceLaunchDispatchRequestV1",
+        "type": "object"
+      },
+      "MultiSourceLaunchDispatchResponseV1": {
+        "additionalProperties": false,
+        "properties": {
+          "dispatched_count": {
+            "minimum": 0.0,
+            "title": "Dispatched Count",
+            "type": "integer"
+          },
+          "failed_count": {
+            "minimum": 0.0,
+            "title": "Failed Count",
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/MultiSourceLaunchDispatchResultRowV1"
+            },
+            "title": "Results",
+            "type": "array"
+          },
+          "skipped_count": {
+            "minimum": 0.0,
+            "title": "Skipped Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dispatched_count",
+          "skipped_count",
+          "failed_count",
+          "results"
+        ],
+        "title": "MultiSourceLaunchDispatchResponseV1",
+        "type": "object"
+      },
+      "MultiSourceLaunchDispatchResultRowV1": {
+        "additionalProperties": false,
+        "properties": {
+          "crawl_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crawl Job Id"
+          },
+          "plan_id": {
+            "format": "uuid",
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "source_site": {
+            "enum": [
+              "jobsdb",
+              "ctgoodjobs",
+              "offertoday",
+              "jobstreet_sg",
+              "linkedin"
+            ],
+            "title": "Source Site",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "dispatched",
+              "skipped_conflict",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_site",
+          "plan_id",
+          "status"
+        ],
+        "title": "MultiSourceLaunchDispatchResultRowV1",
+        "type": "object"
+      },
+      "MultiSourceLaunchPreviewRequestV1": {
+        "additionalProperties": false,
+        "properties": {
+          "phase": {
+            "enum": [
+              "listing",
+              "detail",
+              "listing_and_detail"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/MultiSourceLaunchSourceSpecV1"
+            },
+            "minItems": 1,
+            "title": "Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "phase",
+          "sources"
+        ],
+        "title": "MultiSourceLaunchPreviewRequestV1",
+        "type": "object"
+      },
+      "MultiSourceLaunchPreviewResponseV1": {
+        "additionalProperties": false,
+        "properties": {
+          "active_browser_workers": {
+            "minimum": 0.0,
+            "title": "Active Browser Workers",
+            "type": "integer"
+          },
+          "global_browser_worker_budget": {
+            "minimum": 1.0,
+            "title": "Global Browser Worker Budget",
+            "type": "integer"
+          },
+          "phase": {
+            "enum": [
+              "listing",
+              "detail",
+              "listing_and_detail"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "queued_browser_workers": {
+            "minimum": 0.0,
+            "title": "Queued Browser Workers",
+            "type": "integer"
+          },
+          "ready_count": {
+            "minimum": 0.0,
+            "title": "Ready Count",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/MultiSourceLaunchPreviewRowV1"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "skipped_count": {
+            "minimum": 0.0,
+            "title": "Skipped Count",
+            "type": "integer"
+          },
+          "total_browser_slots_requested": {
+            "minimum": 0.0,
+            "title": "Total Browser Slots Requested",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "phase",
+          "global_browser_worker_budget",
+          "active_browser_workers",
+          "queued_browser_workers",
+          "total_browser_slots_requested",
+          "ready_count",
+          "skipped_count",
+          "rows"
+        ],
+        "title": "MultiSourceLaunchPreviewResponseV1",
+        "type": "object"
+      },
+      "MultiSourceLaunchPreviewRowV1": {
+        "additionalProperties": false,
+        "properties": {
+          "backlog_eligible_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Backlog Eligible Count",
+            "type": "integer"
+          },
+          "browser_slots_requested": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Browser Slots Requested",
+            "type": "integer"
+          },
+          "confirmation_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation Token"
+          },
+          "crawl_mode": {
+            "enum": [
+              "headless",
+              "headed"
+            ],
+            "title": "Crawl Mode",
+            "type": "string"
+          },
+          "crawl_phase": {
+            "enum": [
+              "listing",
+              "detail"
+            ],
+            "title": "Crawl Phase",
+            "type": "string"
+          },
+          "detail_concurrency": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Detail Concurrency",
+            "type": "integer"
+          },
+          "detail_run_cap": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail Run Cap"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "is_browser_backed": {
+            "default": true,
+            "title": "Is Browser Backed",
+            "type": "boolean"
+          },
+          "lightweight_page_mode": {
+            "default": false,
+            "title": "Lightweight Page Mode",
+            "type": "boolean"
+          },
+          "listing_concurrency": {
+            "default": 1,
+            "minimum": 1.0,
+            "title": "Listing Concurrency",
+            "type": "integer"
+          },
+          "max_pages": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Pages"
+          },
+          "plan_fingerprint": {
+            "anyOf": [
+              {
+                "pattern": "^[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Fingerprint"
+          },
+          "plan_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Plan Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "selected_target_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Selected Target Count",
+            "type": "integer"
+          },
+          "source_site": {
+            "enum": [
+              "jobsdb",
+              "ctgoodjobs",
+              "offertoday",
+              "jobstreet_sg",
+              "linkedin"
+            ],
+            "title": "Source Site",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "skipped_conflict",
+              "skipped_empty",
+              "skipped_error"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_site",
+          "status",
+          "crawl_phase",
+          "crawl_mode"
+        ],
+        "title": "MultiSourceLaunchPreviewRowV1",
+        "type": "object"
+      },
+      "MultiSourceLaunchSourceSpecV1": {
+        "additionalProperties": false,
+        "properties": {
+          "classification_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Classification Ids",
+            "type": "array"
+          },
+          "crawl_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "headless",
+                  "headed"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Crawl Mode"
+          },
+          "detail_run_cap": {
+            "anyOf": [
+              {
+                "maximum": 100000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail Run Cap"
+          },
+          "max_pages": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Pages"
+          },
+          "source_site": {
+            "enum": [
+              "jobsdb",
+              "ctgoodjobs",
+              "offertoday",
+              "jobstreet_sg",
+              "linkedin"
+            ],
+            "title": "Source Site",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_site"
+        ],
+        "title": "MultiSourceLaunchSourceSpecV1",
+        "type": "object"
+      },
       "NewCompanyChoiceSchema": {
         "additionalProperties": false,
         "properties": {
@@ -9599,9 +10278,22 @@
       },
       "ScraperPacingSettingsListResponse": {
         "properties": {
+          "active_browser_workers": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Active Browser Workers",
+            "type": "integer"
+          },
           "active_detail_task_count": {
             "minimum": 0.0,
             "title": "Active Detail Task Count",
+            "type": "integer"
+          },
+          "global_browser_worker_budget": {
+            "default": 6,
+            "maximum": 16.0,
+            "minimum": 1.0,
+            "title": "Global Browser Worker Budget",
             "type": "integer"
           },
           "items": {
@@ -9610,6 +10302,12 @@
             },
             "title": "Items",
             "type": "array"
+          },
+          "queued_browser_workers": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Queued Browser Workers",
+            "type": "integer"
           }
         },
         "required": [
@@ -9651,6 +10349,11 @@
             "minimum": 0.1,
             "title": "Interval Min Seconds",
             "type": "number"
+          },
+          "lightweight_page_mode": {
+            "default": false,
+            "title": "Lightweight Page Mode",
+            "type": "boolean"
           },
           "listing_burst_pause_seconds": {
             "maximum": 3600.0,
@@ -9742,6 +10445,17 @@
             "minimum": 0.1,
             "title": "Interval Min Seconds",
             "type": "number"
+          },
+          "lightweight_page_mode": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lightweight Page Mode"
           },
           "listing_burst_pause_seconds": {
             "anyOf": [
@@ -13082,6 +13796,109 @@
         ]
       }
     },
+    "/api/dispatch-plans/multi-source/backlog-summary": {
+      "get": {
+        "operationId": "get_multi_source_backlog_summary_api_dispatch_plans_multi_source_backlog_summary_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultiSourceBacklogSummaryResponseV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Multi Source Backlog Summary",
+        "tags": [
+          "crawl-control"
+        ]
+      }
+    },
+    "/api/dispatch-plans/multi-source/dispatch": {
+      "post": {
+        "operationId": "dispatch_multi_source_launch_api_dispatch_plans_multi_source_dispatch_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MultiSourceLaunchDispatchRequestV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultiSourceLaunchDispatchResponseV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Dispatch Multi Source Launch",
+        "tags": [
+          "crawl-control"
+        ]
+      }
+    },
+    "/api/dispatch-plans/multi-source/preview": {
+      "post": {
+        "operationId": "preview_multi_source_launch_api_dispatch_plans_multi_source_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MultiSourceLaunchPreviewRequestV1"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultiSourceLaunchPreviewResponseV1"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Multi Source Launch",
+        "tags": [
+          "crawl-control"
+        ]
+      }
+    },
     "/api/dispatch-plans/{plan_id}": {
       "get": {
         "operationId": "get_dispatch_plan_api_dispatch_plans__plan_id__get",
@@ -15828,6 +16645,68 @@
         ]
       }
     },
+    "/api/settings/scraper-pacing/balanced-preset": {
+      "post": {
+        "operationId": "apply_all_balanced_scraper_pacing_presets_api_settings_scraper_pacing_balanced_preset_post",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScraperPacingSettingsListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Apply All Balanced Scraper Pacing Presets",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/scraper-pacing/browser-budget": {
+      "put": {
+        "operationId": "update_global_browser_worker_budget_api_settings_scraper_pacing_browser_budget_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GlobalBrowserBudgetUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GlobalBrowserBudgetResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Global Browser Worker Budget",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
     "/api/settings/scraper-pacing/polite-preset": {
       "post": {
         "operationId": "apply_all_polite_scraper_pacing_presets_api_settings_scraper_pacing_polite_preset_post",
@@ -15896,6 +16775,48 @@
           }
         },
         "summary": "Update Scraper Pacing Settings",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/api/settings/scraper-pacing/{source_site}/balanced-preset": {
+      "post": {
+        "operationId": "apply_source_balanced_scraper_pacing_preset_api_settings_scraper_pacing__source_site__balanced_preset_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_site",
+            "required": true,
+            "schema": {
+              "title": "Source Site",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScraperPacingSettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Apply Source Balanced Scraper Pacing Preset",
         "tags": [
           "settings"
         ]

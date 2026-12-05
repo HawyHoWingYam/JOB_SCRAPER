@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Copy,
   ExternalLink,
+  Info,
   Loader2,
   Monitor,
   Play,
@@ -62,6 +63,12 @@ export interface CrawlRunsPanelProps {
 }
 
 const PAGE_SIZE = 15;
+const FROZEN_PLAN_ACTIVE_STATUSES = new Set([
+  'running',
+  'queued',
+  'dispatching',
+  'manual_action_required',
+]);
 
 function findActionEnabled(
   actions: readonly BoardAction[] | undefined,
@@ -235,6 +242,9 @@ export function CrawlRunsPanel({
     detail.detail_concurrency >= 1
       ? detail.detail_concurrency
       : null;
+  const lightweightPageMode = detail?.lightweight_page_mode === true;
+  const isFrozenPlanActiveRun =
+    FROZEN_PLAN_ACTIVE_STATUSES.has(effectiveStatus);
   const recoveryWorkerCount = Math.max(
     1,
     manualGuidance?.worker_count ?? detailConcurrency ?? 1,
@@ -674,10 +684,15 @@ export function CrawlRunsPanel({
                         {formatStatusLabel(effectiveCrawlMode)}
                       </Badge>
                     )}
-                    {detailConcurrency !== null && detailConcurrency > 1 && (
-                      <Badge variant="secondary">
-                        {detailConcurrency} Isolated Workers
-                      </Badge>
+                    {detailConcurrency !== null &&
+                      (detailConcurrency > 1 || isFrozenPlanActiveRun) && (
+                        <Badge variant="secondary">
+                          {detailConcurrency} Isolated{' '}
+                          {detailConcurrency === 1 ? 'Worker' : 'Workers'}
+                        </Badge>
+                      )}
+                    {lightweightPageMode && (
+                      <Badge variant="outline">Lightweight Page Mode</Badge>
                     )}
                   </div>
                   <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-muted">
@@ -721,6 +736,40 @@ export function CrawlRunsPanel({
                   </a>
                 )}
               </div>
+
+              {/* Frozen Dispatch Plan Hint for Active Runs */}
+              {isFrozenPlanActiveRun && (
+                <div
+                  aria-label="Frozen run settings notice"
+                  className="flex items-start gap-2 rounded-md border border-border-subtle bg-surface-0/75 px-3 py-2 text-xs text-ink-secondary"
+                >
+                  <Info
+                    className="mt-0.5 h-4 w-4 shrink-0 text-brand"
+                    aria-hidden="true"
+                  />
+                  <div className="flex flex-col gap-0.5">
+                    {(detailConcurrency !== null || lightweightPageMode) && (
+                      <div className="font-medium text-ink-primary">
+                        Frozen Dispatch Plan settings:
+                        {detailConcurrency !== null
+                          ? ` ${detailConcurrency} isolated worker${detailConcurrency === 1 ? '' : 's'}`
+                          : ''}
+                        {detailConcurrency !== null && lightweightPageMode
+                          ? ' · '
+                          : ''}
+                        {lightweightPageMode
+                          ? 'Lightweight Page Mode enabled'
+                          : ''}
+                      </div>
+                    )}
+                    <span>
+                      Per-source concurrency and Lightweight Page Mode are
+                      frozen on active runs; changes apply to newly launched
+                      runs. Global Browser Worker Budget updates apply live.
+                    </span>
+                  </div>
+                </div>
+              )}
 
               {/* Operator Actions */}
               <div className="flex flex-wrap items-center gap-2">
@@ -1355,6 +1404,14 @@ export function CrawlRunsPanel({
                       <dd className="text-ink-primary">
                         {detailConcurrency} isolated worker
                         {detailConcurrency === 1 ? '' : 's'}
+                      </dd>
+                    </div>
+                  )}
+                  {typeof detail?.lightweight_page_mode === 'boolean' && (
+                    <div>
+                      <dt className="text-ink-muted">Lightweight Page Mode</dt>
+                      <dd className="text-ink-primary">
+                        {detail.lightweight_page_mode ? 'Enabled' : 'Disabled'}
                       </dd>
                     </div>
                   )}

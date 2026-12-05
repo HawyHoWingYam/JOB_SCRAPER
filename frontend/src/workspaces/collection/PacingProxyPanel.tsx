@@ -3,6 +3,7 @@ import {
   AlertCircle,
   AlertTriangle,
   CheckCircle2,
+  Cpu,
   Gauge,
   Loader2,
   RefreshCw,
@@ -10,30 +11,45 @@ import {
   Save,
   Shield,
   ShieldCheck,
+  Zap,
 } from 'lucide-react';
-import { Badge, Button, Input, TechnicalDetails } from '@/components/ui';
+import {
+  Badge,
+  Button,
+  Input,
+  Switch,
+  TechnicalDetails,
+} from '@/components/ui';
 import {
   ACTIVE_SOURCES,
+  BALANCED_PACING_PRESETS,
   DEFAULT_ALLOWED_PROXY_MODES,
+  DEFAULT_GLOBAL_BROWSER_WORKER_BUDGET,
   DEFAULT_PACING_VALUES,
   HIGH_CONCURRENCY_WARNING_THRESHOLD,
+  MAX_GLOBAL_BROWSER_WORKER_BUDGET,
   MAX_WORKER_CONCURRENCY,
+  MIN_GLOBAL_BROWSER_WORKER_BUDGET,
   POLITE_PACING_PRESETS,
   extractErrorInfo,
   formatListingPacingPresetSummary,
   formatPacingPresetSummary,
   formatProxyModeLabel,
   getProxyModeBadgeVariant,
+  isBrowserBackedSource,
   type ActiveSourceSite,
   type ProxySourcePolicy,
   type ScraperPacingSettingsUpdate,
 } from './types';
 import {
+  useApplyAllBalancedPacingMutation,
   useApplyAllPolitePacingMutation,
+  useApplySourceBalancedPacingMutation,
   useApplySourcePolitePacingMutation,
   useProxyPolicyQuery,
   useResetScraperPacingMutation,
   useScraperPacingQuery,
+  useUpdateGlobalBrowserBudgetMutation,
   useUpdateScraperPacingMutation,
 } from './useCollectionQueries';
 
@@ -48,7 +64,10 @@ interface PacingDraft {
   listing_burst_pause_seconds: string;
   listing_concurrency: string;
   detail_concurrency: string;
+  lightweight_page_mode: boolean;
 }
+
+type PacingStringField = Exclude<keyof PacingDraft, 'lightweight_page_mode'>;
 
 function toDraft(values: ScraperPacingSettingsUpdate): PacingDraft {
   return {
@@ -77,6 +96,10 @@ function toDraft(values: ScraperPacingSettingsUpdate): PacingDraft {
     detail_concurrency: String(
       values.detail_concurrency ?? DEFAULT_PACING_VALUES.detail_concurrency,
     ),
+    lightweight_page_mode: Boolean(
+      values.lightweight_page_mode ??
+        DEFAULT_PACING_VALUES.lightweight_page_mode,
+    ),
   };
 }
 
@@ -95,11 +118,21 @@ export function PacingProxyPanel() {
   const proxyPolicyQuery = useProxyPolicyQuery();
   const updatePacingMutation = useUpdateScraperPacingMutation();
   const resetPacingMutation = useResetScraperPacingMutation();
+  const updateBrowserBudgetMutation = useUpdateGlobalBrowserBudgetMutation();
   const applyAllPoliteMutation = useApplyAllPolitePacingMutation();
   const applySourcePoliteMutation = useApplySourcePolitePacingMutation();
+  const applyAllBalancedMutation = useApplyAllBalancedPacingMutation();
+  const applySourceBalancedMutation = useApplySourceBalancedPacingMutation();
 
   const [drafts, setDrafts] =
     React.useState<Record<ActiveSourceSite, PacingDraft>>(buildInitialDrafts);
+  const [browserBudgetDraft, setBrowserBudgetDraft] = React.useState<string>(
+    String(DEFAULT_GLOBAL_BROWSER_WORKER_BUDGET),
+  );
+  const [budgetFeedback, setBudgetFeedback] = React.useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
   const [sectionFeedback, setSectionFeedback] = React.useState<{
     kind: 'success' | 'error';
     text: string;
@@ -108,9 +141,14 @@ export function PacingProxyPanel() {
     Partial<Record<ActiveSourceSite, { kind: 'success' | 'error'; text: string }>>
   >({});
 
-  // Sync loaded pacing settings into editable per-source drafts
+  // Sync loaded pacing settings and global browser budget into editable drafts
   React.useEffect(() => {
-    const items = pacingQuery.data?.items;
+    const data = pacingQuery.data;
+    if (!data) return;
+    if (typeof data.global_browser_worker_budget === 'number') {
+      setBrowserBudgetDraft(String(data.global_browser_worker_budget));
+    }
+    const items = data.items;
     if (!items) return;
     setDrafts((prev) => {
       const next = { ...prev };
@@ -126,7 +164,7 @@ export function PacingProxyPanel() {
 
   const updateField = (
     sourceSite: ActiveSourceSite,
-    field: keyof PacingDraft,
+    field: PacingStringField,
     value: string,
   ) => {
     setDrafts((prev) => ({
@@ -142,6 +180,59 @@ export function PacingProxyPanel() {
       delete copy[sourceSite];
       return copy;
     });
+  };
+
+  const updateLightweightMode = (
+    sourceSite: ActiveSourceSite,
+    enabled: boolean,
+  ) => {
+    setDrafts((prev) => ({
+      ...prev,
+      [sourceSite]: {
+        ...prev[sourceSite],
+        lightweight_page_mode: enabled,
+      },
+    }));
+    setSourceFeedback((prev) => {
+      if (!prev[sourceSite]) return prev;
+      const copy = { ...prev };
+      delete copy[sourceSite];
+      return copy;
+    });
+  };
+
+  const handleSaveBrowserBudget = async () => {
+    setBudgetFeedback(null);
+    const trimmed = browserBudgetDraft.trim();
+    const parsed = Number(trimmed);
+    if (
+      !trimmed ||
+      !Number.isSafeInteger(parsed) ||
+      parsed < MIN_GLOBAL_BROWSER_WORKER_BUDGET ||
+      parsed > MAX_GLOBAL_BROWSER_WORKER_BUDGET
+    ) {
+      setBudgetFeedback({
+        kind: 'error',
+        text: `Global Browser Worker Budget must be a whole number between ${MIN_GLOBAL_BROWSER_WORKER_BUDGET} and ${MAX_GLOBAL_BROWSER_WORKER_BUDGET}.`,
+      });
+      return;
+    }
+
+    try {
+      const saved = await updateBrowserBudgetMutation.mutateAsync({
+        global_browser_worker_budget: parsed,
+      });
+      setBrowserBudgetDraft(String(saved.global_browser_worker_budget));
+      setBudgetFeedback({
+        kind: 'success',
+        text: `Global Browser Worker Budget saved (${saved.global_browser_worker_budget} max concurrent browser workers).`,
+      });
+    } catch (error) {
+      setBudgetFeedback({
+        kind: 'error',
+        text: extractErrorInfo(error).message,
+      });
+    }
   };
 
   const handleSavePacing = async (sourceSite: ActiveSourceSite) => {
@@ -343,6 +434,9 @@ export function PacingProxyPanel() {
           listing_burst_pause_seconds: listingBurstPause,
           listing_concurrency: listingConcurrency,
           detail_concurrency: detailConcurrency,
+          lightweight_page_mode: isBrowserBackedSource(sourceSite)
+            ? draft.lightweight_page_mode
+            : false,
         },
       });
       setDrafts((prev) => ({ ...prev, [sourceSite]: toDraft(saved) }));
@@ -422,6 +516,55 @@ export function PacingProxyPanel() {
     }
   };
 
+  const handleApplyAllBalancedPreset = async () => {
+    setSectionFeedback(null);
+    setSourceFeedback({});
+    try {
+      const result = await applyAllBalancedMutation.mutateAsync();
+      setDrafts((prev) => {
+        const next = { ...prev };
+        for (const item of result.items ?? []) {
+          const key = item.source_site.trim().toLowerCase() as ActiveSourceSite;
+          if (key in next) {
+            next[key] = toDraft(item);
+          }
+        }
+        return next;
+      });
+      setSectionFeedback({
+        kind: 'success',
+        text: 'Balanced throughput preset applied.',
+      });
+    } catch (error) {
+      setSectionFeedback({
+        kind: 'error',
+        text: extractErrorInfo(error).message,
+      });
+    }
+  };
+
+  const handleApplySourceBalancedPreset = async (
+    sourceSite: ActiveSourceSite,
+  ) => {
+    setSectionFeedback(null);
+    try {
+      const updated = await applySourceBalancedMutation.mutateAsync(sourceSite);
+      setDrafts((prev) => ({ ...prev, [sourceSite]: toDraft(updated) }));
+      setSourceFeedback((prev) => ({
+        ...prev,
+        [sourceSite]: {
+          kind: 'success',
+          text: 'Balanced throughput preset applied.',
+        },
+      }));
+    } catch (error) {
+      setSourceFeedback((prev) => ({
+        ...prev,
+        [sourceSite]: { kind: 'error', text: extractErrorInfo(error).message },
+      }));
+    }
+  };
+
   const pacingError = pacingQuery.error
     ? extractErrorInfo(pacingQuery.error)
     : null;
@@ -430,6 +573,11 @@ export function PacingProxyPanel() {
     : null;
 
   const activeDetailTasks = pacingQuery.data?.active_detail_task_count ?? 0;
+  const currentBrowserBudget =
+    pacingQuery.data?.global_browser_worker_budget ??
+    DEFAULT_GLOBAL_BROWSER_WORKER_BUDGET;
+  const activeBrowserWorkers = pacingQuery.data?.active_browser_workers ?? 0;
+  const queuedBrowserWorkers = pacingQuery.data?.queued_browser_workers ?? 0;
   const proxyPolicy = proxyPolicyQuery.data ?? null;
 
   return (
@@ -453,10 +601,34 @@ export function PacingProxyPanel() {
             <Button
               size="sm"
               variant="secondary"
-              title="Apply widened anti-rate-limit request intervals and burst pauses across all 5 active sources (JobsDB 4-8s, JobStreet SG 4-8s, CTgoodjobs 3.5-7s, LinkedIn 5-10s, OfferToday 2.5-5s)"
+              title="Apply balanced throughput pacing and recommended Isolated Crawl Worker concurrency across all 5 active Sources (JobsDB/JobStreet SG 2-4s conc=3, CTgoodjobs/OfferToday 2-4s conc=2, LinkedIn Jobs 3-6s conc=4)"
+              onClick={() => void handleApplyAllBalancedPreset()}
+              disabled={
+                applyAllBalancedMutation.isPending ||
+                applyAllPoliteMutation.isPending ||
+                (pacingQuery.isLoading && !pacingQuery.data)
+              }
+            >
+              {applyAllBalancedMutation.isPending ? (
+                <Loader2
+                  className="h-3.5 w-3.5 animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              {applyAllBalancedMutation.isPending
+                ? 'Applying…'
+                : 'Apply Balanced Preset (All Sources)'}
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              title="Apply widened anti-rate-limit request intervals and burst pauses across all 5 active Sources (JobsDB 4-8s, JobStreet SG 4-8s, CTgoodjobs 3.5-7s, LinkedIn 5-10s, OfferToday 2.5-5s)"
               onClick={() => void handleApplyAllPolitePreset()}
               disabled={
                 applyAllPoliteMutation.isPending ||
+                applyAllBalancedMutation.isPending ||
                 (pacingQuery.isLoading && !pacingQuery.data)
               }
             >
@@ -489,13 +661,103 @@ export function PacingProxyPanel() {
 
         <p className="text-xs text-ink-secondary">
           Configure Listing Pacing (search/category pages), Detail Pacing (job
-          detail pages), and Isolated Crawl Workers (1–{MAX_WORKER_CONCURRENCY},
-          zero shared browser/cookie state) independently per source. Reset and
-          Polite Preset restore concurrency to 1.
+          detail pages), Lightweight Page Mode, and Isolated Crawl Workers (1–
+          {MAX_WORKER_CONCURRENCY}, zero shared browser/cookie state)
+          independently per Source. Balanced Preset tunes throughput concurrency
+          per Source; Reset and Polite Preset restore concurrency to 1 and turn
+          Lightweight Page Mode off.
           {activeDetailTasks > 0
-            ? ' Saved pacing and concurrency updates apply to newly dispatched runs; active detail runs finish with their prepared settings.'
+            ? ' Saved pacing, concurrency, and Lightweight Page Mode updates apply to newly dispatched runs; active detail runs finish with their prepared settings.'
             : ''}
         </p>
+
+        {/* Global Browser Worker Budget Card */}
+        <div
+          aria-label="Global Browser Worker Budget settings"
+          className="flex flex-col gap-3 rounded-lg border border-border-subtle bg-surface-1 p-4"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <Cpu className="h-4 w-4 text-brand" aria-hidden="true" />
+              <h3 className="text-sm font-semibold text-ink-primary">
+                Global Browser Worker Budget
+              </h3>
+              <Badge variant="default">
+                Active: {activeBrowserWorkers} / {currentBrowserBudget}
+              </Badge>
+              <Badge
+                variant={queuedBrowserWorkers > 0 ? 'warning' : 'secondary'}
+              >
+                Queued: {queuedBrowserWorkers}
+              </Badge>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-2 text-xs font-medium text-ink-secondary">
+                <span>
+                  Max Browser Workers ({MIN_GLOBAL_BROWSER_WORKER_BUDGET}–
+                  {MAX_GLOBAL_BROWSER_WORKER_BUDGET})
+                </span>
+                <Input
+                  type="number"
+                  step={1}
+                  min={MIN_GLOBAL_BROWSER_WORKER_BUDGET}
+                  max={MAX_GLOBAL_BROWSER_WORKER_BUDGET}
+                  aria-label="Global Browser Worker Budget"
+                  value={browserBudgetDraft}
+                  onChange={(e) => {
+                    setBrowserBudgetDraft(e.target.value);
+                    setBudgetFeedback(null);
+                  }}
+                  className="h-8 w-20 text-xs"
+                />
+              </label>
+              <Button
+                size="sm"
+                variant="primary"
+                aria-label="Save Global Browser Worker Budget"
+                disabled={updateBrowserBudgetMutation.isPending}
+                onClick={() => void handleSaveBrowserBudget()}
+              >
+                {updateBrowserBudgetMutation.isPending ? (
+                  <Loader2
+                    className="h-3.5 w-3.5 animate-spin"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {updateBrowserBudgetMutation.isPending
+                  ? 'Saving…'
+                  : 'Save Budget'}
+              </Button>
+            </div>
+          </div>
+
+          <p className="text-xs text-ink-secondary">
+            Hard cross-Source ceiling on concurrent browser-backed Isolated
+            Crawl Workers. Budget updates apply immediately to active and queued
+            browser workers, while HTTP-only LinkedIn Jobs bypasses browser
+            slots.
+          </p>
+
+          {budgetFeedback && (
+            <div
+              role={budgetFeedback.kind === 'error' ? 'alert' : 'status'}
+              className={`flex items-center gap-1.5 text-xs ${
+                budgetFeedback.kind === 'error'
+                  ? 'text-status-danger'
+                  : 'text-status-success'
+              }`}
+            >
+              {budgetFeedback.kind === 'error' ? (
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>{budgetFeedback.text}</span>
+            </div>
+          )}
+        </div>
 
         {sectionFeedback && (
           <div
@@ -553,10 +815,15 @@ export function PacingProxyPanel() {
             {ACTIVE_SOURCES.map((source) => {
               const draft = drafts[source.value];
               const feedback = sourceFeedback[source.value];
+              const browserBacked = isBrowserBackedSource(source.value);
               const politePreset = POLITE_PACING_PRESETS[source.value];
               const politeSummary = formatPacingPresetSummary(politePreset);
               const politeListingSummary =
                 formatListingPacingPresetSummary(politePreset);
+              const balancedPreset = BALANCED_PACING_PRESETS[source.value];
+              const balancedSummary = formatPacingPresetSummary(balancedPreset);
+              const balancedListingSummary =
+                formatListingPacingPresetSummary(balancedPreset);
               const isSaving =
                 updatePacingMutation.isPending &&
                 updatePacingMutation.variables?.sourceSite === source.value;
@@ -567,7 +834,15 @@ export function PacingProxyPanel() {
                 applyAllPoliteMutation.isPending ||
                 (applySourcePoliteMutation.isPending &&
                   applySourcePoliteMutation.variables === source.value);
-              const isCardBusy = isSaving || isResetting || isApplyingPolite;
+              const isApplyingBalanced =
+                applyAllBalancedMutation.isPending ||
+                (applySourceBalancedMutation.isPending &&
+                  applySourceBalancedMutation.variables === source.value);
+              const isCardBusy =
+                isSaving ||
+                isResetting ||
+                isApplyingPolite ||
+                isApplyingBalanced;
               const parsedListingWorkers = Number(draft.listing_concurrency);
               const parsedDetailWorkers = Number(draft.detail_concurrency);
               const maxDraftWorkers = Math.max(
@@ -821,6 +1096,36 @@ export function PacingProxyPanel() {
                     </div>
                   </div>
 
+                  {/* Lightweight Page Mode */}
+                  {browserBacked ? (
+                    <div className="flex flex-col gap-1.5 rounded-md border border-border-subtle/70 bg-surface-2/40 p-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-primary">
+                          Lightweight Page Mode
+                        </span>
+                        <Switch
+                          aria-label={`${source.label} Lightweight Page Mode`}
+                          checked={draft.lightweight_page_mode}
+                          onCheckedChange={(checked) =>
+                            updateLightweightMode(source.value, checked)
+                          }
+                        />
+                      </div>
+                      <p className="text-[11px] text-ink-muted">
+                        Blocks image, media, and font subresources only in
+                        headless fresh-profile mode; automatically bypassed in
+                        headed and Reuse Open Browser recovery modes.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2 rounded-md border border-border-subtle/60 bg-surface-2/25 px-2.5 py-2 text-[11px] text-ink-muted">
+                      <span className="font-medium text-ink-secondary">
+                        Lightweight Page Mode
+                      </span>
+                      <span>HTTP-only (N/A)</span>
+                    </div>
+                  )}
+
                   {showHighConcurrencyWarning && (
                     <div
                       aria-label={`${source.label} high concurrency warning`}
@@ -859,6 +1164,18 @@ export function PacingProxyPanel() {
 
                   <div className="flex flex-col gap-0.5 text-[11px] text-ink-muted">
                     <div>
+                      Balanced listing:{' '}
+                      <span className="font-mono">
+                        {balancedListingSummary} ({balancedPreset.listing_concurrency}w)
+                      </span>
+                    </div>
+                    <div>
+                      Balanced detail:{' '}
+                      <span className="font-mono">
+                        {balancedSummary} ({balancedPreset.detail_concurrency}w)
+                      </span>
+                    </div>
+                    <div>
                       Polite listing:{' '}
                       <span className="font-mono">{politeListingSummary}</span>
                     </div>
@@ -869,6 +1186,19 @@ export function PacingProxyPanel() {
                   </div>
 
                   <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-1">
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      aria-label={`Balanced Preset for ${source.label}`}
+                      title={`Apply balanced preset (Listing ${balancedListingSummary} · ${balancedPreset.listing_concurrency}w · Detail ${balancedSummary} · ${balancedPreset.detail_concurrency}w)`}
+                      disabled={isCardBusy}
+                      onClick={() =>
+                        void handleApplySourceBalancedPreset(source.value)
+                      }
+                    >
+                      <Zap className="h-3.5 w-3.5" aria-hidden="true" />
+                      Balanced Preset
+                    </Button>
                     <Button
                       size="sm"
                       variant="secondary"

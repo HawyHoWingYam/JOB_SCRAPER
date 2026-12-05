@@ -75,6 +75,13 @@ export const ACTIVE_SOURCES: readonly SourceMetadata[] = [
 export const KEYWORD_ENABLED_LIMIT = 150;
 export const MAX_WORKER_CONCURRENCY = 10;
 export const HIGH_CONCURRENCY_WARNING_THRESHOLD = 4;
+export const MIN_GLOBAL_BROWSER_WORKER_BUDGET = 1;
+export const MAX_GLOBAL_BROWSER_WORKER_BUDGET = 16;
+export const DEFAULT_GLOBAL_BROWSER_WORKER_BUDGET = 6;
+
+export function isBrowserBackedSource(source: ActiveSourceSite): boolean {
+  return source !== 'linkedin';
+}
 
 export const DEFAULT_PACING_VALUES: ScraperPacingValues = {
   interval_min_seconds: 1,
@@ -87,6 +94,7 @@ export const DEFAULT_PACING_VALUES: ScraperPacingValues = {
   listing_burst_pause_seconds: 30,
   listing_concurrency: 1,
   detail_concurrency: 1,
+  lightweight_page_mode: false,
 };
 
 export const POLITE_PACING_PRESETS: Record<
@@ -104,6 +112,7 @@ export const POLITE_PACING_PRESETS: Record<
     listing_burst_pause_seconds: 60,
     listing_concurrency: 1,
     detail_concurrency: 1,
+    lightweight_page_mode: false,
   },
   jobstreet_sg: {
     interval_min_seconds: 4,
@@ -116,6 +125,7 @@ export const POLITE_PACING_PRESETS: Record<
     listing_burst_pause_seconds: 60,
     listing_concurrency: 1,
     detail_concurrency: 1,
+    lightweight_page_mode: false,
   },
   ctgoodjobs: {
     interval_min_seconds: 3.5,
@@ -128,6 +138,7 @@ export const POLITE_PACING_PRESETS: Record<
     listing_burst_pause_seconds: 60,
     listing_concurrency: 1,
     detail_concurrency: 1,
+    lightweight_page_mode: false,
   },
   linkedin: {
     interval_min_seconds: 5,
@@ -140,6 +151,7 @@ export const POLITE_PACING_PRESETS: Record<
     listing_burst_pause_seconds: 90,
     listing_concurrency: 1,
     detail_concurrency: 1,
+    lightweight_page_mode: false,
   },
   offertoday: {
     interval_min_seconds: 2.5,
@@ -152,6 +164,78 @@ export const POLITE_PACING_PRESETS: Record<
     listing_burst_pause_seconds: 45,
     listing_concurrency: 1,
     detail_concurrency: 1,
+    lightweight_page_mode: false,
+  },
+};
+
+export const BALANCED_PACING_PRESETS: Record<
+  ActiveSourceSite,
+  ScraperPacingValues
+> = {
+  jobsdb: {
+    interval_min_seconds: 2,
+    interval_max_seconds: 4,
+    burst_size: 25,
+    burst_pause_seconds: 20,
+    listing_interval_min_seconds: 12,
+    listing_interval_max_seconds: 20,
+    listing_burst_size: 6,
+    listing_burst_pause_seconds: 45,
+    listing_concurrency: 2,
+    detail_concurrency: 3,
+    lightweight_page_mode: false,
+  },
+  jobstreet_sg: {
+    interval_min_seconds: 2,
+    interval_max_seconds: 4,
+    burst_size: 25,
+    burst_pause_seconds: 20,
+    listing_interval_min_seconds: 12,
+    listing_interval_max_seconds: 20,
+    listing_burst_size: 6,
+    listing_burst_pause_seconds: 45,
+    listing_concurrency: 2,
+    detail_concurrency: 3,
+    lightweight_page_mode: false,
+  },
+  ctgoodjobs: {
+    interval_min_seconds: 2,
+    interval_max_seconds: 4,
+    burst_size: 20,
+    burst_pause_seconds: 30,
+    listing_interval_min_seconds: 3,
+    listing_interval_max_seconds: 6,
+    listing_burst_size: 12,
+    listing_burst_pause_seconds: 45,
+    listing_concurrency: 2,
+    detail_concurrency: 2,
+    lightweight_page_mode: false,
+  },
+  offertoday: {
+    interval_min_seconds: 2,
+    interval_max_seconds: 4,
+    burst_size: 20,
+    burst_pause_seconds: 30,
+    listing_interval_min_seconds: 2.5,
+    listing_interval_max_seconds: 5,
+    listing_burst_size: 15,
+    listing_burst_pause_seconds: 45,
+    listing_concurrency: 1,
+    detail_concurrency: 2,
+    lightweight_page_mode: false,
+  },
+  linkedin: {
+    interval_min_seconds: 3,
+    interval_max_seconds: 6,
+    burst_size: 12,
+    burst_pause_seconds: 45,
+    listing_interval_min_seconds: 4,
+    listing_interval_max_seconds: 8,
+    listing_burst_size: 8,
+    listing_burst_pause_seconds: 60,
+    listing_concurrency: 2,
+    detail_concurrency: 4,
+    lightweight_page_mode: false,
   },
 };
 
@@ -217,6 +301,26 @@ export type DispatchPlanPreparation =
   components['schemas']['DispatchPlanPreparationV1'];
 export type DispatchPlanDispatchResponse =
   components['schemas']['DispatchPlanDispatchResponseV1'];
+export type MultiSourceBacklogSummaryResponseV1 =
+  components['schemas']['MultiSourceBacklogSummaryResponseV1'];
+export type MultiSourceBacklogSummaryRowV1 =
+  components['schemas']['MultiSourceBacklogSummaryRowV1'];
+export type MultiSourceLaunchPreviewRequestV1 =
+  components['schemas']['MultiSourceLaunchPreviewRequestV1'];
+export type MultiSourceLaunchPreviewResponseV1 =
+  components['schemas']['MultiSourceLaunchPreviewResponseV1'];
+export type MultiSourceLaunchPreviewRowV1 =
+  components['schemas']['MultiSourceLaunchPreviewRowV1'];
+export type MultiSourceLaunchSourceSpecV1 =
+  components['schemas']['MultiSourceLaunchSourceSpecV1'];
+export type MultiSourceLaunchDispatchRequestV1 =
+  components['schemas']['MultiSourceLaunchDispatchRequestV1'];
+export type MultiSourceLaunchDispatchItemV1 =
+  components['schemas']['MultiSourceLaunchDispatchItemV1'];
+export type MultiSourceLaunchDispatchResponseV1 =
+  components['schemas']['MultiSourceLaunchDispatchResponseV1'];
+export type MultiSourceLaunchDispatchResultRowV1 =
+  components['schemas']['MultiSourceLaunchDispatchResultRowV1'];
 
 export type CrawlTaskListResponse =
   components['schemas']['CrawlTaskListResponse'];
@@ -299,6 +403,10 @@ export type ScraperPacingSettingsListResponse =
   components['schemas']['ScraperPacingSettingsListResponse'];
 export type ScraperPacingSettingsUpdate =
   components['schemas']['ScraperPacingSettingsUpdate'];
+export type GlobalBrowserWorkerBudgetResponse =
+  components['schemas']['GlobalBrowserBudgetResponse'];
+export type GlobalBrowserWorkerBudgetUpdate =
+  components['schemas']['GlobalBrowserBudgetUpdate'];
 
 export interface ProxySourcePolicy {
   source_site?: string;
@@ -581,6 +689,7 @@ export function getStatusBadgeVariant(
     normalized === 'completed' ||
     normalized === 'active' ||
     normalized === 'ready' ||
+    normalized === 'dispatched' ||
     normalized === 'all_clear'
   ) {
     return 'success';
