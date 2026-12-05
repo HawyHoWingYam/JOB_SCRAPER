@@ -757,6 +757,10 @@ def test_review_fixes_capabilities_enrichment_multi_source_caps_and_backlog_snap
     )
     assert scoped_res["jobs_created"] == 1
     assert scoped_res["detail_hydrated_count"] == 1
+    assert scoped_res["detail_run_completed"] == 1
+    assert scoped_res["detail_snapshot_target_count"] == 1
+    assert scoped_res["detail_snapshot_fetched_count"] == 1
+    assert scoped_res["detail_snapshot_remaining_count"] == 0
 
     db = stage9_session_factory()
     try:

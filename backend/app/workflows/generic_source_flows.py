@@ -1165,6 +1165,76 @@ async def generic_source_crawl_flow(
         if sync_buffer is not None:
             sync_buffer.flush()
 
+    settled_completed = jobs_created + jobs_updated + jobs_skipped
+    detail_snapshot_metrics: dict[str, Any] = {
+        "detail_run_completed": settled_completed,
+        "detail_run_failed": jobs_failed,
+        "detail_run_manual_action_required": 1 if coordinator.first_manual_action is not None else 0,
+        "detail_target_rows": len(backlog_items),
+    }
+    if detail_runtime_plan is not None:
+        plan_targets = list(getattr(detail_runtime_plan, "targets", ()) or ())
+        target_count = len(plan_targets)
+        primary_ids: list[UUID] = []
+        for target in plan_targets:
+            t_lids = getattr(target, "listing_ids", None)
+            if t_lids:
+                primary_ids.append(t_lids[0])
+            else:
+                lid = getattr(target, "listing_id", None)
+                if lid is not None:
+                    primary_ids.append(lid)
+        snap_completed = 0
+        snap_failed = 0
+        snap_manual = 0
+        snap_unavailable = 0
+        if primary_ids:
+            db_snap = resolved_factory()
+            try:
+                rows_by_id = {
+                    row.id: row
+                    for row in db_snap.query(CrawlJobListing)
+                    .filter(CrawlJobListing.id.in_(primary_ids))
+                    .all()
+                }
+                for pid in primary_ids:
+                    row = rows_by_id.get(pid)
+                    st = str(getattr(row, "detail_status", "") or "").strip().lower()
+                    if st == "completed":
+                        snap_completed += 1
+                    elif st == "failed":
+                        snap_failed += 1
+                    elif st == "manual_action_required":
+                        snap_manual += 1
+                    elif st == "terminal_unavailable":
+                        snap_unavailable += 1
+            finally:
+                db_snap.close()
+        snap_remaining = max(
+            target_count - snap_completed - snap_failed - snap_unavailable,
+            0,
+        )
+        cutoff_at = getattr(detail_runtime_plan, "snapshot_cutoff_at", None)
+        run_cap = int(
+            getattr(detail_runtime_plan, "complete_run_cap", None) or target_count
+        )
+        detail_snapshot_metrics.update(
+            {
+                "detail_target_rows": target_count,
+                "detail_snapshot_target_count": target_count,
+                "detail_snapshot_fetched_count": snap_completed,
+                "detail_snapshot_failed_count": snap_failed,
+                "detail_snapshot_manual_action_count": snap_manual,
+                "detail_snapshot_unavailable_count": snap_unavailable,
+                "detail_snapshot_remaining_count": snap_remaining,
+                "detail_run_cap": run_cap,
+            }
+        )
+        if cutoff_at is not None:
+            detail_snapshot_metrics["detail_snapshot_cutoff_at"] = (
+                cutoff_at.isoformat() if hasattr(cutoff_at, "isoformat") else str(cutoff_at)
+            )
+
     _record_progress(
         resolved_factory,
         crawl_job_uuid=crawl_job_uuid,
@@ -1176,6 +1246,7 @@ async def generic_source_crawl_flow(
             "detail_hydrated_count": hydrated_count,
             "detail_fetched_count": fetched_count,
             "meilisearch_synced": sync_summary["synced_count"],
+            **detail_snapshot_metrics,
         },
     )
 
@@ -1198,4 +1269,5 @@ async def generic_source_crawl_flow(
         "listings_staged": 0,
         "targets_run": 0,
         "stalled_targets": [],
+        **detail_snapshot_metrics,
     }

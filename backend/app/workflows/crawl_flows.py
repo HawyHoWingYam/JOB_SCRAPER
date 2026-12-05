@@ -708,7 +708,7 @@ def _run_linkedin_dispatch_flow(
 
 def _build_generic_source_metrics(result: dict[str, Any]) -> dict[str, Any]:
     base = _build_linkedin_metrics(result)
-    return {
+    metrics: dict[str, Any] = {
         **base,
         "listings_staged": int(result.get("listings_staged") or 0),
         "jobs_failed": int(result.get("jobs_failed") or 0),
@@ -716,6 +716,23 @@ def _build_generic_source_metrics(result: dict[str, Any]) -> dict[str, Any]:
         "detail_fetched_count": int(result.get("detail_fetched_count") or 0),
         "meilisearch_synced": int(result.get("meilisearch_synced") or 0),
     }
+    for key in (
+        "detail_run_completed",
+        "detail_run_failed",
+        "detail_run_manual_action_required",
+        "detail_target_rows",
+        "detail_snapshot_target_count",
+        "detail_snapshot_fetched_count",
+        "detail_snapshot_failed_count",
+        "detail_snapshot_manual_action_count",
+        "detail_snapshot_unavailable_count",
+        "detail_snapshot_remaining_count",
+        "detail_run_cap",
+        "detail_snapshot_cutoff_at",
+    ):
+        if key in result and result[key] is not None:
+            metrics[key] = result[key]
+    return metrics
 
 
 def _run_generic_source_dispatch_flow(
