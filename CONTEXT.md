@@ -257,3 +257,11 @@ _Avoid_: UI preview, mutable request payload
 **Isolated Crawl Worker**:
 One concurrent execution lane within a crawl run that maintains a completely separate session identity—never sharing browser context, cookies, storage, cache, or HTTP connection state with sibling workers.
 _Avoid_: Thread, shared-session tab, Detail Run Cap
+
+**Multi-Source Launch**:
+An operator-initiated batch action that prepares, confirms, and dispatches independent single-Source Dispatch Plans concurrently without merging their Crawl Scopes or coupling their pause, recovery, or cancellation lifecycles.
+_Avoid_: Multi-Source Dispatch Plan, composite crawl, global automation
+
+**Global Browser Worker Budget**:
+The hard cross-Source ceiling on concurrent browser-backed Isolated Crawl Workers permitted to run at the same time; HTTP-only sources do not consume it, and excess browser workers wait until capacity frees.
+_Avoid_: Per-source concurrency cap, soft warning, worker pool size
