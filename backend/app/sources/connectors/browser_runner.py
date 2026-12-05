@@ -21,8 +21,15 @@ from app.scraper.isolated_worker_pool import (
     IsolatedWorkerPoolCoordinator,
     derive_worker_profile_path,
 )
-from app.scraper.manual_action import derive_source_browser_profile_path
-from app.sources.connectors.base import DEFAULT_HTTP_HEADERS, detect_waf_or_block
+from app.scraper.manual_action import (
+    derive_source_browser_profile_path,
+    resolve_manual_action_cdp_connect_host,
+)
+from app.sources.connectors.base import (
+    DEFAULT_HTTP_HEADERS,
+    SourceBlockedError,
+    detect_waf_or_block,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +119,13 @@ class GenericBrowserSourceRunner:
                 attached = await self._try_attach_live_cdp(user_data_dir)
                 if attached:
                     return self
+                raise SourceBlockedError(
+                    f"No reusable {self.source_site} verified browser session is available "
+                    "for this profile. Click Open Verification Browser again (keep it open) "
+                    "or choose Fresh Profile.",
+                    source_site=self.source_site,
+                    classification="waf_challenge",
+                )
 
             headless = self.crawl_mode != "headed"
             extra_launch_kwargs: dict[str, Any] = {
@@ -152,25 +166,48 @@ class GenericBrowserSourceRunner:
         await self.close()
 
     async def _try_attach_live_cdp(self, profile_path: str) -> bool:
+        session = get_live_browser_registry().get(profile_path)
+        debug_port = int(getattr(session, "debug_port", 0) or 0)
+        if session is None or debug_port <= 0:
+            logger.warning(
+                "manual_action_attach_failure source=%s profile=%s reason=no_live_session",
+                self.source_site,
+                profile_path,
+            )
+            return False
+
+        cdp_host = settings.manual_action_cdp_host or settings.manual_action_helper_host
+        cdp_connect_host = resolve_manual_action_cdp_connect_host(cdp_host)
+        cdp_url = f"http://{cdp_connect_host}:{debug_port}"
+        logger.info(
+            "manual_action_attach_attempt source=%s cdp_host=%s cdp_connect_host=%s debug_port=%s profile=%s",
+            self.source_site,
+            cdp_host,
+            cdp_connect_host,
+            debug_port,
+            profile_path,
+        )
         try:
-            session = get_live_browser_registry().get(profile_path)
-            debug_port = int(getattr(session, "debug_port", 0) or 0)
-            status = str(getattr(session, "status", "") or "").lower()
-            if session is None or status != "live" or debug_port <= 0:
-                return False
             self._cdp_browser = await self._playwright.chromium.connect_over_cdp(
-                f"http://127.0.0.1:{debug_port}"
+                cdp_url
             )
             contexts = list(getattr(self._cdp_browser, "contexts", ()) or ())
             self._context = (
                 contexts[0] if contexts else await self._cdp_browser.new_context()
             )
             self._attached_over_cdp = True
+            logger.info(
+                "manual_action_attach_success source=%s cdp_url=%s pages=%d",
+                self.source_site,
+                cdp_url,
+                len(list(getattr(self._context, "pages", ()) or ())),
+            )
             return True
         except Exception as exc:  # noqa: BLE001
-            logger.debug(
-                "CDP attach unavailable for %s (%s), falling back to persistent launch: %s",
+            logger.warning(
+                "manual_action_attach_failure source=%s cdp_url=%s profile=%s error=%s",
                 self.source_site,
+                cdp_url,
                 profile_path,
                 exc,
             )
@@ -199,6 +236,10 @@ class GenericBrowserSourceRunner:
         )
         return self._temp_dir.name
 
+    @staticmethod
+    def _normalize_compare_url(raw_url: str) -> str:
+        return str(raw_url or "").split("#", 1)[0].rstrip("/").lower()
+
     async def fetch_page(
         self,
         url: str,
@@ -208,6 +249,37 @@ class GenericBrowserSourceRunner:
     ) -> BrowserFetchResult:
         if self._context is None:
             raise RuntimeError("GenericBrowserSourceRunner must be entered via async with")
+
+        # When attached to the operator's verified browser over CDP, prefer reading an
+        # already-verified open tab on the exact target URL so we don't trigger a fresh
+        # WAF re-challenge or disturb the user's open window.
+        if self._attached_over_cdp:
+            target_norm = self._normalize_compare_url(url)
+            for existing_page in list(getattr(self._context, "pages", ()) or ()):
+                if self._normalize_compare_url(getattr(existing_page, "url", "")) != target_norm:
+                    continue
+                try:
+                    if wait_selector:
+                        try:
+                            await existing_page.wait_for_selector(wait_selector, timeout=4000)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    existing_html = await existing_page.content()
+                    existing_url = existing_page.url
+                    blocked = detect_waf_or_block(
+                        source_site=self.source_site,
+                        status_code=200,
+                        url=existing_url,
+                        body=existing_html,
+                    )
+                    if blocked is None and existing_html.strip():
+                        return BrowserFetchResult(
+                            html=existing_html,
+                            final_url=existing_url,
+                            status_code=200,
+                        )
+                except Exception:  # noqa: BLE001
+                    pass
 
         page = await self._context.new_page()
         try:
@@ -255,10 +327,11 @@ class GenericBrowserSourceRunner:
                     pass
             self._context = None
         if self._cdp_browser is not None:
-            try:
-                await self._cdp_browser.close()
-            except Exception:  # noqa: BLE001
-                pass
+            if not self._attached_over_cdp:
+                try:
+                    await self._cdp_browser.close()
+                except Exception:  # noqa: BLE001
+                    pass
             self._cdp_browser = None
         self._attached_over_cdp = False
         if self._pw_ctx is not None:

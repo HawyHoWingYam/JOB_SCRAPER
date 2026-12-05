@@ -804,3 +804,88 @@ def test_review_fixes_capabilities_enrichment_multi_source_caps_and_backlog_snap
     )
     assert runner_w1._resolve_profile_dir() != runner_w2._resolve_profile_dir()
     assert runner_w2._resolve_profile_dir().endswith("-w2")
+
+
+def test_browser_runner_cdp_attach_resolves_configured_host_and_reuses_open_tab(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+    from app.sources.connectors.browser_runner import GenericBrowserSourceRunner
+
+    captured_urls: list[str] = []
+    browser_closed = {"value": False}
+    page_closed = {"value": False}
+    new_page_calls = {"value": 0}
+
+    class _FakePage:
+        url = "https://www.robertwalters.com.hk/accounting-and-finance/jobs.html"
+
+        async def wait_for_selector(self, selector: str, timeout: int = 0) -> None:
+            del selector, timeout
+
+        async def content(self) -> str:
+            return "<html><body><h1>Jobs</h1><div>Finance Manager</div></body></html>"
+
+        async def close(self) -> None:
+            page_closed["value"] = True
+
+    class _FakeContext:
+        def __init__(self) -> None:
+            self.pages = [_FakePage()]
+
+        async def new_page(self):
+            new_page_calls["value"] += 1
+            return _FakePage()
+
+        async def close(self) -> None:
+            browser_closed["value"] = True
+
+    class _FakeBrowser:
+        def __init__(self) -> None:
+            self.contexts = [_FakeContext()]
+
+        async def close(self) -> None:
+            browser_closed["value"] = True
+
+    class _FakeChromium:
+        async def connect_over_cdp(self, url: str):
+            captured_urls.append(url)
+            return _FakeBrowser()
+
+    class _FakeRegistry:
+        def get(self, profile_path: str):
+            assert profile_path == "/tmp/test-profiles/robert-walters-browser-profile"
+            return SimpleNamespace(debug_port=56663, status="live")
+
+    monkeypatch.setattr(
+        "app.sources.connectors.browser_runner.get_live_browser_registry",
+        lambda: _FakeRegistry(),
+    )
+    monkeypatch.setattr(
+        "app.sources.connectors.browser_runner.resolve_manual_action_cdp_connect_host",
+        lambda host: "192.168.65.254",
+    )
+
+    runner = GenericBrowserSourceRunner(
+        source_site="robert_walters",
+        reuse_open_browser=True,
+        browser_profile_path="/tmp/test-profiles/robert-walters-browser-profile",
+    )
+    runner._playwright = SimpleNamespace(chromium=_FakeChromium())
+
+    async def _exercise() -> None:
+        attached = await runner._try_attach_live_cdp(
+            "/tmp/test-profiles/robert-walters-browser-profile"
+        )
+        assert attached is True
+        assert captured_urls == ["http://192.168.65.254:56663"]
+        res = await runner.fetch_page(
+            "https://www.robertwalters.com.hk/accounting-and-finance/jobs.html/"
+        )
+        assert "Finance Manager" in res.html
+        assert new_page_calls["value"] == 0
+        await runner.close()
+        assert browser_closed["value"] is False
+        assert page_closed["value"] is False
+
+    asyncio.run(_exercise())
