@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.services.source_sites import ACTIVE_CRAWL_SOURCE_SITES
 from app.source_classifications.domain import (
     SourceQueryTarget,
     is_source_qualified_classification_id,
@@ -477,3 +478,170 @@ class CrawlScopeImpactV1(FrozenContract):
 
 def contract_fingerprint(contract: BaseModel) -> str:
     return payload_fingerprint(contract.model_dump(mode="json"))
+
+
+MultiSourceLaunchPhase: TypeAlias = Literal[
+    "listing", "detail", "listing_and_detail"
+]
+MultiSourceLaunchPreviewRowStatus: TypeAlias = Literal[
+    "ready", "skipped_conflict", "skipped_empty", "skipped_error"
+]
+MultiSourceLaunchDispatchRowStatus: TypeAlias = Literal[
+    "dispatched", "skipped_conflict", "failed"
+]
+
+
+def _normalize_active_source_site(value: object) -> str:
+    normalized = str(value or "").strip().lower()
+    if normalized not in ACTIVE_CRAWL_SOURCE_SITES:
+        raise ValueError(f"Unsupported active crawl source_site: {value!r}")
+    return normalized
+
+
+class MultiSourceLaunchSourceSpecV1(FrozenContract):
+    source_site: SourceSite
+    crawl_mode: Literal["headless", "headed"] | None = None
+    detail_run_cap: int | None = Field(default=None, ge=1, le=100_000)
+    max_pages: int | None = Field(default=None, ge=1, le=100)
+    classification_ids: tuple[str, ...] = Field(default_factory=tuple)
+
+    @field_validator("source_site", mode="before")
+    @classmethod
+    def validate_active_source_site(cls, value: object) -> str:
+        return _normalize_active_source_site(value)
+
+    @field_validator("crawl_mode", mode="before")
+    @classmethod
+    def validate_optional_crawl_mode(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        text = str(value).strip().lower()
+        if not text:
+            return None
+        if text not in {"headless", "headed"}:
+            raise ValueError(f"Unsupported crawl_mode: {value!r}")
+        return text
+
+    @field_validator("classification_ids")
+    @classmethod
+    def stable_deduplicate_classification_ids(
+        cls, value: tuple[str, ...]
+    ) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(value))
+
+    @model_validator(mode="after")
+    def validate_source_classification_ownership(
+        self,
+    ) -> MultiSourceLaunchSourceSpecV1:
+        for classification_id in self.classification_ids:
+            if not is_source_qualified_classification_id(
+                classification_id, self.source_site
+            ):
+                raise ValueError(
+                    "Every Source Classification identity must belong to source_site"
+                )
+        return self
+
+
+class MultiSourceLaunchPreviewRequestV1(FrozenContract):
+    phase: MultiSourceLaunchPhase
+    sources: list[MultiSourceLaunchSourceSpecV1] = Field(min_length=1)
+
+    @field_validator("sources")
+    @classmethod
+    def deduplicate_sources(
+        cls, value: list[MultiSourceLaunchSourceSpecV1]
+    ) -> list[MultiSourceLaunchSourceSpecV1]:
+        seen: set[str] = set()
+        unique: list[MultiSourceLaunchSourceSpecV1] = []
+        for item in value:
+            if item.source_site not in seen:
+                seen.add(item.source_site)
+                unique.append(item)
+        return unique
+
+
+class MultiSourceLaunchPreviewRowV1(FrozenContract):
+    source_site: SourceSite
+    status: MultiSourceLaunchPreviewRowStatus
+    reason: str | None = None
+    crawl_phase: Literal["listing", "detail"]
+    crawl_mode: Literal["headless", "headed"]
+    backlog_eligible_count: int = Field(default=0, ge=0)
+    selected_target_count: int = Field(default=0, ge=0)
+    detail_run_cap: int | None = Field(default=None, ge=1, le=100_000)
+    max_pages: int | None = Field(default=None, ge=1, le=100)
+    listing_concurrency: int = Field(default=1, ge=1)
+    detail_concurrency: int = Field(default=1, ge=1)
+    lightweight_page_mode: bool = False
+    is_browser_backed: bool = True
+    browser_slots_requested: int = Field(default=0, ge=0)
+    plan_id: UUID | None = None
+    plan_fingerprint: str | None = Field(default=None, pattern=SHA256_PATTERN)
+    confirmation_token: str | None = None
+    expires_at: datetime | None = None
+
+
+class MultiSourceLaunchPreviewResponseV1(FrozenContract):
+    phase: MultiSourceLaunchPhase
+    global_browser_worker_budget: int = Field(ge=1)
+    active_browser_workers: int = Field(ge=0)
+    queued_browser_workers: int = Field(ge=0)
+    total_browser_slots_requested: int = Field(ge=0)
+    ready_count: int = Field(ge=0)
+    skipped_count: int = Field(ge=0)
+    rows: list[MultiSourceLaunchPreviewRowV1]
+
+
+class MultiSourceLaunchDispatchItemV1(FrozenContract):
+    source_site: SourceSite
+    plan_id: UUID
+    confirmation_token: str = Field(min_length=1)
+    expected_plan_fingerprint: str = Field(min_length=1)
+
+    @field_validator("source_site", mode="before")
+    @classmethod
+    def validate_active_source_site(cls, value: object) -> str:
+        return _normalize_active_source_site(value)
+
+
+class MultiSourceLaunchDispatchRequestV1(FrozenContract):
+    items: list[MultiSourceLaunchDispatchItemV1] = Field(min_length=1)
+
+
+class MultiSourceLaunchDispatchResultRowV1(FrozenContract):
+    source_site: SourceSite
+    plan_id: UUID
+    status: MultiSourceLaunchDispatchRowStatus
+    crawl_job_id: UUID | None = None
+    reason: str | None = None
+
+
+class MultiSourceLaunchDispatchResponseV1(FrozenContract):
+    dispatched_count: int = Field(ge=0)
+    skipped_count: int = Field(ge=0)
+    failed_count: int = Field(ge=0)
+    results: list[MultiSourceLaunchDispatchResultRowV1]
+
+
+class MultiSourceBacklogSummaryRowV1(FrozenContract):
+    source_site: SourceSite
+    label: str
+    pending_detail_count: int = Field(ge=0)
+    has_active_detail_conflict: bool
+    active_detail_crawl_job_id: UUID | None = None
+    active_run_count: int = Field(ge=0)
+    default_crawl_mode: Literal["headless", "headed"]
+    supported_crawl_modes: list[Literal["headless", "headed"]]
+    default_max_pages: int = Field(ge=1)
+    listing_concurrency: int = Field(ge=1)
+    detail_concurrency: int = Field(ge=1)
+    lightweight_page_mode: bool
+    is_browser_backed: bool
+
+
+class MultiSourceBacklogSummaryResponseV1(FrozenContract):
+    global_browser_worker_budget: int = Field(ge=1)
+    active_browser_workers: int = Field(ge=0)
+    queued_browser_workers: int = Field(ge=0)
+    sources: list[MultiSourceBacklogSummaryRowV1]

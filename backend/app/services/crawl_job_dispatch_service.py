@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Callable
+from typing import Any, Callable, Literal, cast
 
 from sqlalchemy.orm import Session
 
@@ -12,7 +12,11 @@ from app.crawl_cancellation import (
     can_request_cancellation,
 )
 from app.crawl_phases import resolve_crawl_phase
-from app.crawl_modes import normalize_source_site, resolve_crawl_mode
+from app.crawl_modes import (
+    get_supported_crawl_modes,
+    normalize_source_site,
+    resolve_crawl_mode,
+)
 from app.crawl_control.dispatch_plan_contracts import (
     DispatchPlanSnapshotV1,
     ExecutionAuthorityV1,
@@ -24,24 +28,50 @@ from app.crawl_control.contracts import (
     AuthoredCrawlScopeV1,
     CrawlScopeBacklogScopeV1,
     DetailSettingsV1,
+    EntireSnapshotDetailLimitV1,
+    LISTING_TECHNICAL_RUN_PAGE_CAP,
     ListingBatchBacklogScopeV1,
     ListingSettingsV1,
+    MultiSourceBacklogSummaryResponseV1,
+    MultiSourceBacklogSummaryRowV1,
+    MultiSourceLaunchDispatchRequestV1,
+    MultiSourceLaunchDispatchResponseV1,
+    MultiSourceLaunchDispatchResultRowV1,
+    MultiSourceLaunchPreviewRequestV1,
+    MultiSourceLaunchPreviewResponseV1,
+    MultiSourceLaunchPreviewRowStatus,
+    MultiSourceLaunchPreviewRowV1,
+    MultiSourceLaunchSourceSpecV1,
     SourceBacklogScopeV1,
+    SourceSite,
     StopAfterDetailLimitV1,
 )
+from app.crawl_control.detail_runtime import DetailBacklogSnapshotBuilder
 from app.crawl_control.dispatch_plan_service import DispatchPlanService
 from app.crawl_control.errors import (
+    CrawlControlError,
+    DetailRunConflictError,
     DispatchPlanExpiredError,
     DispatchPlanReviewRequiredError,
+    ScopeRuleInvalidError,
 )
 from app.models.crawl_job import CrawlJob
 from app.models.schedule import ScrapeSchedule, ScheduleExecution
+from app.repositories.crawl_job_listing_repository import CrawlJobListingRepository
 from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.repositories.crawl_job_execution_repository import CrawlJobExecutionRepository
 from app.repositories.schedule_repository import ScheduleRepository
 from app.services.crawl_job_cancellation_service import CrawlJobCancellationService
-from app.services.source_sites import resolve_default_max_pages
-from app.services.scraper_pacing_settings_service import ScraperPacingSettingsService
+from app.services.source_classification_registry import SourceClassificationRegistry
+from app.services.source_sites import (
+    ACTIVE_CRAWL_SOURCE_SITES,
+    SOURCE_LABELS,
+    resolve_default_max_pages,
+)
+from app.services.scraper_pacing_settings_service import (
+    ScraperPacingSettingsService,
+    is_browser_backed_source,
+)
 from app.scraper.manual_action import (
     DEFAULT_RESUME_STRATEGY,
     RESUME_STRATEGY_REUSE_OPEN_BROWSER,
@@ -812,3 +842,493 @@ class CrawlJobDispatchService:
             snapshot
         )
         return payload
+
+    def get_multi_source_backlog_summary(
+        self,
+        db: Session,
+    ) -> MultiSourceBacklogSummaryResponseV1:
+        """Return per-source backlog counts, active conflicts, pacing, and budget snapshot."""
+
+        pacing_service = ScraperPacingSettingsService(db)
+        budget_snapshot = pacing_service.get_browser_worker_budget_snapshot()
+        listing_repository = CrawlJobListingRepository()
+        now = utc_now()
+
+        active_jobs = (
+            db.query(CrawlJob)
+            .filter(CrawlJob.status.in_(ACTIVE_MANUAL_DETAIL_STATUSES))
+            .all()
+        )
+        active_by_source: dict[str, list[CrawlJob]] = {
+            source_site: [] for source_site in ACTIVE_CRAWL_SOURCE_SITES
+        }
+        for job in active_jobs:
+            normalized_source = str(job.source_site or "").strip().lower()
+            if normalized_source in active_by_source:
+                active_by_source[normalized_source].append(job)
+
+        rows: list[MultiSourceBacklogSummaryRowV1] = []
+        for source_site in ACTIVE_CRAWL_SOURCE_SITES:
+            typed_source = cast(SourceSite, source_site)
+            candidates = listing_repository.list_detail_candidates(
+                db,
+                source_site=source_site,
+                statuses=None,
+                eligible_at_or_before=now,
+                limit=None,
+                source_listing_crawl_job_id=None,
+                detail_scope=("global" if source_site == "offertoday" else None),
+                category_ids=(),
+            )
+            pending_detail_count = len(DetailBacklogSnapshotBuilder._group_rows(candidates))
+
+            source_active_jobs = active_by_source[source_site]
+            active_manual_detail_jobs = [
+                job
+                for job in source_active_jobs
+                if job.trigger_type == "manual"
+                and job.schedule_id is None
+                and str((job.request_payload or {}).get("crawl_phase") or "").lower()
+                == "detail"
+            ]
+            listing_pacing = pacing_service.resolve(source_site, phase="listing")
+            detail_pacing = pacing_service.resolve(source_site, phase="detail")
+            supported_modes = [
+                cast(Literal["headless", "headed"], mode)
+                for mode in get_supported_crawl_modes(source_site)
+            ]
+            default_mode = cast(
+                Literal["headless", "headed"],
+                resolve_crawl_mode(source_site, None),
+            )
+            rows.append(
+                MultiSourceBacklogSummaryRowV1(
+                    source_site=typed_source,
+                    label=SOURCE_LABELS[source_site],
+                    pending_detail_count=pending_detail_count,
+                    has_active_detail_conflict=bool(active_manual_detail_jobs),
+                    active_detail_crawl_job_id=(
+                        active_manual_detail_jobs[0].id
+                        if active_manual_detail_jobs
+                        else None
+                    ),
+                    active_run_count=len(source_active_jobs),
+                    default_crawl_mode=default_mode,
+                    supported_crawl_modes=supported_modes,
+                    default_max_pages=resolve_default_max_pages(source_site),
+                    listing_concurrency=listing_pacing.concurrency,
+                    detail_concurrency=detail_pacing.concurrency,
+                    lightweight_page_mode=detail_pacing.lightweight_page_mode,
+                    is_browser_backed=is_browser_backed_source(source_site),
+                )
+            )
+
+        return MultiSourceBacklogSummaryResponseV1(
+            global_browser_worker_budget=budget_snapshot["global_browser_worker_budget"],
+            active_browser_workers=budget_snapshot["active_browser_workers"],
+            queued_browser_workers=budget_snapshot["queued_browser_workers"],
+            sources=rows,
+        )
+
+    def preview_multi_source_launch(
+        self,
+        db: Session,
+        request: MultiSourceLaunchPreviewRequestV1,
+        *,
+        prepared_by: str = "api",
+    ) -> MultiSourceLaunchPreviewResponseV1:
+        """Prepare independent single-Source Dispatch Plans for a Multi-Source Launch."""
+
+        pacing_service = ScraperPacingSettingsService(db)
+        budget_snapshot = pacing_service.get_browser_worker_budget_snapshot()
+        plan_service = self._dispatch_plan_service_factory(db)
+        sub_phases: tuple[Literal["listing", "detail"], ...] = (
+            ("listing", "detail")
+            if request.phase == "listing_and_detail"
+            else (cast(Literal["listing", "detail"], request.phase),)
+        )
+
+        rows: list[MultiSourceLaunchPreviewRowV1] = []
+        for source_spec in request.sources:
+            source_site = source_spec.source_site
+            listing_pacing = pacing_service.resolve(source_site, phase="listing")
+            detail_pacing = pacing_service.resolve(source_site, phase="detail")
+            listing_concurrency = listing_pacing.concurrency
+            detail_concurrency = detail_pacing.concurrency
+            lightweight_page_mode = detail_pacing.lightweight_page_mode
+            browser_backed = is_browser_backed_source(source_site)
+            effective_crawl_mode = cast(
+                Literal["headless", "headed"],
+                resolve_crawl_mode(source_site, source_spec.crawl_mode),
+            )
+
+            for sub_phase in sub_phases:
+                effective_max_pages = (
+                    (
+                        source_spec.max_pages
+                        if source_spec.max_pages is not None
+                        else resolve_default_max_pages(source_site)
+                    )
+                    if sub_phase == "listing"
+                    else None
+                )
+                effective_detail_run_cap = (
+                    source_spec.detail_run_cap if sub_phase == "detail" else None
+                )
+
+                row = self._prepare_multi_source_preview_row(
+                    db,
+                    plan_service=plan_service,
+                    source_spec=source_spec,
+                    crawl_phase=sub_phase,
+                    crawl_mode=effective_crawl_mode,
+                    effective_max_pages=effective_max_pages,
+                    effective_detail_run_cap=effective_detail_run_cap,
+                    listing_concurrency=listing_concurrency,
+                    detail_concurrency=detail_concurrency,
+                    lightweight_page_mode=lightweight_page_mode,
+                    browser_backed=browser_backed,
+                    prepared_by=prepared_by,
+                )
+                rows.append(row)
+
+        ready_count = sum(1 for row in rows if row.status == "ready")
+        if ready_count > 0:
+            db.commit()
+        else:
+            db.rollback()
+
+        skipped_count = len(rows) - ready_count
+        total_browser_slots_requested = sum(
+            row.browser_slots_requested for row in rows if row.status == "ready"
+        )
+        return MultiSourceLaunchPreviewResponseV1(
+            phase=request.phase,
+            global_browser_worker_budget=budget_snapshot["global_browser_worker_budget"],
+            active_browser_workers=budget_snapshot["active_browser_workers"],
+            queued_browser_workers=budget_snapshot["queued_browser_workers"],
+            total_browser_slots_requested=total_browser_slots_requested,
+            ready_count=ready_count,
+            skipped_count=skipped_count,
+            rows=rows,
+        )
+
+    def _prepare_multi_source_preview_row(
+        self,
+        db: Session,
+        *,
+        plan_service: DispatchPlanService,
+        source_spec: MultiSourceLaunchSourceSpecV1,
+        crawl_phase: Literal["listing", "detail"],
+        crawl_mode: Literal["headless", "headed"],
+        effective_max_pages: int | None,
+        effective_detail_run_cap: int | None,
+        listing_concurrency: int,
+        detail_concurrency: int,
+        lightweight_page_mode: bool,
+        browser_backed: bool,
+        prepared_by: str,
+    ) -> MultiSourceLaunchPreviewRowV1:
+        source_site = source_spec.source_site
+        base_kwargs: dict[str, Any] = {
+            "source_site": source_site,
+            "crawl_phase": crawl_phase,
+            "crawl_mode": crawl_mode,
+            "detail_run_cap": effective_detail_run_cap,
+            "max_pages": effective_max_pages,
+            "listing_concurrency": listing_concurrency,
+            "detail_concurrency": detail_concurrency,
+            "lightweight_page_mode": lightweight_page_mode,
+            "is_browser_backed": browser_backed,
+        }
+
+        savepoint = db.begin_nested()
+        try:
+            one_off_request = self._build_multi_source_one_off_request(
+                db,
+                source_spec=source_spec,
+                crawl_phase=crawl_phase,
+                crawl_mode=crawl_mode,
+                effective_max_pages=effective_max_pages,
+                effective_detail_run_cap=effective_detail_run_cap,
+            )
+            preparation = plan_service.prepare_run(
+                one_off_request,
+                prepared_by=prepared_by,
+                auto_commit=False,
+            )
+        except (DetailRunConflictError, ActiveManualDetailCrawlConflict) as exc:
+            if savepoint.is_active:
+                savepoint.rollback()
+            reason = exc.message if isinstance(exc, CrawlControlError) else str(exc)
+            return MultiSourceLaunchPreviewRowV1(
+                **base_kwargs,
+                status="skipped_conflict",
+                reason=reason,
+                browser_slots_requested=0,
+            )
+        except (CrawlControlError, ValueError) as exc:
+            if savepoint.is_active:
+                savepoint.rollback()
+            reason = exc.message if isinstance(exc, CrawlControlError) else str(exc)
+            return MultiSourceLaunchPreviewRowV1(
+                **base_kwargs,
+                status="skipped_error",
+                reason=reason,
+                browser_slots_requested=0,
+            )
+        except Exception:
+            if savepoint.is_active:
+                savepoint.rollback()
+            logger.exception(
+                "MULTI_SOURCE_PREVIEW_FAILED source=%s phase=%s",
+                source_site,
+                crawl_phase,
+            )
+            return MultiSourceLaunchPreviewRowV1(
+                **base_kwargs,
+                status="skipped_error",
+                reason="Unexpected error while preparing dispatch plan",
+                browser_slots_requested=0,
+            )
+
+        plan = preparation.plan
+        backlog_eligible_count = 0
+        selected_target_count = 0
+        if crawl_phase == "detail":
+            detail_settings = plan.content.detail_settings
+            snapshot = detail_settings.backlog_snapshot if detail_settings else None
+            if snapshot is not None:
+                backlog_eligible_count = snapshot.eligible_target_count
+                selected_target_count = snapshot.selected_target_count
+        else:
+            selected_target_count = plan.content.resolved_scope.query_target_count
+
+        if plan.readiness.status == "ready" and (
+            crawl_phase == "listing" or selected_target_count > 0
+        ):
+            if savepoint.is_active:
+                savepoint.commit()
+            slots = (
+                (listing_concurrency if crawl_phase == "listing" else detail_concurrency)
+                if browser_backed
+                else 0
+            )
+            return MultiSourceLaunchPreviewRowV1(
+                **base_kwargs,
+                status="ready",
+                backlog_eligible_count=backlog_eligible_count,
+                selected_target_count=selected_target_count,
+                browser_slots_requested=slots,
+                plan_id=plan.plan_id,
+                plan_fingerprint=plan.plan_fingerprint,
+                confirmation_token=preparation.confirmation_token,
+                expires_at=plan.expires_at,
+            )
+
+        if savepoint.is_active:
+            savepoint.rollback()
+        row_status, reason = self._classify_blocked_preview_row(
+            crawl_phase=crawl_phase,
+            selected_target_count=selected_target_count,
+            blocking_errors=plan.readiness.blocking_errors,
+        )
+        return MultiSourceLaunchPreviewRowV1(
+            **base_kwargs,
+            status=row_status,
+            reason=reason,
+            backlog_eligible_count=backlog_eligible_count,
+            selected_target_count=selected_target_count,
+            browser_slots_requested=0,
+        )
+
+    @staticmethod
+    def _build_multi_source_one_off_request(
+        db: Session,
+        *,
+        source_spec: MultiSourceLaunchSourceSpecV1,
+        crawl_phase: Literal["listing", "detail"],
+        crawl_mode: Literal["headless", "headed"],
+        effective_max_pages: int | None,
+        effective_detail_run_cap: int | None,
+    ) -> OneOffRunV1:
+        source_site = source_spec.source_site
+        if crawl_phase == "listing":
+            assert effective_max_pages is not None
+            if source_spec.classification_ids:
+                scope = AuthoredCrawlScopeV1(
+                    source_site=source_site,
+                    mode="selected",
+                    classification_ids=source_spec.classification_ids,
+                )
+            elif source_site == "offertoday":
+                roots = SourceClassificationRegistry(db).list_top_level("offertoday")
+                if not roots:
+                    raise ScopeRuleInvalidError(
+                        "No active top-level OfferToday classification available for listing",
+                        context={"source_site": "offertoday"},
+                    )
+                scope = AuthoredCrawlScopeV1(
+                    source_site="offertoday",
+                    mode="selected",
+                    classification_ids=(roots[0].classification_id,),
+                )
+            else:
+                scope = AuthoredCrawlScopeV1(
+                    source_site=source_site,
+                    mode="all",
+                    classification_ids=(),
+                )
+            return OneOffRunV1(
+                scope=scope,
+                listing_settings=ListingSettingsV1(
+                    crawl_mode=crawl_mode,
+                    page_depth=effective_max_pages,
+                    run_page_cap=LISTING_TECHNICAL_RUN_PAGE_CAP,
+                ),
+            )
+
+        if source_spec.classification_ids:
+            scope = AuthoredCrawlScopeV1(
+                source_site=source_site,
+                mode="selected",
+                classification_ids=source_spec.classification_ids,
+            )
+            backlog_scope = CrawlScopeBacklogScopeV1(scope=scope)
+        else:
+            scope = AuthoredCrawlScopeV1(
+                source_site=source_site,
+                mode="all",
+                classification_ids=(),
+            )
+            backlog_scope = SourceBacklogScopeV1()
+        limit = (
+            StopAfterDetailLimitV1(detail_run_cap=effective_detail_run_cap)
+            if effective_detail_run_cap is not None
+            else EntireSnapshotDetailLimitV1()
+        )
+        return OneOffRunV1(
+            scope=scope,
+            detail_settings=DetailSettingsV1(
+                crawl_mode=crawl_mode,
+                backlog_scope=backlog_scope,
+                limit=limit,
+            ),
+        )
+
+    @staticmethod
+    def _classify_blocked_preview_row(
+        *,
+        crawl_phase: Literal["listing", "detail"],
+        selected_target_count: int,
+        blocking_errors,
+    ) -> tuple[MultiSourceLaunchPreviewRowStatus, str]:
+        for error in blocking_errors:
+            if error.code == "DETAIL_RUN_CONFLICT":
+                return "skipped_conflict", error.message
+        for error in blocking_errors:
+            if error.code == "DETAIL_BACKLOG_EMPTY":
+                return "skipped_empty", error.message
+        if crawl_phase == "detail" and selected_target_count == 0:
+            return (
+                "skipped_empty",
+                "No eligible detail targets were found at review cutoff",
+            )
+        if blocking_errors:
+            return "skipped_error", blocking_errors[0].message
+        return "skipped_error", "Dispatch Plan is not runtime-ready"
+
+    def dispatch_multi_source_launch(
+        self,
+        db: Session,
+        request: MultiSourceLaunchDispatchRequestV1,
+        *,
+        requested_by: str | None = None,
+    ) -> MultiSourceLaunchDispatchResponseV1:
+        """Independently dispatch each confirmed single-Source Dispatch Plan."""
+
+        plan_service = self._dispatch_plan_service_factory(db)
+        results: list[MultiSourceLaunchDispatchResultRowV1] = []
+
+        for item in request.items:
+            existing_plan = plan_service.repository.get(db, item.plan_id)
+            if (
+                existing_plan is not None
+                and str(existing_plan.source_site).strip().lower() != item.source_site
+            ):
+                db.rollback()
+                results.append(
+                    MultiSourceLaunchDispatchResultRowV1(
+                        source_site=item.source_site,
+                        plan_id=item.plan_id,
+                        status="failed",
+                        reason=(
+                            f"Dispatch Plan belongs to {existing_plan.source_site}, "
+                            f"not {item.source_site}"
+                        ),
+                    )
+                )
+                continue
+
+            try:
+                dispatch_result = self.dispatch_prepared_plan(
+                    db,
+                    plan_id=item.plan_id,
+                    confirmation_token=item.confirmation_token,
+                    expected_plan_fingerprint=item.expected_plan_fingerprint,
+                    requested_by=requested_by,
+                )
+            except (DetailRunConflictError, ActiveManualDetailCrawlConflict) as exc:
+                reason = exc.message if isinstance(exc, CrawlControlError) else str(exc)
+                results.append(
+                    MultiSourceLaunchDispatchResultRowV1(
+                        source_site=item.source_site,
+                        plan_id=item.plan_id,
+                        status="skipped_conflict",
+                        reason=reason,
+                    )
+                )
+            except (CrawlControlError, ValueError) as exc:
+                reason = exc.message if isinstance(exc, CrawlControlError) else str(exc)
+                results.append(
+                    MultiSourceLaunchDispatchResultRowV1(
+                        source_site=item.source_site,
+                        plan_id=item.plan_id,
+                        status="failed",
+                        reason=reason,
+                    )
+                )
+            except Exception:
+                db.rollback()
+                logger.exception(
+                    "MULTI_SOURCE_DISPATCH_FAILED source=%s plan_id=%s",
+                    item.source_site,
+                    item.plan_id,
+                )
+                results.append(
+                    MultiSourceLaunchDispatchResultRowV1(
+                        source_site=item.source_site,
+                        plan_id=item.plan_id,
+                        status="failed",
+                        reason="Unexpected error while dispatching plan",
+                    )
+                )
+            else:
+                results.append(
+                    MultiSourceLaunchDispatchResultRowV1(
+                        source_site=item.source_site,
+                        plan_id=item.plan_id,
+                        status="dispatched",
+                        crawl_job_id=dispatch_result.crawl_job.id,
+                    )
+                )
+
+        dispatched_count = sum(1 for row in results if row.status == "dispatched")
+        skipped_count = sum(1 for row in results if row.status == "skipped_conflict")
+        failed_count = sum(1 for row in results if row.status == "failed")
+        return MultiSourceLaunchDispatchResponseV1(
+            dispatched_count=dispatched_count,
+            skipped_count=skipped_count,
+            failed_count=failed_count,
+            results=results,
+        )

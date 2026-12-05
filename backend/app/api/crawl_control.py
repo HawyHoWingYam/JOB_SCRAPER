@@ -18,7 +18,15 @@ from app.crawl_control.automation_review_contracts import (
     AutomationReviewV1,
 )
 from app.crawl_control.automation_review_service import AutomationReviewService
-from app.crawl_control.contracts import CrawlScopePreviewV1, SourceSite
+from app.crawl_control.contracts import (
+    CrawlScopePreviewV1,
+    MultiSourceBacklogSummaryResponseV1,
+    MultiSourceLaunchDispatchRequestV1,
+    MultiSourceLaunchDispatchResponseV1,
+    MultiSourceLaunchPreviewRequestV1,
+    MultiSourceLaunchPreviewResponseV1,
+    SourceSite,
+)
 from app.crawl_control.dispatch_plan_contracts import (
     DispatchPlanPreparationV1,
     DispatchPlanSnapshotV1,
@@ -410,6 +418,53 @@ def prepare_dispatch_plan(
         return DispatchPlanService(db).prepare_run(
             request,
             prepared_by=AUTOMATION_API_ACTOR,
+        )
+    except CrawlControlError as exc:
+        raise crawl_control_http_error(exc) from exc
+
+
+@router.get(
+    "/dispatch-plans/multi-source/backlog-summary",
+    response_model=MultiSourceBacklogSummaryResponseV1,
+)
+def get_multi_source_backlog_summary(
+    db: Session = Depends(get_db),
+) -> MultiSourceBacklogSummaryResponseV1:
+    return crawl_job_dispatch_service.get_multi_source_backlog_summary(db)
+
+
+@router.post(
+    "/dispatch-plans/multi-source/preview",
+    response_model=MultiSourceLaunchPreviewResponseV1,
+)
+def preview_multi_source_launch(
+    request: MultiSourceLaunchPreviewRequestV1,
+    db: Session = Depends(get_db),
+) -> MultiSourceLaunchPreviewResponseV1:
+    try:
+        return crawl_job_dispatch_service.preview_multi_source_launch(
+            db,
+            request,
+            prepared_by=AUTOMATION_API_ACTOR,
+        )
+    except CrawlControlError as exc:
+        raise crawl_control_http_error(exc) from exc
+
+
+@router.post(
+    "/dispatch-plans/multi-source/dispatch",
+    response_model=MultiSourceLaunchDispatchResponseV1,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def dispatch_multi_source_launch(
+    request: MultiSourceLaunchDispatchRequestV1,
+    db: Session = Depends(get_db),
+) -> MultiSourceLaunchDispatchResponseV1:
+    try:
+        return crawl_job_dispatch_service.dispatch_multi_source_launch(
+            db,
+            request,
+            requested_by=AUTOMATION_API_ACTOR,
         )
     except CrawlControlError as exc:
         raise crawl_control_http_error(exc) from exc
