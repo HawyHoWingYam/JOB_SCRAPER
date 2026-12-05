@@ -8,6 +8,10 @@ This context describes how the system scopes work against external job sources a
 An external job platform from which listings and details are collected.
 _Avoid_: Site when referring to the domain owner rather than a URL
 
+**Source Group**:
+An operational grouping of Sources (`boards`, `ecosystems`, or `agencies`) used for capability metadata and grouped UI navigation. A Source Group organizes operator workflows without merging Source Taxonomies or replacing individual Source identity.
+_Avoid_: Composite Source, shared taxonomy, global board group
+
 **Source Taxonomy**:
 The current classification hierarchy owned by one Source. Its labels, identifiers, depth, and coverage are independent from every other Source Taxonomy.
 _Avoid_: Global taxonomy, shared sector list
@@ -87,6 +91,10 @@ _Avoid_: Live backlog, entire database backlog
 **Detail Backlog Scope**:
 The explicit population from which a detail run may freeze its Backlog Snapshot: the Source backlog, a source-classification Crawl Scope, or one named listing batch.
 _Avoid_: Detail category IDs, latest batch
+
+**Feed-Hydrated Detail**:
+A detail-phase execution path for feed-complete Sources whose listing payload already carries complete job facts, hydrating directly into the Published Job Corpus from the frozen Backlog Snapshot without issuing a second per-job source request.
+_Avoid_: Listing-only publish, skipped detail phase
 
 ## Job attributes
 
