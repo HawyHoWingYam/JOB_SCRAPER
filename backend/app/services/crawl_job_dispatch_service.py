@@ -604,6 +604,64 @@ class CrawlJobDispatchService:
             )
         return crawl_job
 
+    def reconcile_terminal_cancelling_jobs(self, db: Session) -> int:
+        """Settle orphaned 'cancelling' runs whose Prefect flow run already terminated."""
+        terminal_prefect_states = frozenset(
+            {"CANCELLED", "CRASHED", "FAILED", "COMPLETED", "NOT_FOUND"}
+        )
+        try:
+            with db.begin_nested():
+                cancelling_ids = [
+                    row[0]
+                    for row in db.query(CrawlJob.id)
+                    .filter(CrawlJob.status == "cancelling")
+                    .all()
+                ]
+        except Exception:  # noqa: BLE001
+            return 0
+        if not cancelling_ids:
+            return 0
+
+        settled = 0
+        for job_id in cancelling_ids:
+            try:
+                crawl_job = self.crawl_job_repository.get_crawl_job_by_id_for_update(
+                    db, job_id
+                )
+                if crawl_job is None or crawl_job.status != "cancelling":
+                    continue
+                execution = self.execution_repository.get_latest_active_for_job(
+                    db,
+                    crawl_job.id,
+                )
+                if execution is not None:
+                    continue
+                flow_run_id = getattr(crawl_job, "prefect_flow_run_id", None)
+                should_settle = False
+                if not flow_run_id:
+                    should_settle = True
+                elif hasattr(self.prefect_orchestrator, "get_flow_run_state_type"):
+                    state_type = self.prefect_orchestrator.get_flow_run_state_type(
+                        flow_run_id
+                    )
+                    if state_type in terminal_prefect_states:
+                        should_settle = True
+                if should_settle:
+                    self._acknowledge_cancelled_in_session(
+                        db,
+                        crawl_job=crawl_job,
+                        reason=crawl_job.error_message
+                        or "Cancelled after worker/Prefect flow termination.",
+                    )
+                    settled += 1
+            except Exception:  # noqa: BLE001
+                db.rollback()
+                logger.debug(
+                    "Best-effort cancelling reconciliation skipped crawl_job_id=%s",
+                    job_id,
+                )
+        return settled
+
     def resume_crawl_job(
         self,
         db: Session,
@@ -866,6 +924,8 @@ class CrawlJobDispatchService:
         db: Session,
     ) -> MultiSourceBacklogSummaryResponseV1:
         """Return per-source backlog counts, active conflicts, pacing, and budget snapshot."""
+
+        self.reconcile_terminal_cancelling_jobs(db)
 
         pacing_service = ScraperPacingSettingsService(db)
         budget_snapshot = pacing_service.get_browser_worker_budget_snapshot()

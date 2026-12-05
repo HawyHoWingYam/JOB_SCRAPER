@@ -529,6 +529,7 @@ def get_task_control_board(
     run_limit: int = Query(default=100, ge=1, le=100),
     db: Session = Depends(get_db),
 ) -> TaskControlBoardProjectionV2:
+    crawl_job_dispatch_service.reconcile_terminal_cancelling_jobs(db)
     normalized_source_site = _normalize_control_source_site(source_site)
     return TaskControlBoardProjectionService(db).get_current(
         selected_source=normalized_source_site or "jobsdb",

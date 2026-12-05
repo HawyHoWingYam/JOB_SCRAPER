@@ -363,6 +363,38 @@ class PrefectOrchestrator:
         finally:
             self._close_if_owned(client)
 
+    def get_flow_run_state_type(
+        self,
+        flow_run_id: str | UUID | None,
+    ) -> str | None:
+        """Fetch uppercase Prefect flow run state_type (or 'NOT_FOUND' / None if unreachable)."""
+        normalized_id = str(flow_run_id or "").strip()
+        if not normalized_id or not self.enabled or not self.api_url:
+            return None
+
+        client = self._client()
+        try:
+            response = client.get(f"{self.api_url}/flow_runs/{normalized_id}")
+            if response.status_code == 404:
+                return "NOT_FOUND"
+            response.raise_for_status()
+            payload = response.json() if response.content else {}
+            if not isinstance(payload, dict):
+                return None
+            state_type = str(payload.get("state_type") or "").strip().upper()
+            if not state_type and isinstance(payload.get("state"), dict):
+                state_type = str(payload["state"].get("type") or "").strip().upper()
+            return state_type or None
+        except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
+            logger.debug(
+                "Prefect get_flow_run_state_type failed for flow_run_id=%s: %s",
+                normalized_id,
+                exc,
+            )
+            return None
+        finally:
+            self._close_if_owned(client)
+
     def pause_crawl_flow_run(
         self,
         flow_run_id: str | UUID | None,

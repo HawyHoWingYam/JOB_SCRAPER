@@ -1241,3 +1241,63 @@ def test_stage8_contracts_and_lightweight_route_resilience() -> None:
     broken_route.request.resource_type = "image"
     broken_route.abort.side_effect = RuntimeError("Target page has been closed")
     handlers[0](broken_route)  # Must not raise
+
+
+def test_reconcile_terminal_cancelling_jobs_settles_prefect_cancelled_run(
+    stage8_db_factory,
+) -> None:
+    """Orphaned cancelling CrawlJob settles to cancelled when Prefect flow run is CANCELLED."""
+    from app.models.crawl_job import CrawlJobEvent
+    from app.models.crawl_job_execution import CrawlJobExecution
+    from app.models.crawl_job_listing import CrawlJobListing
+    from app.models.crawl_run import CrawlRun
+    from app.services.crawl_job_dispatch_service import CrawlJobDispatchService
+
+    engine = stage8_db_factory.kw["bind"]
+    CrawlJobEvent.__table__.create(engine, checkfirst=True)
+    CrawlJobExecution.__table__.create(engine, checkfirst=True)
+    CrawlJobListing.__table__.create(engine, checkfirst=True)
+    CrawlRun.__table__.create(engine, checkfirst=True)
+
+    db = stage8_db_factory()
+    try:
+        stuck_job = CrawlJob(
+            id=uuid4(),
+            source_site="jobsdb",
+            trigger_type="manual",
+            status="cancelling",
+            prefect_flow_run_id="prefect-run-dead-1",
+            request_payload={"crawl_phase": "detail", "crawl_mode": "headless"},
+            error_message="Cancelled by API request.",
+        )
+        live_job = CrawlJob(
+            id=uuid4(),
+            source_site="ctgoodjobs",
+            trigger_type="manual",
+            status="cancelling",
+            prefect_flow_run_id="prefect-run-still-stopping",
+            request_payload={"crawl_phase": "detail", "crawl_mode": "headless"},
+            error_message="Cancelled by API request.",
+        )
+        db.add_all([stuck_job, live_job])
+        db.commit()
+
+        class _FakePrefect:
+            enabled = True
+
+            def get_flow_run_state_type(self, flow_run_id: str):
+                if flow_run_id == "prefect-run-dead-1":
+                    return "CANCELLED"
+                return "CANCELLING"
+
+        svc = CrawlJobDispatchService(prefect_orchestrator=_FakePrefect())  # type: ignore[arg-type]
+        settled = svc.reconcile_terminal_cancelling_jobs(db)
+        assert settled == 1
+
+        db.refresh(stuck_job)
+        db.refresh(live_job)
+        assert stuck_job.status == "cancelled"
+        assert stuck_job.completed_at is not None
+        assert live_job.status == "cancelling"
+    finally:
+        db.close()

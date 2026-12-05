@@ -773,19 +773,24 @@ export function CrawlRunsPanel({
 
               {/* Operator Actions */}
               <div className="flex flex-wrap items-center gap-2">
-                {canCancel && (
+                {(canCancel || effectiveStatus === 'cancelling') && (
                   <Button
                     size="sm"
                     variant="danger"
                     disabled={isMutating}
                     onClick={() =>
-                      void runAction('Cancellation requested.', () =>
-                        cancelMutation.mutateAsync(selectedRunId),
+                      void runAction(
+                        effectiveStatus === 'cancelling'
+                          ? 'Cancellation settlement check requested.'
+                          : 'Cancellation requested.',
+                        () => cancelMutation.mutateAsync(selectedRunId),
                       )
                     }
                   >
                     <Square className="h-3.5 w-3.5" aria-hidden="true" />
-                    Cancel Run
+                    {effectiveStatus === 'cancelling'
+                      ? 'Settle Cancellation'
+                      : 'Cancel Run'}
                   </Button>
                 )}
 

@@ -165,6 +165,7 @@ def list_crawl_tasks(
     db: Session = Depends(get_db),
 ):
     query_page_offset(page, page_size)
+    dispatch_service.reconcile_terminal_cancelling_jobs(db)
     updated_since = _resolve_time_range_start(time_range)
     normalized_source_site = normalize_source_site(source_site) if source_site else None
     rows, total = crawl_job_repository.list_crawl_task_page(
