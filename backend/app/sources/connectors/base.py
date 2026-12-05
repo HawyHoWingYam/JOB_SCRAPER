@@ -259,9 +259,10 @@ def detect_waf_or_block(
     ):
         evidence = classify_public_access_evidence(
             status_code=status_code,
-            url=url,
+            final_url=url,
             title=title,
-            body_text=snippet[:4000],
+            text=snippet[:4000],
+            headers=headers,
         )
         classification = evidence.classification if evidence is not None else (
             "waf_challenge" if status_code == 403 else "source_blocked"

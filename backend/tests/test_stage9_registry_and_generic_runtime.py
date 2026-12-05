@@ -286,6 +286,15 @@ def test_waf_detection_and_json_ld_extraction():
     assert isinstance(blocked, SourceBlockedError)
     assert blocked.classification == "access_denied"
 
+    titleless_px = detect_waf_or_block(
+        source_site="robert_walters",
+        status_code=403,
+        url="https://www.robertwalters.com.hk/jobs.html",
+        body='{"appId":"PX12345","blockScript":"/px-captcha"}',
+    )
+    assert isinstance(titleless_px, SourceBlockedError)
+    assert titleless_px.http_status == 403
+
     html = """
     <html><head>
     <script type="application/ld+json">
