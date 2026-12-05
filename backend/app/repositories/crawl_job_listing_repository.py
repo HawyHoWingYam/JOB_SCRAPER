@@ -705,6 +705,40 @@ class CrawlJobListingRepository:
             db.flush()
         return listing
 
+    def revert_detail_running_to_pending(
+        self,
+        db: Session,
+        *,
+        listing_id,
+        detail_crawl_job_id=None,
+        auto_commit: bool = True,
+    ) -> CrawlJobListing | None:
+        listing = (
+            db.query(CrawlJobListing)
+            .filter(CrawlJobListing.id == listing_id)
+            .one_or_none()
+        )
+        if listing is None:
+            return None
+        if str(listing.detail_status or "").lower() != "running":
+            return listing
+        if (
+            detail_crawl_job_id is not None
+            and listing.last_detail_crawl_job_id is not None
+            and str(listing.last_detail_crawl_job_id) != str(detail_crawl_job_id)
+        ):
+            return listing
+        listing.detail_status = "pending"
+        listing.detail_started_at = None
+        listing.detail_completed_at = None
+        listing.detail_error_message = None
+        if auto_commit:
+            db.commit()
+            db.refresh(listing)
+        else:
+            db.flush()
+        return listing
+
     def mark_detail_outcome(
         self,
         db: Session,

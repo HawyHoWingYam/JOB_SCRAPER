@@ -24,7 +24,7 @@ from uuid import UUID
 
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -36,6 +36,11 @@ from app.manual_actions.live_browser_registry import (
     normalize_browser_profile_path,
 )
 from app.repositories.crawl_job_repository import CrawlJobRepository
+from app.scraper.isolated_worker_pool import (
+    MAX_ISOLATED_WORKERS,
+    clamp_worker_count,
+    derive_worker_profile_paths,
+)
 from app.scraper.manual_action import (
     RESUME_STRATEGY_FRESH_PROFILE,
     RESUME_STRATEGY_REUSE_OPEN_BROWSER,
@@ -49,6 +54,7 @@ logger = logging.getLogger(__name__)
 
 class ManualActionRequest(BaseModel):
     crawl_job_id: UUID
+    worker_count: int | None = Field(default=None, ge=1, le=MAX_ISOLATED_WORKERS)
 
 
 def reserve_remote_debugging_port() -> int:
@@ -242,19 +248,46 @@ def _load_manual_action_payload(
         if normalized_source == "offertoday"
         else settings.jobsdb_headed_browser_channel
     )
+    effective_request_payload = (
+        latest_event_payload.get("request_payload")
+        or crawl_job.request_payload
+        or {}
+    )
     manual_action = normalize_manual_action_payload(
         latest_event_payload.get("manual_action"),
         source_site=crawl_job.source_site,
-        request_payload=(
-            latest_event_payload.get("request_payload")
-            or crawl_job.request_payload
-            or {}
-        ),
+        request_payload=effective_request_payload,
         default_browser_channel=default_channel,
         default_browser_profile_path=default_profile_path,
     )
     if not manual_action:
         raise HTTPException(status_code=409, detail="Manual action payload is empty")
+
+    crawl_phase = str(effective_request_payload.get("crawl_phase") or "").strip().lower()
+    worker_count = 1
+    if crawl_phase == "detail":
+        worker_count = clamp_worker_count(
+            effective_request_payload.get("detail_concurrency"),
+            default=1,
+        )
+    elif crawl_phase == "listing":
+        raw_categories = effective_request_payload.get("category_ids") or []
+        if isinstance(raw_categories, (list, tuple)) and len(raw_categories) > 1:
+            try:
+                from app.services.scraper_pacing_settings_service import (
+                    ScraperPacingSettingsService,
+                )
+
+                configured_listing = ScraperPacingSettingsService(
+                    db
+                ).resolve_concurrency(crawl_job.source_site, phase="listing")
+                worker_count = clamp_worker_count(
+                    min(configured_listing, len(raw_categories)),
+                    default=1,
+                )
+            except Exception:  # noqa: BLE001
+                worker_count = 1
+    manual_action["worker_count"] = worker_count
     return manual_action
 
 
@@ -651,17 +684,22 @@ def _list_browser_processes(
 
     if psutil is not None:
         processes = []
+        psutil_incomplete = False
         for process in psutil.process_iter(["pid", "name", "cmdline"]):
             try:
                 info = process.info
-            except (psutil.AccessDenied, psutil.NoSuchProcess) as exc:
-                raise RuntimeError("Browser process inspection is incomplete") from exc
+            except (psutil.AccessDenied, psutil.NoSuchProcess):
+                psutil_incomplete = True
+                continue
             name = str(info.get("name") or "")
             if name.lower().removesuffix(".app") not in browser_names:
                 continue
             command_line = info.get("cmdline")
             if not command_line:
-                raise RuntimeError("Browser process command line is unavailable")
+                # On macOS, transient or sandboxed browser helper processes can report
+                # an empty/None cmdline via psutil; skip them rather than crashing.
+                psutil_incomplete = True
+                continue
             cmdline_tokens = [str(item) for item in command_line]
             processes.append(
                 {
@@ -671,7 +709,8 @@ def _list_browser_processes(
                     "command_line": shlex.join(cmdline_tokens),
                 }
             )
-        return processes
+        if processes or not psutil_incomplete:
+            return processes
 
     try:
         result = process_runner(
@@ -703,6 +742,8 @@ def _list_browser_processes(
         if stat.upper().startswith("Z"):
             continue
         args_str = parts[3] if len(parts) > 3 else ""
+        # On macOS, app paths like "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"
+        # contain spaces in `comm`, so also detect browser names directly from the full line.
         try:
             cmdline_tokens = shlex.split(args_str) if args_str else []
         except ValueError:
@@ -716,6 +757,18 @@ def _list_browser_processes(
             ),
             None,
         )
+        if matched_name is None:
+            lowered_line = line.lower()
+            matched_name = next(
+                (name for name in browser_names if f"/{name}" in lowered_line or f"{name}.app" in lowered_line),
+                None,
+            )
+            if matched_name is not None and "--user-data-dir" in line:
+                args_str = line[line.find("/"):] if "/" in line else args_str
+                try:
+                    cmdline_tokens = shlex.split(args_str)
+                except ValueError:
+                    cmdline_tokens = args_str.split()
         if matched_name is None:
             continue
         processes.append(
@@ -1039,68 +1092,91 @@ def build_host_manual_action_helper_app(
         source_site = str(manual_action.get("source_site") or "").strip().lower() or None
         if not blocked_url or not browser_channel or not browser_profile_path:
             raise HTTPException(status_code=409, detail="Manual action is missing browser launch fields")
-        _ensure_non_default_browser_profile(browser_profile_path)
-        existing_session = await run_in_threadpool(
-            _get_reusable_live_browser_session,
-            registry=live_browser_registry,
-            browser_profile_path=browser_profile_path,
-            reachability_probe=session_reachability_probe,
+        requested_workers = clamp_worker_count(
+            request.worker_count or manual_action.get("worker_count"),
+            default=1,
         )
-        if existing_session is not None:
-            if str(existing_session.blocked_url or "").strip() != blocked_url:
-                await run_in_threadpool(
-                    _open_url_in_live_browser_session,
-                    existing_session,
-                    blocked_url,
-                )
-                existing_session = live_browser_registry.register(
-                    browser_channel=existing_session.browser_channel or browser_channel,
-                    browser_profile_path=browser_profile_path,
-                    blocked_url=blocked_url,
-                    debug_port=existing_session.debug_port,
-                    status="live",
-                )
-            logger.info(
-                "manual_action_registry_reuse_hit",
-                extra={
-                    "crawl_job_id": request.crawl_job_id,
-                    "strategy": RESUME_STRATEGY_REUSE_OPEN_BROWSER,
-                    "source_site": source_site,
-                    "browser_channel": browser_channel,
-                    "browser_profile_path": browser_profile_path,
-                    "debug_port": existing_session.debug_port,
-                },
-            )
-            return existing_session.to_dict()
+        profile_paths = derive_worker_profile_paths(browser_profile_path, requested_workers)
+        for slot_profile in profile_paths:
+            _ensure_non_default_browser_profile(slot_profile)
 
-        launcher_kwargs: dict[str, Any] = {
-            "browser_channel": browser_channel,
-            "browser_profile_path": browser_profile_path,
-            "blocked_url": blocked_url,
-            "live_browser_registry": live_browser_registry,
-        }
-        if _callable_accepts_kwarg(browser_launcher, "source_site"):
-            launcher_kwargs["source_site"] = source_site
-        launch_result = await run_in_threadpool(
-            browser_launcher,
-            **launcher_kwargs,
+        sessions_payload: list[dict[str, Any]] = []
+        for slot_profile in profile_paths:
+            existing_session = await run_in_threadpool(
+                _get_reusable_live_browser_session,
+                registry=live_browser_registry,
+                browser_profile_path=slot_profile,
+                reachability_probe=session_reachability_probe,
+            )
+            if existing_session is not None:
+                if str(existing_session.blocked_url or "").strip() != blocked_url:
+                    await run_in_threadpool(
+                        _open_url_in_live_browser_session,
+                        existing_session,
+                        blocked_url,
+                    )
+                    existing_session = live_browser_registry.register(
+                        browser_channel=existing_session.browser_channel or browser_channel,
+                        browser_profile_path=slot_profile,
+                        blocked_url=blocked_url,
+                        debug_port=existing_session.debug_port,
+                        status="live",
+                    )
+                logger.info(
+                    "manual_action_registry_reuse_hit",
+                    extra={
+                        "crawl_job_id": request.crawl_job_id,
+                        "strategy": RESUME_STRATEGY_REUSE_OPEN_BROWSER,
+                        "source_site": source_site,
+                        "browser_channel": browser_channel,
+                        "browser_profile_path": slot_profile,
+                        "debug_port": existing_session.debug_port,
+                    },
+                )
+                sessions_payload.append(existing_session.to_dict())
+                continue
+
+            launcher_kwargs: dict[str, Any] = {
+                "browser_channel": browser_channel,
+                "browser_profile_path": slot_profile,
+                "blocked_url": blocked_url,
+                "live_browser_registry": live_browser_registry,
+            }
+            if _callable_accepts_kwarg(browser_launcher, "source_site"):
+                launcher_kwargs["source_site"] = source_site
+            launch_result = await run_in_threadpool(
+                browser_launcher,
+                **launcher_kwargs,
+            )
+            launch_payload = _register_launch_result(
+                registry=live_browser_registry,
+                browser_channel=browser_channel,
+                browser_profile_path=slot_profile,
+                blocked_url=blocked_url,
+                launch_result=launch_result,
+            )
+            ready_session = await run_in_threadpool(
+                _wait_for_live_browser_session_ready,
+                registry=live_browser_registry,
+                browser_profile_path=slot_profile,
+                reachability_probe=session_reachability_probe,
+            )
+            sessions_payload.append(
+                ready_session.to_dict() if ready_session is not None else launch_payload
+            )
+
+        primary_payload = dict(sessions_payload[0])
+        primary_payload["requested_workers"] = requested_workers
+        primary_payload["ready_workers"] = len(
+            [
+                s
+                for s in sessions_payload
+                if str(s.get("status") or "").lower() == "live"
+                and int(s.get("debug_port") or 0) > 0
+            ]
         )
-        launch_payload = _register_launch_result(
-            registry=live_browser_registry,
-            browser_channel=browser_channel,
-            browser_profile_path=browser_profile_path,
-            blocked_url=blocked_url,
-            launch_result=launch_result,
-        )
-        ready_session = await run_in_threadpool(
-            _wait_for_live_browser_session_ready,
-            registry=live_browser_registry,
-            browser_profile_path=browser_profile_path,
-            reachability_probe=session_reachability_probe,
-        )
-        if ready_session is not None:
-            return ready_session.to_dict()
-        return launch_payload
+        primary_payload["sessions"] = sessions_payload
+        return primary_payload
 
     @app.post("/manual-actions/reuse-status")
     async def reuse_status(request: ManualActionRequest):
@@ -1117,22 +1193,42 @@ def build_host_manual_action_helper_app(
         browser_profile_path = str(manual_action.get("browser_profile_path") or "").strip()
         if not browser_profile_path:
             raise HTTPException(status_code=409, detail="Manual action is missing browser_profile_path")
-        _ensure_non_default_browser_profile(browser_profile_path)
-
-        existing_session = _get_reusable_live_browser_session(
-            registry=live_browser_registry,
-            browser_profile_path=browser_profile_path,
-            reachability_probe=session_reachability_probe,
+        requested_workers = clamp_worker_count(
+            request.worker_count or manual_action.get("worker_count"),
+            default=1,
         )
-        if existing_session is None:
-            reason = "live_browser_unreachable" if live_browser_registry.get(browser_profile_path) else "live_browser_not_found"
+        profile_paths = derive_worker_profile_paths(browser_profile_path, requested_workers)
+        for slot_profile in profile_paths:
+            _ensure_non_default_browser_profile(slot_profile)
+
+        live_sessions = []
+        any_registered = False
+        for slot_profile in profile_paths:
+            if live_browser_registry.get(slot_profile) is not None:
+                any_registered = True
+            existing_session = _get_reusable_live_browser_session(
+                registry=live_browser_registry,
+                browser_profile_path=slot_profile,
+                reachability_probe=session_reachability_probe,
+            )
+            if existing_session is not None:
+                live_sessions.append(existing_session)
+
+        if not live_sessions:
+            reason = "live_browser_unreachable" if any_registered else "live_browser_not_found"
             return {
                 "available": False,
                 "reason": reason,
+                "requested_workers": requested_workers,
+                "ready_workers": 0,
+                "sessions": [],
             }
 
-        payload = existing_session.to_dict()
+        payload = live_sessions[0].to_dict()
         payload["available"] = True
+        payload["requested_workers"] = requested_workers
+        payload["ready_workers"] = len(live_sessions)
+        payload["sessions"] = [session.to_dict() for session in live_sessions]
         return payload
 
     @app.post("/manual-actions/close-profile-windows")
@@ -1151,14 +1247,44 @@ def build_host_manual_action_helper_app(
         browser_profile_path = str(manual_action.get("browser_profile_path") or "").strip()
         if not browser_channel or not browser_profile_path:
             raise HTTPException(status_code=409, detail="Manual action is missing profile recovery fields")
-        return await run_in_threadpool(
-            close_profile_windows,
-            browser_channel=browser_channel,
-            browser_profile_path=browser_profile_path,
-            live_browser_registry=live_browser_registry,
-            process_lister=process_lister,
-            process_killer=process_killer,
+        requested_workers = clamp_worker_count(
+            request.worker_count or manual_action.get("worker_count"),
+            default=1,
         )
+        target_profiles = derive_worker_profile_paths(browser_profile_path, requested_workers)
+        for extra_profile in derive_worker_profile_paths(browser_profile_path, MAX_ISOLATED_WORKERS)[
+            requested_workers:
+        ]:
+            if live_browser_registry.get(extra_profile) is not None:
+                target_profiles.append(extra_profile)
+
+        if len(target_profiles) == 1:
+            return await run_in_threadpool(
+                close_profile_windows,
+                browser_channel=browser_channel,
+                browser_profile_path=target_profiles[0],
+                live_browser_registry=live_browser_registry,
+                process_lister=process_lister,
+                process_killer=process_killer,
+            )
+
+        total_matched = 0
+        total_closed = 0
+        for slot_profile in target_profiles:
+            result = await run_in_threadpool(
+                close_profile_windows,
+                browser_channel=browser_channel,
+                browser_profile_path=slot_profile,
+                live_browser_registry=live_browser_registry,
+                process_lister=process_lister,
+                process_killer=process_killer,
+            )
+            total_matched += int(result.get("matched_processes") or 0)
+            total_closed += int(result.get("closed_processes") or 0)
+        return {
+            "matched_processes": total_matched,
+            "closed_processes": total_closed,
+        }
 
     @app.post("/manual-actions/capture-screenshot")
     async def capture_screenshot(request: ManualActionRequest):

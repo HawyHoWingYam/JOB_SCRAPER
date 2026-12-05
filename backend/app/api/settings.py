@@ -87,7 +87,7 @@ def update_scraper_pacing_settings(
 ):
     service = ScraperPacingSettingsService(db)
     try:
-        row = service.update(source_site, request.model_dump())
+        row = service.update(source_site, request.model_dump(exclude_none=True))
         db.commit()
         db.refresh(row)
         return serialize_scraper_pacing_row(row)

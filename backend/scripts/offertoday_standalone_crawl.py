@@ -31,6 +31,15 @@ if BACKEND not in sys.path:
 from app.sources.offertoday.constants import (  # noqa: E402
     build_offertoday_listing_payload,
 )
+from app.scraper.isolated_worker_pool import (  # noqa: E402
+    CoordinatorCancellationToken,
+    IsolatedWorkerPoolCoordinator,
+    WorkerPoolStopped,
+    clamp_worker_count,
+    derive_worker_profile_path,
+    discover_reusable_worker_profiles,
+    strip_worker_profile_suffix,
+)
 from app.scraper.manual_action import (  # noqa: E402
     ManualActionRequiredError,
     RESUME_STRATEGY_FRESH_PROFILE,
@@ -79,9 +88,11 @@ from app.crawl_control.runtime_authority import (  # noqa: E402
 )
 from app.sources.offertoday.listing_runner import (  # noqa: E402
     ListingRetryPolicy,
+    ListingRunState,
     ListingStopPolicy,
     OfferTodayListingCondition,
     OfferTodayListingRunner,
+    build_listing_run_result,
     listing_observation_to_payload,
 )
 from app.sources.offertoday.listing_contract import (  # noqa: E402
@@ -372,6 +383,10 @@ def _apply_request_payload_defaults(args, request_payload: dict[str, Any]) -> No
         request_payload.get("manual_action_browser_profile_path") or ""
     ).strip()
     args.detail_pacing = request_payload.get("detail_pacing")
+    args.detail_concurrency = clamp_worker_count(
+        request_payload.get("detail_concurrency"),
+        default=1,
+    )
 
 
 def _apply_listing_runtime_plan(
@@ -424,6 +439,10 @@ def _apply_detail_runtime_plan(
     args.skip_existing = True
     args.is_resume = runtime_plan.resume_context is not None
     args.detail_pacing = getattr(runtime_plan, "detail_pacing", None)
+    args.detail_concurrency = clamp_worker_count(
+        getattr(runtime_plan, "detail_concurrency", 1),
+        default=1,
+    )
     args.manual_action_browser_channel = ""
     args.manual_action_browser_profile_path = ""
     if runtime_plan.resume_context is not None:
@@ -545,6 +564,13 @@ def _build_runtime_request_payload(
         getattr(args, "detail_pacing", None), dict
     ):
         payload["detail_pacing"] = dict(args.detail_pacing)
+    if crawl_phase == "detail":
+        detail_concurrency = clamp_worker_count(
+            getattr(args, "detail_concurrency", 1),
+            default=1,
+        )
+        if detail_concurrency > 1:
+            payload["detail_concurrency"] = detail_concurrency
     return payload
 
 
@@ -557,6 +583,14 @@ def _build_manual_action_payload(
     detail_scope: str | None = None,
 ) -> dict[str, Any]:
     exc_resume_context = dict(exc.resume_context or {})
+    raw_profile_path = (
+        exc_resume_context.get("browser_profile_path")
+        or getattr(args, "manual_action_browser_profile_path", "")
+        or settings.offertoday_headed_browser_user_data_dir
+    )
+    canonical_profile_path = strip_worker_profile_suffix(str(raw_profile_path)) or str(
+        raw_profile_path
+    )
     payload = exc.to_payload(
         crawl_mode="headed" if args.headed else "headless",
         browser_channel=(
@@ -564,11 +598,13 @@ def _build_manual_action_payload(
             or getattr(args, "manual_action_browser_channel", "")
             or settings.offertoday_headed_browser_channel
         ),
-        browser_profile_path=(
-            exc_resume_context.get("browser_profile_path")
-            or getattr(args, "manual_action_browser_profile_path", "")
-            or settings.offertoday_headed_browser_user_data_dir
-        ),
+        browser_profile_path=canonical_profile_path,
+    )
+    payload["worker_count"] = clamp_worker_count(
+        getattr(args, "detail_concurrency", 1)
+        if crawl_phase == "detail"
+        else getattr(args, "_effective_listing_concurrency", 1),
+        default=1,
     )
     runtime_plan = getattr(args, "listing_runtime_plan", None)
     if crawl_phase == "listing" and runtime_plan is not None:
@@ -1350,6 +1386,142 @@ def _record_completed_keyword_evidence(
         db.close()
 
 
+def _resolve_offertoday_listing_retry_policy(crawl_job_id: Any) -> ListingRetryPolicy:
+    if crawl_job_id:
+        try:
+            from app.database import SessionLocal
+            from app.services.scraper_pacing_settings_service import (
+                ScraperPacingSettingsService,
+            )
+
+            db = SessionLocal()
+            try:
+                cfg = ScraperPacingSettingsService(db).resolve(
+                    "offertoday",
+                    phase="listing",
+                )
+            finally:
+                db.close()
+            if cfg is not None:
+                return ListingRetryPolicy(
+                    max_attempts_per_page=3,
+                    retry_delays_seconds=(1.0, 2.0),
+                    page_delay_seconds=float(cfg.interval_min_seconds),
+                    page_delay_range_seconds=(
+                        float(cfg.interval_min_seconds),
+                        float(cfg.interval_max_seconds),
+                    ),
+                    burst_size=int(cfg.burst_size),
+                    burst_pause_seconds=float(cfg.burst_pause_seconds),
+                )
+        except Exception:  # noqa: BLE001
+            pass
+    return ListingRetryPolicy(
+        max_attempts_per_page=3,
+        retry_delays_seconds=(1.0, 2.0),
+        page_delay_seconds=1.5,
+    )
+
+
+def _resolve_offertoday_listing_concurrency(args, crawl_job_id: Any) -> int:
+    override = getattr(args, "listing_concurrency", None)
+    if override is not None:
+        return clamp_worker_count(override, default=1)
+    if not crawl_job_id:
+        return 1
+    try:
+        from app.database import SessionLocal
+        from app.services.scraper_pacing_settings_service import (
+            ScraperPacingSettingsService,
+        )
+
+        db = SessionLocal()
+        try:
+            return ScraperPacingSettingsService(db).resolve_concurrency(
+                "offertoday",
+                phase="listing",
+            )
+        finally:
+            db.close()
+    except Exception:  # noqa: BLE001
+        return 1
+
+
+def _build_offertoday_worker_runtime(
+    args,
+    *,
+    base_runtime: OfferTodayBrowserRuntime,
+    worker_index: int,
+    override_profile_path: str | None,
+    cancellation_token: Any,
+) -> OfferTodayBrowserRuntime:
+    base_profile = (
+        override_profile_path
+        if override_profile_path is not None
+        else derive_worker_profile_path(
+            str(
+                getattr(args, "manual_action_browser_profile_path", "")
+                or getattr(base_runtime, "user_data_dir", "")
+                or settings.offertoday_headed_browser_user_data_dir
+            ),
+            worker_index,
+        )
+    )
+    return OfferTodayBrowserRuntime(
+        headed=bool(args.headed),
+        auth_state_path=getattr(base_runtime, "auth_state_path", None),
+        resume_strategy=str(
+            getattr(args, "resume_strategy", None) or RESUME_STRATEGY_FRESH_PROFILE
+        ),
+        browser_channel=getattr(base_runtime, "browser_channel", None),
+        user_data_dir=base_profile or None,
+        cancellation_token=cancellation_token,
+    )
+
+
+def _merge_offertoday_listing_results(
+    *,
+    conditions_count: int,
+    worker_results: Sequence[Any],
+):
+    merged_state = ListingRunState()
+    run_stop_reason: str | None = None
+    for part in worker_results:
+        merged_state.observations.extend(getattr(part, "observations", ()))
+        merged_state.outcomes.extend(getattr(part, "condition_outcomes", ()))
+        merged_state.gaps.extend(getattr(part, "gaps", ()))
+        for job_id in getattr(part, "ordered_job_ids", ()):
+            if job_id not in merged_state.ordered_job_id_set:
+                merged_state.ordered_job_id_set.add(job_id)
+                merged_state.ordered_job_ids.append(job_id)
+        merged_state.accepted_job_ids.update(getattr(part, "accepted_job_ids", ()))
+        merged_state.deferred_job_ids.update(getattr(part, "deferred_job_ids", ()))
+        merged_state.identity_conflicts.extend(
+            getattr(part, "identity_conflicts", ())
+        )
+        merged_state.identity_issues.extend(getattr(part, "identity_issues", ()))
+        merged_state.supplemental_rows_observed += int(
+            getattr(part, "supplemental_rows_observed", 0) or 0
+        )
+        for sup_id in getattr(part, "supplemental_job_ids", ()):
+            if sup_id not in merged_state.supplemental_job_id_set:
+                merged_state.supplemental_job_id_set.add(sup_id)
+                merged_state.supplemental_job_ids.append(sup_id)
+        merged_state.supplemental_identity_issue_count += int(
+            getattr(part, "supplemental_identity_issue_count", 0) or 0
+        )
+        merged_state.capped_condition_ids.extend(
+            getattr(part, "capped_condition_ids", ())
+        )
+        if not part.is_complete and not part.is_partial and run_stop_reason is None:
+            run_stop_reason = str(part.stop_reason)
+    return build_listing_run_result(
+        conditions_count=conditions_count,
+        state=merged_state,
+        run_stop_reason=run_stop_reason,
+    )
+
+
 async def _run_listing_phase(
     args,
     browser_runtime,
@@ -1396,46 +1568,171 @@ async def _run_listing_phase(
         target.query_target.parameters.endpoint == "search"
         for target in runtime_plan.targets
     )
+    stop_policy = ListingStopPolicy(
+        max_pages_per_condition=(
+            runtime_plan.page_depth
+            if runtime_plan is not None
+            else min(int(args.max_pages), MAX_PAGES_GLOBAL)
+        ),
+        run_page_cap=(
+            runtime_plan.run_page_cap if runtime_plan is not None else None
+        ),
+        unique_job_cap=None,
+        require_empty_confirmation=True,
+        page_cap_behavior="retain-and-continue",
+        stall_no_growth_page_count=3,
+        max_stall_restarts_per_condition=1,
+    )
+    retry_policy = _resolve_offertoday_listing_retry_policy(crawl_job_id)
+    request_policy = (
+        production_offertoday_listing_request_policy()
+        if runtime_plan is None or runtime_uses_search_cursor
+        else None
+    )
+    terminal_policy = (
+        "result-transition-confirmation-v1"
+        if runtime_plan is None or runtime_uses_search_cursor
+        else "cursor-terminal-empty-confirmation-v1"
+    )
+    requested_listing_concurrency = (
+        _resolve_offertoday_listing_concurrency(args, crawl_job_id)
+        if isinstance(browser_runtime, OfferTodayBrowserRuntime)
+        and listing_runner is OfferTodayListingRunner
+        else 1
+    )
+    effective_listing_concurrency = (
+        min(requested_listing_concurrency, len(conditions))
+        if len(conditions) > 1
+        else 1
+    )
+    args._effective_listing_concurrency = effective_listing_concurrency
 
     try:
         cancellation_token.raise_if_cancelled()
         await browser_runtime.require_healthy_session()
-        result = await runner.run(
-            conditions=conditions,
-            stop_policy=ListingStopPolicy(
-                max_pages_per_condition=(
-                    runtime_plan.page_depth
-                    if runtime_plan is not None
-                    else min(int(args.max_pages), MAX_PAGES_GLOBAL)
-                ),
-                run_page_cap=(
-                    runtime_plan.run_page_cap if runtime_plan is not None else None
-                ),
-                unique_job_cap=None,
-                require_empty_confirmation=True,
-                page_cap_behavior="retain-and-continue",
-                stall_no_growth_page_count=3,
-                max_stall_restarts_per_condition=1,
-            ),
-            retry_policy=ListingRetryPolicy(
-                max_attempts_per_page=3,
-                retry_delays_seconds=(1.0, 2.0),
-                page_delay_seconds=1.5,
-            ),
-            observation_sink=observation_sink,
-            staging_sink=staging_sink,
-            session_mode=crawl_mode,
-            request_policy=(
-                production_offertoday_listing_request_policy()
-                if runtime_plan is None or runtime_uses_search_cursor
-                else None
-            ),
-            terminal_policy=(
-                "result-transition-confirmation-v1"
-                if runtime_plan is None or runtime_uses_search_cursor
-                else "cursor-terminal-empty-confirmation-v1"
-            ),
-        )
+        if effective_listing_concurrency <= 1:
+            result = await runner.run(
+                conditions=conditions,
+                stop_policy=stop_policy,
+                retry_policy=retry_policy,
+                observation_sink=observation_sink,
+                staging_sink=staging_sink,
+                session_mode=crawl_mode,
+                request_policy=request_policy,
+                terminal_policy=terminal_policy,
+            )
+        else:
+            if args.resume_strategy == RESUME_STRATEGY_REUSE_OPEN_BROWSER:
+                base_profile = str(
+                    getattr(args, "manual_action_browser_profile_path", "")
+                    or settings.offertoday_headed_browser_user_data_dir
+                )
+                live_profiles = discover_reusable_worker_profiles(
+                    base_profile,
+                    requested_workers=effective_listing_concurrency,
+                )
+                worker_slots: list[tuple[int, str | None]] = (
+                    [(idx, prof) for idx, prof in enumerate(live_profiles, start=1)]
+                    if live_profiles
+                    else [(1, base_profile)]
+                )
+            else:
+                worker_slots = [
+                    (idx, None) for idx in range(1, effective_listing_concurrency + 1)
+                ]
+
+            logger.info(
+                "Starting isolated OfferToday listing worker pool crawl_job_id=%s workers=%s conditions=%s",
+                crawl_job_id,
+                len(worker_slots),
+                len(conditions),
+            )
+            coordinator = IsolatedWorkerPoolCoordinator()
+            cond_queue: asyncio.Queue[OfferTodayListingCondition] = asyncio.Queue()
+            for cond in conditions:
+                cond_queue.put_nowait(cond)
+            worker_results: list[Any] = []
+
+            async def _ot_listing_worker(
+                worker_idx: int,
+                override_profile: str | None,
+            ) -> None:
+                if not await coordinator.wait_stagger(
+                    worker_idx,
+                    cancellation_token=cancellation_token,
+                ):
+                    return
+                worker_token = CoordinatorCancellationToken(
+                    cancellation_token,
+                    coordinator,
+                )
+
+                async def _drain_with_runtime(active_runtime: OfferTodayBrowserRuntime) -> None:
+                    worker_runner = OfferTodayListingRunner(
+                        active_runtime,
+                        sleep=worker_token.sleep,
+                    )
+                    while not coordinator.should_stop():
+                        try:
+                            cond = cond_queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            return
+                        part = await worker_runner.run(
+                            conditions=[cond],
+                            stop_policy=stop_policy,
+                            retry_policy=retry_policy,
+                            observation_sink=observation_sink,
+                            staging_sink=staging_sink,
+                            session_mode=crawl_mode,
+                            request_policy=request_policy,
+                            terminal_policy=terminal_policy,
+                        )
+                        worker_results.append(part)
+                        if not getattr(part, "can_proceed_to_detail", part.is_complete):
+                            coordinator.stop_event.set()
+                            return
+
+                try:
+                    if worker_idx == 1:
+                        await _drain_with_runtime(browser_runtime)
+                    else:
+                        async with _build_offertoday_worker_runtime(
+                            args,
+                            base_runtime=browser_runtime,
+                            worker_index=worker_idx,
+                            override_profile_path=override_profile,
+                            cancellation_token=worker_token,
+                        ) as worker_runtime:
+                            await worker_runtime.require_healthy_session()
+                            await _drain_with_runtime(worker_runtime)
+                except WorkerPoolStopped:
+                    return
+                except CrawlCancellationRequested:
+                    coordinator.signal_cancel()
+                    return
+                except ManualActionRequiredError as exc:
+                    coordinator.signal_manual_action(exc)
+                    return
+                except Exception as exc:
+                    coordinator.signal_error(exc)
+                    return
+
+            await asyncio.gather(
+                *(
+                    _ot_listing_worker(idx, override_profile)
+                    for idx, override_profile in worker_slots
+                )
+            )
+            if coordinator.cancelled:
+                raise CrawlCancellationRequested()
+            if coordinator.first_manual_action is not None:
+                raise coordinator.first_manual_action
+            if coordinator.first_unexpected_error is not None:
+                raise coordinator.first_unexpected_error
+            result = _merge_offertoday_listing_results(
+                conditions_count=len(conditions),
+                worker_results=worker_results,
+            )
     except ManualActionRequiredError as exc:
         logger.warning(
             build_scrape_log_event(
@@ -2028,6 +2325,7 @@ async def _run_detail_phase(
             encrypted_job_id=encrypted_job_id,
         )
 
+    custom_pipeline_provided = pipeline is not None
     if pipeline is None:
         from app.database import SessionLocal
         from app.repositories.company_repository import CompanyRepository
@@ -2069,8 +2367,20 @@ async def _run_detail_phase(
                 detail_limit=args.detail_limit,
             )
         )
-    for index, runtime_target in enumerate(detail_load_result.targets, start=1):
-        cancellation_token.raise_if_cancelled()
+
+    processed_counter = 0
+
+    async def _process_one_ot_target(
+        *,
+        active_pipeline: Any,
+        active_fetch_detail: Any,
+        active_token: Any,
+        index: int,
+        runtime_target: dict[str, Any],
+        worker_index: int = 1,
+    ) -> dict[str, Any] | None:
+        nonlocal jobs_created, jobs_updated, companies_created, companies_updated, processed_counter
+        active_token.raise_if_cancelled()
         item_started_at = time.perf_counter()
         raw_source_job_id = str(runtime_target.get("source_job_id") or "").strip()
         logger.info(
@@ -2085,17 +2395,30 @@ async def _run_detail_phase(
                 detail_total=total_targets,
                 source_job_id=raw_source_job_id,
                 listing_id=runtime_target.get("listing_id"),
+                worker_index=worker_index,
             )
         )
+        target = OfferTodayDetailTarget.from_runtime_target(runtime_target)
         try:
-            target = OfferTodayDetailTarget.from_runtime_target(runtime_target)
-            result = await pipeline.process_target(
+            result = await active_pipeline.process_target(
                 target=target,
                 detail_crawl_job_id=crawl_job_id,
-                fetch_detail=fetch_detail,
+                fetch_detail=active_fetch_detail,
                 crawl_mode=crawl_mode,
             )
+        except WorkerPoolStopped:
+            if hasattr(crawl_runtime, "revert_detail_running_to_pending"):
+                crawl_runtime.revert_detail_running_to_pending(
+                    listing_ids=target.listing_ids,
+                    detail_crawl_job_id=crawl_job_id,
+                )
+            raise
         except CrawlCancellationRequested:
+            if hasattr(crawl_runtime, "revert_detail_running_to_pending"):
+                crawl_runtime.revert_detail_running_to_pending(
+                    listing_ids=target.listing_ids,
+                    detail_crawl_job_id=crawl_job_id,
+                )
             raise
         except Exception as exc:
             logger.warning(
@@ -2109,6 +2432,7 @@ async def _run_detail_phase(
                     detail_index=index,
                     detail_total=total_targets,
                     source_job_id=raw_source_job_id,
+                    worker_index=worker_index,
                     elapsed_ms=max(
                         int((time.perf_counter() - item_started_at) * 1000),
                         0,
@@ -2123,7 +2447,6 @@ async def _run_detail_phase(
                     cumulative_saved=jobs_created + jobs_updated,
                 )
             )
-            log_detail_done("failed")
             raise
         outcome_key = result.outcome.value
         outcome_counts[outcome_key] = outcome_counts.get(outcome_key, 0) + 1
@@ -2164,6 +2487,7 @@ async def _run_detail_phase(
                 detail_index=index,
                 detail_total=total_targets,
                 source_job_id=target.identity.job_id,
+                worker_index=worker_index,
                 elapsed_ms=max(
                     int((time.perf_counter() - item_started_at) * 1000),
                     0,
@@ -2179,10 +2503,9 @@ async def _run_detail_phase(
         )
 
         if result.stop_batch:
-            manual_payload = _build_result_manual_action_payload(
-                crawl_phase="detail",
-                classification=result.outcome.value,
-                evidence={
+            return {
+                "classification": result.outcome.value,
+                "evidence": {
                     "source_job_id": target.identity.job_id,
                     "listing_ids": [
                         str(listing_id) for listing_id in target.listing_ids
@@ -2190,6 +2513,214 @@ async def _run_detail_phase(
                     "detail_index": index,
                     "detail_total": total_targets,
                 },
+            }
+
+        processed_counter += 1
+        if processed_counter % 10 == 0:
+            checkpoint_metrics = build_metrics_patch()
+            crawl_runtime.merge_metrics(
+                crawl_job_id=crawl_job_id,
+                metrics_patch=checkpoint_metrics,
+            )
+            crawl_runtime.write_progress_event(
+                crawl_job_id=crawl_job_id,
+                emitted_by="offertoday-crawl",
+                event_type="crawl.detail_progress",
+                payload={
+                    "detail_index": processed_counter,
+                    "detail_total": total_targets,
+                    "outcome_counts": checkpoint_metrics["detail_outcomes"],
+                    "jobs_created": checkpoint_metrics["jobs_created"],
+                    "jobs_updated": checkpoint_metrics["jobs_updated"],
+                    "jobs_reconciled": checkpoint_metrics["jobs_reconciled"],
+                    "phase": 2,
+                },
+            )
+        return None
+
+    requested_detail_concurrency = (
+        clamp_worker_count(getattr(args, "detail_concurrency", 1), default=1)
+        if isinstance(browser_runtime, OfferTodayBrowserRuntime)
+        and not custom_pipeline_provided
+        else 1
+    )
+    effective_detail_concurrency = (
+        min(requested_detail_concurrency, total_targets) if total_targets > 0 else 1
+    )
+
+    if effective_detail_concurrency <= 1:
+        for index, runtime_target in enumerate(detail_load_result.targets, start=1):
+            try:
+                stop_info = await _process_one_ot_target(
+                    active_pipeline=pipeline,
+                    active_fetch_detail=fetch_detail,
+                    active_token=cancellation_token,
+                    index=index,
+                    runtime_target=runtime_target,
+                    worker_index=1,
+                )
+            except CrawlCancellationRequested:
+                raise
+            except Exception:
+                log_detail_done("failed")
+                raise
+            if stop_info is not None:
+                manual_payload = _build_result_manual_action_payload(
+                    crawl_phase="detail",
+                    classification=stop_info["classification"],
+                    evidence=stop_info["evidence"],
+                    request_payload=request_payload,
+                )
+                crawl_runtime.merge_metrics(
+                    crawl_job_id=crawl_job_id,
+                    metrics_patch=build_metrics_patch(),
+                )
+                crawl_runtime.mark_manual_action_required(
+                    crawl_job_id=crawl_job_id,
+                    source_site="offertoday",
+                    request_payload=request_payload,
+                    payload=manual_payload,
+                    error_message=str(manual_payload["message"]),
+                )
+                log_detail_done("manual_action_required")
+                return build_result(
+                    stop_batch=True,
+                    stop_reason="manual_action_required",
+                )
+    else:
+        from app.database import SessionLocal
+        from app.repositories.company_repository import CompanyRepository
+        from app.repositories.job_repository import JobRepository
+
+        if args.resume_strategy == RESUME_STRATEGY_REUSE_OPEN_BROWSER:
+            base_profile = str(
+                getattr(args, "manual_action_browser_profile_path", "")
+                or settings.offertoday_headed_browser_user_data_dir
+            )
+            live_profiles = discover_reusable_worker_profiles(
+                base_profile,
+                requested_workers=effective_detail_concurrency,
+            )
+            worker_slots = (
+                [(idx, prof) for idx, prof in enumerate(live_profiles, start=1)]
+                if live_profiles
+                else [(1, base_profile)]
+            )
+        else:
+            worker_slots = [
+                (idx, None) for idx in range(1, effective_detail_concurrency + 1)
+            ]
+
+        logger.info(
+            "Starting isolated OfferToday detail worker pool crawl_job_id=%s workers=%s targets=%s",
+            crawl_job_id,
+            len(worker_slots),
+            total_targets,
+        )
+        coordinator = IsolatedWorkerPoolCoordinator()
+        work_queue: asyncio.Queue[tuple[int, dict[str, Any]]] = asyncio.Queue()
+        for index, runtime_target in enumerate(detail_load_result.targets, start=1):
+            work_queue.put_nowait((index, runtime_target))
+        first_stop_info: dict[str, Any] = {}
+
+        async def _ot_detail_worker(
+            worker_idx: int,
+            override_profile: str | None,
+        ) -> None:
+            if not await coordinator.wait_stagger(
+                worker_idx,
+                cancellation_token=cancellation_token,
+            ):
+                return
+            worker_token = CoordinatorCancellationToken(
+                cancellation_token,
+                coordinator,
+            )
+            worker_pacing = build_detail_pacing_controller(
+                request_payload=request_payload,
+                crawl_job_id=crawl_job_id if worker_idx == 1 else None,
+                crawl_runtime=crawl_runtime,
+                cancellation_owner=worker_token,
+                session_factory=SessionLocal,
+            )
+            worker_pipeline = OfferTodayDetailPipeline(
+                session_factory=SessionLocal,
+                crawl_runtime=crawl_runtime,
+                company_repository=CompanyRepository(),
+                job_repository=JobRepository(),
+                sleep=worker_token.sleep,
+                clock=time.monotonic,
+                max_attempts=3,
+                retry_delays_seconds=(1.0, 2.0),
+                detail_pacing_controller=worker_pacing,
+            )
+
+            async def _drain(active_runtime: OfferTodayBrowserRuntime) -> None:
+                async def _worker_fetch_detail(*, job_id: str, encrypted_job_id: str):
+                    worker_token.raise_if_cancelled()
+                    return await _fetch_detail_json_with_identifiers(
+                        active_runtime,
+                        job_id=job_id,
+                        encrypted_job_id=encrypted_job_id,
+                    )
+
+                while not coordinator.should_stop():
+                    try:
+                        idx, tgt = work_queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        return
+                    stop_info = await _process_one_ot_target(
+                        active_pipeline=worker_pipeline,
+                        active_fetch_detail=_worker_fetch_detail,
+                        active_token=worker_token,
+                        index=idx,
+                        runtime_target=tgt,
+                        worker_index=worker_idx,
+                    )
+                    if stop_info is not None:
+                        if not first_stop_info:
+                            first_stop_info.update(stop_info)
+                        coordinator.stop_event.set()
+                        return
+
+            try:
+                if worker_idx == 1:
+                    await _drain(browser_runtime)
+                else:
+                    async with _build_offertoday_worker_runtime(
+                        args,
+                        base_runtime=browser_runtime,
+                        worker_index=worker_idx,
+                        override_profile_path=override_profile,
+                        cancellation_token=worker_token,
+                    ) as worker_runtime:
+                        await worker_runtime.require_healthy_session()
+                        await _drain(worker_runtime)
+            except WorkerPoolStopped:
+                return
+            except CrawlCancellationRequested:
+                coordinator.signal_cancel()
+                return
+            except ManualActionRequiredError as exc:
+                coordinator.signal_manual_action(exc)
+                return
+            except Exception as exc:
+                coordinator.signal_error(exc)
+                return
+
+        await asyncio.gather(
+            *(
+                _ot_detail_worker(idx, override_profile)
+                for idx, override_profile in worker_slots
+            )
+        )
+        if coordinator.cancelled:
+            raise CrawlCancellationRequested()
+        if first_stop_info:
+            manual_payload = _build_result_manual_action_payload(
+                crawl_phase="detail",
+                classification=first_stop_info["classification"],
+                evidence=first_stop_info["evidence"],
                 request_payload=request_payload,
             )
             crawl_runtime.merge_metrics(
@@ -2208,27 +2739,12 @@ async def _run_detail_phase(
                 stop_batch=True,
                 stop_reason="manual_action_required",
             )
-
-        if index % 10 == 0:
-            checkpoint_metrics = build_metrics_patch()
-            crawl_runtime.merge_metrics(
-                crawl_job_id=crawl_job_id,
-                metrics_patch=checkpoint_metrics,
-            )
-            crawl_runtime.write_progress_event(
-                crawl_job_id=crawl_job_id,
-                emitted_by="offertoday-crawl",
-                event_type="crawl.detail_progress",
-                payload={
-                    "detail_index": index,
-                    "detail_total": total_targets,
-                    "outcome_counts": checkpoint_metrics["detail_outcomes"],
-                    "jobs_created": checkpoint_metrics["jobs_created"],
-                    "jobs_updated": checkpoint_metrics["jobs_updated"],
-                    "jobs_reconciled": checkpoint_metrics["jobs_reconciled"],
-                    "phase": 2,
-                },
-            )
+        if coordinator.first_manual_action is not None:
+            log_detail_done("manual_action_required")
+            raise coordinator.first_manual_action
+        if coordinator.first_unexpected_error is not None:
+            log_detail_done("failed")
+            raise coordinator.first_unexpected_error
 
     phase_result = build_result(stop_batch=False)
     completed_payload = {

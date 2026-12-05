@@ -573,7 +573,14 @@ async def execute_listing_condition(
             raise AssertionError("page loop ended without an outcome")
         page += 1
         page_delay = retry_policy.page_delay_seconds
-        if retry_policy.page_delay_range_seconds is not None:
+        if (
+            retry_policy.burst_size > 0
+            and retry_policy.burst_pause_seconds > 0
+            and page > 1
+            and (page - 1) % retry_policy.burst_size == 0
+        ):
+            page_delay = retry_policy.burst_pause_seconds
+        elif retry_policy.page_delay_range_seconds is not None:
             lower, upper = retry_policy.page_delay_range_seconds
             page_delay = uniform(lower, upper)
         if page_delay > 0:

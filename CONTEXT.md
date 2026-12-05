@@ -253,3 +253,7 @@ _Avoid_: Direct Override, immediate scrape
 **Dispatch Plan**:
 A short-lived, single-use server-reviewed plan that freezes the exact Resolved Run Scope, execution limits, readiness evidence, and any Backlog Snapshot that a confirmed run will consume.
 _Avoid_: UI preview, mutable request payload
+
+**Isolated Crawl Worker**:
+One concurrent execution lane within a crawl run that maintains a completely separate session identity—never sharing browser context, cookies, storage, cache, or HTTP connection state with sibling workers.
+_Avoid_: Thread, shared-session tab, Detail Run Cap

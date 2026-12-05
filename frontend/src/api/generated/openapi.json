@@ -2782,6 +2782,19 @@
             ],
             "title": "Completed At"
           },
+          "detail_concurrency": {
+            "anyOf": [
+              {
+                "maximum": 10.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail Concurrency"
+          },
           "detail_pacing": {
             "anyOf": [
               {
@@ -8070,6 +8083,13 @@
             ],
             "title": "Stage"
           },
+          "worker_count": {
+            "default": 1,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Worker Count",
+            "type": "integer"
+          },
           "worker_ready": {
             "anyOf": [
               {
@@ -9614,6 +9634,12 @@
             "title": "Burst Size",
             "type": "integer"
           },
+          "detail_concurrency": {
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Detail Concurrency",
+            "type": "integer"
+          },
           "interval_max_seconds": {
             "maximum": 60.0,
             "minimum": 0.1,
@@ -9626,6 +9652,36 @@
             "title": "Interval Min Seconds",
             "type": "number"
           },
+          "listing_burst_pause_seconds": {
+            "maximum": 3600.0,
+            "minimum": 0.0,
+            "title": "Listing Burst Pause Seconds",
+            "type": "number"
+          },
+          "listing_burst_size": {
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Listing Burst Size",
+            "type": "integer"
+          },
+          "listing_concurrency": {
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Listing Concurrency",
+            "type": "integer"
+          },
+          "listing_interval_max_seconds": {
+            "maximum": 120.0,
+            "minimum": 0.1,
+            "title": "Listing Interval Max Seconds",
+            "type": "number"
+          },
+          "listing_interval_min_seconds": {
+            "maximum": 120.0,
+            "minimum": 0.1,
+            "title": "Listing Interval Min Seconds",
+            "type": "number"
+          },
           "source_site": {
             "title": "Source Site",
             "type": "string"
@@ -9636,7 +9692,13 @@
           "interval_max_seconds",
           "burst_size",
           "burst_pause_seconds",
-          "source_site"
+          "source_site",
+          "listing_interval_min_seconds",
+          "listing_interval_max_seconds",
+          "listing_burst_size",
+          "listing_burst_pause_seconds",
+          "listing_concurrency",
+          "detail_concurrency"
         ],
         "title": "ScraperPacingSettingsResponse",
         "type": "object"
@@ -9656,6 +9718,19 @@
             "title": "Burst Size",
             "type": "integer"
           },
+          "detail_concurrency": {
+            "anyOf": [
+              {
+                "maximum": 10.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail Concurrency"
+          },
           "interval_max_seconds": {
             "maximum": 60.0,
             "minimum": 0.1,
@@ -9667,6 +9742,71 @@
             "minimum": 0.1,
             "title": "Interval Min Seconds",
             "type": "number"
+          },
+          "listing_burst_pause_seconds": {
+            "anyOf": [
+              {
+                "maximum": 3600.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listing Burst Pause Seconds"
+          },
+          "listing_burst_size": {
+            "anyOf": [
+              {
+                "maximum": 1000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listing Burst Size"
+          },
+          "listing_concurrency": {
+            "anyOf": [
+              {
+                "maximum": 10.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listing Concurrency"
+          },
+          "listing_interval_max_seconds": {
+            "anyOf": [
+              {
+                "maximum": 120.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listing Interval Max Seconds"
+          },
+          "listing_interval_min_seconds": {
+            "anyOf": [
+              {
+                "maximum": 120.0,
+                "minimum": 0.1,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listing Interval Min Seconds"
           }
         },
         "required": [

@@ -805,4 +805,7 @@ class CrawlJobDispatchService:
         pacing = DispatchPlanService.detail_pacing_payload(snapshot)
         if pacing is not None:
             payload["detail_pacing"] = pacing
+        payload["detail_concurrency"] = DispatchPlanService.detail_concurrency(
+            snapshot
+        )
         return payload

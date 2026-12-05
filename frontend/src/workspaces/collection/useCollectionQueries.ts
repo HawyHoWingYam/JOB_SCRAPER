@@ -41,6 +41,7 @@ import {
   type KeywordSourceSite,
   type ManualActionHelperHealthResponse,
   type ManualActionHelperHealthState,
+  type ManualActionHelperRequest,
   type OneOffRunRequest,
   type OpenVerificationBrowserResponse,
   type ProxyPolicyResponse,
@@ -482,14 +483,22 @@ const MANUAL_ACTION_HELPER_HEALTH_TIMEOUT_MS = 2500;
 
 async function postManualActionHelper<T>(
   path: string,
-  crawlJobId: string,
+  input: ManualActionHelperRequest,
 ): Promise<T> {
+  const crawlJobId = typeof input === 'string' ? input : input.crawlJobId;
+  const workerCount =
+    typeof input === 'string' ? undefined : input.workerCount;
+  const bodyPayload: Record<string, unknown> = { crawl_job_id: crawlJobId };
+  if (typeof workerCount === 'number' && workerCount > 1) {
+    bodyPayload.worker_count = workerCount;
+  }
+
   let response: Response;
   try {
     response = await fetch(`${MANUAL_ACTION_HELPER_URL}${path}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ crawl_job_id: crawlJobId }),
+      body: JSON.stringify(bodyPayload),
     });
   } catch {
     throw new Error(
@@ -562,11 +571,15 @@ export function useManualActionHelperHealthQuery(enabled: boolean) {
 
 export function useOpenVerificationBrowserMutation() {
   const queryClient = useQueryClient();
-  return useMutation<OpenVerificationBrowserResponse, unknown, string>({
-    mutationFn: async (crawlJobId) => {
+  return useMutation<
+    OpenVerificationBrowserResponse,
+    unknown,
+    ManualActionHelperRequest
+  >({
+    mutationFn: async (request) => {
       return await postManualActionHelper<OpenVerificationBrowserResponse>(
         '/manual-actions/open-browser',
-        crawlJobId,
+        request,
       );
     },
     onSuccess: () => {
@@ -578,11 +591,15 @@ export function useOpenVerificationBrowserMutation() {
 }
 
 export function useCheckBrowserReuseStatusMutation() {
-  return useMutation<BrowserReuseStatusResponse, unknown, string>({
-    mutationFn: async (crawlJobId) => {
+  return useMutation<
+    BrowserReuseStatusResponse,
+    unknown,
+    ManualActionHelperRequest
+  >({
+    mutationFn: async (request) => {
       return await postManualActionHelper<BrowserReuseStatusResponse>(
         '/manual-actions/reuse-status',
-        crawlJobId,
+        request,
       );
     },
   });
@@ -590,11 +607,15 @@ export function useCheckBrowserReuseStatusMutation() {
 
 export function useCloseProfileWindowsMutation() {
   const queryClient = useQueryClient();
-  return useMutation<CloseProfileWindowsResponse, unknown, string>({
-    mutationFn: async (crawlJobId) => {
+  return useMutation<
+    CloseProfileWindowsResponse,
+    unknown,
+    ManualActionHelperRequest
+  >({
+    mutationFn: async (request) => {
       return await postManualActionHelper<CloseProfileWindowsResponse>(
         '/manual-actions/close-profile-windows',
-        crawlJobId,
+        request,
       );
     },
     onSuccess: () => {

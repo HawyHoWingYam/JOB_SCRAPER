@@ -73,54 +73,98 @@ export const ACTIVE_SOURCES: readonly SourceMetadata[] = [
 ] as const;
 
 export const KEYWORD_ENABLED_LIMIT = 150;
+export const MAX_WORKER_CONCURRENCY = 10;
+export const HIGH_CONCURRENCY_WARNING_THRESHOLD = 4;
 
-export const DEFAULT_PACING_VALUES: ScraperPacingSettingsUpdate = {
+export const DEFAULT_PACING_VALUES: ScraperPacingValues = {
   interval_min_seconds: 1,
   interval_max_seconds: 3,
   burst_size: 20,
   burst_pause_seconds: 30,
+  listing_interval_min_seconds: 3,
+  listing_interval_max_seconds: 6,
+  listing_burst_size: 15,
+  listing_burst_pause_seconds: 30,
+  listing_concurrency: 1,
+  detail_concurrency: 1,
 };
 
 export const POLITE_PACING_PRESETS: Record<
   ActiveSourceSite,
-  ScraperPacingSettingsUpdate
+  ScraperPacingValues
 > = {
   jobsdb: {
     interval_min_seconds: 4,
     interval_max_seconds: 8,
     burst_size: 10,
     burst_pause_seconds: 60,
+    listing_interval_min_seconds: 15,
+    listing_interval_max_seconds: 25,
+    listing_burst_size: 5,
+    listing_burst_pause_seconds: 60,
+    listing_concurrency: 1,
+    detail_concurrency: 1,
   },
   jobstreet_sg: {
     interval_min_seconds: 4,
     interval_max_seconds: 8,
     burst_size: 10,
     burst_pause_seconds: 60,
+    listing_interval_min_seconds: 15,
+    listing_interval_max_seconds: 25,
+    listing_burst_size: 5,
+    listing_burst_pause_seconds: 60,
+    listing_concurrency: 1,
+    detail_concurrency: 1,
   },
   ctgoodjobs: {
     interval_min_seconds: 3.5,
     interval_max_seconds: 7,
     burst_size: 12,
     burst_pause_seconds: 60,
+    listing_interval_min_seconds: 4,
+    listing_interval_max_seconds: 8,
+    listing_burst_size: 10,
+    listing_burst_pause_seconds: 60,
+    listing_concurrency: 1,
+    detail_concurrency: 1,
   },
   linkedin: {
     interval_min_seconds: 5,
     interval_max_seconds: 10,
     burst_size: 8,
     burst_pause_seconds: 90,
+    listing_interval_min_seconds: 6,
+    listing_interval_max_seconds: 12,
+    listing_burst_size: 6,
+    listing_burst_pause_seconds: 90,
+    listing_concurrency: 1,
+    detail_concurrency: 1,
   },
   offertoday: {
     interval_min_seconds: 2.5,
     interval_max_seconds: 5,
     burst_size: 15,
     burst_pause_seconds: 45,
+    listing_interval_min_seconds: 3,
+    listing_interval_max_seconds: 6,
+    listing_burst_size: 15,
+    listing_burst_pause_seconds: 45,
+    listing_concurrency: 1,
+    detail_concurrency: 1,
   },
 };
 
 export function formatPacingPresetSummary(
-  preset: ScraperPacingSettingsUpdate,
+  preset: ScraperPacingValues,
 ): string {
   return `${preset.interval_min_seconds}-${preset.interval_max_seconds}s / ${preset.burst_size} / ${preset.burst_pause_seconds}s`;
+}
+
+export function formatListingPacingPresetSummary(
+  preset: ScraperPacingValues,
+): string {
+  return `${preset.listing_interval_min_seconds}-${preset.listing_interval_max_seconds}s / ${preset.listing_burst_size} / ${preset.listing_burst_pause_seconds}s`;
 }
 
 export const MANUAL_ACTION_HELPER_URL = (
@@ -250,6 +294,7 @@ export type KeywordCsvConfirm =
 
 export type ScraperPacingSettings =
   components['schemas']['ScraperPacingSettingsResponse'];
+export type ScraperPacingValues = Omit<ScraperPacingSettings, 'source_site'>;
 export type ScraperPacingSettingsListResponse =
   components['schemas']['ScraperPacingSettingsListResponse'];
 export type ScraperPacingSettingsUpdate =
@@ -290,12 +335,29 @@ export type ManualActionHelperHealthState =
   | { online: true; data: ManualActionHelperHealthResponse }
   | { online: false };
 
+export type ManualActionHelperRequest =
+  | string
+  | {
+      crawlJobId: string;
+      workerCount?: number;
+    };
+
+export interface ManualActionHelperSessionSummary {
+  worker_index?: number | null;
+  debug_port?: number | null;
+  browser_profile_path?: string | null;
+  status?: string | null;
+}
+
 export interface OpenVerificationBrowserResponse {
   browser_channel?: string | null;
   browser_profile_path?: string | null;
   blocked_url?: string | null;
   debug_port?: number | null;
   status?: string | null;
+  requested_workers?: number;
+  ready_workers?: number;
+  sessions?: ManualActionHelperSessionSummary[];
 }
 
 export interface BrowserReuseStatusResponse {
@@ -305,6 +367,9 @@ export interface BrowserReuseStatusResponse {
   browser_profile_path?: string | null;
   blocked_url?: string | null;
   status?: string | null;
+  requested_workers?: number;
+  ready_workers?: number;
+  sessions?: ManualActionHelperSessionSummary[];
 }
 
 export interface CloseProfileWindowsResponse {

@@ -837,6 +837,309 @@ async def test_jobsdb_category_scraper_reuses_verified_cdp_session_and_raises_wh
     assert calls[0]["browser_profile_path"] == "C:/profiles/jobstreet-sg-browser-profile"
 
 
+@pytest.mark.asyncio
+async def test_verified_browser_cdp_listing_client_prefers_same_origin_page_fetch() -> None:
+    context_request_calls: list[dict[str, object]] = []
+    evaluate_urls: list[str] = []
+
+    class _FakePage:
+        url = "https://hk.jobsdb.com/jobs-in-information-communication-technology"
+
+        async def evaluate(self, _script: str, target_url: str):
+            evaluate_urls.append(target_url)
+            return {
+                "status": 200,
+                "url": target_url,
+                "contentType": "application/json",
+                "cfMitigated": "",
+                "text": json.dumps({"totalCount": 1, "data": [{"id": "hk-1"}]}),
+            }
+
+    class _FakeRequest:
+        async def get(self, url, *, params=None, headers=None, timeout=None):
+            context_request_calls.append({"url": url, "params": params, "headers": headers})
+            raise AssertionError("context.request.get should not be called when same-origin tab fetch succeeds")
+
+    client = _VerifiedBrowserCDPListingClient(
+        source_site="jobsdb",
+        base_url="https://hk.jobsdb.com",
+        browser_channel="chromium",
+        browser_profile_path="/app/.host_browser_profiles/chromium",
+    )
+    client._context = SimpleNamespace(pages=[_FakePage()], request=_FakeRequest())
+
+    resp = await client.get(
+        "https://hk.jobsdb.com/api/jobsearch/v5/search",
+        params={"classification": 6281, "page": 1},
+        headers={"User-Agent": "RandomSpoofedUA/1.0", "Accept": "application/json"},
+    )
+    assert resp.status_code == 200
+    assert resp.json()["data"][0]["id"] == "hk-1"
+    assert evaluate_urls == ["https://hk.jobsdb.com/api/jobsearch/v5/search?classification=6281&page=1"]
+    assert context_request_calls == []
+
+
+@pytest.mark.asyncio
+async def test_verified_browser_cdp_listing_client_fallback_strips_spoofed_ua_headers() -> None:
+    captured_headers: list[dict[str, str] | None] = []
+
+    class _FakeAPIResponse:
+        status = 200
+        url = "https://hk.jobsdb.com/api/jobsearch/v5/search"
+        headers = {"content-type": "application/json"}
+
+        async def body(self) -> bytes:
+            return b'{"totalCount": 0, "data": []}'
+
+    class _FakeRequest:
+        async def get(self, _url, *, params=None, headers=None, timeout=None):
+            captured_headers.append(headers)
+            return _FakeAPIResponse()
+
+    client = _VerifiedBrowserCDPListingClient(
+        source_site="jobsdb",
+        base_url="https://hk.jobsdb.com",
+        browser_channel="chromium",
+        browser_profile_path="/app/.host_browser_profiles/chromium",
+    )
+    client._context = SimpleNamespace(pages=[], request=_FakeRequest())
+
+    resp = await client.get(
+        "https://hk.jobsdb.com/api/jobsearch/v5/search",
+        params={"classification": 6281},
+        headers={
+            "User-Agent": "RandomSpoofedUA/1.0",
+            "sec-ch-ua": '"Fake";v="1"',
+            "sec-ch-ua-mobile": "?0",
+            "sec-ch-ua-platform": '"Windows"',
+            "Accept": "application/json",
+            "Referer": "https://hk.jobsdb.com/",
+        },
+    )
+    assert resp.status_code == 200
+    assert captured_headers == [{"Accept": "application/json", "Referer": "https://hk.jobsdb.com/"}]
+
+
+@pytest.mark.asyncio
+async def test_verified_browser_cdp_listing_skips_devtools_and_parses_apollo_v7_forward() -> None:
+    from app.sources.seek.parsers import (
+        build_seek_browser_listing_payload,
+        parse_seek_total_count_text,
+        transform_seek_job,
+    )
+
+    assert parse_seek_total_count_text("3,705 information & communication technology jobs in Hong Kong") == 3705
+
+    apollo_cache = {
+        "ROOT_QUERY": {
+            'jobSearchV7({"params":{"responseConfig":{"page":1,"pageSize":30},"searchIntent":{"filter":{"categoryId":["6281"]}}}})': {
+                "results": {
+                    "pagination": {"page": 1, "pageSize": 30, "resultCount": 60},
+                    "jobs": [{"__ref": "JobSearchV7Job:95861695"}],
+                }
+            }
+        },
+        "JobSearchV7Job:95861695": {
+            "id": "95861695",
+            "title": "ERP Business Analyst",
+            "abstract": "ERP Business Analyst focusing on Supply Chain",
+            "advertiser": {"id": "62854152", "name": "INRO HONG KONG LIMITED"},
+            "organisation": {"__ref": "JobSearchV7JobOrganisation:3152629"},
+            "categories": [
+                {"__ref": "SeekClassification:6283"},
+                {"__ref": "SeekClassification:6281"},
+            ],
+            "location": {"__ref": "JobSearchV7JobLocation:52028"},
+            "workArrangements": [{"__ref": "JobSearchV7WorkArrangements:1"}],
+            "cjs": {
+                "workTypes": [{"sourceId": "242", 'name({"locale":"en-HK"})': "Full time"}],
+                "salary": {"hideSalary": False, "displayValue": "$50,000 – $55,000 per month"},
+                "product": {
+                    "bullets": ["Oracle EBS Implementation"],
+                    "branding": {"companyLogoURL": "https://example.com/logo.png"},
+                },
+            },
+            "listedAt": {
+                "dateTimeUtc": "2026-11-12T10:49:36.000Z",
+                'label({"context":"JOB_POSTED"})': "18d ago",
+            },
+        },
+        "JobSearchV7JobOrganisation:3152629": {"id": "3152629", "name": "Inro Hong Kong Limited"},
+        "JobSearchV7JobLocation:52028": {
+            "id": "52028",
+            "countryCode": "HK",
+            "displayName": {"text": "Hong Kong Island"},
+        },
+        "SeekClassification:6281": {"id": "6281", 'label({"locale":"en-HK"})': "Information & Communication Technology"},
+        "SeekClassification:6283": {"id": "6283", 'label({"locale":"en-HK"})': "Business/Systems Analysts"},
+        "JobSearchV7WorkArrangements:1": {"id": "1", "label": {"text": "On-site"}},
+    }
+    dom_cards = [
+        {"id": "95861695", "title": "ERP Business Analyst", "company": "INRO HONG KONG LIMITED"},
+        {
+            "id": "96200567",
+            "title": "Analyst Programmer",
+            "company": "Swing Consulting Limited",
+            "location": "Kwai Hing",
+            "salary": "$45,000 – $65,000 per month",
+            "listingDate": "8h ago",
+        },
+    ]
+    payload = build_seek_browser_listing_payload(
+        apollo_cache=apollo_cache,
+        dom_cards=dom_cards,
+        total_count_hint=3705,
+        classification_id=6281,
+        page=1,
+        site_config="jobsdb",
+    )
+    assert payload["totalCount"] == 60
+    assert payload["pageSize"] == 30
+    assert [item["id"] for item in payload["data"]] == ["95861695", "96200567"]
+
+    transformed_apollo = transform_seek_job(payload["data"][0], site_config="jobsdb")
+    assert transformed_apollo["external_id"] == "95861695"
+    assert transformed_apollo["company_name"] == "INRO HONG KONG LIMITED"
+    assert transformed_apollo["location"] == "Hong Kong Island"
+    assert transformed_apollo["work_types"] == ["Full time"]
+    assert transformed_apollo["work_arrangements"] == ["On-site"]
+    assert transformed_apollo["salary_label"] == "$50,000 – $55,000 per month"
+
+    transformed_dom = transform_seek_job(payload["data"][1], site_config="jobsdb")
+    assert transformed_dom["external_id"] == "96200567"
+    assert transformed_dom["company_name"] == "Swing Consulting Limited"
+
+    # Verify _pick_reusable_page skips devtools:// tabs and selects hk.jobsdb.com tab
+    devtools_tab = SimpleNamespace(url="devtools://devtools/bundled/devtools_app.html")
+    jobsdb_tab = SimpleNamespace(url="https://hk.jobsdb.com/jobs-in-information-communication-technology")
+    cdp_client = _VerifiedBrowserCDPListingClient(
+        source_site="jobsdb",
+        base_url="https://hk.jobsdb.com",
+        browser_channel="msedge",
+        browser_profile_path="/app/.host_browser_profiles/chromium",
+    )
+    cdp_client._context = SimpleNamespace(pages=[devtools_tab, jobsdb_tab])
+    picked = await cdp_client._pick_reusable_page()
+    assert picked is jobsdb_tab
+
+    # Verify CategoryListScraper walks forward (1 -> 2) with browser-page client
+    requested_pages: list[tuple[int, str]] = []
+
+    class _FakeBrowserPageClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def fetch_category_page(self, *, classification_id: int, page: int, page_url: str):
+            requested_pages.append((page, page_url))
+            return {
+                "totalCount": 60,
+                "pageSize": 30,
+                "hasNextPage": page == 1,
+                "data": [{"id": f"job-p{page}"}],
+            }
+
+    async def _no_sleep(_seconds: float) -> None:
+        return None
+
+    staged: list[tuple[int, list[str]]] = []
+
+    async def _stage_page(*, page: int, jobs: list[dict[str, object]], **_kwargs) -> None:
+        staged.append((page, [str(j["id"]) for j in jobs]))
+
+    scraper = CategoryListScraper(
+        source_site="jobsdb",
+        resume_strategy=RESUME_STRATEGY_REUSE_OPEN_BROWSER,
+        cdp_client_factory=_FakeBrowserPageClient,
+        sleep=_no_sleep,
+    )
+    result = await scraper.scrape_category(6281, max_pages=5, page_sink=_stage_page)
+    assert [p for p, _ in requested_pages] == [1, 2]
+    assert "sortmode=ListedDate" in requested_pages[0][1]
+    assert "page=2" in requested_pages[1][1]
+    assert staged == [(1, ["job-p1"]), (2, ["job-p2"])]
+    assert result["job_ids"] == ["job-p1", "job-p2"]
+
+
+@pytest.mark.asyncio
+async def test_fetch_category_page_ignores_passive_precursor_script_on_200_with_cards() -> None:
+    class _FakeResponse:
+        status = 200
+
+        async def all_headers(self):
+            return {"content-type": "text/html; charset=UTF-8"}
+
+    class _FakeTab:
+        url = "https://hk.jobsdb.com/jobs-in-information-communication-technology?sortmode=ListedDate"
+
+        async def goto(self, _url, **_kwargs):
+            return _FakeResponse()
+
+        async def wait_for_selector(self, _sel, **_kwargs):
+            return None
+
+        async def title(self):
+            return "Information & Communication Technology Jobs in Hong Kong | Jobsdb"
+
+        async def content(self):
+            return '<html><head><script src="https://hk.jobsdb.com/cdn-cgi/challenge-platform/scripts/precursor/main.js"></script></head><body>3,705 jobs</body></html>'
+
+        async def evaluate(self, _script):
+            return {
+                "apolloCache": None,
+                "domCards": [{"id": "95861695", "title": "ERP Business Analyst", "company": "INRO"}],
+                "bodyText": "3,705 jobs ERP Business Analyst",
+                "totalCountText": "3,705 information & communication technology jobs",
+                "hasNextPage": True,
+            }
+
+    client = _VerifiedBrowserCDPListingClient(
+        source_site="jobsdb",
+        base_url="https://hk.jobsdb.com",
+        browser_channel="msedge",
+        browser_profile_path="/app/.host_browser_profiles/chromium",
+    )
+    client._context = SimpleNamespace(pages=[_FakeTab()])
+    payload = await client.fetch_category_page(
+        classification_id=6281,
+        page=1,
+        page_url="https://hk.jobsdb.com/jobs-in-information-communication-technology?sortmode=ListedDate",
+    )
+    assert payload["totalCount"] == 3705
+    assert [j["id"] for j in payload["data"]] == ["95861695"]
+
+    # Real Cloudflare 403 / empty challenge page must still raise ManualActionRequiredError
+    class _BlockedResponse:
+        status = 403
+
+        async def all_headers(self):
+            return {"cf-mitigated": "challenge"}
+
+    class _BlockedTab(_FakeTab):
+        async def goto(self, _url, **_kwargs):
+            return _BlockedResponse()
+
+        async def title(self):
+            return "Just a moment..."
+
+        async def evaluate(self, _script):
+            return {"apolloCache": None, "domCards": [], "bodyText": "Verify you are human", "totalCountText": "", "hasNextPage": False}
+
+    client._context = SimpleNamespace(pages=[_BlockedTab()])
+    with pytest.raises(ManualActionRequiredError) as exc_info:
+        await client.fetch_category_page(
+            classification_id=6281,
+            page=1,
+            page_url="https://hk.jobsdb.com/jobs-in-information-communication-technology?sortmode=ListedDate",
+        )
+    assert exc_info.value.classification == "waf_challenge"
+
+
 def test_ctgoodjobs_parsers_deduplicate_job_id_and_url_pairs_together() -> None:
     json_ld = json.dumps(
         {

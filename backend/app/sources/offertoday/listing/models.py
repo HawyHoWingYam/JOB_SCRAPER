@@ -101,6 +101,8 @@ class ListingRetryPolicy:
     retry_delays_seconds: tuple[float, ...] = (1.0, 2.0)
     page_delay_seconds: float = 0.0
     page_delay_range_seconds: tuple[float, float] | None = None
+    burst_size: int = 0
+    burst_pause_seconds: float = 0.0
 
     def __post_init__(self) -> None:
         if self.max_attempts_per_page < 1:

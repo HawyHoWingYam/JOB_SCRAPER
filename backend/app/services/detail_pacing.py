@@ -93,3 +93,45 @@ def build_detail_pacing_controller(
         cancellation_owner=cancellation_owner,
         persist_attempt_count=persist,
     )
+
+
+def build_listing_pacing_controller(
+    *,
+    source_site: str,
+    cancellation_owner: Any,
+    pacing_payload: dict[str, Any] | None = None,
+    session_factory=None,
+) -> DetailPacingController | None:
+    """Build an in-memory pacing controller resolved from listing pacing settings."""
+    config: ResolvedDetailPacing | None = None
+    if isinstance(pacing_payload, dict):
+        config = ResolvedDetailPacing.from_payload(pacing_payload, phase="listing")
+    else:
+        if session_factory is None:
+            from app.database import SessionLocal
+
+            session_factory = SessionLocal
+        db = session_factory()
+        try:
+            from app.services.scraper_pacing_settings_service import (
+                ScraperPacingSettingsService,
+            )
+
+            config = ScraperPacingSettingsService(db).resolve(
+                source_site,
+                phase="listing",
+            )
+        except Exception:  # noqa: BLE001
+            config = None
+        finally:
+            db.close()
+
+    if config is None:
+        return None
+
+    return DetailPacingController(
+        config=config,
+        attempt_count=0,
+        cancellation_owner=cancellation_owner,
+        persist_attempt_count=lambda _value: None,
+    )

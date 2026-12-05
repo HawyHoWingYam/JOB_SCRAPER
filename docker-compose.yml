@@ -221,6 +221,7 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile.crawler
+    shm_size: "2gb"
     command: ["sh", "-c", "prefect work-pool create crawler --type process || true && exec prefect worker start --pool crawler"]
     volumes:
       - ./backend:/app

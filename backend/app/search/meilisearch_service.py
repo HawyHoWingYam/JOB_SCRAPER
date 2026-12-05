@@ -2429,7 +2429,13 @@ def sync_job_id_best_effort(
         return False
     try:
         return target.sync_job_id(db, job_id, wait=False)
-    except (MeilisearchError, requests.RequestException, OSError, RuntimeError) as exc:
+    except (
+        SQLAlchemyError,
+        MeilisearchError,
+        requests.RequestException,
+        OSError,
+        RuntimeError,
+    ) as exc:
         logger.warning("Best-effort Meilisearch sync failed for job_id=%s: %s", job_id, exc)
         return False
 
@@ -2450,7 +2456,13 @@ def sync_job_ids_best_effort(
         return {"indexed": 0, "deleted": 0}
     try:
         return target.sync_job_ids(db, job_ids, wait=False)
-    except (MeilisearchError, requests.RequestException, OSError, RuntimeError) as exc:
+    except (
+        SQLAlchemyError,
+        MeilisearchError,
+        requests.RequestException,
+        OSError,
+        RuntimeError,
+    ) as exc:
         logger.warning(
             "Best-effort Meilisearch batch sync failed for %d jobs: %s",
             len(job_ids),
@@ -2473,7 +2485,13 @@ def sync_company_jobs_best_effort(
         return {"indexed": 0, "deleted": 0}
     try:
         return target.sync_company_jobs(db, company_id, wait=False)
-    except (MeilisearchError, requests.RequestException, OSError, RuntimeError) as exc:
+    except (
+        SQLAlchemyError,
+        MeilisearchError,
+        requests.RequestException,
+        OSError,
+        RuntimeError,
+    ) as exc:
         logger.warning(
             "Best-effort Meilisearch company sync failed for company_id=%s: %s",
             company_id,
@@ -2523,10 +2541,26 @@ def _ensure_post_commit_hooks(db: Session) -> None:
         target = get_meilisearch_service()
         if not target.is_available():
             return
-        if pending_jobs:
-            sync_job_ids_best_effort(session, pending_jobs, service=target)
-        for company_id in pending_companies:
-            sync_company_jobs_best_effort(session, company_id, service=target)
+        # SQLAlchemy 2.0 forbids emitting SQL on `session` while inside an
+        # `after_commit` listener (session state is 'committed'). Open a short-lived
+        # read session on the same bind instead so post-commit sync never fails.
+        bind = session.get_bind()
+        if bind is None:
+            return
+        try:
+            with Session(bind=bind) as sync_session:
+                if pending_jobs:
+                    sync_job_ids_best_effort(sync_session, pending_jobs, service=target)
+                for company_id in pending_companies:
+                    sync_company_jobs_best_effort(sync_session, company_id, service=target)
+        except (
+            SQLAlchemyError,
+            MeilisearchError,
+            requests.RequestException,
+            OSError,
+            RuntimeError,
+        ) as exc:
+            logger.warning("Post-commit Meilisearch sync failed (non-fatal): %s", exc)
 
     def _on_after_rollback(session: Session, *_args: Any) -> None:
         session.info.pop(_POST_COMMIT_JOB_IDS_KEY, None)

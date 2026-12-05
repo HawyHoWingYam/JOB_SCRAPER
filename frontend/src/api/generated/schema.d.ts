@@ -2802,6 +2802,8 @@ export interface components {
             actions: components["schemas"]["BoardActionV1"][];
             /** Completed At */
             completed_at?: string | null;
+            /** Detail Concurrency */
+            detail_concurrency?: number | null;
             /** Detail Pacing */
             detail_pacing?: {
                 [key: string]: unknown;
@@ -4427,6 +4429,11 @@ export interface components {
             source_site: "jobsdb" | "ctgoodjobs" | "offertoday" | "jobstreet_sg" | "linkedin";
             /** Stage */
             stage?: string | null;
+            /**
+             * Worker Count
+             * @default 1
+             */
+            worker_count: number;
             /** Worker Ready */
             worker_ready?: boolean | null;
         };
@@ -4947,10 +4954,22 @@ export interface components {
             burst_pause_seconds: number;
             /** Burst Size */
             burst_size: number;
+            /** Detail Concurrency */
+            detail_concurrency: number;
             /** Interval Max Seconds */
             interval_max_seconds: number;
             /** Interval Min Seconds */
             interval_min_seconds: number;
+            /** Listing Burst Pause Seconds */
+            listing_burst_pause_seconds: number;
+            /** Listing Burst Size */
+            listing_burst_size: number;
+            /** Listing Concurrency */
+            listing_concurrency: number;
+            /** Listing Interval Max Seconds */
+            listing_interval_max_seconds: number;
+            /** Listing Interval Min Seconds */
+            listing_interval_min_seconds: number;
             /** Source Site */
             source_site: string;
         };
@@ -4960,10 +4979,22 @@ export interface components {
             burst_pause_seconds: number;
             /** Burst Size */
             burst_size: number;
+            /** Detail Concurrency */
+            detail_concurrency?: number | null;
             /** Interval Max Seconds */
             interval_max_seconds: number;
             /** Interval Min Seconds */
             interval_min_seconds: number;
+            /** Listing Burst Pause Seconds */
+            listing_burst_pause_seconds?: number | null;
+            /** Listing Burst Size */
+            listing_burst_size?: number | null;
+            /** Listing Concurrency */
+            listing_concurrency?: number | null;
+            /** Listing Interval Max Seconds */
+            listing_interval_max_seconds?: number | null;
+            /** Listing Interval Min Seconds */
+            listing_interval_min_seconds?: number | null;
         };
         /** SelectedClassificationSnapshotV1 */
         SelectedClassificationSnapshotV1: {

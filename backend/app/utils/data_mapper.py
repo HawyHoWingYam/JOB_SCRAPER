@@ -106,6 +106,38 @@ def parse_listing_date(date_string: Optional[str]) -> Optional[datetime]:
     except (ValueError, TypeError):
         pass
 
+    # Parse English relative dates from LinkedIn / SEEK DOM cards
+    # e.g. "just now", "today", "yesterday", "24 minutes ago", "3 hours ago",
+    # "4 days ago", "2 weeks ago", "1 month ago", "8h ago", "18d ago"
+    rel_clean = re.sub(r"[•·].*$", "", stripped).strip().lower()
+    now_utc = datetime.now(timezone.utc)
+    if rel_clean in {"just now", "today", "0 minutes ago", "0 hours ago"}:
+        return now_utc.replace(tzinfo=None)
+    if rel_clean == "yesterday":
+        return (now_utc - timedelta(days=1)).replace(tzinfo=None)
+    rel_match = re.fullmatch(
+        r"(?:reposted\s+|posted\s+)?(\d+)\+?\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks|mo|mon|month|months|y|yr|yrs|year|years)\s+ago",
+        rel_clean,
+    )
+    if rel_match:
+        amount = int(rel_match.group(1))
+        unit = rel_match.group(2)
+        if unit in {"s", "sec", "secs", "second", "seconds"}:
+            delta = timedelta(seconds=amount)
+        elif unit in {"m", "min", "mins", "minute", "minutes"}:
+            delta = timedelta(minutes=amount)
+        elif unit in {"h", "hr", "hrs", "hour", "hours"}:
+            delta = timedelta(hours=amount)
+        elif unit in {"d", "day", "days"}:
+            delta = timedelta(days=amount)
+        elif unit in {"w", "wk", "wks", "week", "weeks"}:
+            delta = timedelta(weeks=amount)
+        elif unit in {"mo", "mon", "month", "months"}:
+            delta = timedelta(days=amount * 30)
+        else:
+            delta = timedelta(days=amount * 365)
+        return (now_utc - delta).replace(tzinfo=None)
+
     # Try OfferToday short date formats: "發布於06-15", "更新於06-24"
     short_m = re.search(r"(?<!\d)(\d{2})-(\d{2})$", stripped)
     if short_m:

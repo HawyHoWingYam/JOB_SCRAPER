@@ -500,6 +500,19 @@ def _manual_action_guidance(
                 )
                 reset_supported = liveness.state == "dead"
                 reset_reason = None if reset_supported else liveness.reason
+    raw_worker_count = (
+        raw.get("worker_count")
+        or normalized.get("detail_concurrency")
+        or (
+            normalized.get("request_payload", {}).get("detail_concurrency")
+            if isinstance(normalized.get("request_payload"), Mapping)
+            else None
+        )
+    )
+    try:
+        worker_count = max(1, min(int(raw_worker_count or 1), 10))
+    except (TypeError, ValueError):
+        worker_count = 1
     return ManualActionGuidanceProjectionV1(
         source_site=source_site,
         action_type=(
@@ -527,6 +540,7 @@ def _manual_action_guidance(
         reset_supported=reset_supported,
         reset_reason=reset_reason,
         profile_scope=profile_scope,
+        worker_count=worker_count,
     )
 
 
@@ -650,6 +664,11 @@ def build_crawl_task_detail_projection(
         detail_pacing=(
             dict(normalized["detail_pacing"])
             if isinstance(normalized.get("detail_pacing"), Mapping)
+            else None
+        ),
+        detail_concurrency=(
+            int(normalized["detail_concurrency"])
+            if normalized.get("detail_concurrency") is not None
             else None
         ),
         listing_recovery=_listing_recovery(

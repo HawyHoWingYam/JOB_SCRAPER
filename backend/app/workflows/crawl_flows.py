@@ -12,6 +12,7 @@ from typing import Any
 from uuid import UUID
 
 from prefect import flow, pause_flow_run, task
+from prefect.cache_policies import NO_CACHE
 from prefect.context import FlowRunContext
 
 from app.config import settings
@@ -70,7 +71,7 @@ def _execute_source_crawl_script(
     }
 
 
-@task(name="run-listing-task", retries=0)
+@task(name="run-listing-task", retries=0, cache_policy=NO_CACHE)
 def run_listing_task(
     crawl_job_id: str,
     dispatch_plan_id: str | None = None,
@@ -90,7 +91,7 @@ def run_listing_task(
     )
 
 
-@task(name="run-detail-task", retries=0)
+@task(name="run-detail-task", retries=0, cache_policy=NO_CACHE)
 def run_detail_task(
     crawl_job_id: str,
     dispatch_plan_id: str | None = None,
@@ -110,7 +111,7 @@ def run_detail_task(
     )
 
 
-@task(name="ingest-crawled-job-task", retries=2, retry_delay_seconds=10)
+@task(name="ingest-crawled-job-task", retries=2, retry_delay_seconds=10, cache_policy=NO_CACHE)
 def ingest_crawled_job_task(
     canonical_job: dict[str, Any],
     *,
@@ -141,7 +142,7 @@ def ingest_crawled_job_task(
     }
 
 
-@task(name="sync-meilisearch-task", retries=2, retry_delay_seconds=5)
+@task(name="sync-meilisearch-task", retries=2, retry_delay_seconds=5, cache_policy=NO_CACHE)
 def sync_meilisearch_task(
     job_ids: list[str],
     *,
@@ -373,6 +374,11 @@ def _run_linkedin_dispatch_flow(
                 if detail_plan is not None
                 else DispatchPlanService.detail_pacing_payload(authority.dispatch_plan)
             )
+            detail_concurrency = (
+                getattr(detail_plan, "detail_concurrency", 1)
+                if detail_plan is not None
+                else DispatchPlanService.detail_concurrency(authority.dispatch_plan)
+            )
 
             start_db = session_factory()
             try:
@@ -417,6 +423,7 @@ def _run_linkedin_dispatch_flow(
                     "cancel_check": _cancel_check,
                     "resume_context": resume_context,
                     "detail_pacing": detail_pacing,
+                    "detail_concurrency": detail_concurrency,
                     "detail_runtime_plan": detail_plan,
                 },
             )

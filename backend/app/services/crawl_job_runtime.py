@@ -472,6 +472,19 @@ class CrawlJobRuntime:
             error_message=error_message,
         )
 
+    def revert_detail_running_to_pending(
+        self,
+        *,
+        listing_id=None,
+        listing_ids=None,
+        detail_crawl_job_id=None,
+    ) -> None:
+        self.detail_executor.revert_detail_running_to_pending(
+            listing_id=listing_id,
+            listing_ids=listing_ids,
+            detail_crawl_job_id=detail_crawl_job_id,
+        )
+
     def mark_manual_action_required(
         self,
         *,

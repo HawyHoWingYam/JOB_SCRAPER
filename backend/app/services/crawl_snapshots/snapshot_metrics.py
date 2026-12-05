@@ -25,6 +25,7 @@ DETAIL_PROGRESS_EVENT_TYPES = {
 PROGRESS_CONTEXT_EVENT_TYPES = (
     ACTIVITY_INTERVAL_EVENT_TYPES
     | {
+        "crawl.page_processed",
         "listing_completed",
         "waf.challenge",
         "waf.challenge_cleared",
@@ -705,9 +706,7 @@ def extract_snapshot_metrics(
         )
     )
     detail_saved_count = (
-        jobs_saved
-        if detail_snapshot_cutoff_at is not None
-        else _max_count(jobs_saved, detail_run_completed)
+        _max_count(jobs_saved, detail_run_completed, detail_snapshot_fetched_count)
         if normalized_source_site in {"ctgoodjobs", "jobsdb", "jobstreet_sg"}
         else jobs_saved
     )
@@ -745,8 +744,29 @@ def extract_snapshot_metrics(
             "detail_distinct_remaining": None,
         }
 
+    page_event_keys: set[tuple[Any, Any]] = set()
+    page_event_fallback_count = 0
+    for ev in events:
+        if getattr(ev, "event_type", None) != "crawl.page_processed":
+            continue
+        ev_payload = ev.payload if isinstance(getattr(ev, "payload", None), dict) else {}
+        ev_page = ev_payload.get("current_page")
+        if ev_page is not None:
+            page_event_keys.add((ev_payload.get("category_id"), ev_page))
+        else:
+            page_event_fallback_count += 1
+    listing_pages_requested = _max_count(
+        len(page_event_keys) + page_event_fallback_count,
+        event_payload.get("pages_processed"),
+        listing_completed_payload.get("pages_processed"),
+        metrics.get("listing_pages_requested", 0),
+        metrics.get("pages_requested", 0),
+        metrics.get("pages_processed", 0),
+    )
+
     return {
         "metrics": metrics,
+        "listing_pages_requested": listing_pages_requested,
         "raw_job_ids_collected": raw_job_ids_collected,
         "job_ids_collected": job_ids_collected,
         "search_family": search_family,

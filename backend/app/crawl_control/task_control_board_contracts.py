@@ -216,6 +216,7 @@ class ManualActionGuidanceProjectionV1(FrozenContract):
     reset_supported: bool = False
     reset_reason: str | None = Field(default=None, max_length=200)
     profile_scope: str | None = Field(default=None, max_length=64)
+    worker_count: int = Field(default=1, ge=1, le=10)
 
 
 class AutomationScheduleProjectionV1(FrozenContract):
@@ -324,6 +325,7 @@ class CrawlTaskDetailProjectionV1(FrozenContract):
     completed_at: datetime | None = None
     updated_at: datetime
     detail_pacing: dict[str, Any] | None = None
+    detail_concurrency: int | None = Field(default=None, ge=1, le=10)
     listing_recovery: ListingRecoveryProjectionV1 | None = None
     issue: CrawlTaskIssueProjectionV1 | None = None
     manual_action_guidance: ManualActionGuidanceProjectionV1 | None = None

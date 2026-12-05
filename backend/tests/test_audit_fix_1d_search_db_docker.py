@@ -889,6 +889,19 @@ def test_data_mapper_location_normalizer_and_salary_currency_fixes():
     parsed_iso = parse_listing_date("2024-03-15")
     assert parsed_iso == datetime(2024, 3, 15, 0, 0)
 
+    # LinkedIn / SEEK English relative dates
+    for relative_sample in (
+        "just now",
+        "24 minutes ago",
+        "3 hours ago",
+        "4 days ago",
+        "2 weeks ago",
+        "1 month ago",
+        "8h ago",
+        "18d ago•Viewed",
+    ):
+        assert parse_listing_date(relative_sample) is not None
+
     # Short MM-DD future day in current month rolls back to previous year
     now = datetime.now(UTC)
     if now.day < 28:

@@ -230,6 +230,15 @@ export function CrawlRunsPanel({
   );
 
   const manualGuidance = detail?.manual_action_guidance ?? null;
+  const detailConcurrency =
+    typeof detail?.detail_concurrency === 'number' &&
+    detail.detail_concurrency >= 1
+      ? detail.detail_concurrency
+      : null;
+  const recoveryWorkerCount = Math.max(
+    1,
+    manualGuidance?.worker_count ?? detailConcurrency ?? 1,
+  );
   const availableStrategies: ResumeStrategy[] = React.useMemo(() => {
     if (manualGuidance === null) {
       return ['fresh_profile'];
@@ -305,17 +314,30 @@ export function CrawlRunsPanel({
     }
   };
 
+  const buildHelperRequest = (crawlJobId: string) =>
+    recoveryWorkerCount > 1
+      ? { crawlJobId, workerCount: recoveryWorkerCount }
+      : crawlJobId;
+
   const handleOpenVerificationBrowser = async () => {
     if (!selectedRunId) return;
     setHelperFeedback(null);
     try {
-      await openBrowserMutation.mutateAsync(selectedRunId);
+      const opened = await openBrowserMutation.mutateAsync(
+        buildHelperRequest(selectedRunId),
+      );
       if (availableStrategies.includes('reuse_open_browser')) {
         setResumeStrategy('reuse_open_browser');
       }
+      const requestedWorkers = opened?.requested_workers ?? recoveryWorkerCount;
+      const readyWorkers =
+        opened?.ready_workers ?? opened?.sessions?.length ?? requestedWorkers;
       setHelperFeedback({
         kind: 'success',
-        text: 'Verification browser opened — complete verification in the browser window, then click Resume.',
+        text:
+          requestedWorkers > 1
+            ? `Opened ${readyWorkers}/${requestedWorkers} isolated verification browser windows — complete verification in each window, then click Resume.`
+            : 'Verification browser opened — complete verification in the browser window, then click Resume.',
       });
     } catch (error) {
       setHelperFeedback({
@@ -329,25 +351,40 @@ export function CrawlRunsPanel({
     if (!selectedRunId) return;
     setHelperFeedback(null);
     try {
-      const status = await reuseStatusMutation.mutateAsync(selectedRunId);
+      const status = await reuseStatusMutation.mutateAsync(
+        buildHelperRequest(selectedRunId),
+      );
+      const requestedWorkers = status.requested_workers ?? recoveryWorkerCount;
       if (status.available) {
         if (availableStrategies.includes('reuse_open_browser')) {
           setResumeStrategy('reuse_open_browser');
         }
-        const portSuffix = status.debug_port
-          ? ` (port ${status.debug_port})`
-          : '';
-        setHelperFeedback({
-          kind: 'success',
-          text: `Verification browser session is live and ready to reuse${portSuffix}.`,
-        });
+        if (requestedWorkers > 1) {
+          const readyWorkers =
+            status.ready_workers ?? status.sessions?.length ?? requestedWorkers;
+          setHelperFeedback({
+            kind: 'success',
+            text: `${readyWorkers}/${requestedWorkers} isolated verification browser sessions are live and ready to reuse.`,
+          });
+        } else {
+          const portSuffix = status.debug_port
+            ? ` (port ${status.debug_port})`
+            : '';
+          setHelperFeedback({
+            kind: 'success',
+            text: `Verification browser session is live and ready to reuse${portSuffix}.`,
+          });
+        }
       } else {
         const reasonText = status.reason
           ? ` (${formatStatusLabel(status.reason)})`
           : '';
         setHelperFeedback({
           kind: 'warning',
-          text: `Open browser session is not ready${reasonText} — click Open Verification Browser to reopen.`,
+          text:
+            requestedWorkers > 1 && typeof status.ready_workers === 'number'
+              ? `Only ${status.ready_workers}/${requestedWorkers} verification browser windows are ready${reasonText} — click Open Verification Browser to open the rest.`
+              : `Open browser session is not ready${reasonText} — click Open Verification Browser to reopen.`,
         });
       }
     } catch (error) {
@@ -362,7 +399,9 @@ export function CrawlRunsPanel({
     if (!selectedRunId) return;
     setHelperFeedback(null);
     try {
-      const result = await closeWindowsMutation.mutateAsync(selectedRunId);
+      const result = await closeWindowsMutation.mutateAsync(
+        buildHelperRequest(selectedRunId),
+      );
       if (availableStrategies.includes('fresh_profile')) {
         setResumeStrategy('fresh_profile');
       }
@@ -633,6 +672,11 @@ export function CrawlRunsPanel({
                     {effectiveCrawlMode && (
                       <Badge variant="secondary">
                         {formatStatusLabel(effectiveCrawlMode)}
+                      </Badge>
+                    )}
+                    {detailConcurrency !== null && detailConcurrency > 1 && (
+                      <Badge variant="secondary">
+                        {detailConcurrency} Isolated Workers
                       </Badge>
                     )}
                   </div>
@@ -961,7 +1005,9 @@ export function CrawlRunsPanel({
                               aria-hidden="true"
                             />
                           )}
-                          Open Verification Browser
+                          {recoveryWorkerCount > 1
+                            ? `Open Verification Browser (${recoveryWorkerCount} windows)`
+                            : 'Open Verification Browser'}
                         </Button>
                         <Button
                           size="sm"
@@ -1303,6 +1349,15 @@ export function CrawlRunsPanel({
                       {requestId ?? '—'}
                     </dd>
                   </div>
+                  {detailConcurrency !== null && (
+                    <div>
+                      <dt className="text-ink-muted">Detail Concurrency</dt>
+                      <dd className="text-ink-primary">
+                        {detailConcurrency} isolated worker
+                        {detailConcurrency === 1 ? '' : 's'}
+                      </dd>
+                    </div>
+                  )}
                 </dl>
               </TechnicalDetails>
             </>

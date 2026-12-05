@@ -1020,3 +1020,32 @@ class CrawlDetailExecutor:
             raise
         finally:
             db.close()
+
+    def revert_detail_running_to_pending(
+        self,
+        *,
+        listing_id=None,
+        listing_ids=None,
+        detail_crawl_job_id=None,
+    ) -> None:
+        normalized_ids = normalize_transition_listing_ids(
+            listing_id=listing_id,
+            listing_ids=listing_ids,
+        )
+        if not normalized_ids:
+            return
+        db = self.session_factory()
+        try:
+            for item_id in normalized_ids:
+                self.listing_repository.revert_detail_running_to_pending(
+                    db,
+                    listing_id=item_id,
+                    detail_crawl_job_id=detail_crawl_job_id,
+                    auto_commit=False,
+                )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
+        finally:
+            db.close()

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import math
+import random
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -512,6 +514,12 @@ async def fetch_linkedin_guest_html(
                 lease.redacted_proxy_url if lease is not None else "direct",
             )
             if attempt < attempts_limit:
+                if lease is None and client_factory is None:
+                    retry_after_raw = str(response.headers.get("retry-after") or "").strip()
+                    backoff_s = min(2.0 * attempt + random.uniform(0.5, 1.5), 15.0)
+                    if retry_after_raw.isdigit():
+                        backoff_s = max(1.0, min(float(int(retry_after_raw)), 30.0))
+                    await asyncio.sleep(backoff_s)
                 continue
             raise LinkedInAccessBlockedError(
                 evidence,

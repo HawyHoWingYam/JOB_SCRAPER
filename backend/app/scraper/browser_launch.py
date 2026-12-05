@@ -26,6 +26,10 @@ def _prepare_launch_kwargs(
     extra_launch_kwargs: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str | None]:
     launch_kwargs = {"headless": headless, **dict(extra_launch_kwargs or {})}
+    existing_args = [str(arg) for arg in (launch_kwargs.get("args") or ())]
+    if "--disable-dev-shm-usage" not in existing_args:
+        existing_args.append("--disable-dev-shm-usage")
+    launch_kwargs["args"] = existing_args
     if executable_path:
         launch_kwargs["executable_path"] = executable_path
         return launch_kwargs, None

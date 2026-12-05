@@ -410,6 +410,115 @@ class PrefectOrchestrator:
         finally:
             self._close_if_owned(client)
 
+    @staticmethod
+    def _parse_prefect_timestamp(value: Any) -> datetime | None:
+        raw = str(value or "").strip()
+        if not raw:
+            return None
+        try:
+            parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
+
+    def _can_resume_existing_flow_run(
+        self,
+        client: httpx.Client,
+        flow_run_id: str,
+    ) -> bool:
+        """Detect orphaned in-process pauses after a crawler worker restart.
+
+        Prefect 3 `pause_flow_run()` blocks inside the worker subprocess
+        (`pause_reschedule=False`). If the worker container was restarted or
+        recreated while paused, Prefect still shows `PAUSED`, and calling
+        `/resume` would flip the dead run to `RUNNING` forever. When no ONLINE
+        worker in the flow run's work pool existed at or before `start_time`,
+        we mark the zombie run `CRASHED` and return False so the caller
+        triggers a fresh flow run on a live worker.
+        """
+        try:
+            run_resp = client.get(f"{self.api_url}/flow_runs/{flow_run_id}")
+            if run_resp.status_code != 200 or not run_resp.content:
+                return True
+            flow_run = run_resp.json()
+        except (httpx.HTTPError, ValueError, RuntimeError, OSError):
+            return True
+
+        if not isinstance(flow_run, dict):
+            return True
+
+        state_type = str(flow_run.get("state_type") or "").strip().upper()
+        if state_type and state_type != "PAUSED":
+            return False
+
+        state = flow_run.get("state") if isinstance(flow_run.get("state"), dict) else {}
+        state_details = (
+            state.get("state_details")
+            if isinstance(state.get("state_details"), dict)
+            else {}
+        )
+        if bool(state_details.get("pause_reschedule")):
+            return True
+
+        work_pool_name = str(flow_run.get("work_pool_name") or "").strip()
+        start_time = self._parse_prefect_timestamp(flow_run.get("start_time"))
+        if not work_pool_name or start_time is None:
+            return True
+
+        try:
+            workers_resp = client.post(
+                f"{self.api_url}/work_pools/{work_pool_name}/workers/filter",
+                json={},
+            )
+            if workers_resp.status_code != 200 or not workers_resp.content:
+                return True
+            workers = workers_resp.json()
+        except (httpx.HTTPError, ValueError, RuntimeError, OSError):
+            return True
+
+        if not isinstance(workers, list):
+            return True
+
+        skew_grace = timedelta(seconds=60)
+        has_surviving_worker = False
+        for worker in workers:
+            if not isinstance(worker, dict):
+                continue
+            if str(worker.get("status") or "").strip().upper() != "ONLINE":
+                continue
+            created_at = self._parse_prefect_timestamp(worker.get("created"))
+            if created_at is None or created_at <= start_time + skew_grace:
+                has_surviving_worker = True
+                break
+
+        if has_surviving_worker:
+            return True
+
+        logger.warning(
+            "Prefect paused flow_run_id=%s in pool=%s is orphaned after worker restart "
+            "(start_time=%s); marking Crashed and falling back to fresh dispatch",
+            flow_run_id,
+            work_pool_name,
+            start_time.isoformat(),
+        )
+        try:
+            client.post(
+                f"{self.api_url}/flow_runs/{flow_run_id}/set_state",
+                json={
+                    "state": {
+                        "type": "CRASHED",
+                        "name": "Crashed",
+                        "message": "Orphaned in-process pause after crawler worker restart",
+                    },
+                    "force": True,
+                },
+            )
+        except (httpx.HTTPError, ValueError, RuntimeError, OSError):
+            pass
+        return False
+
     def resume_crawl_flow_run(
         self,
         flow_run_id: str | UUID | None,
@@ -423,6 +532,8 @@ class PrefectOrchestrator:
 
         client = self._client()
         try:
+            if not self._can_resume_existing_flow_run(client, normalized_id):
+                return False
             response = client.post(
                 f"{self.api_url}/flow_runs/{normalized_id}/resume",
                 json={"run_input": run_input or {}},

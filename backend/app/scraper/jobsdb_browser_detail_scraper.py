@@ -41,6 +41,28 @@ SyncPageContentFetcher = Callable[[str], str]
 logger = logging.getLogger(__name__)
 
 
+class SeekDetailTerminalUnavailableError(RuntimeError):
+    """Raised when a SEEK/JobsDB detail page returns 404/410 or expired/removed job notice."""
+
+    def __init__(
+        self,
+        *,
+        source_site: str,
+        source_job_id: str,
+        status_code: int | None = None,
+        reason: str = "job_unavailable",
+        message: str | None = None,
+    ) -> None:
+        self.source_site = source_site
+        self.source_job_id = str(source_job_id)
+        self.status_code = status_code
+        self.reason = reason
+        super().__init__(
+            message
+            or f"{source_site} detail page {source_job_id} is permanently unavailable ({reason})"
+        )
+
+
 class JobsDBBrowserDetailScraper:
     def __init__(
         self,
@@ -163,14 +185,20 @@ class JobsDBBrowserDetailScraper:
             )
         )
         html = await self._fetch_page_content(url)
+        # Strip Cloudflare's passive precursor script URL included on normal HTTP 200 SEEK pages
+        # so it does not trigger a false-positive waf_challenge classification.
+        sanitized_html = (html or "").replace(
+            "/cdn-cgi/challenge-platform/scripts/precursor/",
+            "/cdn-cgi/passive-telemetry/",
+        )
         access_evidence = classify_public_access_evidence(
             status_code=self._last_response_status,
             final_url=self._last_page_url or url,
             title=self._last_page_title,
-            text=html if len(html) <= 65536 else html[:4096],
+            text=sanitized_html if len(sanitized_html) <= 65536 else sanitized_html[:4096],
             headers=self._last_response_headers,
         )
-        if access_evidence is not None or self._looks_like_interstitial(html):
+        if access_evidence is not None or self._looks_like_interstitial(sanitized_html):
             classification = (
                 access_evidence.classification
                 if access_evidence is not None
@@ -207,7 +235,21 @@ class JobsDBBrowserDetailScraper:
                 resume_context=self._browser_resume_context(),
             )
             raise manual_action
+        if self._last_response_status in {404, 410}:
+            raise SeekDetailTerminalUnavailableError(
+                source_site=self.source_site,
+                source_job_id=job_id,
+                status_code=self._last_response_status,
+                reason=f"http_{self._last_response_status}",
+            )
         detail = parse_seek_detail_page(html, job_id=job_id, site_config=self.site_config)
+        if detail is None and self._looks_like_unavailable_page(html):
+            raise SeekDetailTerminalUnavailableError(
+                source_site=self.source_site,
+                source_job_id=job_id,
+                status_code=self._last_response_status,
+                reason="page_not_found_or_expired",
+            )
         logger.debug(
             build_scrape_log_event(
                 "SCRAPE_DETAIL_OK",
@@ -304,7 +346,16 @@ class JobsDBBrowserDetailScraper:
             )
         self._sync_context = launch_result.context
         self._sync_context.set_default_navigation_timeout(self.navigation_timeout_ms)
-        self._sync_page = self._sync_context.pages[0] if self._sync_context.pages else self._sync_context.new_page()
+        pages = list(self._sync_context.pages or [])
+        same_origin = next(
+            (p for p in pages if str(getattr(p, "url", "") or "").startswith(self.base_url)),
+            None,
+        )
+        web_page = next(
+            (p for p in pages if str(getattr(p, "url", "") or "").startswith(("http://", "https://"))),
+            None,
+        )
+        self._sync_page = same_origin or web_page or self._sync_context.new_page()
         self._runtime_started = True
 
     def _attach_to_live_browser(self) -> None:
@@ -372,7 +423,16 @@ class JobsDBBrowserDetailScraper:
             )
 
         self._sync_context.set_default_navigation_timeout(self.navigation_timeout_ms)
-        self._sync_page = self._sync_context.pages[0] if self._sync_context.pages else self._sync_context.new_page()
+        pages = list(self._sync_context.pages or [])
+        same_origin = next(
+            (p for p in pages if str(getattr(p, "url", "") or "").startswith(self.base_url)),
+            None,
+        )
+        web_page = next(
+            (p for p in pages if str(getattr(p, "url", "") or "").startswith(("http://", "https://"))),
+            None,
+        )
+        self._sync_page = same_origin or web_page or self._sync_context.new_page()
         self._wait_for_timeout_with_cancellation(1500)
         logger.info(
             build_scrape_log_event(
@@ -428,13 +488,14 @@ class JobsDBBrowserDetailScraper:
             self._start_sync_runtime()
         self.cancellation_token.raise_if_cancelled()
         response = self._sync_page.goto(url, wait_until="domcontentloaded")
-        self._wait_for_timeout_with_cancellation(3000)
         response_status = getattr(response, "status", None)
         self._last_response_status = (
             response_status
             if isinstance(response_status, int) and not isinstance(response_status, bool)
             else None
         )
+        if self._last_response_status not in {404, 410}:
+            self._wait_for_timeout_with_cancellation(3000)
         self._last_page_title = self._sync_page.title()
         self._last_page_url = str(getattr(self._sync_page, "url", url) or url)
         all_headers = getattr(response, "all_headers", None)
@@ -469,6 +530,22 @@ class JobsDBBrowserDetailScraper:
         return any(
             marker in lowered_html or marker in lowered_title or marker in lowered_url
             for marker in challenge_markers
+        )
+
+    def _looks_like_unavailable_page(self, html: str) -> bool:
+        lowered_html = (html or "").lower()
+        lowered_title = str(self._last_page_title or "").lower()
+        unavailable_markers = (
+            "404 page not found",
+            "we couldn't find that page",
+            "we couldn’t find that page",
+            "this job is no longer available",
+            "this job ad has expired",
+            "job is no longer advertised",
+        )
+        return any(
+            marker in lowered_title or marker in lowered_html
+            for marker in unavailable_markers
         )
 
     def _raise_if_profile_in_use(self, exc: Exception) -> None:

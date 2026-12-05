@@ -1,6 +1,7 @@
 import * as React from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Gauge,
   Loader2,
@@ -15,8 +16,11 @@ import {
   ACTIVE_SOURCES,
   DEFAULT_ALLOWED_PROXY_MODES,
   DEFAULT_PACING_VALUES,
+  HIGH_CONCURRENCY_WARNING_THRESHOLD,
+  MAX_WORKER_CONCURRENCY,
   POLITE_PACING_PRESETS,
   extractErrorInfo,
+  formatListingPacingPresetSummary,
   formatPacingPresetSummary,
   formatProxyModeLabel,
   getProxyModeBadgeVariant,
@@ -38,6 +42,12 @@ interface PacingDraft {
   interval_max_seconds: string;
   burst_size: string;
   burst_pause_seconds: string;
+  listing_interval_min_seconds: string;
+  listing_interval_max_seconds: string;
+  listing_burst_size: string;
+  listing_burst_pause_seconds: string;
+  listing_concurrency: string;
+  detail_concurrency: string;
 }
 
 function toDraft(values: ScraperPacingSettingsUpdate): PacingDraft {
@@ -46,6 +56,27 @@ function toDraft(values: ScraperPacingSettingsUpdate): PacingDraft {
     interval_max_seconds: String(values.interval_max_seconds),
     burst_size: String(values.burst_size),
     burst_pause_seconds: String(values.burst_pause_seconds),
+    listing_interval_min_seconds: String(
+      values.listing_interval_min_seconds ??
+        DEFAULT_PACING_VALUES.listing_interval_min_seconds,
+    ),
+    listing_interval_max_seconds: String(
+      values.listing_interval_max_seconds ??
+        DEFAULT_PACING_VALUES.listing_interval_max_seconds,
+    ),
+    listing_burst_size: String(
+      values.listing_burst_size ?? DEFAULT_PACING_VALUES.listing_burst_size,
+    ),
+    listing_burst_pause_seconds: String(
+      values.listing_burst_pause_seconds ??
+        DEFAULT_PACING_VALUES.listing_burst_pause_seconds,
+    ),
+    listing_concurrency: String(
+      values.listing_concurrency ?? DEFAULT_PACING_VALUES.listing_concurrency,
+    ),
+    detail_concurrency: String(
+      values.detail_concurrency ?? DEFAULT_PACING_VALUES.detail_concurrency,
+    ),
   };
 }
 
@@ -119,8 +150,25 @@ export function PacingProxyPanel() {
     const maxStr = draft.interval_max_seconds.trim();
     const burstSizeStr = draft.burst_size.trim();
     const burstPauseStr = draft.burst_pause_seconds.trim();
+    const listingMinStr = draft.listing_interval_min_seconds.trim();
+    const listingMaxStr = draft.listing_interval_max_seconds.trim();
+    const listingBurstSizeStr = draft.listing_burst_size.trim();
+    const listingBurstPauseStr = draft.listing_burst_pause_seconds.trim();
+    const listingConcurrencyStr = draft.listing_concurrency.trim();
+    const detailConcurrencyStr = draft.detail_concurrency.trim();
 
-    if (!minStr || !maxStr || !burstSizeStr || !burstPauseStr) {
+    if (
+      !minStr ||
+      !maxStr ||
+      !burstSizeStr ||
+      !burstPauseStr ||
+      !listingMinStr ||
+      !listingMaxStr ||
+      !listingBurstSizeStr ||
+      !listingBurstPauseStr ||
+      !listingConcurrencyStr ||
+      !detailConcurrencyStr
+    ) {
       setSourceFeedback((prev) => ({
         ...prev,
         [sourceSite]: {
@@ -135,6 +183,12 @@ export function PacingProxyPanel() {
     const maxInterval = Number(maxStr);
     const burstSize = Number(burstSizeStr);
     const burstPause = Number(burstPauseStr);
+    const listingMinInterval = Number(listingMinStr);
+    const listingMaxInterval = Number(listingMaxStr);
+    const listingBurstSize = Number(listingBurstSizeStr);
+    const listingBurstPause = Number(listingBurstPauseStr);
+    const listingConcurrency = Number(listingConcurrencyStr);
+    const detailConcurrency = Number(detailConcurrencyStr);
 
     if (
       !Number.isFinite(minInterval) ||
@@ -191,6 +245,89 @@ export function PacingProxyPanel() {
       }));
       return;
     }
+    if (
+      !Number.isFinite(listingMinInterval) ||
+      listingMinInterval < 0.1 ||
+      listingMinInterval > 120 ||
+      !Number.isFinite(listingMaxInterval) ||
+      listingMaxInterval < 0.1 ||
+      listingMaxInterval > 120
+    ) {
+      setSourceFeedback((prev) => ({
+        ...prev,
+        [sourceSite]: {
+          kind: 'error',
+          text: 'Listing min and max interval must be between 0.1 and 120 seconds.',
+        },
+      }));
+      return;
+    }
+    if (listingMaxInterval < listingMinInterval) {
+      setSourceFeedback((prev) => ({
+        ...prev,
+        [sourceSite]: {
+          kind: 'error',
+          text: 'Listing max interval must be greater than or equal to listing min interval.',
+        },
+      }));
+      return;
+    }
+    if (
+      !Number.isSafeInteger(listingBurstSize) ||
+      listingBurstSize < 1 ||
+      listingBurstSize > 1000
+    ) {
+      setSourceFeedback((prev) => ({
+        ...prev,
+        [sourceSite]: {
+          kind: 'error',
+          text: 'Listing burst size must be a whole number between 1 and 1000.',
+        },
+      }));
+      return;
+    }
+    if (
+      !Number.isFinite(listingBurstPause) ||
+      listingBurstPause < 0 ||
+      listingBurstPause > 3600
+    ) {
+      setSourceFeedback((prev) => ({
+        ...prev,
+        [sourceSite]: {
+          kind: 'error',
+          text: 'Listing burst pause must be between 0 and 3600 seconds.',
+        },
+      }));
+      return;
+    }
+    if (
+      !Number.isSafeInteger(listingConcurrency) ||
+      listingConcurrency < 1 ||
+      listingConcurrency > MAX_WORKER_CONCURRENCY
+    ) {
+      setSourceFeedback((prev) => ({
+        ...prev,
+        [sourceSite]: {
+          kind: 'error',
+          text: `Listing concurrency must be a whole number between 1 and ${MAX_WORKER_CONCURRENCY}.`,
+        },
+      }));
+      return;
+    }
+    if (
+      !Number.isSafeInteger(detailConcurrency) ||
+      detailConcurrency < 1 ||
+      detailConcurrency > MAX_WORKER_CONCURRENCY
+    ) {
+      setSourceFeedback((prev) => ({
+        ...prev,
+        [sourceSite]: {
+          kind: 'error',
+          text: `Detail concurrency must be a whole number between 1 and ${MAX_WORKER_CONCURRENCY}.`,
+        },
+      }));
+      return;
+    }
 
     try {
       const saved = await updatePacingMutation.mutateAsync({
@@ -200,6 +337,12 @@ export function PacingProxyPanel() {
           interval_max_seconds: maxInterval,
           burst_size: burstSize,
           burst_pause_seconds: burstPause,
+          listing_interval_min_seconds: listingMinInterval,
+          listing_interval_max_seconds: listingMaxInterval,
+          listing_burst_size: listingBurstSize,
+          listing_burst_pause_seconds: listingBurstPause,
+          listing_concurrency: listingConcurrency,
+          detail_concurrency: detailConcurrency,
         },
       });
       setDrafts((prev) => ({ ...prev, [sourceSite]: toDraft(saved) }));
@@ -345,10 +488,12 @@ export function PacingProxyPanel() {
         </div>
 
         <p className="text-xs text-ink-secondary">
-          Polite anti-rate-limit presets widen request intervals and burst
-          pauses per source to reduce CAPTCHA and throttling interruptions.
+          Configure Listing Pacing (search/category pages), Detail Pacing (job
+          detail pages), and Isolated Crawl Workers (1–{MAX_WORKER_CONCURRENCY},
+          zero shared browser/cookie state) independently per source. Reset and
+          Polite Preset restore concurrency to 1.
           {activeDetailTasks > 0
-            ? ' Saved pacing updates apply to newly dispatched detail runs; active runs finish with their prepared settings.'
+            ? ' Saved pacing and concurrency updates apply to newly dispatched runs; active detail runs finish with their prepared settings.'
             : ''}
         </p>
 
@@ -410,6 +555,8 @@ export function PacingProxyPanel() {
               const feedback = sourceFeedback[source.value];
               const politePreset = POLITE_PACING_PRESETS[source.value];
               const politeSummary = formatPacingPresetSummary(politePreset);
+              const politeListingSummary =
+                formatListingPacingPresetSummary(politePreset);
               const isSaving =
                 updatePacingMutation.isPending &&
                 updatePacingMutation.variables?.sourceSite === source.value;
@@ -421,6 +568,15 @@ export function PacingProxyPanel() {
                 (applySourcePoliteMutation.isPending &&
                   applySourcePoliteMutation.variables === source.value);
               const isCardBusy = isSaving || isResetting || isApplyingPolite;
+              const parsedListingWorkers = Number(draft.listing_concurrency);
+              const parsedDetailWorkers = Number(draft.detail_concurrency);
+              const maxDraftWorkers = Math.max(
+                Number.isFinite(parsedListingWorkers) ? parsedListingWorkers : 1,
+                Number.isFinite(parsedDetailWorkers) ? parsedDetailWorkers : 1,
+              );
+              const showHighConcurrencyWarning =
+                maxDraftWorkers > HIGH_CONCURRENCY_WARNING_THRESHOLD;
+              const estimatedRamMb = Math.round(maxDraftWorkers * 300);
 
               return (
                 <div
@@ -437,84 +593,251 @@ export function PacingProxyPanel() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <label className="grid gap-1 text-[11px] font-medium text-ink-secondary">
-                      <span>Min Interval (s)</span>
-                      <Input
-                        type="number"
-                        step="0.1"
-                        min={0.1}
-                        max={60}
-                        aria-label={`${source.label} Min Interval`}
-                        value={draft.interval_min_seconds}
-                        onChange={(e) =>
-                          updateField(
-                            source.value,
-                            'interval_min_seconds',
-                            e.target.value,
-                          )
-                        }
-                        className="h-8 text-xs"
-                      />
-                    </label>
-                    <label className="grid gap-1 text-[11px] font-medium text-ink-secondary">
-                      <span>Max Interval (s)</span>
-                      <Input
-                        type="number"
-                        step="0.1"
-                        min={0.1}
-                        max={60}
-                        aria-label={`${source.label} Max Interval`}
-                        value={draft.interval_max_seconds}
-                        onChange={(e) =>
-                          updateField(
-                            source.value,
-                            'interval_max_seconds',
-                            e.target.value,
-                          )
-                        }
-                        className="h-8 text-xs"
-                      />
-                    </label>
-                    <label className="grid gap-1 text-[11px] font-medium text-ink-secondary">
-                      <span>Burst Size</span>
-                      <Input
-                        type="number"
-                        step={1}
-                        min={1}
-                        max={1000}
-                        aria-label={`${source.label} Burst Size`}
-                        value={draft.burst_size}
-                        onChange={(e) =>
-                          updateField(
-                            source.value,
-                            'burst_size',
-                            e.target.value,
-                          )
-                        }
-                        className="h-8 text-xs"
-                      />
-                    </label>
-                    <label className="grid gap-1 text-[11px] font-medium text-ink-secondary">
-                      <span>Burst Pause (s)</span>
-                      <Input
-                        type="number"
-                        step="1"
-                        min={0}
-                        max={3600}
-                        aria-label={`${source.label} Burst Pause`}
-                        value={draft.burst_pause_seconds}
-                        onChange={(e) =>
-                          updateField(
-                            source.value,
-                            'burst_pause_seconds',
-                            e.target.value,
-                          )
-                        }
-                        className="h-8 text-xs"
-                      />
-                    </label>
+                  {/* Listing Pacing */}
+                  <div className="flex flex-col gap-2 rounded-md border border-border-subtle/70 bg-surface-2/40 p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-primary">
+                        Listing Pacing
+                      </span>
+                      <span className="text-[10px] text-ink-muted">
+                        Search / category pages
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <label className="grid gap-1 text-[11px] font-medium text-ink-secondary">
+                        <span>Min Interval (s)</span>
+                        <Input
+                          type="number"
+                          step="0.1"
+                          min={0.1}
+                          max={120}
+                          aria-label={`${source.label} Listing Min Interval`}
+                          value={draft.listing_interval_min_seconds}
+                          onChange={(e) =>
+                            updateField(
+                              source.value,
+                              'listing_interval_min_seconds',
+                              e.target.value,
+                            )
+                          }
+                          className="h-8 text-xs"
+                        />
+                      </label>
+                      <label className="grid gap-1 text-[11px] font-medium text-ink-secondary">
+                        <span>Max Interval (s)</span>
+                        <Input
+                          type="number"
+                          step="0.1"
+                          min={0.1}
+                          max={120}
+                          aria-label={`${source.label} Listing Max Interval`}
+                          value={draft.listing_interval_max_seconds}
+                          onChange={(e) =>
+                            updateField(
+                              source.value,
+                              'listing_interval_max_seconds',
+                              e.target.value,
+                            )
+                          }
+                          className="h-8 text-xs"
+                        />
+                      </label>
+                      <label className="grid gap-1 text-[11px] font-medium text-ink-secondary">
+                        <span>Burst Size</span>
+                        <Input
+                          type="number"
+                          step={1}
+                          min={1}
+                          max={1000}
+                          aria-label={`${source.label} Listing Burst Size`}
+                          value={draft.listing_burst_size}
+                          onChange={(e) =>
+                            updateField(
+                              source.value,
+                              'listing_burst_size',
+                              e.target.value,
+                            )
+                          }
+                          className="h-8 text-xs"
+                        />
+                      </label>
+                      <label className="grid gap-1 text-[11px] font-medium text-ink-secondary">
+                        <span>Burst Pause (s)</span>
+                        <Input
+                          type="number"
+                          step="1"
+                          min={0}
+                          max={3600}
+                          aria-label={`${source.label} Listing Burst Pause`}
+                          value={draft.listing_burst_pause_seconds}
+                          onChange={(e) =>
+                            updateField(
+                              source.value,
+                              'listing_burst_pause_seconds',
+                              e.target.value,
+                            )
+                          }
+                          className="h-8 text-xs"
+                        />
+                      </label>
+                      <label className="col-span-2 grid gap-1 text-[11px] font-medium text-ink-secondary">
+                        <div className="flex items-center justify-between gap-2">
+                          <span>Concurrency (1–{MAX_WORKER_CONCURRENCY})</span>
+                          <span className="text-[10px] font-normal text-ink-muted">
+                            Multi-target only; single target runs sequentially
+                          </span>
+                        </div>
+                        <Input
+                          type="number"
+                          step={1}
+                          min={1}
+                          max={MAX_WORKER_CONCURRENCY}
+                          aria-label={`${source.label} Listing Concurrency`}
+                          value={draft.listing_concurrency}
+                          onChange={(e) =>
+                            updateField(
+                              source.value,
+                              'listing_concurrency',
+                              e.target.value,
+                            )
+                          }
+                          className="h-8 text-xs"
+                        />
+                      </label>
+                    </div>
                   </div>
+
+                  {/* Detail Pacing */}
+                  <div className="flex flex-col gap-2 rounded-md border border-border-subtle/70 bg-surface-2/40 p-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-ink-primary">
+                        Detail Pacing
+                      </span>
+                      <span className="text-[10px] text-ink-muted">
+                        Job detail pages
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <label className="grid gap-1 text-[11px] font-medium text-ink-secondary">
+                        <span>Min Interval (s)</span>
+                        <Input
+                          type="number"
+                          step="0.1"
+                          min={0.1}
+                          max={60}
+                          aria-label={`${source.label} Min Interval`}
+                          value={draft.interval_min_seconds}
+                          onChange={(e) =>
+                            updateField(
+                              source.value,
+                              'interval_min_seconds',
+                              e.target.value,
+                            )
+                          }
+                          className="h-8 text-xs"
+                        />
+                      </label>
+                      <label className="grid gap-1 text-[11px] font-medium text-ink-secondary">
+                        <span>Max Interval (s)</span>
+                        <Input
+                          type="number"
+                          step="0.1"
+                          min={0.1}
+                          max={60}
+                          aria-label={`${source.label} Max Interval`}
+                          value={draft.interval_max_seconds}
+                          onChange={(e) =>
+                            updateField(
+                              source.value,
+                              'interval_max_seconds',
+                              e.target.value,
+                            )
+                          }
+                          className="h-8 text-xs"
+                        />
+                      </label>
+                      <label className="grid gap-1 text-[11px] font-medium text-ink-secondary">
+                        <span>Burst Size</span>
+                        <Input
+                          type="number"
+                          step={1}
+                          min={1}
+                          max={1000}
+                          aria-label={`${source.label} Burst Size`}
+                          value={draft.burst_size}
+                          onChange={(e) =>
+                            updateField(
+                              source.value,
+                              'burst_size',
+                              e.target.value,
+                            )
+                          }
+                          className="h-8 text-xs"
+                        />
+                      </label>
+                      <label className="grid gap-1 text-[11px] font-medium text-ink-secondary">
+                        <span>Burst Pause (s)</span>
+                        <Input
+                          type="number"
+                          step="1"
+                          min={0}
+                          max={3600}
+                          aria-label={`${source.label} Burst Pause`}
+                          value={draft.burst_pause_seconds}
+                          onChange={(e) =>
+                            updateField(
+                              source.value,
+                              'burst_pause_seconds',
+                              e.target.value,
+                            )
+                          }
+                          className="h-8 text-xs"
+                        />
+                      </label>
+                      <label className="col-span-2 grid gap-1 text-[11px] font-medium text-ink-secondary">
+                        <div className="flex items-center justify-between gap-2">
+                          <span>Concurrency (1–{MAX_WORKER_CONCURRENCY})</span>
+                          <span className="text-[10px] font-normal text-ink-muted">
+                            Isolated workers · zero shared state
+                          </span>
+                        </div>
+                        <Input
+                          type="number"
+                          step={1}
+                          min={1}
+                          max={MAX_WORKER_CONCURRENCY}
+                          aria-label={`${source.label} Detail Concurrency`}
+                          value={draft.detail_concurrency}
+                          onChange={(e) =>
+                            updateField(
+                              source.value,
+                              'detail_concurrency',
+                              e.target.value,
+                            )
+                          }
+                          className="h-8 text-xs"
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  {showHighConcurrencyWarning && (
+                    <div
+                      aria-label={`${source.label} high concurrency warning`}
+                      className="flex items-start gap-1.5 rounded-md border border-status-warning/35 bg-status-warning/10 px-2.5 py-2 text-[11px] text-status-warning"
+                    >
+                      <AlertTriangle
+                        className="mt-0.5 h-3.5 w-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        High concurrency ({maxDraftWorkers} isolated workers):
+                        up to ~{estimatedRamMb} MB RAM for browser sources and
+                        elevated direct-IP rate-limit risk without a residential
+                        proxy. Non-blocking — you can still save.
+                      </span>
+                    </div>
+                  )}
 
                   {feedback && (
                     <div
@@ -534,8 +857,15 @@ export function PacingProxyPanel() {
                     </div>
                   )}
 
-                  <div className="text-[11px] text-ink-muted">
-                    Polite preset: <span className="font-mono">{politeSummary}</span>
+                  <div className="flex flex-col gap-0.5 text-[11px] text-ink-muted">
+                    <div>
+                      Polite listing:{' '}
+                      <span className="font-mono">{politeListingSummary}</span>
+                    </div>
+                    <div>
+                      Polite detail:{' '}
+                      <span className="font-mono">{politeSummary}</span>
+                    </div>
                   </div>
 
                   <div className="mt-auto flex flex-wrap items-center justify-end gap-2 pt-1">
@@ -543,7 +873,7 @@ export function PacingProxyPanel() {
                       size="sm"
                       variant="secondary"
                       aria-label={`Polite Preset for ${source.label}`}
-                      title={`Apply polite anti-rate-limit preset (${politeSummary})`}
+                      title={`Apply polite preset (Listing ${politeListingSummary} · Detail ${politeSummary})`}
                       disabled={isCardBusy}
                       onClick={() =>
                         void handleApplySourcePolitePreset(source.value)

@@ -54,6 +54,7 @@ from app.repositories.crawl_job_listing_repository import (
 from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.services.scraper_pacing_settings_service import (
     ScraperPacingSettingsService,
+    clamp_worker_concurrency,
 )
 from app.utils.time import utc_now
 
@@ -663,6 +664,13 @@ class DispatchPlanService:
             "burst_pause_seconds": float(burst_pause),
         }
 
+    @staticmethod
+    def detail_concurrency(
+        snapshot: DispatchPlanSnapshotV1,
+    ) -> int:
+        raw = snapshot.readiness.capabilities.get("detail_concurrency")
+        return clamp_worker_concurrency(raw, default=1)
+
     def get(self, plan_id: UUID) -> DispatchPlanSnapshotV1:
         try:
             plan = self.repository.get(self.db, plan_id, for_update=True)
@@ -839,12 +847,14 @@ class DispatchPlanService:
             )
 
         if content.crawl_phase == "detail":
-            pacing = ScraperPacingSettingsService(self.db).resolve(
+            resolved_pacing = ScraperPacingSettingsService(self.db).resolve(
                 content.source_site,
                 for_update=True,
-            ).to_payload()
+            )
+            pacing = resolved_pacing.to_payload()
             for field in _DETAIL_PACING_CAPABILITY_FIELDS:
                 capabilities[f"detail_pacing_{field}"] = pacing[field]
+            capabilities["detail_concurrency"] = int(resolved_pacing.concurrency)
             if content.trigger_kind == "one_off":
                 conflicts = (
                     self.crawl_job_repository.list_active_manual_detail_jobs_for_update(

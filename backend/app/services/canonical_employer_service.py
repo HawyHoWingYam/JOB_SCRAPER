@@ -505,6 +505,7 @@ def update_employer_classification(
     employer_kind: Any = _UNSET,
     operator_override: bool = True,
     trigger_search_sync: bool = True,
+    auto_commit: bool = True,
 ) -> tuple[CanonicalEmployer, Company | None]:
     """Update ``employer_kind`` and/or ``primary_industry_code`` immediately (no review queue)."""
     company = (
@@ -566,13 +567,15 @@ def update_employer_classification(
             employer.industry_override_by_operator = True
 
     employer.updated_at = utc_now()
-    db.commit()
-    db.refresh(employer)
-    if company is not None:
-        db.refresh(company)
-
-    if trigger_search_sync:
-        _sync_canonical_employer_jobs_best_effort(db, employer.id)
+    if auto_commit:
+        db.commit()
+        db.refresh(employer)
+        if company is not None:
+            db.refresh(company)
+        if trigger_search_sync:
+            _sync_canonical_employer_jobs_best_effort(db, employer.id)
+    else:
+        db.flush()
 
     return employer, company
 
@@ -830,6 +833,7 @@ class CanonicalEmployerService:
         employer_kind: Any = _UNSET,
         operator_override: bool = True,
         trigger_search_sync: bool = True,
+        auto_commit: bool = True,
     ) -> tuple[CanonicalEmployer, Company | None]:
         return update_employer_classification(
             self.db,
@@ -838,6 +842,7 @@ class CanonicalEmployerService:
             employer_kind=employer_kind,
             operator_override=operator_override,
             trigger_search_sync=trigger_search_sync,
+            auto_commit=auto_commit,
         )
 
     @staticmethod

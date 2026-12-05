@@ -96,6 +96,7 @@ class DetailRuntimePlan:
     targets: tuple[DetailRuntimeTarget, ...]
     resume_context: ExecutionResumeContextV1 | None = None
     detail_pacing: dict[str, float | int] | None = None
+    detail_concurrency: int = 1
 
     def __post_init__(self) -> None:
         if self.selected_target_count != len(self.targets):
@@ -133,6 +134,7 @@ class DetailRuntimePlan:
             "detail_snapshot_selected_target_count": self.selected_target_count,
             "detail_snapshot_selected_row_count": self.selected_row_count,
             "detail_run_cap": self.complete_run_cap,
+            "detail_concurrency": int(self.detail_concurrency),
         }
 
 
@@ -408,6 +410,7 @@ def build_detail_runtime_plan(
         else settings.limit.detail_run_cap
     )
     detail_pacing = DispatchPlanService.detail_pacing_payload(snapshot)
+    detail_concurrency = DispatchPlanService.detail_concurrency(snapshot)
     return DetailRuntimePlan(
         crawl_job_id=authority.crawl_job_id,
         dispatch_plan_id=snapshot.plan_id,
@@ -457,6 +460,7 @@ def build_detail_runtime_plan(
         ),
         resume_context=resume_context,
         detail_pacing=detail_pacing,
+        detail_concurrency=detail_concurrency,
     )
 
 

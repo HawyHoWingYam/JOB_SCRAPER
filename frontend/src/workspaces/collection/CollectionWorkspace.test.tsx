@@ -256,8 +256,10 @@ function createApiMock(overrides?: {
   initialLinkedInKeywords?: KeywordEntry[];
   helperOnline?: boolean;
   reuseAvailable?: boolean;
+  manualWorkerCount?: number;
 }) {
   let browserOpened = false;
+  let openedWorkerCount = 1;
   const offerTodayEntries: KeywordEntry[] =
     overrides?.initialOfferTodayKeywords ?? [
       {
@@ -313,6 +315,12 @@ function createApiMock(overrides?: {
       interval_max_seconds: number;
       burst_size: number;
       burst_pause_seconds: number;
+      listing_interval_min_seconds: number;
+      listing_interval_max_seconds: number;
+      listing_burst_size: number;
+      listing_burst_pause_seconds: number;
+      listing_concurrency: number;
+      detail_concurrency: number;
     }
   > = {
     jobsdb: {
@@ -321,6 +329,12 @@ function createApiMock(overrides?: {
       interval_max_seconds: 3,
       burst_size: 20,
       burst_pause_seconds: 30,
+      listing_interval_min_seconds: 3,
+      listing_interval_max_seconds: 6,
+      listing_burst_size: 15,
+      listing_burst_pause_seconds: 30,
+      listing_concurrency: 1,
+      detail_concurrency: 1,
     },
     jobstreet_sg: {
       source_site: 'jobstreet_sg',
@@ -328,6 +342,12 @@ function createApiMock(overrides?: {
       interval_max_seconds: 3.5,
       burst_size: 20,
       burst_pause_seconds: 30,
+      listing_interval_min_seconds: 3,
+      listing_interval_max_seconds: 6,
+      listing_burst_size: 15,
+      listing_burst_pause_seconds: 30,
+      listing_concurrency: 1,
+      detail_concurrency: 1,
     },
     ctgoodjobs: {
       source_site: 'ctgoodjobs',
@@ -335,6 +355,12 @@ function createApiMock(overrides?: {
       interval_max_seconds: 4,
       burst_size: 15,
       burst_pause_seconds: 40,
+      listing_interval_min_seconds: 3,
+      listing_interval_max_seconds: 6,
+      listing_burst_size: 15,
+      listing_burst_pause_seconds: 30,
+      listing_concurrency: 1,
+      detail_concurrency: 1,
     },
     offertoday: {
       source_site: 'offertoday',
@@ -342,6 +368,12 @@ function createApiMock(overrides?: {
       interval_max_seconds: 2,
       burst_size: 25,
       burst_pause_seconds: 25,
+      listing_interval_min_seconds: 3,
+      listing_interval_max_seconds: 6,
+      listing_burst_size: 15,
+      listing_burst_pause_seconds: 30,
+      listing_concurrency: 1,
+      detail_concurrency: 1,
     },
     linkedin: {
       source_site: 'linkedin',
@@ -349,6 +381,12 @@ function createApiMock(overrides?: {
       interval_max_seconds: 5,
       burst_size: 10,
       burst_pause_seconds: 60,
+      listing_interval_min_seconds: 4,
+      listing_interval_max_seconds: 8,
+      listing_burst_size: 8,
+      listing_burst_pause_seconds: 60,
+      listing_concurrency: 1,
+      detail_concurrency: 1,
     },
   };
 
@@ -443,13 +481,31 @@ function createApiMock(overrides?: {
         if (!overrides?.helperOnline) {
           throw new TypeError('Failed to fetch');
         }
+        const reqBody = (parsedBody ?? {}) as { worker_count?: number };
+        const requestedWorkers =
+          typeof reqBody.worker_count === 'number' && reqBody.worker_count > 1
+            ? reqBody.worker_count
+            : 1;
         browserOpened = true;
+        openedWorkerCount = requestedWorkers;
+        const sessions = Array.from({ length: requestedWorkers }, (_, idx) => ({
+          worker_index: idx + 1,
+          browser_profile_path:
+            idx === 0
+              ? '/tmp/profile-jobsdb'
+              : `/tmp/profile-jobsdb-w${idx + 1}`,
+          debug_port: 9222 + idx,
+          status: 'live',
+        }));
         return jsonResponse({
           browser_channel: 'msedge',
           browser_profile_path: '/tmp/profile-jobsdb',
           blocked_url: 'https://hk.jobsdb.com/jobs',
           debug_port: 9222,
           status: 'live',
+          requested_workers: requestedWorkers,
+          ready_workers: requestedWorkers,
+          sessions,
         });
       }
 
@@ -460,6 +516,11 @@ function createApiMock(overrides?: {
         if (!overrides?.helperOnline) {
           throw new TypeError('Failed to fetch');
         }
+        const reqBody = (parsedBody ?? {}) as { worker_count?: number };
+        const requestedWorkers =
+          typeof reqBody.worker_count === 'number' && reqBody.worker_count > 1
+            ? reqBody.worker_count
+            : 1;
         const available = overrides?.reuseAvailable ?? browserOpened;
         return jsonResponse(
           available
@@ -470,10 +531,23 @@ function createApiMock(overrides?: {
                 blocked_url: 'https://hk.jobsdb.com/jobs',
                 debug_port: 9222,
                 status: 'live',
+                requested_workers: requestedWorkers,
+                ready_workers: requestedWorkers,
+                sessions: Array.from({ length: requestedWorkers }, (_, idx) => ({
+                  worker_index: idx + 1,
+                  browser_profile_path:
+                    idx === 0
+                      ? '/tmp/profile-jobsdb'
+                      : `/tmp/profile-jobsdb-w${idx + 1}`,
+                  debug_port: 9222 + idx,
+                  status: 'live',
+                })),
               }
             : {
                 available: false,
                 reason: 'live_browser_not_found',
+                requested_workers: requestedWorkers,
+                ready_workers: 0,
               },
         );
       }
@@ -486,10 +560,12 @@ function createApiMock(overrides?: {
         if (!overrides?.helperOnline) {
           throw new TypeError('Failed to fetch');
         }
+        const closed = browserOpened ? openedWorkerCount : 1;
         browserOpened = false;
+        openedWorkerCount = 1;
         return jsonResponse({
-          matched_processes: 1,
-          closed_processes: 1,
+          matched_processes: closed,
+          closed_processes: closed,
         });
       }
 
@@ -920,12 +996,14 @@ function createApiMock(overrides?: {
       }
 
       if (url === '/api/crawl-jobs/tasks/run-manual-1' && method === 'GET') {
+        const manualWorkerCount = overrides?.manualWorkerCount ?? 1;
         return jsonResponse(
           {
             persisted_status: 'manual_action_required',
             queued_at: '2026-11-29T07:05:00Z',
             started_at: '2026-11-29T07:06:00Z',
             updated_at: '2026-11-29T07:15:00Z',
+            detail_concurrency: manualWorkerCount,
             manual_action_guidance: {
               source_site: 'jobsdb',
               message: 'Complete Cloudflare verification in Chrome window.',
@@ -937,6 +1015,7 @@ function createApiMock(overrides?: {
               resume_strategies: ['fresh_profile', 'reuse_open_browser'],
               reset_supported: true,
               profile_scope: 'fresh',
+              worker_count: manualWorkerCount,
             },
             actions: [
               { action: 'cancel', enabled: true },
@@ -1306,8 +1385,36 @@ function createApiMock(overrides?: {
           interval_max_seconds: number;
           burst_size: number;
           burst_pause_seconds: number;
+          listing_interval_min_seconds?: number;
+          listing_interval_max_seconds?: number;
+          listing_burst_size?: number;
+          listing_burst_pause_seconds?: number;
+          listing_concurrency?: number;
+          detail_concurrency?: number;
         };
-        pacingBySource[sourceSite] = { source_site: sourceSite, ...update };
+        const existing = pacingBySource[sourceSite];
+        pacingBySource[sourceSite] = {
+          source_site: sourceSite,
+          interval_min_seconds: update.interval_min_seconds,
+          interval_max_seconds: update.interval_max_seconds,
+          burst_size: update.burst_size,
+          burst_pause_seconds: update.burst_pause_seconds,
+          listing_interval_min_seconds:
+            update.listing_interval_min_seconds ??
+            existing.listing_interval_min_seconds,
+          listing_interval_max_seconds:
+            update.listing_interval_max_seconds ??
+            existing.listing_interval_max_seconds,
+          listing_burst_size:
+            update.listing_burst_size ?? existing.listing_burst_size,
+          listing_burst_pause_seconds:
+            update.listing_burst_pause_seconds ??
+            existing.listing_burst_pause_seconds,
+          listing_concurrency:
+            update.listing_concurrency ?? existing.listing_concurrency,
+          detail_concurrency:
+            update.detail_concurrency ?? existing.detail_concurrency,
+        };
         return jsonResponse(pacingBySource[sourceSite]);
       }
 
@@ -1322,6 +1429,12 @@ function createApiMock(overrides?: {
           interval_max_seconds: 3,
           burst_size: 20,
           burst_pause_seconds: 30,
+          listing_interval_min_seconds: 3,
+          listing_interval_max_seconds: 6,
+          listing_burst_size: 15,
+          listing_burst_pause_seconds: 30,
+          listing_concurrency: 1,
+          detail_concurrency: 1,
         };
         return jsonResponse(pacingBySource[sourceSite]);
       }
@@ -1789,10 +1902,15 @@ describe('CollectionWorkspace', () => {
       await screen.findByLabelText('LinkedIn Jobs Min Interval'),
     ).toHaveValue(2);
 
-    // Update LinkedIn pacing & Save
+    // Update LinkedIn detail + listing pacing independently & Save
     const minInput = screen.getByLabelText('LinkedIn Jobs Min Interval');
     await user.clear(minInput);
     await user.type(minInput, '3');
+    const listingMinInput = screen.getByLabelText(
+      'LinkedIn Jobs Listing Min Interval',
+    );
+    await user.clear(listingMinInput);
+    await user.type(listingMinInput, '7');
     await user.click(
       screen.getByRole('button', { name: /Save LinkedIn Jobs pacing/i }),
     );
@@ -1805,6 +1923,8 @@ describe('CollectionWorkspace', () => {
       expect(putCall?.body).toMatchObject({
         interval_min_seconds: 3,
         interval_max_seconds: 5,
+        listing_interval_min_seconds: 7,
+        listing_interval_max_seconds: 8,
       });
     });
 
@@ -1890,6 +2010,14 @@ describe('CollectionWorkspace', () => {
     expect(screen.getByLabelText('JobsDB Max Interval')).toHaveValue(8);
     expect(screen.getByLabelText('JobsDB Burst Size')).toHaveValue(10);
     expect(screen.getByLabelText('JobsDB Burst Pause')).toHaveValue(60);
+    expect(screen.getByLabelText('JobsDB Listing Min Interval')).toHaveValue(
+      15,
+    );
+    expect(screen.getByLabelText('JobsDB Listing Max Interval')).toHaveValue(
+      25,
+    );
+    expect(screen.getByLabelText('JobsDB Listing Burst Size')).toHaveValue(5);
+    expect(screen.getByLabelText('JobsDB Listing Burst Pause')).toHaveValue(60);
     expect(screen.getByLabelText('LinkedIn Jobs Min Interval')).toHaveValue(5);
     expect(screen.getByLabelText('LinkedIn Jobs Max Interval')).toHaveValue(10);
     expect(screen.getByLabelText('LinkedIn Jobs Burst Size')).toHaveValue(8);
@@ -2248,5 +2376,201 @@ describe('CollectionWorkspace', () => {
         (c) => c.method === 'PUT' && c.url.includes('/scraper-pacing/'),
       ).length,
     ).toBe(putCountBefore);
+  });
+
+  it('supports independent listing/detail concurrency (1-10), non-blocking >4 caution banner, validation, and preset/reset restore to 1', async () => {
+    const { fetchMock, calls } = createApiMock();
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    renderCollectionWorkspace({ initialTab: 'pacing' });
+
+    const listingWorkersInput = await screen.findByLabelText(
+      'JobsDB Listing Concurrency',
+    );
+    const detailWorkersInput = screen.getByLabelText(
+      'JobsDB Detail Concurrency',
+    );
+    const jobsdbCard = screen.getByLabelText('JobsDB pacing settings');
+
+    expect(listingWorkersInput).toHaveValue(1);
+    expect(detailWorkersInput).toHaveValue(1);
+    expect(
+      within(jobsdbCard).queryByLabelText('JobsDB high concurrency warning'),
+    ).not.toBeInTheDocument();
+
+    // Setting > 4 shows non-blocking inline RAM + direct-IP warning and still allows saving
+    await user.clear(listingWorkersInput);
+    await user.type(listingWorkersInput, '3');
+    await user.clear(detailWorkersInput);
+    await user.type(detailWorkersInput, '6');
+
+    const warningBanner = within(jobsdbCard).getByLabelText(
+      'JobsDB high concurrency warning',
+    );
+    expect(warningBanner).toHaveTextContent(/6 isolated workers/i);
+    expect(warningBanner).toHaveTextContent(/1800 MB RAM/i);
+    expect(warningBanner).toHaveTextContent(/Non-blocking/i);
+
+    await user.click(
+      within(jobsdbCard).getByRole('button', { name: /Save JobsDB pacing/i }),
+    );
+    await waitFor(() => {
+      const putCall = calls.find(
+        (c) =>
+          c.method === 'PUT' &&
+          c.url === '/api/settings/scraper-pacing/jobsdb',
+      );
+      expect(putCall?.body).toMatchObject({
+        listing_concurrency: 3,
+        detail_concurrency: 6,
+      });
+    });
+
+    // Out-of-bounds concurrency (0 or 11) is rejected client-side without sending PUT
+    const putCountBeforeInvalid = calls.filter(
+      (c) => c.method === 'PUT' && c.url === '/api/settings/scraper-pacing/jobsdb',
+    ).length;
+
+    await user.clear(detailWorkersInput);
+    await user.type(detailWorkersInput, '11');
+    await user.click(
+      within(jobsdbCard).getByRole('button', { name: /Save JobsDB pacing/i }),
+    );
+    expect(
+      await within(jobsdbCard).findByText(
+        /Detail concurrency must be a whole number between 1 and 10/i,
+      ),
+    ).toBeInTheDocument();
+
+    await user.clear(detailWorkersInput);
+    await user.type(detailWorkersInput, '6');
+    await user.clear(listingWorkersInput);
+    await user.type(listingWorkersInput, '0');
+    await user.click(
+      within(jobsdbCard).getByRole('button', { name: /Save JobsDB pacing/i }),
+    );
+    expect(
+      await within(jobsdbCard).findByText(
+        /Listing concurrency must be a whole number between 1 and 10/i,
+      ),
+    ).toBeInTheDocument();
+
+    expect(
+      calls.filter(
+        (c) => c.method === 'PUT' && c.url === '/api/settings/scraper-pacing/jobsdb',
+      ).length,
+    ).toBe(putCountBeforeInvalid);
+
+    // Polite Preset restores both concurrencies to 1 and clears >4 warning
+    await user.click(
+      within(jobsdbCard).getByRole('button', {
+        name: /Polite Preset for JobsDB/i,
+      }),
+    );
+    await waitFor(() => {
+      expect(listingWorkersInput).toHaveValue(1);
+      expect(detailWorkersInput).toHaveValue(1);
+    });
+    expect(
+      within(jobsdbCard).queryByLabelText('JobsDB high concurrency warning'),
+    ).not.toBeInTheDocument();
+
+    // Bump again, save, and verify Reset also restores both concurrencies to 1
+    await user.clear(listingWorkersInput);
+    await user.type(listingWorkersInput, '4');
+    await user.clear(detailWorkersInput);
+    await user.type(detailWorkersInput, '5');
+    await user.click(
+      within(jobsdbCard).getByRole('button', { name: /Save JobsDB pacing/i }),
+    );
+    await waitFor(() => {
+      expect(
+        calls.filter(
+          (c) =>
+            c.method === 'PUT' &&
+            c.url === '/api/settings/scraper-pacing/jobsdb',
+        ).length,
+      ).toBe(putCountBeforeInvalid + 1);
+    });
+
+    await user.click(
+      within(jobsdbCard).getByRole('button', { name: /Reset JobsDB pacing/i }),
+    );
+    await waitFor(() => {
+      expect(listingWorkersInput).toHaveValue(1);
+      expect(detailWorkersInput).toHaveValue(1);
+    });
+  });
+
+  it('supports multi-window Host Helper verification recovery when worker_count > 1', async () => {
+    const { fetchMock, calls } = createApiMock({
+      helperOnline: true,
+      manualWorkerCount: 3,
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    renderCollectionWorkspace({ initialTab: 'runs' });
+
+    await screen.findByRole('link', { name: /Open in Prefect UI/i });
+    await user.click(
+      screen.getByRole('button', { name: /JobsDB.*Manual Action Required/i }),
+    );
+
+    expect(await screen.findByText('3 Isolated Workers')).toBeInTheDocument();
+    expect(await screen.findByText('Helper Connected')).toBeInTheDocument();
+
+    // Multi-window Open Verification Browser button includes window count & sends worker_count: 3
+    const openBtn = screen.getByRole('button', {
+      name: /Open Verification Browser \(3 windows\)/i,
+    });
+    await user.click(openBtn);
+
+    expect(
+      await screen.findByText(
+        /Opened 3\/3 isolated verification browser windows/i,
+      ),
+    ).toBeInTheDocument();
+    expect(
+      calls.some(
+        (call) =>
+          call.method === 'POST' &&
+          call.url ===
+            `${MANUAL_ACTION_HELPER_URL}/manual-actions/open-browser` &&
+          (call.body as { crawl_job_id?: string; worker_count?: number })
+            ?.crawl_job_id === 'run-manual-1' &&
+          (call.body as { worker_count?: number })?.worker_count === 3,
+      ),
+    ).toBe(true);
+
+    // Verify Browser Ready sends worker_count: 3 and renders ready/requested count
+    await user.click(
+      screen.getByRole('button', { name: /Verify Browser Ready/i }),
+    );
+    expect(
+      await screen.findByText(
+        '3/3 isolated verification browser sessions are live and ready to reuse.',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      calls.some(
+        (call) =>
+          call.method === 'POST' &&
+          call.url ===
+            `${MANUAL_ACTION_HELPER_URL}/manual-actions/reuse-status` &&
+          (call.body as { worker_count?: number })?.worker_count === 3,
+      ),
+    ).toBe(true);
+
+    // Close Browser Windows closes all 3 windows cleanly
+    await user.click(
+      screen.getByRole('button', { name: /Close Browser Windows/i }),
+    );
+    expect(
+      await screen.findByText(
+        /Closed 3 automation browser windows — ready for Fresh Browser Profile/i,
+      ),
+    ).toBeInTheDocument();
   });
 });

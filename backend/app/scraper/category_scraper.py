@@ -29,6 +29,10 @@ from app.scraper.manual_action import (
 )
 from app.sources.jobsdb.request import build_jobsdb_search_params
 from app.sources.seek.config import SeekSiteConfig, get_seek_site_config
+from app.sources.seek.parsers import (
+    build_seek_browser_listing_payload,
+    parse_seek_total_count_text,
+)
 from app.sources.seek.request import build_seek_search_params
 from app.utils.anti_detection import get_stealth_headers
 from app.utils.time import utc_now
@@ -151,6 +155,219 @@ class _VerifiedBrowserCDPListingClient:
         self._browser = None
         self._playwright = None
 
+    async def _pick_reusable_page(self):
+        if self._context is None:
+            raise self._build_unavailable_error(
+                "Attached browser context is unavailable. Reopen the verification browser."
+            )
+        pages = list(self._context.pages or [])
+        same_origin = next(
+            (
+                page
+                for page in pages
+                if str(getattr(page, "url", "") or "").startswith(self.base_url)
+            ),
+            None,
+        )
+        if same_origin is not None:
+            return same_origin
+        web_page = next(
+            (
+                page
+                for page in pages
+                if str(getattr(page, "url", "") or "").startswith(("http://", "https://"))
+            ),
+            None,
+        )
+        if web_page is not None:
+            return web_page
+        return await self._context.new_page()
+
+    async def fetch_category_page(
+        self,
+        *,
+        classification_id: int,
+        page: int,
+        page_url: str,
+    ) -> dict[str, Any]:
+        """Navigate the operator's verified browser tab to a SEEK listing page and extract jobs."""
+        tab = await self._pick_reusable_page()
+        current_tab_url = str(getattr(tab, "url", "") or "").strip()
+        reused_current_tab = False
+        response = None
+        if current_tab_url == page_url:
+            try:
+                existing_cards = await tab.evaluate(
+                    "() => document.querySelectorAll('article[data-job-id], [data-testid=\"job-card\"]').length"
+                )
+                if isinstance(existing_cards, int) and existing_cards > 0:
+                    reused_current_tab = True
+            except Exception:
+                reused_current_tab = False
+
+        if not reused_current_tab:
+            response = await tab.goto(page_url, wait_until="domcontentloaded", timeout=30_000)
+            try:
+                await tab.wait_for_selector(
+                    'article[data-job-id], [data-testid="job-card"]',
+                    timeout=12_000,
+                )
+                await asyncio.sleep(0.5)
+            except Exception:
+                await asyncio.sleep(1.0)
+
+        status_code = getattr(response, "status", None) if response is not None else None
+        normalized_status = (
+            status_code
+            if isinstance(status_code, int) and not isinstance(status_code, bool)
+            else None
+        )
+        response_headers: dict[str, str] = {}
+        if response is not None:
+            all_headers_fn = getattr(response, "all_headers", None)
+            if callable(all_headers_fn):
+                try:
+                    raw_headers = await all_headers_fn()
+                    response_headers = {str(k): str(v) for k, v in (raw_headers or {}).items()}
+                except Exception:
+                    response_headers = {}
+
+        final_url = str(getattr(tab, "url", "") or page_url)
+        try:
+            page_title = await tab.title()
+        except Exception:
+            page_title = ""
+
+        snapshot = await tab.evaluate(
+            """() => {
+                const rawCache = (window.__APOLLO_CLIENT__ && window.__APOLLO_CLIENT__.cache && typeof window.__APOLLO_CLIENT__.cache.extract === 'function')
+                    ? window.__APOLLO_CLIENT__.cache.extract()
+                    : (window.SEEK_APOLLO_DATA || null);
+                let apolloCache = null;
+                if (rawCache && typeof rawCache === 'object') {
+                    apolloCache = {};
+                    if (rawCache.ROOT_QUERY && typeof rawCache.ROOT_QUERY === 'object') {
+                        const filteredRoot = {};
+                        for (const [k, v] of Object.entries(rawCache.ROOT_QUERY)) {
+                            if (k.startsWith('jobSearch')) {
+                                filteredRoot[k] = v;
+                            }
+                        }
+                        apolloCache.ROOT_QUERY = filteredRoot;
+                    }
+                    for (const [k, v] of Object.entries(rawCache)) {
+                        if (k.startsWith('JobSearchV7') || k.startsWith('SeekClassification')) {
+                            apolloCache[k] = v;
+                        }
+                    }
+                }
+                const cards = Array.from(
+                    document.querySelectorAll('article[data-job-id], [data-testid="job-card"]')
+                );
+                const domCards = cards.map((el) => {
+                    let jobId = (el.getAttribute('data-job-id') || '').trim();
+                    if (!jobId) {
+                        const link = el.querySelector('a[href*="/job/"]');
+                        const match = link ? (link.getAttribute('href') || '').match(/\\/job\\/(\\d+)/) : null;
+                        jobId = match ? match[1] : '';
+                    }
+                    const textOf = (sel) => {
+                        const node = el.querySelector(sel);
+                        return node ? (node.textContent || '').trim() : '';
+                    };
+                    return {
+                        id: jobId,
+                        title: textOf('[data-automation="jobTitle"], [data-testid="job-card-title"]'),
+                        company: textOf('[data-automation="jobCompany"]'),
+                        location: textOf('[data-automation="jobLocation"], [data-automation="jobCardLocation"]'),
+                        salary: textOf('[data-automation="jobSalary"], [data-testid="job-salary"]'),
+                        teaser: textOf('[data-automation="jobShortDescription"], [data-testid="job-card-teaser"]'),
+                        classification: textOf('[data-automation="jobClassification"]'),
+                        subClassification: textOf('[data-automation="jobSubClassification"]'),
+                        listingDate: textOf('[data-automation="jobListingDate"]'),
+                    };
+                }).filter((card) => Boolean(card.id));
+
+                const totalEl = document.querySelector(
+                    '[data-automation="totalJobsCount"], [data-automation="totalJobsMessage"], h1'
+                );
+                const nextLink = document.querySelector(
+                    'a[aria-label="Next"], a[data-automation="page-next"]'
+                );
+                const bodyText = document.body ? (document.body.innerText || '').slice(0, 8192) : '';
+                return {
+                    apolloCache,
+                    domCards,
+                    bodyText,
+                    totalCountText: totalEl ? (totalEl.textContent || '').trim() : '',
+                    hasNextPage: Boolean(nextLink && nextLink.getAttribute('href')),
+                };
+            }"""
+        )
+        snapshot_dict = snapshot if isinstance(snapshot, dict) else {}
+        dom_cards = list(snapshot_dict.get("domCards") or [])
+        is_http_error = normalized_status is not None and normalized_status >= 400
+        has_cf_mitigated = str(response_headers.get("cf-mitigated") or "").strip().lower() == "challenge"
+
+        # A normal HTTP 200 SEEK page includes Cloudflare's passive precursor script
+        # (/cdn-cgi/challenge-platform/scripts/precursor/main.js) inside <head>.
+        # Only treat the page as blocked/challenged if HTTP failed, cf-mitigated fired,
+        # or no job cards rendered and visible page evidence indicates a challenge/block.
+        if is_http_error or has_cf_mitigated or not dom_cards:
+            try:
+                page_html = await tab.content()
+            except Exception:
+                page_html = ""
+            # Strip passive Cloudflare precursor script tag so empty-result pages do not false-positive
+            sanitized_html = page_html[:8192].replace(
+                "/cdn-cgi/challenge-platform/scripts/precursor/",
+                "/cdn-cgi/passive-telemetry/",
+            )
+            evidence_text = str(snapshot_dict.get("bodyText") or "") or sanitized_html
+            if is_http_error or has_cf_mitigated:
+                evidence_text = f"{evidence_text}\n{sanitized_html}"
+            access_evidence = classify_public_access_evidence(
+                status_code=normalized_status,
+                final_url=final_url,
+                title=page_title,
+                text=evidence_text,
+                headers=response_headers,
+            )
+            if access_evidence is not None:
+                raise build_session_recovery_manual_action(
+                    source_site=self.source_site,
+                    stage="category_page",
+                    blocked_url=page_url,
+                    referer=self.base_url,
+                    classification=access_evidence.classification,
+                    evidence=access_evidence.to_payload(),
+                    resume_context={
+                        "browser_channel": self.browser_channel,
+                        "browser_profile_path": self.browser_profile_path,
+                    },
+                )
+
+        payload = build_seek_browser_listing_payload(
+            apollo_cache=snapshot_dict.get("apolloCache"),
+            dom_cards=dom_cards,
+            total_count_hint=parse_seek_total_count_text(snapshot_dict.get("totalCountText")),
+            classification_id=int(classification_id),
+            page=int(page),
+            site_config=self.source_site,
+        )
+        payload["hasNextPage"] = bool(snapshot_dict.get("hasNextPage"))
+        logger.info(
+            "Verified browser page listing extracted source=%s category_id=%s page=%s total_count=%s jobs_extracted=%s has_next=%s final_url=%s",
+            self.source_site,
+            classification_id,
+            page,
+            payload["totalCount"],
+            len(payload["data"]),
+            payload["hasNextPage"],
+            final_url,
+        )
+        return payload
+
     async def get(
         self,
         url: str,
@@ -163,55 +380,95 @@ class _VerifiedBrowserCDPListingClient:
                 "Attached browser context is unavailable. Reopen the verification browser."
             )
         full_url = f"{url}?{urlencode(params, doseq=True)}" if params else url
+        pages = list(self._context.pages or [])
+        same_origin_page = next(
+            (
+                page
+                for page in pages
+                if str(getattr(page, "url", "") or "").startswith(self.base_url)
+            ),
+            None,
+        )
+
+        if same_origin_page is not None:
+            try:
+                fetched = await same_origin_page.evaluate(
+                    """async (targetUrl) => {
+                        const resp = await fetch(targetUrl, {
+                            method: "GET",
+                            credentials: "include",
+                            headers: {"Accept": "application/json, text/plain, */*"}
+                        });
+                        const text = await resp.text();
+                        return {
+                            status: resp.status,
+                            url: resp.url || targetUrl,
+                            contentType: resp.headers.get("content-type") || "",
+                            cfMitigated: resp.headers.get("cf-mitigated") || "",
+                            text,
+                        };
+                    }""",
+                    full_url,
+                )
+                if isinstance(fetched, dict) and fetched.get("status") is not None:
+                    status_code = int(fetched["status"])
+                    response_url = str(fetched.get("url") or full_url)
+                    body = str(fetched.get("text") or "").encode("utf-8")
+                    response_headers: dict[str, str] = {}
+                    content_type = str(fetched.get("contentType") or "")
+                    if content_type:
+                        response_headers["content-type"] = content_type
+                    cf_mitigated = str(fetched.get("cfMitigated") or "")
+                    if cf_mitigated:
+                        response_headers["cf-mitigated"] = cf_mitigated
+                    logger.info(
+                        "Verified browser in-page fetch completed source=%s status=%s content_type=%s page_url=%s",
+                        self.source_site,
+                        status_code,
+                        content_type or "unknown",
+                        str(getattr(same_origin_page, "url", "") or ""),
+                    )
+                    return httpx.Response(
+                        status_code=status_code,
+                        headers=response_headers,
+                        content=body,
+                        request=httpx.Request("GET", response_url),
+                    )
+            except Exception as exc:
+                logger.warning(
+                    "Verified browser in-page fetch failed; falling back to context.request source=%s error_type=%s error=%s",
+                    self.source_site,
+                    type(exc).__name__,
+                    str(exc),
+                )
+        else:
+            logger.warning(
+                "No same-origin tab found in verified browser context source=%s expected_origin=%s open_pages=%s",
+                self.source_site,
+                self.base_url,
+                [str(getattr(page, "url", "") or "") for page in pages],
+            )
+
+        fallback_headers = {
+            k: v
+            for k, v in (headers or {}).items()
+            if k.lower() not in {"user-agent", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"}
+        }
         api_response = await self._context.request.get(
             url,
             params=params,
-            headers=headers,
+            headers=fallback_headers or None,
             timeout=30_000,
         )
         body = await api_response.body()
         response_headers = dict(api_response.headers or {})
         response_url = str(api_response.url or full_url)
         status_code = int(api_response.status)
-
-        if status_code == 403 and self._context.pages:
-            same_origin_page = next(
-                (
-                    page
-                    for page in self._context.pages
-                    if str(getattr(page, "url", "") or "").startswith(self.base_url)
-                ),
-                None,
-            )
-            if same_origin_page is not None:
-                try:
-                    fetched = await same_origin_page.evaluate(
-                        """async (targetUrl) => {
-                            const resp = await fetch(targetUrl, {
-                                method: "GET",
-                                credentials: "include",
-                                headers: {"Accept": "application/json, text/plain, */*"}
-                            });
-                            const text = await resp.text();
-                            return {
-                                status: resp.status,
-                                url: resp.url || targetUrl,
-                                contentType: resp.headers.get("content-type") || "",
-                                text,
-                            };
-                        }""",
-                        full_url,
-                    )
-                    if isinstance(fetched, dict) and fetched.get("status") is not None:
-                        status_code = int(fetched["status"])
-                        response_url = str(fetched.get("url") or full_url)
-                        body = str(fetched.get("text") or "").encode("utf-8")
-                        content_type = str(fetched.get("contentType") or "")
-                        response_headers = (
-                            {"content-type": content_type} if content_type else {}
-                        )
-                except Exception:
-                    pass
+        logger.info(
+            "Verified browser context.request fallback completed source=%s status=%s",
+            self.source_site,
+            status_code,
+        )
 
         return httpx.Response(
             status_code=status_code,
@@ -256,6 +513,8 @@ class CategoryListScraper:
         )
         self.min_delay = getattr(settings, "scraper_min_delay", 3.0)
         self.max_delay = getattr(settings, "scraper_max_delay", 6.0)
+        self.burst_size: int = 0
+        self.burst_pause_seconds: float = 0.0
         self.before_request = before_request
         self.sleep = sleep or asyncio.sleep
         self.reuse_first_page = False
@@ -303,6 +562,17 @@ class CategoryListScraper:
             client = await managed_client.__aenter__()
 
         try:
+            if hasattr(client, "fetch_category_page"):
+                page_url = self._build_category_page_url(
+                    classification_id,
+                    page=page,
+                    sort_by_date=True,
+                )
+                return await client.fetch_category_page(
+                    classification_id=classification_id,
+                    page=page,
+                    page_url=page_url,
+                )
             max_retries = max(int(settings.scraper_max_retries), 0)
             for attempt in range(1, max_retries + 2):
                 try:
@@ -390,14 +660,25 @@ class CategoryListScraper:
             or "challenges.cloudflare.com" in lowered
         )
 
-    def _build_category_page_url(self, classification_id: int, *, page: int) -> str:
+    def _build_category_page_url(
+        self,
+        classification_id: int,
+        *,
+        page: int,
+        sort_by_date: bool = False,
+    ) -> str:
         category = get_category_by_id(int(classification_id))
         if category is None:
             return self.base_url
 
         base_url = f"{self.base_url}/jobs-in-{category.slug}"
+        query_params: list[tuple[str, str]] = []
         if int(page or 1) > 1:
-            return f"{base_url}?page={int(page)}"
+            query_params.append(("page", str(int(page))))
+        if sort_by_date:
+            query_params.append(("sortmode", "ListedDate"))
+        if query_params:
+            return f"{base_url}?{urlencode(query_params)}"
         return base_url
 
     async def scrape_category(
@@ -407,6 +688,7 @@ class CategoryListScraper:
         on_progress: Callable[[int, int, int], None] | None = None,
         page_sink: ListingPageSink | None = None,
         on_page_start: ListingPageStartSink | None = None,
+        start_page: int = 1,
     ) -> dict[str, Any]:
         """
         Scrape all job IDs from a category.
@@ -415,11 +697,13 @@ class CategoryListScraper:
             classification_id: The category ID to scrape
             max_pages: Optional limit on pages to scrape
             on_progress: Optional callback(current_page, total_pages, jobs_found)
+            start_page: 1-based page number to start/resume from (used in browser-page mode)
 
         Returns:
             Dict with job_ids, total_count, pages_scraped, category info
         """
         job_ids: list[str] = []
+        initial_page = max(1, int(start_page or 1))
         page = 1
         total_count = 0
         pages_scraped = 0
@@ -430,16 +714,34 @@ class CategoryListScraper:
                 source=self.source_site,
                 category_id=classification_id,
                 max_pages=max_pages,
+                start_page=initial_page,
             )
         )
 
         before_request = self.before_request
         effective_sleep = self.sleep
         async with self._open_listing_client() as client:
-            # First request to get total count
+            is_browser_page_mode = hasattr(client, "fetch_category_page")
+            if is_browser_page_mode and max_pages and initial_page > max_pages:
+                return {
+                    "classification_id": classification_id,
+                    "category_name": category_name,
+                    "job_ids": [],
+                    "total_count": 0,
+                    "pages_scraped": 0,
+                }
+            first_fetch_page = initial_page if is_browser_page_mode else 1
+            if is_browser_page_mode and on_page_start is not None:
+                await on_page_start(
+                    category_id=classification_id,
+                    category_name=category_name,
+                    page=first_fetch_page,
+                    total_pages=max_pages or first_fetch_page,
+                )
+            # First request to get total count (and resume page directly in browser-page mode)
             if before_request is not None:
                 before_request()
-            result = await self.fetch_page(classification_id, page, client)
+            result = await self.fetch_page(classification_id, first_fetch_page, client)
             first_page_result = result
             total_count = result.get("totalCount", 0)
 
@@ -453,48 +755,81 @@ class CategoryListScraper:
                 }
 
             # Calculate total pages
-            total_pages = (total_count + self.PAGE_SIZE - 1) // self.PAGE_SIZE
+            effective_page_size = int(result.get("pageSize") or self.PAGE_SIZE)
+            if effective_page_size <= 0:
+                effective_page_size = self.PAGE_SIZE
+            total_pages = (total_count + effective_page_size - 1) // effective_page_size
             if max_pages:
                 total_pages = min(total_pages, max_pages)
 
-            # Start from last page and iterate backwards
-            page = total_pages
-            if on_page_start is not None:
-                await on_page_start(
-                    category_id=classification_id,
-                    category_name=category_name,
-                    page=page,
-                    total_pages=total_pages,
-                )
-            if page == 1 and self.reuse_first_page:
-                result = first_page_result
+            if is_browser_page_mode:
+                # Browser-page mode: walk forward from `initial_page` (page 1 or resumed
+                # checkpoint page) so progress stages immediately and never jumps back to page 1.
+                page = first_fetch_page
+                jobs = first_page_result.get("data", [])
+                if page_sink is not None:
+                    await page_sink(
+                        category_id=classification_id,
+                        category_name=category_name,
+                        page=page,
+                        total_pages=total_pages,
+                        jobs=list(jobs),
+                    )
+                pages_scraped += 1
+                job_ids.extend([job["id"] for job in jobs])
+                if on_progress:
+                    on_progress(page, total_pages, len(job_ids))
+
+                has_next = first_page_result.get("hasNextPage", True)
+                while page < total_pages and jobs and has_next:
+                    page += 1
+                    if (
+                        self.burst_size > 0
+                        and self.burst_pause_seconds > 0
+                        and pages_scraped > 0
+                        and pages_scraped % self.burst_size == 0
+                    ):
+                        logger.info(
+                            "Listing burst pause source=%s category_id=%s pages_scraped=%s pause_seconds=%s",
+                            self.source_site,
+                            classification_id,
+                            pages_scraped,
+                            self.burst_pause_seconds,
+                        )
+                        await effective_sleep(float(self.burst_pause_seconds))
+                    else:
+                        delay = random.uniform(self.min_delay, self.max_delay)
+                        await effective_sleep(delay)
+
+                    if on_page_start is not None:
+                        await on_page_start(
+                            category_id=classification_id,
+                            category_name=category_name,
+                            page=page,
+                            total_pages=total_pages,
+                        )
+                    if before_request is not None:
+                        before_request()
+                    result = await self.fetch_page(classification_id, page, client)
+                    jobs = result.get("data", [])
+                    has_next = result.get("hasNextPage", True)
+                    if page_sink is not None:
+                        await page_sink(
+                            category_id=classification_id,
+                            category_name=category_name,
+                            page=page,
+                            total_pages=total_pages,
+                            jobs=list(jobs),
+                        )
+                    pages_scraped += 1
+                    if not jobs:
+                        break
+                    job_ids.extend([job["id"] for job in jobs])
+                    if on_progress:
+                        on_progress(page, total_pages, len(job_ids))
             else:
-                if before_request is not None:
-                    before_request()
-                result = await self.fetch_page(classification_id, page, client)
-            jobs = result.get("data", [])
-            if page_sink is not None:
-                await page_sink(
-                    category_id=classification_id,
-                    category_name=category_name,
-                    page=page,
-                    total_pages=total_pages,
-                    jobs=list(jobs),
-                )
-            pages_scraped += 1
-            job_ids.extend([job["id"] for job in jobs])
-
-            if on_progress:
-                on_progress(page, total_pages, len(job_ids))
-
-            # Continue with remaining pages in reverse order
-            while page > 1:
-                page -= 1
-
-                # Rate limiting
-                delay = random.uniform(self.min_delay, self.max_delay)
-                await effective_sleep(delay)
-
+                # Start from last page and iterate backwards
+                page = total_pages
                 if on_page_start is not None:
                     await on_page_start(
                         category_id=classification_id,
@@ -509,39 +844,6 @@ class CategoryListScraper:
                         before_request()
                     result = await self.fetch_page(classification_id, page, client)
                 jobs = result.get("data", [])
-
-                if page_sink is not None:
-                    await page_sink(
-                        category_id=classification_id,
-                        category_name=category_name,
-                        page=page,
-                        total_pages=total_pages,
-                        jobs=list(jobs),
-                    )
-                pages_scraped += 1
-
-                if not jobs:
-                    break
-
-                job_ids.extend([job["id"] for job in jobs])
-
-                if on_progress:
-                    on_progress(page, total_pages, len(job_ids))
-
-            # JobsDB's totalCount can drift between requests. When an inflated
-            # tail becomes empty, the reverse walk exits before reaching the
-            # already-fetched first page. Preserve that confirmed first-page
-            # work without spending another request-budget claim.
-            if page > 1 and self.reuse_first_page:
-                page = 1
-                if on_page_start is not None:
-                    await on_page_start(
-                        category_id=classification_id,
-                        category_name=category_name,
-                        page=page,
-                        total_pages=total_pages,
-                    )
-                jobs = first_page_result.get("data", [])
                 if page_sink is not None:
                     await page_sink(
                         category_id=classification_id,
@@ -552,8 +854,77 @@ class CategoryListScraper:
                     )
                 pages_scraped += 1
                 job_ids.extend([job["id"] for job in jobs])
+
                 if on_progress:
                     on_progress(page, total_pages, len(job_ids))
+
+                # Continue with remaining pages in reverse order
+                while page > 1:
+                    page -= 1
+
+                    # Rate limiting
+                    delay = random.uniform(self.min_delay, self.max_delay)
+                    await effective_sleep(delay)
+
+                    if on_page_start is not None:
+                        await on_page_start(
+                            category_id=classification_id,
+                            category_name=category_name,
+                            page=page,
+                            total_pages=total_pages,
+                        )
+                    if page == 1 and self.reuse_first_page:
+                        result = first_page_result
+                    else:
+                        if before_request is not None:
+                            before_request()
+                        result = await self.fetch_page(classification_id, page, client)
+                    jobs = result.get("data", [])
+
+                    if page_sink is not None:
+                        await page_sink(
+                            category_id=classification_id,
+                            category_name=category_name,
+                            page=page,
+                            total_pages=total_pages,
+                            jobs=list(jobs),
+                        )
+                    pages_scraped += 1
+
+                    if not jobs:
+                        break
+
+                    job_ids.extend([job["id"] for job in jobs])
+
+                    if on_progress:
+                        on_progress(page, total_pages, len(job_ids))
+
+                # JobsDB's totalCount can drift between requests. When an inflated
+                # tail becomes empty, the reverse walk exits before reaching the
+                # already-fetched first page. Preserve that confirmed first-page
+                # work without spending another request-budget claim.
+                if page > 1 and self.reuse_first_page:
+                    page = 1
+                    if on_page_start is not None:
+                        await on_page_start(
+                            category_id=classification_id,
+                            category_name=category_name,
+                            page=page,
+                            total_pages=total_pages,
+                        )
+                    jobs = first_page_result.get("data", [])
+                    if page_sink is not None:
+                        await page_sink(
+                            category_id=classification_id,
+                            category_name=category_name,
+                            page=page,
+                            total_pages=total_pages,
+                            jobs=list(jobs),
+                        )
+                    pages_scraped += 1
+                    job_ids.extend([job["id"] for job in jobs])
+                    if on_progress:
+                        on_progress(page, total_pages, len(job_ids))
 
         if total_count > 0 and not job_ids:
             raise JobsDBListingPaginationInconsistentError(
