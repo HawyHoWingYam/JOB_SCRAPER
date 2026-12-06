@@ -6,6 +6,8 @@ import hashlib
 import html
 import logging
 import math
+import os
+import platform
 import re
 import time as time_module
 import weakref
@@ -680,18 +682,27 @@ def build_user_provided_embedder_config(
 class OnnxEmbeddingProvider:
     """Lazy pure-ONNX multilingual embedder using onnxruntime + tokenizers (zero PyTorch)."""
 
-    _MODEL_CANDIDATES: tuple[str, ...] = (
+    _BASE_MODEL_CANDIDATES: tuple[str, ...] = (
         "onnx/model.onnx",
         "model.onnx",
         "onnx/model_quantized.onnx",
     )
+
+    @classmethod
+    def _resolve_model_candidates(cls) -> tuple[str, ...]:
+        machine = platform.machine().lower()
+        if machine in {"arm64", "aarch64"}:
+            return ("onnx/model_qint8_arm64.onnx", *cls._BASE_MODEL_CANDIDATES)
+        if machine in {"x86_64", "amd64"}:
+            return ("onnx/model_quint8_avx2.onnx", *cls._BASE_MODEL_CANDIDATES)
+        return cls._BASE_MODEL_CANDIDATES
 
     def __init__(
         self,
         model_name: str | None = None,
         *,
         dimensions: int = EMBEDDING_DIMENSIONS,
-        max_length: int = 256,
+        max_length: int = 128,
         batch_size: int = 32,
     ) -> None:
         self.model_name = model_name or settings.onnx_embedding_model or EMBEDDING_MODEL_NAME
@@ -736,9 +747,10 @@ class OnnxEmbeddingProvider:
                     pad_id = 0
                 tokenizer.enable_padding(pad_id=pad_id, pad_token=pad_token)
 
+                candidates = self._resolve_model_candidates()
                 model_path: str | None = None
                 last_error: Exception | None = None
-                for candidate in self._MODEL_CANDIDATES:
+                for candidate in candidates:
                     try:
                         model_path = hf_hub_download(
                             repo_id=self.model_name,
@@ -750,13 +762,19 @@ class OnnxEmbeddingProvider:
                 if model_path is None:
                     raise RuntimeError(
                         f"Unable to download ONNX model for '{self.model_name}' "
-                        f"from candidates {self._MODEL_CANDIDATES}"
+                        f"from candidates {candidates}"
                     ) from last_error
 
-                session = ort.InferenceSession(
-                    model_path,
-                    providers=["CPUExecutionProvider"],
-                )
+                session_kwargs: dict[str, Any] = {
+                    "providers": ["CPUExecutionProvider"],
+                }
+                if hasattr(ort, "SessionOptions"):
+                    opts = ort.SessionOptions()
+                    # Cap intra-op threads to <=4 to avoid E-core/oversubscription contention.
+                    opts.intra_op_num_threads = min(4, max(1, os.cpu_count() or 4))
+                    session_kwargs["sess_options"] = opts
+
+                session = ort.InferenceSession(model_path, **session_kwargs)
                 input_names = frozenset(inp.name for inp in session.get_inputs())
                 self._input_names = input_names
                 self._tokenizer = tokenizer
