@@ -839,6 +839,7 @@ class GatewayLLMClient(LLMClient):
         self.api_base = self.base_url
         self.api_format = api_format
         self.extra_headers = dict(extra_headers or {})
+        self._omit_temperature = False
         self.litellm_model = _format_litellm_model(
             self.provider, self.model, self.api_format
         )
@@ -1111,13 +1112,33 @@ class GatewayLLMClient(LLMClient):
             call_kwargs["api_base"] = self.api_base
         if self.extra_headers:
             call_kwargs["extra_headers"] = dict(self.extra_headers)
-        if "temperature" in kwargs and kwargs["temperature"] is not None:
+        if (
+            "temperature" in kwargs
+            and kwargs["temperature"] is not None
+            and not self._omit_temperature
+        ):
             call_kwargs["temperature"] = kwargs["temperature"]
+            # Allow LiteLLM to drop unsupported params (e.g. temperature=0.0 on
+            # reasoning / claude-*-5-* models that only accept default temperature).
+            call_kwargs["drop_params"] = True
         if "response_format" in kwargs and kwargs["response_format"] is not None:
             call_kwargs["response_format"] = kwargs["response_format"]
 
         async def do_completion():
-            return await litellm.acompletion(**call_kwargs)
+            try:
+                return await litellm.acompletion(**call_kwargs)
+            except Exception as exc:
+                err_name = type(exc).__name__
+                err_text = str(exc).lower()
+                if "temperature" in call_kwargs and (
+                    "unsupportedparam" in err_name.lower()
+                    or "temperature" in err_text
+                ):
+                    self._omit_temperature = True
+                    retry_kwargs = dict(call_kwargs)
+                    retry_kwargs.pop("temperature", None)
+                    return await litellm.acompletion(**retry_kwargs)
+                raise
 
         response = await _call_with_retry(
             self._error_provider_name,

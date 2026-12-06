@@ -1435,3 +1435,51 @@ async def test_job_enrichment_run_flow_batches_sync_without_triple_syncing(
         assert set(sync_calls[0]) == expected_ids
     finally:
         engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_gateway_drops_unsupported_temperature_and_remembers_for_model(
+    monkeypatch,
+) -> None:
+    class UnsupportedParamsError(Exception):
+        pass
+
+    recorded: list[dict] = []
+
+    async def fake_acompletion(**kwargs):
+        recorded.append(dict(kwargs))
+        if "temperature" in kwargs:
+            raise UnsupportedParamsError(
+                "claude-haiku-5-5 does not support temperature=0.0"
+            )
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content='{"ok": true}'))]
+        )
+
+    monkeypatch.setattr(
+        gateway,
+        "_import_litellm",
+        lambda: SimpleNamespace(acompletion=fake_acompletion),
+    )
+
+    client = gateway.AnthropicClient(
+        api_key="test-key",
+        model="claude-haiku-5-5",
+        base_url="https://proxy.example.com",
+    )
+    first = await client.complete_messages(
+        [{"role": "user", "content": "hi"}], temperature=0.0
+    )
+    second = await client.complete_messages(
+        [{"role": "user", "content": "hi again"}], temperature=0.0
+    )
+
+    assert first == '{"ok": true}'
+    assert second == '{"ok": true}'
+    # First attempt passes drop_params=True with temperature=0.0, then falls back cleanly
+    assert recorded[0]["temperature"] == 0.0
+    assert recorded[0]["drop_params"] is True
+    assert "temperature" not in recorded[1]
+    # Second call remembers _omit_temperature so it never wastes a failed call again
+    assert len(recorded) == 3
+    assert "temperature" not in recorded[2]
