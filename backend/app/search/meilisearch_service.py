@@ -353,6 +353,54 @@ def _resolve_meilisearch_sort(
     }
     return sort_map.get(normalized)
 
+
+_SORTED_HYBRID_SEMANTIC_RATIO = 0.35
+_SORTED_HYBRID_SCORE_THRESHOLD = 0.72
+_SORTED_SEMANTIC_POOL_SIZE = 200
+
+
+def _extract_sort_attributes(sort_directives: Sequence[str] | None) -> list[str]:
+    attrs: list[str] = []
+    for directive in sort_directives or ():
+        attr = str(directive).partition(":")[0].strip()
+        if attr and attr not in attrs:
+            attrs.append(attr)
+    return attrs
+
+
+def _sort_ranked_hits(
+    hits: Sequence[dict[str, Any]],
+    sort_directives: Sequence[str],
+) -> list[dict[str, Any]]:
+    """Sort top-K ranked hits by Meilisearch sort directives with NULLS LAST."""
+    parsed: list[tuple[str, bool]] = []
+    for directive in sort_directives:
+        attr, _, direction = str(directive).partition(":")
+        attr = attr.strip()
+        if attr:
+            parsed.append((attr, direction.strip().lower() == "desc"))
+    if not parsed:
+        return list(hits)
+
+    def _sort_key(item: tuple[int, dict[str, Any]]) -> tuple[Any, ...]:
+        original_idx, hit = item
+        key_parts: list[Any] = []
+        for attr, is_desc in parsed:
+            raw = hit.get(attr)
+            if raw is None:
+                key_parts.append((1, 0.0))
+            else:
+                try:
+                    num = float(raw)
+                except (TypeError, ValueError):
+                    key_parts.append((1, 0.0))
+                else:
+                    key_parts.append((0, -num if is_desc else num))
+        key_parts.append(original_idx)
+        return tuple(key_parts)
+
+    return [hit for _idx, hit in sorted(enumerate(hits), key=_sort_key)]
+
 MEILISEARCH_MAX_TOTAL_HITS = 200_000
 
 _SOURCE_FACET_FIELDS = frozenset({"source_site", "source_sites", "job_origin"})
@@ -2159,6 +2207,7 @@ class MeilisearchSyncService:
         query_vector: Sequence[float] | None = None,
         matching_strategy: str = "all",
         show_ranking_score: bool = False,
+        ranking_score_threshold: float | None = None,
         attributes_to_retrieve: list[str] | None = None,
     ) -> dict[str, Any]:
         """Run a lexical, semantic, or hybrid search directly against Meilisearch."""
@@ -2181,6 +2230,8 @@ class MeilisearchSyncService:
             params["matchingStrategy"] = matching_strategy
         if show_ranking_score:
             params["showRankingScore"] = True
+        if ranking_score_threshold is not None:
+            params["rankingScoreThreshold"] = float(ranking_score_threshold)
         if attributes_to_retrieve is not None:
             params["attributesToRetrieve"] = list(attributes_to_retrieve)
 
@@ -2367,10 +2418,20 @@ class MeilisearchSyncService:
                 raw_response = self.search_documents(
                     query_text,
                     filter_expression=filter_expr,
-                    sort=sort,
+                    sort=sort if effective_mode == "hybrid" else None,
                     offset=0,
                     limit=0,
                     retrieval_mode=effective_mode,
+                    semantic_ratio=(
+                        _SORTED_HYBRID_SEMANTIC_RATIO
+                        if (sort and effective_mode == "hybrid")
+                        else None
+                    ),
+                    ranking_score_threshold=(
+                        _SORTED_HYBRID_SCORE_THRESHOLD
+                        if (sort and effective_mode == "hybrid")
+                        else None
+                    ),
                     query_vector=resolved_vector,
                     attributes_to_retrieve=["id", "db_id", "job_id"],
                 )
@@ -2383,24 +2444,79 @@ class MeilisearchSyncService:
                 hits: list[dict[str, Any]] = []
             else:
                 effective_limit = min(fetch_page_size, RANKED_RESULT_LIMIT - offset)
-                raw_response = self.search_documents(
-                    query_text,
-                    filter_expression=filter_expr,
-                    sort=sort,
-                    page=page,
-                    hits_per_page=fetch_page_size,
-                    retrieval_mode=effective_mode,
-                    query_vector=resolved_vector,
-                    show_ranking_score=True,
-                    attributes_to_retrieve=["id", "db_id", "job_id"],
-                )
-                estimated = int(
-                    raw_response.get("totalHits")
-                    if raw_response.get("totalHits") is not None
-                    else raw_response.get("estimatedTotalHits", 0)
-                )
-                total = min(estimated, RANKED_RESULT_LIMIT)
-                hits = list(raw_response.get("hits") or [])[:effective_limit]
+                use_semantic_pool_sort = bool(sort) and effective_mode == "semantic"
+                if sort and effective_mode == "hybrid":
+                    # Filter out low-cosine noise when explicitly sorting hybrid search so
+                    # `sort` as rankingRules[0] does not surface unrelated jobs or scan 38K vectors.
+                    raw_response = self.search_documents(
+                        query_text,
+                        filter_expression=filter_expr,
+                        sort=sort,
+                        page=page,
+                        hits_per_page=fetch_page_size,
+                        retrieval_mode="hybrid",
+                        semantic_ratio=_SORTED_HYBRID_SEMANTIC_RATIO,
+                        ranking_score_threshold=_SORTED_HYBRID_SCORE_THRESHOLD,
+                        query_vector=resolved_vector,
+                        show_ranking_score=True,
+                        attributes_to_retrieve=["id", "db_id", "job_id"],
+                    )
+                    estimated = int(
+                        raw_response.get("totalHits")
+                        if raw_response.get("totalHits") is not None
+                        else raw_response.get("estimatedTotalHits", 0)
+                    )
+                    hits = list(raw_response.get("hits") or [])[:effective_limit]
+                    if estimated == 0 and not hits:
+                        use_semantic_pool_sort = True
+                    else:
+                        total = min(estimated, RANKED_RESULT_LIMIT)
+                elif not use_semantic_pool_sort:
+                    raw_response = self.search_documents(
+                        query_text,
+                        filter_expression=filter_expr,
+                        sort=sort,
+                        page=page,
+                        hits_per_page=fetch_page_size,
+                        retrieval_mode=effective_mode,
+                        query_vector=resolved_vector,
+                        show_ranking_score=True,
+                        attributes_to_retrieve=["id", "db_id", "job_id"],
+                    )
+                    estimated = int(
+                        raw_response.get("totalHits")
+                        if raw_response.get("totalHits") is not None
+                        else raw_response.get("estimatedTotalHits", 0)
+                    )
+                    total = min(estimated, RANKED_RESULT_LIMIT)
+                    hits = list(raw_response.get("hits") or [])[:effective_limit]
+
+                if use_semantic_pool_sort and sort:
+                    pool_limit = min(
+                        RANKED_RESULT_LIMIT,
+                        max(_SORTED_SEMANTIC_POOL_SIZE, offset + fetch_page_size),
+                    )
+                    sort_attrs = _extract_sort_attributes(sort)
+                    pool_response = self.search_documents(
+                        query_text,
+                        filter_expression=filter_expr,
+                        sort=None,
+                        offset=0,
+                        limit=pool_limit,
+                        retrieval_mode="semantic",
+                        query_vector=resolved_vector,
+                        show_ranking_score=True,
+                        attributes_to_retrieve=list(
+                            dict.fromkeys(["id", "db_id", "job_id", *sort_attrs])
+                        ),
+                    )
+                    pool_hits = _sort_ranked_hits(
+                        list(pool_response.get("hits") or []),
+                        sort,
+                    )
+                    estimated = len(pool_hits)
+                    total = min(estimated, RANKED_RESULT_LIMIT)
+                    hits = pool_hits[offset : offset + effective_limit]
             ranked_candidate_count: int | None = min(estimated, RANKED_RESULT_LIMIT)
         else:
             piggyback_facets: list[str] | None = None
@@ -2493,24 +2609,74 @@ class MeilisearchSyncService:
         fetch_cap = (
             min(max_rows + 1, RANKED_RESULT_LIMIT) if is_ranked else (max_rows + 1)
         )
-        raw_response = self.search_documents(
+        use_semantic_pool_sort = bool(sort) and effective_mode == "semantic"
+        if is_ranked and sort and effective_mode == "hybrid":
+            raw_response = self.search_documents(
+                query_text,
+                filter_expression=filter_expr,
+                sort=sort,
+                page=1,
+                hits_per_page=fetch_cap,
+                retrieval_mode="hybrid",
+                semantic_ratio=_SORTED_HYBRID_SEMANTIC_RATIO,
+                ranking_score_threshold=_SORTED_HYBRID_SCORE_THRESHOLD,
+                query_vector=resolved_vector,
+                attributes_to_retrieve=["id", "db_id", "job_id"],
+            )
+            hits = list(raw_response.get("hits") or [])
+            estimated = int(
+                raw_response.get("totalHits")
+                if raw_response.get("totalHits") is not None
+                else raw_response.get("estimatedTotalHits", len(hits))
+            )
+            if estimated == 0 and not hits:
+                use_semantic_pool_sort = True
+            else:
+                return hits, min(estimated, RANKED_RESULT_LIMIT)
+        elif not use_semantic_pool_sort:
+            raw_response = self.search_documents(
+                query_text,
+                filter_expression=filter_expr,
+                sort=sort,
+                page=1,
+                hits_per_page=fetch_cap,
+                retrieval_mode=effective_mode,
+                query_vector=resolved_vector,
+                attributes_to_retrieve=["id", "db_id", "job_id"],
+            )
+            hits = list(raw_response.get("hits") or [])
+            estimated = int(
+                raw_response.get("totalHits")
+                if raw_response.get("totalHits") is not None
+                else raw_response.get("estimatedTotalHits", len(hits))
+            )
+            total = (
+                min(estimated, RANKED_RESULT_LIMIT)
+                if is_ranked
+                else max(estimated, len(hits))
+            )
+            return hits, total
+
+        sort_attrs = _extract_sort_attributes(sort)
+        pool_limit = min(RANKED_RESULT_LIMIT, max(_SORTED_SEMANTIC_POOL_SIZE, fetch_cap))
+        pool_response = self.search_documents(
             query_text,
             filter_expression=filter_expr,
-            sort=sort,
-            page=1,
-            hits_per_page=fetch_cap,
-            retrieval_mode=effective_mode,
+            sort=None,
+            offset=0,
+            limit=pool_limit,
+            retrieval_mode="semantic",
             query_vector=resolved_vector,
-            attributes_to_retrieve=["id", "db_id", "job_id"],
+            attributes_to_retrieve=list(
+                dict.fromkeys(["id", "db_id", "job_id", *sort_attrs])
+            ),
         )
-        hits = list(raw_response.get("hits") or [])
-        estimated = int(
-            raw_response.get("totalHits")
-            if raw_response.get("totalHits") is not None
-            else raw_response.get("estimatedTotalHits", len(hits))
+        sorted_hits = _sort_ranked_hits(
+            list(pool_response.get("hits") or []),
+            sort or (),
         )
-        total = min(estimated, RANKED_RESULT_LIMIT) if is_ranked else max(estimated, len(hits))
-        return hits, total
+        total = min(len(sorted_hits), RANKED_RESULT_LIMIT)
+        return sorted_hits[:fetch_cap], total
 
     def _plan_facet_groups(
         self,

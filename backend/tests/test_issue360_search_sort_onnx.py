@@ -729,7 +729,10 @@ def test_resolve_meilisearch_sort_and_forwarding_in_search_and_collect() -> None
 
         def fake_search(_q, params):
             recorded_params.append(dict(params))
-            return {"hits": [], "totalHits": 0}
+            return {
+                "hits": [{"id": "j1", "db_id": "1", "job_id": "jobsdb:1"}],
+                "totalHits": 1,
+            }
 
         service = MeilisearchSyncService(
             embedding_backend="gemini", gemini_api_key="AIzaLiveKeyForTest123"
@@ -1286,6 +1289,74 @@ def test_reindex_all_reset_clears_docs_before_enabling_embedders_and_defers_on_u
             "get_index:jobs_test",
             "update_settings:embedders=True",
         ]
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_sorted_hybrid_uses_threshold_and_sorted_semantic_sorts_topk_pool_nulls_last() -> (
+    None
+):
+    db, engine = _make_sqlite_session()
+    try:
+        calls: list[dict] = []
+        service = MeilisearchSyncService(
+            url="http://127.0.0.1:7700",
+            api_key="test-key",
+            index_name="jobs_test",
+            embedding_backend="none",
+        )
+
+        def fake_search_documents(query, **kwargs):
+            calls.append({"query": query, **kwargs})
+            mode = kwargs.get("retrieval_mode")
+            if mode == "hybrid":
+                return {
+                    "hits": [{"id": "h1", "db_id": "1", "job_id": "jobsdb:1"}],
+                    "totalHits": 1,
+                }
+            return {
+                "hits": [
+                    {"id": "s-null", "db_id": "1", "job_id": "j:1", "experience_min_years": None},
+                    {"id": "s-5", "db_id": "2", "job_id": "j:2", "experience_min_years": 5},
+                    {"id": "s-1", "db_id": "3", "job_id": "j:3", "experience_min_years": 1},
+                ],
+                "estimatedTotalHits": 3,
+            }
+
+        service.search_documents = fake_search_documents  # type: ignore[method-assign]
+
+        # 1. Sorted hybrid passes semantic_ratio=0.35 + ranking_score_threshold=0.72
+        res_hybrid = service.search_scope(
+            db,
+            _scope("Engineer"),
+            retrieval_mode="hybrid",
+            sort_by="posted_date_desc",
+            include_facets=False,
+            query_vector=[0.1] * EMBEDDING_DIMENSIONS,
+        )
+        assert [h["id"] for h in res_hybrid.hits] == ["h1"]
+        assert calls[0]["retrieval_mode"] == "hybrid"
+        assert calls[0]["semantic_ratio"] == meili_module._SORTED_HYBRID_SEMANTIC_RATIO
+        assert (
+            calls[0]["ranking_score_threshold"]
+            == meili_module._SORTED_HYBRID_SCORE_THRESHOLD
+        )
+
+        # 2. Sorted semantic fetches unsorted top-K pool and sorts NULLS LAST in Python
+        calls.clear()
+        res_sem = service.search_scope(
+            db,
+            _scope("后端架构"),
+            retrieval_mode="semantic",
+            sort_by="experience_asc",
+            include_facets=False,
+            query_vector=[0.1] * EMBEDDING_DIMENSIONS,
+        )
+        assert calls[0]["retrieval_mode"] == "semantic"
+        assert calls[0]["sort"] is None
+        assert "experience_min_years" in calls[0]["attributes_to_retrieve"]
+        assert [h["id"] for h in res_sem.hits] == ["s-1", "s-5", "s-null"]
     finally:
         db.close()
         engine.dispose()
