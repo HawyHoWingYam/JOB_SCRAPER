@@ -83,7 +83,7 @@ async def test_chat_completions_generate_json_uses_verified_ordinary_contract(
 
     assert result == {"status": "ok", "count": 3}
     assert recorder["kwargs"]["api_base"] == "https://relay.example/v1"
-    assert recorder["kwargs"]["timeout"] == 120.0
+    assert recorder["kwargs"]["timeout"] == 300.0
     assert recorder["kwargs"]["model"] == "openai/grok-4.5"
     assert recorder["kwargs"]["max_tokens"] == 4096
     assert recorder["kwargs"]["messages"][0]["role"] == "user"
@@ -115,7 +115,7 @@ async def test_chat_client_routes_explicit_web_search_to_typed_responses(
 
     assert result == "Verified description"
     assert recorder["url"] == "https://relay.example/v1/responses"
-    assert recorder["timeout"] == 180.0
+    assert recorder["timeout"] == 300.0
     assert recorder["json"]["tools"] == [{"type": "web_search"}]
     assert recorder["json"]["reasoning"] == {"effort": "low"}
     assert recorder["json"]["max_output_tokens"] == 4096

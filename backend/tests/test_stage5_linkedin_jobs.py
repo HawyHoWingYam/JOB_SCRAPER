@@ -1246,3 +1246,208 @@ async def test_proxy_policy_summary_redacts_credentials_and_tracks_leases():
         "hk_secret",
     ):
         assert secret not in serialized
+
+
+@pytest.mark.asyncio
+async def test_fetch_linkedin_html_via_live_browser_reuses_existing_tab_without_spawning_popup(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+    import playwright.async_api as pw_api
+    from app.manual_actions import live_browser_registry as reg_mod
+    from app.sources.linkedin.request import fetch_linkedin_html_via_live_browser
+
+    detail_html = """
+    <html><body>
+      <h2 class="top-card-layout__title">Staff Engineer</h2>
+      <div class="description__text"><p>Build distributed systems.</p></div>
+    </body></html>
+    """
+
+    class _FakePage:
+        def __init__(self, url: str, *, closed: bool = False) -> None:
+            self.url = url
+            self._closed = closed
+            self.goto_urls: list[str] = []
+            self.close_calls = 0
+
+        def is_closed(self) -> bool:
+            return self._closed
+
+        async def goto(self, target_url: str, **_kwargs):
+            self.goto_urls.append(target_url)
+            self.url = target_url
+            return SimpleNamespace(status=200)
+
+        async def content(self) -> str:
+            return detail_html
+
+        async def close(self) -> None:
+            self.close_calls += 1
+            self._closed = True
+
+    class _FakeContext:
+        def __init__(self, pages: list[_FakePage]) -> None:
+            self.pages = pages
+            self.new_page_calls = 0
+
+        async def new_page(self) -> _FakePage:
+            self.new_page_calls += 1
+            page = _FakePage("about:blank")
+            self.pages.append(page)
+            return page
+
+    existing_tab = _FakePage("https://www.linkedin.com/jobs/view/4497144570/")
+    fake_context = _FakeContext([_FakePage("edge://newtab/"), existing_tab])
+
+    class _FakePlaywrightCM:
+        async def __aenter__(self):
+            async def _connect_over_cdp(_endpoint: str):
+                return SimpleNamespace(contexts=[fake_context])
+
+            return SimpleNamespace(
+                chromium=SimpleNamespace(connect_over_cdp=_connect_over_cdp)
+            )
+
+        async def __aexit__(self, *_args):
+            return None
+
+    monkeypatch.setattr(
+        reg_mod,
+        "get_live_browser_registry",
+        lambda: SimpleNamespace(
+            get=lambda _profile: SimpleNamespace(debug_port=53293, status="live")
+        ),
+    )
+    monkeypatch.setattr(pw_api, "async_playwright", lambda: _FakePlaywrightCM())
+
+    result = await fetch_linkedin_html_via_live_browser(
+        "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/4497144571",
+        kind="detail",
+        profile_path="/app/.host_browser_profiles/linkedin-browser-profile",
+    )
+    assert result.status_code == 200
+    assert fake_context.new_page_calls == 0
+    assert existing_tab.close_calls == 0
+    assert existing_tab.goto_urls == [
+        "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/4497144571"
+    ]
+
+    # Fallback: when no usable tab exists, creates a temporary tab and closes it cleanly.
+    empty_context = _FakeContext([_FakePage("edge://newtab/")])
+    fake_context = empty_context
+    result_fallback = await fetch_linkedin_html_via_live_browser(
+        "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/4497144572",
+        kind="detail",
+        profile_path="/app/.host_browser_profiles/linkedin-browser-profile",
+    )
+    assert result_fallback.status_code == 200
+    assert empty_context.new_page_calls == 1
+    assert empty_context.pages[-1].close_calls == 1
+
+
+@pytest.mark.asyncio
+async def test_linkedin_listing_resume_skips_published_and_prior_cards(
+    stage5_db,
+):
+    from app.models.company import Company
+    from app.models.job import Job
+    from app.sources.linkedin.request import LinkedInFetchResult
+    from app.workflows import linkedin_flows
+
+    _engine, factory = stage5_db
+    with factory() as db:
+        comp = Company(
+            company_id="linkedin:acme",
+            source_site="linkedin",
+            source_company_id="acme",
+            name="Acme Corp",
+        )
+        db.add(comp)
+        db.flush()
+        db.add(
+            Job(
+                job_id="linkedin:9003",
+                source_site="linkedin",
+                source_job_id="9003",
+                company_id=comp.id,
+                title="Already Published Role",
+                is_deleted=False,
+            )
+        )
+        db.commit()
+
+    search_html = """
+    <ul>
+      <li><div class="base-card" data-entity-urn="urn:li:jobPosting:9001">
+        <a class="base-card__full-link" href="https://hk.linkedin.com/jobs/view/role-1-9001">Role 1</a>
+        <h3 class="base-search-card__title">Before Checkpoint</h3>
+        <h4 class="base-search-card__subtitle">Acme Corp</h4>
+        <span class="job-search-card__location">Hong Kong</span>
+      </div></li>
+      <li><div class="base-card" data-entity-urn="urn:li:jobPosting:9002">
+        <a class="base-card__full-link" href="https://hk.linkedin.com/jobs/view/role-2-9002">Role 2</a>
+        <h3 class="base-search-card__title">Resume Target Role</h3>
+        <h4 class="base-search-card__subtitle">Acme Corp</h4>
+        <span class="job-search-card__location">Hong Kong</span>
+      </div></li>
+      <li><div class="base-card" data-entity-urn="urn:li:jobPosting:9003">
+        <a class="base-card__full-link" href="https://hk.linkedin.com/jobs/view/role-3-9003">Role 3</a>
+        <h3 class="base-search-card__title">Already Published Role</h3>
+        <h4 class="base-search-card__subtitle">Acme Corp</h4>
+        <span class="job-search-card__location">Hong Kong</span>
+      </div></li>
+    </ul>
+    """
+    detail_html = """
+    <html><body>
+      <h2 class="top-card-layout__title">Resume Target Role</h2>
+      <a class="topcard__org-name-link" href="https://www.linkedin.com/company/acme">Acme Corp</a>
+      <span class="topcard__flavor topcard__flavor--bullet">Hong Kong</span>
+      <div class="description__text"><p>Full description for 9002.</p></div>
+    </body></html>
+    """
+    fetched_detail_urls: list[str] = []
+
+    async def _fake_cdp(url: str, *, kind: str = "search", params=None):
+        if kind == "search":
+            return LinkedInFetchResult(
+                url=url,
+                status_code=200,
+                html="" if int((params or {}).get("start", 0)) > 0 else search_html,
+                lease_identity="live_browser_cdp",
+                attempts=1,
+                params=dict(params or {}),
+            )
+        fetched_detail_urls.append(url)
+        return LinkedInFetchResult(
+            url=url,
+            status_code=200,
+            html=detail_html,
+            lease_identity="live_browser_cdp",
+            attempts=1,
+        )
+
+    res = await linkedin_flows.linkedin_jobs_crawl_flow.fn(
+        query_targets=[
+            {
+                "classification_id": "linkedin:it",
+                "parameters": {"function_code": "it", "country_code": "HK"},
+            }
+        ],
+        max_pages=1,
+        session_factory=factory,
+        sync_meilisearch=False,
+        resume_context={
+            "resume_strategy": "reuse_open_browser",
+            "target_index": 0,
+            "start_offset": 0,
+            "source_job_id": "9002",
+        },
+        cdp_fetcher=_fake_cdp,
+        enforce_pacing=False,
+    )
+    assert res["jobs_created"] == 1
+    assert res["jobs_skipped"] == 2
+    assert len(fetched_detail_urls) == 1
+    assert fetched_detail_urls[0].endswith("/9002")
