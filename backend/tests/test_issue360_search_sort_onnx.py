@@ -1214,3 +1214,79 @@ def test_live_meilisearch_relevance_typo_guard_synonyms_short_tokens_and_sorting
         db.close()
         engine.dispose()
 
+
+def test_reindex_all_reset_clears_docs_before_enabling_embedders_and_defers_on_upgrade() -> (
+    None
+):
+    db, engine = _make_sqlite_session()
+    try:
+        events: list[str] = []
+        fail_first_embedder_update = {"active": False}
+
+        class _FakeIndex:
+            def delete_all_documents(self):
+                events.append("delete_all_documents")
+                return {"taskUid": 1}
+
+            def update_settings(self, settings_payload):
+                has_embedders = "embedders" in settings_payload
+                events.append(f"update_settings:embedders={has_embedders}")
+                if fail_first_embedder_update["active"] and has_embedders:
+                    fail_first_embedder_update["active"] = False
+                    return {"taskUid": 99}
+                return {"taskUid": 2}
+
+            def add_documents(self, docs, primary_key="id"):
+                events.append(f"add_documents:{len(docs)}")
+                return {"taskUid": 3}
+
+            def get_stats(self):
+                return {"numberOfDocuments": 0}
+
+        class _FakeClient:
+            def get_index(self, name):
+                events.append(f"get_index:{name}")
+                return {"uid": name}
+
+            def index(self, name):
+                return _FakeIndex()
+
+            def wait_for_task(self, task_uid, timeout_in_ms=30000):
+                if task_uid == 99:
+                    return SimpleNamespace(
+                        status="failed",
+                        error={"code": "vector_embedding_error", "message": "missing vectors"},
+                    )
+                return SimpleNamespace(status="succeeded", error=None)
+
+        service = MeilisearchSyncService(
+            url="http://127.0.0.1:7700",
+            api_key="test-key",
+            index_name="jobs_test",
+            embedding_backend="none",
+        )
+        service._client = _FakeClient()  # type: ignore[assignment]
+        service._index = _FakeIndex()  # type: ignore[assignment]
+
+        # 1. reset_index=True MUST clear documents BEFORE calling update_settings
+        service.reindex_all(db, batch_size=10, reset_index=True, wait=True)
+        assert events.index("delete_all_documents") < events.index(
+            "update_settings:embedders=True"
+        )
+
+        # 2. reset_index=False with vector_embedding_error defers embedders until after indexing
+        events.clear()
+        fail_first_embedder_update["active"] = True
+        service.reindex_all(db, batch_size=10, reset_index=False, wait=True)
+        assert events == [
+            "get_index:jobs_test",
+            "update_settings:embedders=True",
+            "get_index:jobs_test",
+            "update_settings:embedders=False",
+            "get_index:jobs_test",
+            "update_settings:embedders=True",
+        ]
+    finally:
+        db.close()
+        engine.dispose()
+

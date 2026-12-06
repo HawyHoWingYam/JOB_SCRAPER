@@ -1537,13 +1537,20 @@ class MeilisearchSyncService:
             )
         return result
 
-    def ensure_index_settings(self, *, wait: bool = True) -> dict[str, Any]:
+    def ensure_index_settings(
+        self,
+        *,
+        wait: bool = True,
+        include_embedders: bool = True,
+    ) -> dict[str, Any]:
         """Idempotently create the jobs index (primaryKey='id') and apply ADR-0006 settings."""
         desired = build_index_settings(
             embedding_backend=self.embedding_backend,
             gemini_api_key=self.gemini_api_key,
             vector_provider=self._vector_provider,
         )
+        if not include_embedders and "embedders" in desired:
+            desired = {k: v for k, v in desired.items() if k != "embedders"}
         try:
             self._client.get_index(self.index_name)
         except MeilisearchApiError as exc:
@@ -1558,7 +1565,8 @@ class MeilisearchSyncService:
         update_task = self.index.update_settings(desired)
         if wait:
             self._wait_task(update_task)
-        self._settings_applied = True
+        if include_embedders:
+            self._settings_applied = True
         return desired
 
     def delete_index(self, *, wait: bool = True) -> None:
@@ -1577,7 +1585,18 @@ class MeilisearchSyncService:
         if not self._settings_applied:
             with self._lock:
                 if not self._settings_applied:
-                    self.ensure_index_settings(wait=True)
+                    try:
+                        self.ensure_index_settings(wait=True)
+                    except MeilisearchSyncError as exc:
+                        if "vector_embedding_error" not in str(exc):
+                            raise
+                        logger.warning(
+                            "Existing Meilisearch index '%s' has documents missing vectors; "
+                            "applying non-embedder settings until `reindex_meilisearch --reset` runs.",
+                            self.index_name,
+                        )
+                        self.ensure_index_settings(wait=True, include_embedders=False)
+                        self._settings_applied = True
 
     def _load_batch_enrichment_maps(
         self,
@@ -2024,20 +2043,51 @@ class MeilisearchSyncService:
         wait: bool = True,
     ) -> dict[str, int]:
         """Idempotently rebuild the Meilisearch index from all non-deleted PostgreSQL jobs."""
-        self.ensure_index_settings(wait=True)
+        deferred_embedders = False
         if reset_index:
-            clear_task = self.index.delete_all_documents()
-            if wait:
-                self._wait_task(clear_task)
+            # Clear existing documents BEFORE enabling userProvided embedders,
+            # otherwise Meilisearch rejects the settings update when legacy docs
+            # lack `_vectors.default`.
+            try:
+                self._client.get_index(self.index_name)
+            except MeilisearchApiError as exc:
+                if exc.code != "index_not_found":
+                    raise
+            else:
+                clear_task = self.index.delete_all_documents()
+                if wait:
+                    self._wait_task(clear_task)
+            self.ensure_index_settings(wait=True)
+        else:
+            try:
+                self.ensure_index_settings(wait=True)
+            except MeilisearchSyncError as exc:
+                if "vector_embedding_error" not in str(exc):
+                    raise
+                logger.info(
+                    "Deferring embedder activation on '%s' until all documents have vectors backfilled.",
+                    self.index_name,
+                )
+                self.ensure_index_settings(wait=True, include_embedders=False)
+                deferred_embedders = True
 
         indexed = 0
         batches = 0
+        started_at = time_module.monotonic()
         for batch_docs in self.iter_job_document_batches(db, batch_size=batch_size):
             task = self.index.add_documents(batch_docs, primary_key="id")
             if wait:
                 self._wait_task(task, timeout_ms=120000)
             indexed += len(batch_docs)
             batches += 1
+            if batches == 1 or batches % 10 == 0:
+                elapsed = max(0.001, time_module.monotonic() - started_at)
+                logger.info(
+                    "Meilisearch reindex progress: batch=%d indexed=%d (%.1f docs/s)",
+                    batches,
+                    indexed,
+                    indexed / elapsed,
+                )
 
         deleted = 0
         if not reset_index:
@@ -2058,6 +2108,9 @@ class MeilisearchSyncService:
                     if wait:
                         self._wait_task(del_task)
                     deleted += len(chunk)
+
+        if deferred_embedders:
+            self.ensure_index_settings(wait=True, include_embedders=True)
 
         stats = self.index.get_stats()
         total_in_index = (
