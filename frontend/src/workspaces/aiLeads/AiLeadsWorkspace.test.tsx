@@ -9,6 +9,7 @@ import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AiLeadsWorkspace, type AiLeadsWorkspaceProps } from './AiLeadsWorkspace';
+import { MANUAL_ACTION_HELPER_URL } from '@/workspaces/collection/types';
 
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(body === null ? 'null' : JSON.stringify(body), {
@@ -1010,5 +1011,280 @@ describe('AiLeadsWorkspace', () => {
     expect(
       await screen.findByText(/Imported 1 post.*2 leads extracted/i),
     ).toBeInTheDocument();
+  });
+
+  it('supports isolated LinkedIn Social CDP browser control, watchlist capture, alert banner, and outbound job cross-references', async () => {
+    const user = userEvent.setup();
+    const helperCalls: Array<{ url: string; method: string }> = [];
+    const savedConfigPatches: Array<Record<string, unknown>> = [];
+    const retryTriagePayloads: Array<Record<string, unknown>> = [];
+    let triggerCaptureCalls = 0;
+
+    let browserStatusPayload = {
+      status: 'browser_closed',
+      available: false,
+      ready_for_capture: false,
+      browser_profile_path: '/app/.host_browser_profiles/linkedin-social-browser-profile',
+      browser_channel: 'chromium',
+      debug_port: null as number | null,
+      active_url: null as string | null,
+      active_title: null as string | null,
+      message: 'Isolated LinkedIn Social browser is not open.',
+    };
+
+    let captureConfigPayload = {
+      provider: 'linkedin_cdp',
+      queries: ['"We are hiring" "Hong Kong" engineer'],
+      date_posted: 'past-week',
+      sort_by: 'date_posted',
+      include_home_feed: true,
+      home_feed_prefilter_mode: 'broad_bilingual',
+      max_queries_per_run: 5,
+      max_posts_per_query: 20,
+      max_home_feed_posts: 30,
+      max_new_posts_per_run: 60,
+      max_runs_per_day: 4,
+      scroll_delay_min_s: 2.5,
+      scroll_delay_max_s: 6.0,
+      query_delay_min_s: 6.0,
+      query_delay_max_s: 12.0,
+      schedule_enabled: false,
+      cron_expression: null as string | null,
+      timezone: 'Asia/Hong_Kong',
+      runs_today: 1,
+      remaining_runs_today: 3,
+      watchlist_presets: ['"We are hiring" "Hong Kong" engineer'],
+      prefect_schedule_sync: null,
+      updated_at: '2026-12-06T02:00:00Z',
+    };
+
+    const captureRunsPayload = {
+      items: [
+        {
+          id: 'run-social-1',
+          trigger_source: 'scheduled',
+          provider: 'linkedin_cdp',
+          status: 'paused_auth_required',
+          config_snapshot: {},
+          prefect_flow_run_id: null,
+          prefect_ui_url: null,
+          queries_executed: 1,
+          cards_scanned: 14,
+          skipped_promoted: 2,
+          skipped_duplicate: 3,
+          skipped_prefilter: 7,
+          posts_ingested: 2,
+          leads_created: 1,
+          auto_promoted_count: 0,
+          stop_reason: 'logged_out',
+          error_message: 'LinkedIn sign-in expired during capture. Sign in again before retrying.',
+          started_at: '2026-12-06T01:00:00Z',
+          completed_at: '2026-12-06T01:01:00Z',
+          created_at: '2026-12-06T01:00:00Z',
+          updated_at: '2026-12-06T01:01:00Z',
+        },
+      ],
+      runs_today: 1,
+      max_runs_per_day: 4,
+      remaining_runs_today: 3,
+      pending_posts_count: 0,
+      failed_posts_count: 3,
+    };
+
+    const leadWithOutbound = {
+      ...makeSampleLeads()[0],
+      id: 'lead-outbound-1',
+      title: 'Lead Data Engineer (Hays Post)',
+      outbound_job_matches: [
+        {
+          source_site: 'linkedin',
+          source_job_id: '4123456789',
+          url: 'https://www.linkedin.com/jobs/view/4123456789/',
+          existing_job_id: 'job-existing-1',
+          existing_job_title: 'Lead Data Engineer',
+          existing_company_name: 'Hays Hong Kong',
+        },
+        {
+          source_site: 'jobsdb',
+          source_job_id: '88899900',
+          url: 'https://hk.jobsdb.com/job/88899900',
+          existing_job_id: null,
+          existing_job_title: null,
+          existing_company_name: null,
+        },
+      ],
+    };
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = (init?.method || 'GET').toUpperCase();
+
+      if (url === `${MANUAL_ACTION_HELPER_URL}/manual-actions/linkedin-social/open-browser` && method === 'POST') {
+        helperCalls.push({ url, method });
+        browserStatusPayload = {
+          ...browserStatusPayload,
+          status: 'logged_in_ready',
+          available: true,
+          ready_for_capture: true,
+          debug_port: 49222,
+          active_url: 'https://www.linkedin.com/feed/',
+          active_title: 'Feed | LinkedIn',
+          message: 'Isolated LinkedIn Social browser is connected and signed in.',
+        };
+        return jsonResponse(browserStatusPayload);
+      }
+
+      if (url.includes('/api/leads/browser-session')) {
+        return jsonResponse(browserStatusPayload);
+      }
+      if (url.includes('/api/leads/capture-config') && method === 'GET') {
+        return jsonResponse(captureConfigPayload);
+      }
+      if (url.includes('/api/leads/capture-config') && method === 'PUT') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        savedConfigPatches.push(body);
+        captureConfigPayload = {
+          ...captureConfigPayload,
+          ...body,
+        };
+        return jsonResponse(captureConfigPayload);
+      }
+      if (url.includes('/api/leads/capture-runs') && method === 'GET') {
+        return jsonResponse(captureRunsPayload);
+      }
+      if (url.includes('/api/leads/capture-runs') && method === 'POST') {
+        triggerCaptureCalls += 1;
+        return jsonResponse({
+          run: {
+            ...captureRunsPayload.items[0],
+            id: 'run-social-2',
+            trigger_source: 'manual',
+            status: 'queued',
+            stop_reason: null,
+            error_message: null,
+          },
+          execution: 'prefect',
+          triggered: true,
+          prefect_ui_url: 'http://127.0.0.1:4200/runs/flow-run/social-2',
+        });
+      }
+      if (url.includes('/api/leads/triage') && method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
+        retryTriagePayloads.push(body);
+        return jsonResponse({
+          status: 'completed',
+          triggered: false,
+          execution: 'inline',
+          leads_created: 2,
+          auto_promoted_count: 0,
+        });
+      }
+      if (url.includes('/api/leads/providers')) {
+        return jsonResponse({
+          configured_providers: browserStatusPayload.ready_for_capture ? ['linkedin_cdp'] : [],
+          default_provider: 'serper',
+          providers: {
+            linkedin_cdp: {
+              configured: browserStatusPayload.ready_for_capture,
+              env_var: 'LINKEDIN_SOCIAL_BROWSER_USER_DATA_DIR',
+              status: browserStatusPayload.status,
+            },
+            serper: { configured: false, env_var: 'SERPER_API_KEY' },
+            brave: { configured: false, env_var: 'BRAVE_SEARCH_API_KEY' },
+            apify: { configured: false, env_var: 'APIFY_API_TOKEN' },
+          },
+          linkedin_social_browser: browserStatusPayload,
+          manual_ingest_available: true,
+        });
+      }
+      if (url.includes('/api/leads?')) {
+        return jsonResponse({
+          items: [leadWithOutbound],
+          total: 1,
+          page: 1,
+          page_size: 20,
+          counts_by_status: { pending_review: 1, promoted: 0, dismissed: 0 },
+          auto_promote_high_confidence_leads: false,
+        });
+      }
+      if (url.includes('/api/settings/ai')) {
+        return jsonResponse({
+          persisted_config: { auto_promote_high_confidence_leads: false },
+          effective_config: { auto_promote_high_confidence_leads: false },
+        });
+      }
+      return jsonResponse({});
+    });
+
+    renderAiLeadsWorkspace({ initialTab: 'leads' });
+
+    // Panel shows isolated browser closed + alert banner for paused auth run + outbound badges
+    const captureRegion = await screen.findByRole('region', {
+      name: /Local LinkedIn Social Capture/i,
+    });
+    expect(within(captureRegion).getByText('Isolated LinkedIn Social Browser')).toBeInTheDocument();
+    expect(within(captureRegion).getByText('Browser Closed')).toBeInTheDocument();
+    expect(
+      within(captureRegion).getByText(/LinkedIn sign-in expired during capture/i),
+    ).toBeInTheDocument();
+
+    // Run button is disabled while browser is closed
+    const runBtn = screen.getByRole('button', { name: /Run Watchlist Capture/i });
+    expect(runBtn).toBeDisabled();
+
+    // Outbound job cross-reference badges appear alongside Hiring Contact Evidence
+    const alreadyInJobsLink = screen.getByRole('link', {
+      name: /Already in Jobs · LinkedIn #4123456789/i,
+    });
+    expect(alreadyInJobsLink).toHaveAttribute('href', '#/jobs?job_id=job-existing-1');
+    const externalJobsDbLink = screen.getByRole('link', {
+      name: /JobsDB #88899900/i,
+    });
+    expect(externalJobsDbLink).toHaveAttribute(
+      'href',
+      'https://hk.jobsdb.com/job/88899900',
+    );
+
+    // Click Open LinkedIn Browser -> calls host helper and unlocks Run button
+    await user.click(
+      screen.getByRole('button', { name: /Open LinkedIn Browser/i }),
+    );
+    await waitFor(() => expect(helperCalls).toHaveLength(1));
+    expect(await screen.findByText(/Logged In & Ready/i)).toBeInTheDocument();
+    await waitFor(() => expect(runBtn).not.toBeDisabled());
+
+    // Open Watchlist & Schedule sheet and save updated queries
+    await user.click(
+      screen.getByRole('button', { name: /Watchlist & Schedule/i }),
+    );
+    const sheet = await screen.findByRole('dialog');
+    const queryBox = within(sheet).getByLabelText(/Watchlist Search Queries/i);
+    await user.clear(queryBox);
+    await user.type(queryBox, '"Hiring" "Hong Kong" Go\n"Hiring" "Singapore" Python');
+    await user.click(within(sheet).getByRole('button', { name: /Save Watchlist/i }));
+    await waitFor(() => expect(savedConfigPatches).toHaveLength(1));
+    expect(savedConfigPatches[0].queries).toEqual([
+      '"Hiring" "Hong Kong" Go',
+      '"Hiring" "Singapore" Python',
+    ]);
+
+    // Trigger Run Watchlist Capture -> dispatches POST /api/leads/capture-runs
+    await user.click(runBtn);
+    await waitFor(() => expect(triggerCaptureCalls).toBe(1));
+    expect(
+      await screen.findByText(/Watchlist capture queued on crawler pool/i),
+    ).toBeInTheDocument();
+
+    // Retry Failed Triage button sends retry_failed: true without re-scraping
+    const retryFailedBtn = screen.getByRole('button', {
+      name: /Retry 3 Failed Triage/i,
+    });
+    await user.click(retryFailedBtn);
+    await waitFor(() => expect(retryTriagePayloads).toHaveLength(1));
+    expect(retryTriagePayloads[0]).toEqual({
+      queries: [],
+      include_pending: true,
+      retry_failed: true,
+    });
   });
 });

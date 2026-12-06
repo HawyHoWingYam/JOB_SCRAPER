@@ -1313,6 +1313,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/leads/browser-session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Linkedin Social Browser Session
+         * @description Inspect real-time isolated LinkedIn Social browser session readiness over CDP HTTP.
+         */
+        get: operations["get_linkedin_social_browser_session_api_leads_browser_session_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/leads/capture-config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Social Capture Config
+         * @description Fetch persisted watchlist, pacing guardrails, and optional schedule settings.
+         */
+        get: operations["get_social_capture_config_api_leads_capture_config_get"];
+        /**
+         * Update Social Capture Config
+         * @description Update persisted watchlist, pacing guardrails, and optional schedule settings.
+         */
+        put: operations["update_social_capture_config_api_leads_capture_config_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/leads/capture-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Social Capture Runs
+         * @description List recent social post capture runs with telemetry and daily budget counters.
+         */
+        get: operations["list_social_capture_runs_api_leads_capture_runs_get"];
+        put?: never;
+        /**
+         * Trigger Social Capture Run
+         * @description Create and execute/dispatch a controlled Social Hiring Posts capture run.
+         */
+        post: operations["trigger_social_capture_run_api_leads_capture_runs_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/leads/discovery-status": {
         parameters: {
             query?: never;
@@ -1322,7 +1390,7 @@ export interface paths {
         };
         /**
          * Get Leads Discovery Providers
-         * @description Report configured LinkedIn hiring post discovery providers and live browser readiness.
+         * @description Report configured LinkedIn hiring post discovery providers and browser readiness.
          */
         get: operations["get_leads_discovery_providers_api_leads_discovery_status_get"];
         put?: never;
@@ -1362,7 +1430,7 @@ export interface paths {
         };
         /**
          * Get Leads Discovery Providers
-         * @description Report configured LinkedIn hiring post discovery providers and live browser readiness.
+         * @description Report configured LinkedIn hiring post discovery providers and browser readiness.
          */
         get: operations["get_leads_discovery_providers_api_leads_providers_get"];
         put?: never;
@@ -4266,6 +4334,8 @@ export interface components {
          * @description Trigger LinkedIn Hiring Posts discovery and/or pending post triage.
          */
         LeadTriageTriggerRequest: {
+            /** Date Posted */
+            date_posted?: ("past-24h" | "past-week" | "past-month" | "any") | null;
             /**
              * Include Pending
              * @default true
@@ -4277,9 +4347,14 @@ export interface components {
              */
             limit_per_query: number;
             /** Provider */
-            provider?: ("serper" | "brave" | "apify") | null;
+            provider?: ("linkedin_cdp" | "serper" | "brave" | "apify") | null;
             /** Queries */
             queries?: string[];
+            /**
+             * Retry Failed
+             * @default false
+             */
+            retry_failed: boolean;
         };
         /** LinkedInKeywordCsvConfirmRequestV1 */
         LinkedInKeywordCsvConfirmRequestV1: {
@@ -4451,6 +4526,30 @@ export interface components {
             normalized_keyword?: string | null;
             /** Time Range */
             time_range?: string | null;
+        };
+        /** LinkedInSocialBrowserStatusSchema */
+        LinkedInSocialBrowserStatusSchema: {
+            /** Active Title */
+            active_title?: string | null;
+            /** Active Url */
+            active_url?: string | null;
+            /** Available */
+            available: boolean;
+            /** Browser Channel */
+            browser_channel: string;
+            /** Browser Profile Path */
+            browser_profile_path?: string | null;
+            /** Debug Port */
+            debug_port?: number | null;
+            /** Message */
+            message: string;
+            /** Ready For Capture */
+            ready_for_capture: boolean;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "browser_closed" | "logged_out" | "checkpoint_required" | "logged_in_ready" | "open_unverified";
         };
         /** ListingBatchBacklogScopeV1 */
         ListingBatchBacklogScopeV1: {
@@ -5141,6 +5240,24 @@ export interface components {
             listing_settings?: components["schemas"]["ListingSettingsV1"] | null;
             scope: components["schemas"]["AuthoredCrawlScopeV1"];
         };
+        /**
+         * OutboundJobMatchSchema
+         * @description Cross-reference between an outbound job board URL in a post and the Published Job Corpus.
+         */
+        OutboundJobMatchSchema: {
+            /** Existing Company Name */
+            existing_company_name?: string | null;
+            /** Existing Job Id */
+            existing_job_id?: string | null;
+            /** Existing Job Title */
+            existing_job_title?: string | null;
+            /** Source Job Id */
+            source_job_id: string;
+            /** Source Site */
+            source_site: string;
+            /** Url */
+            url: string;
+        };
         /** PendingSelectionRequest */
         PendingSelectionRequest: {
             /**
@@ -5425,6 +5542,262 @@ export interface components {
              */
             execution_mode: "interactive" | "batch";
         };
+        /** SocialCaptureConfigSchema */
+        SocialCaptureConfigSchema: {
+            /** Cron Expression */
+            cron_expression?: string | null;
+            /**
+             * Date Posted
+             * @enum {string}
+             */
+            date_posted: "past-24h" | "past-week" | "past-month" | "any";
+            /**
+             * Home Feed Prefilter Mode
+             * @enum {string}
+             */
+            home_feed_prefilter_mode: "broad_bilingual" | "none" | "watchlist_only";
+            /** Include Home Feed */
+            include_home_feed: boolean;
+            /** Max Home Feed Posts */
+            max_home_feed_posts: number;
+            /** Max New Posts Per Run */
+            max_new_posts_per_run: number;
+            /** Max Posts Per Query */
+            max_posts_per_query: number;
+            /** Max Queries Per Run */
+            max_queries_per_run: number;
+            /** Max Runs Per Day */
+            max_runs_per_day: number;
+            /** Prefect Schedule Sync */
+            prefect_schedule_sync?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "linkedin_cdp" | "serper" | "brave" | "apify";
+            /** Queries */
+            queries?: string[];
+            /** Query Delay Max S */
+            query_delay_max_s: number;
+            /** Query Delay Min S */
+            query_delay_min_s: number;
+            /**
+             * Remaining Runs Today
+             * @default 0
+             */
+            remaining_runs_today: number;
+            /**
+             * Runs Today
+             * @default 0
+             */
+            runs_today: number;
+            /** Schedule Enabled */
+            schedule_enabled: boolean;
+            /** Scroll Delay Max S */
+            scroll_delay_max_s: number;
+            /** Scroll Delay Min S */
+            scroll_delay_min_s: number;
+            /**
+             * Sort By
+             * @enum {string}
+             */
+            sort_by: "date_posted" | "relevance";
+            /** Timezone */
+            timezone: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /** Watchlist Presets */
+            watchlist_presets?: string[];
+        };
+        /** SocialCaptureConfigUpdateSchema */
+        SocialCaptureConfigUpdateSchema: {
+            /** Cron Expression */
+            cron_expression?: string | null;
+            /** Date Posted */
+            date_posted?: ("past-24h" | "past-week" | "past-month" | "any") | null;
+            /** Home Feed Prefilter Mode */
+            home_feed_prefilter_mode?: ("broad_bilingual" | "none" | "watchlist_only") | null;
+            /** Include Home Feed */
+            include_home_feed?: boolean | null;
+            /** Max Home Feed Posts */
+            max_home_feed_posts?: number | null;
+            /** Max New Posts Per Run */
+            max_new_posts_per_run?: number | null;
+            /** Max Posts Per Query */
+            max_posts_per_query?: number | null;
+            /** Max Queries Per Run */
+            max_queries_per_run?: number | null;
+            /** Max Runs Per Day */
+            max_runs_per_day?: number | null;
+            /** Provider */
+            provider?: ("linkedin_cdp" | "serper" | "brave" | "apify") | null;
+            /** Queries */
+            queries?: string[] | null;
+            /** Query Delay Max S */
+            query_delay_max_s?: number | null;
+            /** Query Delay Min S */
+            query_delay_min_s?: number | null;
+            /** Schedule Enabled */
+            schedule_enabled?: boolean | null;
+            /** Scroll Delay Max S */
+            scroll_delay_max_s?: number | null;
+            /** Scroll Delay Min S */
+            scroll_delay_min_s?: number | null;
+            /** Sort By */
+            sort_by?: ("date_posted" | "relevance") | null;
+            /** Timezone */
+            timezone?: string | null;
+        };
+        /** SocialCaptureRunListResponseSchema */
+        SocialCaptureRunListResponseSchema: {
+            /**
+             * Failed Posts Count
+             * @default 0
+             */
+            failed_posts_count: number;
+            /** Items */
+            items: components["schemas"]["SocialCaptureRunSchema"][];
+            /** Max Runs Per Day */
+            max_runs_per_day: number;
+            /**
+             * Pending Posts Count
+             * @default 0
+             */
+            pending_posts_count: number;
+            /** Remaining Runs Today */
+            remaining_runs_today: number;
+            /** Runs Today */
+            runs_today: number;
+        };
+        /** SocialCaptureRunSchema */
+        SocialCaptureRunSchema: {
+            /**
+             * Auto Promoted Count
+             * @default 0
+             */
+            auto_promoted_count: number;
+            /**
+             * Cards Scanned
+             * @default 0
+             */
+            cards_scanned: number;
+            /** Completed At */
+            completed_at?: string | null;
+            /** Config Snapshot */
+            config_snapshot?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error Message */
+            error_message?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Leads Created
+             * @default 0
+             */
+            leads_created: number;
+            /**
+             * Posts Ingested
+             * @default 0
+             */
+            posts_ingested: number;
+            /** Prefect Flow Run Id */
+            prefect_flow_run_id?: string | null;
+            /** Prefect Ui Url */
+            prefect_ui_url?: string | null;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "linkedin_cdp" | "serper" | "brave" | "apify";
+            /**
+             * Queries Executed
+             * @default 0
+             */
+            queries_executed: number;
+            /**
+             * Skipped Duplicate
+             * @default 0
+             */
+            skipped_duplicate: number;
+            /**
+             * Skipped Prefilter
+             * @default 0
+             */
+            skipped_prefilter: number;
+            /**
+             * Skipped Promoted
+             * @default 0
+             */
+            skipped_promoted: number;
+            /** Started At */
+            started_at?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "completed" | "skipped_browser_unavailable" | "paused_auth_required" | "rate_limited" | "failed";
+            /** Stop Reason */
+            stop_reason?: string | null;
+            /**
+             * Trigger Source
+             * @enum {string}
+             */
+            trigger_source: "manual" | "scheduled";
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /** SocialCaptureTriggerRequestSchema */
+        SocialCaptureTriggerRequestSchema: {
+            /** Date Posted */
+            date_posted?: ("past-24h" | "past-week" | "past-month" | "any") | null;
+            /** Include Home Feed */
+            include_home_feed?: boolean | null;
+            /**
+             * Include Pending
+             * @default true
+             */
+            include_pending: boolean;
+            /** Max Posts Per Query */
+            max_posts_per_query?: number | null;
+            /** Provider */
+            provider?: ("linkedin_cdp" | "serper" | "brave" | "apify") | null;
+            /** Queries */
+            queries?: string[] | null;
+            /** Sort By */
+            sort_by?: ("date_posted" | "relevance") | null;
+        };
+        /** SocialCaptureTriggerResponseSchema */
+        SocialCaptureTriggerResponseSchema: {
+            /**
+             * Execution
+             * @enum {string}
+             */
+            execution: "prefect" | "inline";
+            /** Prefect Ui Url */
+            prefect_ui_url?: string | null;
+            /** Reason */
+            reason?: string | null;
+            run: components["schemas"]["SocialCaptureRunSchema"];
+            /** Triggered */
+            triggered: boolean;
+        };
         /** SocialHiringLeadItemSchema */
         SocialHiringLeadItemSchema: {
             /** Activity Urn */
@@ -5471,6 +5844,8 @@ export interface components {
             matched_employer_name?: string | null;
             /** Operator Edited Fields */
             operator_edited_fields?: string[];
+            /** Outbound Job Matches */
+            outbound_job_matches?: components["schemas"]["OutboundJobMatchSchema"][];
             /**
              * Post Id
              * Format: uuid
@@ -8108,6 +8483,143 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LeadListResponseSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_linkedin_social_browser_session_api_leads_browser_session_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkedInSocialBrowserStatusSchema"];
+                };
+            };
+        };
+    };
+    get_social_capture_config_api_leads_capture_config_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialCaptureConfigSchema"];
+                };
+            };
+        };
+    };
+    update_social_capture_config_api_leads_capture_config_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SocialCaptureConfigUpdateSchema"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialCaptureConfigSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_social_capture_runs_api_leads_capture_runs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialCaptureRunListResponseSchema"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trigger_social_capture_run_api_leads_capture_runs_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SocialCaptureTriggerRequestSchema"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SocialCaptureTriggerResponseSchema"];
                 };
             };
             /** @description Validation Error */

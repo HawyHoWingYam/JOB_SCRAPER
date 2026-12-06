@@ -90,10 +90,13 @@ def _configure_host_environment(
 
 
 def build_deployments(*, work_pools: bool = False) -> list[Any]:
-    """Build all 7 Prefect 3 RunnerDeployments matching PrefectOrchestrator names."""
+    """Build all 8 Prefect 3 RunnerDeployments matching PrefectOrchestrator names."""
     from prefect.types.entrypoint import EntrypointType
 
-    from app.leads.triage_service import linkedin_hiring_posts_triage_flow
+    from app.leads.triage_service import (
+        linkedin_hiring_posts_triage_flow,
+        linkedin_social_capture_flow,
+    )
     from app.workflows.crawl_flows import (
         crawl_dispatch_flow,
         scheduled_automation_dispatch_flow,
@@ -157,6 +160,12 @@ def build_deployments(*, work_pools: bool = False) -> list[Any]:
             tags=["leads", "source:linkedin", runner_tag],
             description="LinkedIn Hiring Posts discovery and 3-stage AI triage flow.",
             **_pool_kwargs(DEFAULT_WORK_POOL),
+        ),
+        linkedin_social_capture_flow.to_deployment(
+            name="linkedin-social-capture",
+            tags=["leads", "source:linkedin", "social-capture", runner_tag],
+            description="Isolated local CDP LinkedIn Social capture (Content Search + Home Feed) and AI triage flow.",
+            **_pool_kwargs(CRAWLER_WORK_POOL),
         ),
     ]
 

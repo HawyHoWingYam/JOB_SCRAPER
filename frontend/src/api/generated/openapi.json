@@ -7566,6 +7566,23 @@
         "additionalProperties": false,
         "description": "Trigger LinkedIn Hiring Posts discovery and/or pending post triage.",
         "properties": {
+          "date_posted": {
+            "anyOf": [
+              {
+                "enum": [
+                  "past-24h",
+                  "past-week",
+                  "past-month",
+                  "any"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Posted"
+          },
           "include_pending": {
             "default": true,
             "title": "Include Pending",
@@ -7582,6 +7599,7 @@
             "anyOf": [
               {
                 "enum": [
+                  "linkedin_cdp",
                   "serper",
                   "brave",
                   "apify"
@@ -7600,6 +7618,11 @@
             },
             "title": "Queries",
             "type": "array"
+          },
+          "retry_failed": {
+            "default": false,
+            "title": "Retry Failed",
+            "type": "boolean"
           }
         },
         "title": "LeadTriageTriggerRequest",
@@ -8105,6 +8128,90 @@
           "function_code"
         ],
         "title": "LinkedInQueryTargetParametersV1",
+        "type": "object"
+      },
+      "LinkedInSocialBrowserStatusSchema": {
+        "properties": {
+          "active_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Title"
+          },
+          "active_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Url"
+          },
+          "available": {
+            "title": "Available",
+            "type": "boolean"
+          },
+          "browser_channel": {
+            "title": "Browser Channel",
+            "type": "string"
+          },
+          "browser_profile_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browser Profile Path"
+          },
+          "debug_port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Debug Port"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "ready_for_capture": {
+            "title": "Ready For Capture",
+            "type": "boolean"
+          },
+          "status": {
+            "enum": [
+              "browser_closed",
+              "logged_out",
+              "checkpoint_required",
+              "logged_in_ready",
+              "open_unverified"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "available",
+          "ready_for_capture",
+          "browser_channel",
+          "message"
+        ],
+        "title": "LinkedInSocialBrowserStatusSchema",
         "type": "object"
       },
       "ListingBatchBacklogScopeV1": {
@@ -10247,6 +10354,64 @@
         "title": "OneOffRunV1",
         "type": "object"
       },
+      "OutboundJobMatchSchema": {
+        "description": "Cross-reference between an outbound job board URL in a post and the Published Job Corpus.",
+        "properties": {
+          "existing_company_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Company Name"
+          },
+          "existing_job_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Job Id"
+          },
+          "existing_job_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Existing Job Title"
+          },
+          "source_job_id": {
+            "title": "Source Job Id",
+            "type": "string"
+          },
+          "source_site": {
+            "title": "Source Site",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_site",
+          "source_job_id",
+          "url"
+        ],
+        "title": "OutboundJobMatchSchema",
+        "type": "object"
+      },
       "PendingSelectionRequest": {
         "properties": {
           "all_pending_acknowledged": {
@@ -11104,6 +11269,785 @@
         "title": "SingleJobEnrichRequest",
         "type": "object"
       },
+      "SocialCaptureConfigSchema": {
+        "properties": {
+          "cron_expression": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cron Expression"
+          },
+          "date_posted": {
+            "enum": [
+              "past-24h",
+              "past-week",
+              "past-month",
+              "any"
+            ],
+            "title": "Date Posted",
+            "type": "string"
+          },
+          "home_feed_prefilter_mode": {
+            "enum": [
+              "broad_bilingual",
+              "none",
+              "watchlist_only"
+            ],
+            "title": "Home Feed Prefilter Mode",
+            "type": "string"
+          },
+          "include_home_feed": {
+            "title": "Include Home Feed",
+            "type": "boolean"
+          },
+          "max_home_feed_posts": {
+            "title": "Max Home Feed Posts",
+            "type": "integer"
+          },
+          "max_new_posts_per_run": {
+            "title": "Max New Posts Per Run",
+            "type": "integer"
+          },
+          "max_posts_per_query": {
+            "title": "Max Posts Per Query",
+            "type": "integer"
+          },
+          "max_queries_per_run": {
+            "title": "Max Queries Per Run",
+            "type": "integer"
+          },
+          "max_runs_per_day": {
+            "title": "Max Runs Per Day",
+            "type": "integer"
+          },
+          "prefect_schedule_sync": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefect Schedule Sync"
+          },
+          "provider": {
+            "enum": [
+              "linkedin_cdp",
+              "serper",
+              "brave",
+              "apify"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "queries": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Queries",
+            "type": "array"
+          },
+          "query_delay_max_s": {
+            "title": "Query Delay Max S",
+            "type": "number"
+          },
+          "query_delay_min_s": {
+            "title": "Query Delay Min S",
+            "type": "number"
+          },
+          "remaining_runs_today": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Remaining Runs Today",
+            "type": "integer"
+          },
+          "runs_today": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Runs Today",
+            "type": "integer"
+          },
+          "schedule_enabled": {
+            "title": "Schedule Enabled",
+            "type": "boolean"
+          },
+          "scroll_delay_max_s": {
+            "title": "Scroll Delay Max S",
+            "type": "number"
+          },
+          "scroll_delay_min_s": {
+            "title": "Scroll Delay Min S",
+            "type": "number"
+          },
+          "sort_by": {
+            "enum": [
+              "date_posted",
+              "relevance"
+            ],
+            "title": "Sort By",
+            "type": "string"
+          },
+          "timezone": {
+            "title": "Timezone",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "watchlist_presets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Watchlist Presets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "provider",
+          "date_posted",
+          "sort_by",
+          "include_home_feed",
+          "home_feed_prefilter_mode",
+          "max_queries_per_run",
+          "max_posts_per_query",
+          "max_home_feed_posts",
+          "max_new_posts_per_run",
+          "max_runs_per_day",
+          "scroll_delay_min_s",
+          "scroll_delay_max_s",
+          "query_delay_min_s",
+          "query_delay_max_s",
+          "schedule_enabled",
+          "timezone",
+          "updated_at"
+        ],
+        "title": "SocialCaptureConfigSchema",
+        "type": "object"
+      },
+      "SocialCaptureConfigUpdateSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "cron_expression": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cron Expression"
+          },
+          "date_posted": {
+            "anyOf": [
+              {
+                "enum": [
+                  "past-24h",
+                  "past-week",
+                  "past-month",
+                  "any"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Posted"
+          },
+          "home_feed_prefilter_mode": {
+            "anyOf": [
+              {
+                "enum": [
+                  "broad_bilingual",
+                  "none",
+                  "watchlist_only"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home Feed Prefilter Mode"
+          },
+          "include_home_feed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Home Feed"
+          },
+          "max_home_feed_posts": {
+            "anyOf": [
+              {
+                "maximum": 60.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Home Feed Posts"
+          },
+          "max_new_posts_per_run": {
+            "anyOf": [
+              {
+                "maximum": 80.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max New Posts Per Run"
+          },
+          "max_posts_per_query": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Posts Per Query"
+          },
+          "max_queries_per_run": {
+            "anyOf": [
+              {
+                "maximum": 10.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Queries Per Run"
+          },
+          "max_runs_per_day": {
+            "anyOf": [
+              {
+                "maximum": 8.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Runs Per Day"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "enum": [
+                  "linkedin_cdp",
+                  "serper",
+                  "brave",
+                  "apify"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "queries": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queries"
+          },
+          "query_delay_max_s": {
+            "anyOf": [
+              {
+                "maximum": 60.0,
+                "minimum": 4.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query Delay Max S"
+          },
+          "query_delay_min_s": {
+            "anyOf": [
+              {
+                "maximum": 30.0,
+                "minimum": 3.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query Delay Min S"
+          },
+          "schedule_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Enabled"
+          },
+          "scroll_delay_max_s": {
+            "anyOf": [
+              {
+                "maximum": 20.0,
+                "minimum": 2.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scroll Delay Max S"
+          },
+          "scroll_delay_min_s": {
+            "anyOf": [
+              {
+                "maximum": 15.0,
+                "minimum": 1.5,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scroll Delay Min S"
+          },
+          "sort_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "date_posted",
+                  "relevance"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort By"
+          },
+          "timezone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Timezone"
+          }
+        },
+        "title": "SocialCaptureConfigUpdateSchema",
+        "type": "object"
+      },
+      "SocialCaptureRunListResponseSchema": {
+        "properties": {
+          "failed_posts_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Failed Posts Count",
+            "type": "integer"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SocialCaptureRunSchema"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "max_runs_per_day": {
+            "minimum": 1.0,
+            "title": "Max Runs Per Day",
+            "type": "integer"
+          },
+          "pending_posts_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Pending Posts Count",
+            "type": "integer"
+          },
+          "remaining_runs_today": {
+            "minimum": 0.0,
+            "title": "Remaining Runs Today",
+            "type": "integer"
+          },
+          "runs_today": {
+            "minimum": 0.0,
+            "title": "Runs Today",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "runs_today",
+          "max_runs_per_day",
+          "remaining_runs_today"
+        ],
+        "title": "SocialCaptureRunListResponseSchema",
+        "type": "object"
+      },
+      "SocialCaptureRunSchema": {
+        "properties": {
+          "auto_promoted_count": {
+            "default": 0,
+            "title": "Auto Promoted Count",
+            "type": "integer"
+          },
+          "cards_scanned": {
+            "default": 0,
+            "title": "Cards Scanned",
+            "type": "integer"
+          },
+          "completed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed At"
+          },
+          "config_snapshot": {
+            "additionalProperties": true,
+            "title": "Config Snapshot",
+            "type": "object"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Message"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "leads_created": {
+            "default": 0,
+            "title": "Leads Created",
+            "type": "integer"
+          },
+          "posts_ingested": {
+            "default": 0,
+            "title": "Posts Ingested",
+            "type": "integer"
+          },
+          "prefect_flow_run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefect Flow Run Id"
+          },
+          "prefect_ui_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefect Ui Url"
+          },
+          "provider": {
+            "enum": [
+              "linkedin_cdp",
+              "serper",
+              "brave",
+              "apify"
+            ],
+            "title": "Provider",
+            "type": "string"
+          },
+          "queries_executed": {
+            "default": 0,
+            "title": "Queries Executed",
+            "type": "integer"
+          },
+          "skipped_duplicate": {
+            "default": 0,
+            "title": "Skipped Duplicate",
+            "type": "integer"
+          },
+          "skipped_prefilter": {
+            "default": 0,
+            "title": "Skipped Prefilter",
+            "type": "integer"
+          },
+          "skipped_promoted": {
+            "default": 0,
+            "title": "Skipped Promoted",
+            "type": "integer"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "skipped_browser_unavailable",
+              "paused_auth_required",
+              "rate_limited",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "trigger_source": {
+            "enum": [
+              "manual",
+              "scheduled"
+            ],
+            "title": "Trigger Source",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "trigger_source",
+          "provider",
+          "status",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "SocialCaptureRunSchema",
+        "type": "object"
+      },
+      "SocialCaptureTriggerRequestSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "date_posted": {
+            "anyOf": [
+              {
+                "enum": [
+                  "past-24h",
+                  "past-week",
+                  "past-month",
+                  "any"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date Posted"
+          },
+          "include_home_feed": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include Home Feed"
+          },
+          "include_pending": {
+            "default": true,
+            "title": "Include Pending",
+            "type": "boolean"
+          },
+          "max_posts_per_query": {
+            "anyOf": [
+              {
+                "maximum": 50.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Posts Per Query"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "enum": [
+                  "linkedin_cdp",
+                  "serper",
+                  "brave",
+                  "apify"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "queries": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Queries"
+          },
+          "sort_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "date_posted",
+                  "relevance"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort By"
+          }
+        },
+        "title": "SocialCaptureTriggerRequestSchema",
+        "type": "object"
+      },
+      "SocialCaptureTriggerResponseSchema": {
+        "properties": {
+          "execution": {
+            "enum": [
+              "prefect",
+              "inline"
+            ],
+            "title": "Execution",
+            "type": "string"
+          },
+          "prefect_ui_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefect Ui Url"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "run": {
+            "$ref": "#/components/schemas/SocialCaptureRunSchema"
+          },
+          "triggered": {
+            "title": "Triggered",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "run",
+          "execution",
+          "triggered"
+        ],
+        "title": "SocialCaptureTriggerResponseSchema",
+        "type": "object"
+      },
       "SocialHiringLeadItemSchema": {
         "properties": {
           "activity_urn": {
@@ -11260,6 +12204,13 @@
               "type": "string"
             },
             "title": "Operator Edited Fields",
+            "type": "array"
+          },
+          "outbound_job_matches": {
+            "items": {
+              "$ref": "#/components/schemas/OutboundJobMatchSchema"
+            },
+            "title": "Outbound Job Matches",
             "type": "array"
           },
           "post_id": {
@@ -16200,9 +17151,186 @@
         ]
       }
     },
+    "/api/leads/browser-session": {
+      "get": {
+        "description": "Inspect real-time isolated LinkedIn Social browser session readiness over CDP HTTP.",
+        "operationId": "get_linkedin_social_browser_session_api_leads_browser_session_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedInSocialBrowserStatusSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Linkedin Social Browser Session",
+        "tags": [
+          "leads"
+        ]
+      }
+    },
+    "/api/leads/capture-config": {
+      "get": {
+        "description": "Fetch persisted watchlist, pacing guardrails, and optional schedule settings.",
+        "operationId": "get_social_capture_config_api_leads_capture_config_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialCaptureConfigSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Social Capture Config",
+        "tags": [
+          "leads"
+        ]
+      },
+      "put": {
+        "description": "Update persisted watchlist, pacing guardrails, and optional schedule settings.",
+        "operationId": "update_social_capture_config_api_leads_capture_config_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialCaptureConfigUpdateSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialCaptureConfigSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Social Capture Config",
+        "tags": [
+          "leads"
+        ]
+      }
+    },
+    "/api/leads/capture-runs": {
+      "get": {
+        "description": "List recent social post capture runs with telemetry and daily budget counters.",
+        "operationId": "list_social_capture_runs_api_leads_capture_runs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialCaptureRunListResponseSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Social Capture Runs",
+        "tags": [
+          "leads"
+        ]
+      },
+      "post": {
+        "description": "Create and execute/dispatch a controlled Social Hiring Posts capture run.",
+        "operationId": "trigger_social_capture_run_api_leads_capture_runs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/SocialCaptureTriggerRequestSchema"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialCaptureTriggerResponseSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Trigger Social Capture Run",
+        "tags": [
+          "leads"
+        ]
+      }
+    },
     "/api/leads/discovery-status": {
       "get": {
-        "description": "Report configured LinkedIn hiring post discovery providers and live browser readiness.",
+        "description": "Report configured LinkedIn hiring post discovery providers and browser readiness.",
         "operationId": "get_leads_discovery_providers_api_leads_discovery_status_get",
         "responses": {
           "200": {
@@ -16270,7 +17398,7 @@
     },
     "/api/leads/providers": {
       "get": {
-        "description": "Report configured LinkedIn hiring post discovery providers and live browser readiness.",
+        "description": "Report configured LinkedIn hiring post discovery providers and browser readiness.",
         "operationId": "get_leads_discovery_providers_api_leads_providers_get",
         "responses": {
           "200": {

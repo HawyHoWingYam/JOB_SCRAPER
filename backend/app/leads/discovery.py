@@ -36,6 +36,17 @@ SERPER_SEARCH_ENDPOINT = "https://google.serper.dev/search"
 BRAVE_SEARCH_ENDPOINT = "https://api.search.brave.com/res/v1/web/search"
 APIFY_DEFAULT_ACTOR_ID = "apimaestro/linkedin-posts-search-scraper-no-cookies"
 
+_SERPER_TBS_BY_DATE_POSTED: dict[str, str] = {
+    "past-24h": "qdr:d",
+    "past-week": "qdr:w",
+    "past-month": "qdr:m",
+}
+_BRAVE_FRESHNESS_BY_DATE_POSTED: dict[str, str] = {
+    "past-24h": "pd",
+    "past-week": "pw",
+    "past-month": "pm",
+}
+
 _STANDARD_PUBLIC_HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -419,6 +430,7 @@ class PostDiscoveryProvider(ABC):
         queries: Sequence[str],
         *,
         limit_per_query: int = 20,
+        date_posted: str | None = None,
     ) -> list[DiscoveredSocialPost]:
         """Execute search watchlists and return activity-URN-deduplicated posts."""
 
@@ -439,6 +451,7 @@ class SerperBraveSerpProvider(PostDiscoveryProvider):
         timeout_s: float = 20.0,
         max_attempts: int = 3,
         cdp_post_fetcher: Callable[[str], Any] | None = None,
+        date_posted: str | None = None,
     ) -> None:
         resolved = (
             provider or settings.linkedin_posts_discovery_provider or "serper"
@@ -463,6 +476,9 @@ class SerperBraveSerpProvider(PostDiscoveryProvider):
         self.timeout_s = max(float(timeout_s), 1.0)
         self.max_attempts = max(1, int(max_attempts))
         self._cdp_post_fetcher = cdp_post_fetcher
+        self.date_posted = (
+            str(date_posted).strip().lower() if date_posted else None
+        )
 
     @staticmethod
     def _scope_query(query: str) -> str:
@@ -477,16 +493,25 @@ class SerperBraveSerpProvider(PostDiscoveryProvider):
         query: str,
         *,
         limit: int,
+        date_posted: str | None = None,
     ) -> list[dict[str, Any]]:
         if not self.serper_api_key:
             raise ValueError("SERPER_API_KEY is required when using serper discovery")
+        body: dict[str, Any] = {
+            "q": self._scope_query(query),
+            "num": max(1, min(limit, 50)),
+        }
+        effective_date = (date_posted or self.date_posted or "").strip().lower()
+        tbs = _SERPER_TBS_BY_DATE_POSTED.get(effective_date)
+        if tbs:
+            body["tbs"] = tbs
         response = await client.post(
             SERPER_SEARCH_ENDPOINT,
             headers={
                 "X-API-KEY": self.serper_api_key,
                 "Content-Type": "application/json",
             },
-            json={"q": self._scope_query(query), "num": max(1, min(limit, 50))},
+            json=body,
             timeout=self.timeout_s,
         )
         response.raise_for_status()
@@ -500,18 +525,27 @@ class SerperBraveSerpProvider(PostDiscoveryProvider):
         query: str,
         *,
         limit: int,
+        date_posted: str | None = None,
     ) -> list[dict[str, Any]]:
         if not self.brave_search_api_key:
             raise ValueError(
                 "BRAVE_SEARCH_API_KEY is required when using brave discovery"
             )
+        params: dict[str, Any] = {
+            "q": self._scope_query(query),
+            "count": max(1, min(limit, 20)),
+        }
+        effective_date = (date_posted or self.date_posted or "").strip().lower()
+        freshness = _BRAVE_FRESHNESS_BY_DATE_POSTED.get(effective_date)
+        if freshness:
+            params["freshness"] = freshness
         response = await client.get(
             BRAVE_SEARCH_ENDPOINT,
             headers={
                 "X-Subscription-Token": self.brave_search_api_key,
                 "Accept": "application/json",
             },
-            params={"q": self._scope_query(query), "count": max(1, min(limit, 20))},
+            params=params,
             timeout=self.timeout_s,
         )
         response.raise_for_status()
@@ -655,6 +689,7 @@ class SerperBraveSerpProvider(PostDiscoveryProvider):
         queries: Sequence[str],
         *,
         limit_per_query: int = 20,
+        date_posted: str | None = None,
     ) -> list[DiscoveredSocialPost]:
         seen_urns: set[str] = set()
         discovered: list[DiscoveredSocialPost] = []
@@ -667,10 +702,18 @@ class SerperBraveSerpProvider(PostDiscoveryProvider):
                 if not cleaned_query:
                     continue
                 hits = (
-                    await self._search_serper(client, cleaned_query, limit=limit_per_query)
+                    await self._search_serper(
+                        client,
+                        cleaned_query,
+                        limit=limit_per_query,
+                        date_posted=date_posted,
+                    )
                     if self.provider_name == "serper"
                     else await self._search_brave(
-                        client, cleaned_query, limit=limit_per_query
+                        client,
+                        cleaned_query,
+                        limit=limit_per_query,
+                        date_posted=date_posted,
                     )
                 )
                 for hit in hits:
@@ -783,6 +826,7 @@ class ApifyCookielessPostsProvider(PostDiscoveryProvider):
         queries: Sequence[str],
         *,
         limit_per_query: int = 20,
+        date_posted: str | None = None,
     ) -> list[DiscoveredSocialPost]:
         if not self.api_token:
             raise ValueError("APIFY_API_TOKEN is required when using apify discovery")
@@ -909,17 +953,21 @@ def build_post_discovery_provider(
     provider: str | None = None,
     **kwargs: Any,
 ) -> PostDiscoveryProvider:
-    """Instantiate the configured cookieless LinkedIn post discovery provider."""
+    """Instantiate the configured LinkedIn post discovery provider."""
     selected = (
         provider or settings.linkedin_posts_discovery_provider or "serper"
     ).strip().lower()
+    if selected == "linkedin_cdp":
+        from app.leads.cdp_provider import LinkedInCdpBrowserPostsProvider
+
+        return LinkedInCdpBrowserPostsProvider(**kwargs)
     if selected in {"serper", "brave"}:
         return SerperBraveSerpProvider(provider=selected, **kwargs)
     if selected == "apify":
         return ApifyCookielessPostsProvider(**kwargs)
     raise ValueError(
         f"Unsupported LinkedIn post discovery provider {selected!r}; "
-        "expected 'serper', 'brave', or 'apify'"
+        "expected 'linkedin_cdp', 'serper', 'brave', or 'apify'"
     )
 
 

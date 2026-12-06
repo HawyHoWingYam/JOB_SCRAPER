@@ -6,6 +6,7 @@ import {
 } from '@tanstack/react-query';
 import { apiPath } from '@/api/base';
 import { apiFetchJson } from '@/api/client';
+import { MANUAL_ACTION_HELPER_URL } from '@/workspaces/collection/types';
 import type { AiSettingsResponse } from '@/workspaces/settings/types';
 import type {
   AiCapabilitiesPayload,
@@ -28,9 +29,16 @@ import type {
   LeadStatus,
   LeadTriageTriggerRequest,
   LeadTriageTriggerResponse,
+  LinkedInSocialBrowserStatus,
   ManualSocialPostIngestRequest,
   ManualSocialPostIngestResponse,
   PendingSelectionScope,
+  SocialCaptureConfig,
+  SocialCaptureConfigUpdate,
+  SocialCaptureRun,
+  SocialCaptureRunListResponse,
+  SocialCaptureTriggerRequest,
+  SocialCaptureTriggerResponse,
 } from './types';
 
 export const DEFAULT_AI_POLL_INTERVAL_MS = 2500;
@@ -50,6 +58,9 @@ export const aiLeadsKeys = {
     ['ai-leads', 'leads', status, page, pageSize] as const,
   leadsRoot: () => ['ai-leads', 'leads'] as const,
   leadProviders: () => ['ai-leads', 'lead-providers'] as const,
+  socialBrowserSession: () => ['ai-leads', 'social-browser-session'] as const,
+  socialCaptureConfig: () => ['ai-leads', 'social-capture-config'] as const,
+  socialCaptureRuns: () => ['ai-leads', 'social-capture-runs'] as const,
   aiSettings: () => ['settings', 'ai'] as const,
   employerSearch: (query: string) =>
     ['ai-leads', 'employer-search', query] as const,
@@ -515,6 +526,9 @@ export function useTriggerLeadTriageMutation() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: aiLeadsKeys.leadsRoot() });
+      void queryClient.invalidateQueries({
+        queryKey: aiLeadsKeys.socialCaptureRuns(),
+      });
     },
   });
 }
@@ -536,6 +550,9 @@ export function useIngestSocialPostsMutation() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: aiLeadsKeys.leadsRoot() });
+      void queryClient.invalidateQueries({
+        queryKey: aiLeadsKeys.socialCaptureRuns(),
+      });
     },
   });
 }
@@ -561,6 +578,9 @@ export function usePromoteLeadMutation() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: aiLeadsKeys.leadsRoot() });
+      void queryClient.invalidateQueries({
+        queryKey: aiLeadsKeys.socialCaptureRuns(),
+      });
     },
   });
 }
@@ -584,6 +604,9 @@ export function useDismissLeadMutation() {
     },
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: aiLeadsKeys.leadsRoot() });
+      void queryClient.invalidateQueries({
+        queryKey: aiLeadsKeys.socialCaptureRuns(),
+      });
     },
   });
 }
@@ -613,5 +636,260 @@ export function useMatchEmployerSearchQuery(
     },
     staleTime: 30_000,
     retry: false,
+  });
+}
+
+const ACTIVE_SOCIAL_CAPTURE_STATUSES = new Set(['queued', 'running']);
+
+export function isActiveSocialCaptureRun(
+  run: Pick<SocialCaptureRun, 'status'> | null | undefined,
+): boolean {
+  if (!run) return false;
+  return ACTIVE_SOCIAL_CAPTURE_STATUSES.has(
+    String(run.status || '').toLowerCase(),
+  );
+}
+
+async function callLinkedInSocialHelper<T>(
+  path: string,
+  method: 'GET' | 'POST',
+  body?: Record<string, unknown>,
+): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${MANUAL_ACTION_HELPER_URL}${path}`, {
+      method,
+      headers: body
+        ? { Accept: 'application/json', 'Content-Type': 'application/json' }
+        : { Accept: 'application/json' },
+      ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  } catch {
+    throw new Error(
+      `Could not reach local host helper at ${MANUAL_ACTION_HELPER_URL}. Start host_manual_action_helper and retry.`,
+    );
+  }
+  const text = await response.text();
+  let parsed: unknown = null;
+  if (text) {
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      parsed = text;
+    }
+  }
+  if (!response.ok) {
+    const detail =
+      parsed && typeof parsed === 'object' && 'detail' in parsed
+        ? (parsed as { detail?: unknown }).detail
+        : null;
+    const message =
+      typeof detail === 'string' && detail.trim()
+        ? detail
+        : `Host helper request failed (${response.status}).`;
+    throw new Error(message);
+  }
+  return parsed as T;
+}
+
+export function useLinkedInSocialBrowserStatusQuery() {
+  return useQuery<LinkedInSocialBrowserStatus | null>({
+    queryKey: aiLeadsKeys.socialBrowserSession(),
+    queryFn: async ({ signal }) => {
+      try {
+        const payload = (await apiFetchJson(
+          apiPath('/leads/browser-session'),
+          { signal },
+        )) as Partial<LinkedInSocialBrowserStatus> | null;
+        if (payload && typeof payload === 'object' && typeof payload.status === 'string') {
+          return payload as LinkedInSocialBrowserStatus;
+        }
+        return null;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          throw error;
+        }
+        return null;
+      }
+    },
+    staleTime: 15_000,
+    retry: false,
+  });
+}
+
+export function useOpenLinkedInSocialBrowserMutation() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    LinkedInSocialBrowserStatus,
+    unknown,
+    { browser_profile_path?: string | null; browser_channel?: string | null } | void
+  >({
+    mutationFn: async (request) => {
+      const payload =
+        request && (request.browser_profile_path || request.browser_channel)
+          ? {
+              browser_profile_path: request.browser_profile_path ?? null,
+              browser_channel: request.browser_channel ?? null,
+            }
+          : undefined;
+      return await callLinkedInSocialHelper<LinkedInSocialBrowserStatus>(
+        '/manual-actions/linkedin-social/open-browser',
+        'POST',
+        payload,
+      );
+    },
+    onSuccess: (status) => {
+      if (status && typeof status.status === 'string') {
+        queryClient.setQueryData(aiLeadsKeys.socialBrowserSession(), status);
+      }
+      void queryClient.invalidateQueries({
+        queryKey: aiLeadsKeys.socialBrowserSession(),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: aiLeadsKeys.leadProviders(),
+      });
+    },
+  });
+}
+
+export function useCloseLinkedInSocialBrowserMutation() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    { matched_processes?: number; closed_processes?: number },
+    unknown,
+    { browser_profile_path?: string | null; browser_channel?: string | null } | void
+  >({
+    mutationFn: async (request) => {
+      const payload =
+        request && (request.browser_profile_path || request.browser_channel)
+          ? {
+              browser_profile_path: request.browser_profile_path ?? null,
+              browser_channel: request.browser_channel ?? null,
+            }
+          : undefined;
+      return await callLinkedInSocialHelper<{
+        matched_processes?: number;
+        closed_processes?: number;
+      }>('/manual-actions/linkedin-social/close-windows', 'POST', payload);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: aiLeadsKeys.socialBrowserSession(),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: aiLeadsKeys.leadProviders(),
+      });
+    },
+  });
+}
+
+export function useSocialCaptureConfigQuery() {
+  return useQuery<SocialCaptureConfig | null>({
+    queryKey: aiLeadsKeys.socialCaptureConfig(),
+    queryFn: async ({ signal }) => {
+      try {
+        const payload = (await apiFetchJson(apiPath('/leads/capture-config'), {
+          signal,
+        })) as Partial<SocialCaptureConfig> | null;
+        if (
+          payload &&
+          typeof payload === 'object' &&
+          typeof payload.provider === 'string'
+        ) {
+          return payload as SocialCaptureConfig;
+        }
+        return null;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          throw error;
+        }
+        return null;
+      }
+    },
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
+export function useUpdateSocialCaptureConfigMutation() {
+  const queryClient = useQueryClient();
+  return useMutation<SocialCaptureConfig, unknown, SocialCaptureConfigUpdate>({
+    mutationFn: async (patch) => {
+      return (await apiFetchJson(apiPath('/leads/capture-config'), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      })) as SocialCaptureConfig;
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(aiLeadsKeys.socialCaptureConfig(), updated);
+      void queryClient.invalidateQueries({
+        queryKey: aiLeadsKeys.socialCaptureRuns(),
+      });
+    },
+  });
+}
+
+export function useSocialCaptureRunsQuery(options?: {
+  pollIntervalMs?: number;
+}) {
+  const pollIntervalMs =
+    options?.pollIntervalMs ?? DEFAULT_AI_POLL_INTERVAL_MS;
+
+  return useQuery<SocialCaptureRunListResponse | null>({
+    queryKey: aiLeadsKeys.socialCaptureRuns(),
+    queryFn: async ({ signal }) => {
+      try {
+        const payload = (await apiFetchJson(
+          apiPath('/leads/capture-runs?limit=5'),
+          { signal },
+        )) as Partial<SocialCaptureRunListResponse> | null;
+        if (payload && typeof payload === 'object' && Array.isArray(payload.items)) {
+          return payload as SocialCaptureRunListResponse;
+        }
+        return null;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          throw error;
+        }
+        return null;
+      }
+    },
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? [];
+      return items.some((run) => isActiveSocialCaptureRun(run))
+        ? pollIntervalMs
+        : false;
+    },
+    retry: false,
+  });
+}
+
+export function useTriggerSocialCaptureRunMutation() {
+  const queryClient = useQueryClient();
+  return useMutation<
+    SocialCaptureTriggerResponse,
+    unknown,
+    SocialCaptureTriggerRequest | undefined
+  >({
+    mutationFn: async (request) => {
+      return (await apiFetchJson(apiPath('/leads/capture-runs'), {
+        method: 'POST',
+        timeoutMs: 60_000,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(request ?? {}),
+      })) as SocialCaptureTriggerResponse;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({
+        queryKey: aiLeadsKeys.socialCaptureRuns(),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: aiLeadsKeys.socialCaptureConfig(),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: aiLeadsKeys.leadsRoot(),
+      });
+    },
   });
 }

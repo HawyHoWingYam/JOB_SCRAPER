@@ -10,6 +10,22 @@ export type LeadStatus = 'pending_review' | 'promoted' | 'dismissed';
 
 export type SocialHiringLead =
   components['schemas']['SocialHiringLeadItemSchema'];
+export type OutboundJobMatch =
+  components['schemas']['OutboundJobMatchSchema'];
+export type LinkedInSocialBrowserStatus =
+  components['schemas']['LinkedInSocialBrowserStatusSchema'];
+export type SocialCaptureConfig =
+  components['schemas']['SocialCaptureConfigSchema'];
+export type SocialCaptureConfigUpdate =
+  components['schemas']['SocialCaptureConfigUpdateSchema'];
+export type SocialCaptureRun =
+  components['schemas']['SocialCaptureRunSchema'];
+export type SocialCaptureRunListResponse =
+  components['schemas']['SocialCaptureRunListResponseSchema'];
+export type SocialCaptureTriggerRequest =
+  components['schemas']['SocialCaptureTriggerRequestSchema'];
+export type SocialCaptureTriggerResponse =
+  components['schemas']['SocialCaptureTriggerResponseSchema'];
 export type LeadListResponse = components['schemas']['LeadListResponseSchema'];
 export type LeadPromoteRequest =
   components['schemas']['LeadPromoteRequestSchema'];
@@ -202,11 +218,16 @@ export interface EmployerSearchMatch {
   employer_kind?: 'direct' | 'agency' | string | null;
 }
 
-export type LeadDiscoveryProviderName = 'serper' | 'brave' | 'apify';
+export type LeadDiscoveryProviderName =
+  | 'linkedin_cdp'
+  | 'serper'
+  | 'brave'
+  | 'apify';
 
 export interface LeadDiscoveryProviderInfo {
   configured: boolean;
   env_var: string;
+  status?: string;
 }
 
 export interface LeadDiscoveryProvidersResponse {
@@ -218,6 +239,7 @@ export interface LeadDiscoveryProvidersResponse {
     status: string;
     browser_profile_path?: string | null;
   };
+  linkedin_social_browser?: LinkedInSocialBrowserStatus;
   manual_ingest_available?: boolean;
 }
 
@@ -225,7 +247,9 @@ export interface LeadTriageTriggerRequest {
   queries?: string[];
   provider?: LeadDiscoveryProviderName | null;
   limit_per_query?: number;
+  date_posted?: 'past-24h' | 'past-week' | 'past-month' | 'any' | null;
   include_pending?: boolean;
+  retry_failed?: boolean;
 }
 
 export interface LeadTriageTriggerResponse {

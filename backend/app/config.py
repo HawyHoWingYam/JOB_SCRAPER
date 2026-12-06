@@ -59,6 +59,8 @@ class Settings(BaseSettings):
     offertoday_headed_browser_executable_path: Optional[str] = None
     offertoday_headed_navigation_timeout_ms: int = 60000
     offertoday_browser_request_timeout_ms: int = 60000
+    linkedin_social_browser_channel: Optional[str] = None
+    linkedin_social_browser_user_data_dir: Optional[str] = None
     crawl_execution_heartbeat_stale_seconds: int = 120
     crawl_execution_watchdog_interval_seconds: float = 5.0
     jobsdb_headed_worker_lock_port: int = 47651
@@ -136,6 +138,8 @@ class Settings(BaseSettings):
         "jobsdb_headed_browser_executable_path",
         "offertoday_headed_browser_user_data_dir",
         "offertoday_headed_browser_executable_path",
+        "linkedin_social_browser_channel",
+        "linkedin_social_browser_user_data_dir",
         "ctgoodjobs_proxy_static_url",
         "ctgoodjobs_proxy_pool_api_base_url",
         "ctgoodjobs_proxy_pool_delete_path",

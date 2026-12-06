@@ -8,11 +8,17 @@ from uuid import UUID
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func
+from sqlalchemy import func, tuple_
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import settings
 from app.database import get_db
+from app.leads.capture_service import (
+    DEFAULT_WATCHLIST_PRESETS,
+    SocialCaptureError,
+    SocialCaptureService,
+)
+from app.leads.cdp_session import probe_linkedin_social_browser_status
 from app.leads.discovery import (
     DiscoveredSocialPost,
     SerperBraveSerpProvider,
@@ -25,7 +31,14 @@ from app.leads.triage_service import (
 )
 from app.manual_actions.live_browser_registry import get_live_browser_registry
 from app.models.canonical_employer import CanonicalEmployer
-from app.models.social_hiring import SocialHiringLead, SocialHiringPost
+from app.models.company import Company
+from app.models.job import Job
+from app.models.social_hiring import (
+    SocialCaptureConfig,
+    SocialCaptureRun,
+    SocialHiringLead,
+    SocialHiringPost,
+)
 from app.schemas.job import HiringContactEvidenceSchema
 from app.schemas.leads import (
     LeadDismissRequestSchema,
@@ -33,18 +46,31 @@ from app.schemas.leads import (
     LeadListResponseSchema,
     LeadPromoteRequestSchema,
     LeadPromoteResponseSchema,
+    LinkedInSocialBrowserStatusSchema,
+    OutboundJobMatchSchema,
+    SocialCaptureConfigSchema,
+    SocialCaptureConfigUpdateSchema,
+    SocialCaptureRunListResponseSchema,
+    SocialCaptureRunSchema,
+    SocialCaptureTriggerRequestSchema,
+    SocialCaptureTriggerResponseSchema,
     SocialHiringLeadItemSchema,
 )
 from app.services.ai_runtime_settings_service import AIRuntimeSettingsService
 from app.services.job_detail_read_service import compose_current_job_detail
 from app.sources.linkedin.request import resolve_linkedin_browser_profile_path
-from app.workflows.prefect_runtime import PrefectOrchestrator
+from app.utils.time import utc_now
+from app.workflows.prefect_runtime import (
+    PrefectOrchestrator,
+    build_prefect_flow_run_url,
+)
 
 router = APIRouter(prefix="/leads", tags=["leads"])
 DB_SESSION = Depends(get_db)
 OPTIONAL_PROMOTE_BODY = Body(default=None)
 OPTIONAL_DISMISS_BODY = Body(default=None)
 OPTIONAL_TRIAGE_BODY = Body(default=None)
+OPTIONAL_CAPTURE_BODY = Body(default=None)
 
 
 class LeadTriageTriggerRequest(BaseModel):
@@ -53,9 +79,11 @@ class LeadTriageTriggerRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     queries: list[str] = Field(default_factory=list)
-    provider: Literal["serper", "brave", "apify"] | None = None
+    provider: Literal["linkedin_cdp", "serper", "brave", "apify"] | None = None
     limit_per_query: int = Field(default=20, ge=1, le=100)
+    date_posted: Literal["past-24h", "past-week", "past-month", "any"] | None = None
     include_pending: bool = True
+    retry_failed: bool = False
 
 
 class ManualSocialPostIngestItem(BaseModel):
@@ -81,7 +109,13 @@ class ManualSocialPostIngestRequest(BaseModel):
 
 
 def _discovery_provider_status() -> dict[str, Any]:
+    social_browser = probe_linkedin_social_browser_status()
     providers = {
+        "linkedin_cdp": {
+            "configured": bool(social_browser.ready_for_capture),
+            "env_var": "LINKEDIN_SOCIAL_BROWSER_USER_DATA_DIR",
+            "status": social_browser.status,
+        },
         "serper": {
             "configured": bool(str(settings.serper_api_key or "").strip()),
             "env_var": "SERPER_API_KEY",
@@ -122,8 +156,141 @@ def _discovery_provider_status() -> dict[str, Any]:
             ),
             "browser_profile_path": profile_path,
         },
+        "linkedin_social_browser": social_browser.to_dict(),
         "manual_ingest_available": True,
     }
+
+
+def _build_outbound_job_lookup(
+    db: Session,
+    posts: list[SocialHiringPost],
+) -> dict[tuple[str, str], tuple[UUID, str | None, str | None]]:
+    """Batch-lookup existing Published Job Corpus rows for outbound job URLs (zero N+1)."""
+    pairs: set[tuple[str, str]] = set()
+    for post in posts:
+        for entry in post.outbound_job_urls or ():
+            if not isinstance(entry, dict):
+                continue
+            src = str(entry.get("source_site") or "").strip().lower()
+            src_id = str(entry.get("source_job_id") or "").strip()
+            if src and src_id:
+                pairs.add((src, src_id))
+    if not pairs:
+        return {}
+
+    rows = (
+        db.query(
+            Job.source_site,
+            Job.source_job_id,
+            Job.id,
+            Job.title,
+            Company.name,
+        )
+        .outerjoin(Company, Company.id == Job.company_id)
+        .filter(
+            Job.is_deleted.is_(False),
+            tuple_(Job.source_site, Job.source_job_id).in_(list(pairs)),
+        )
+        .all()
+    )
+    lookup: dict[tuple[str, str], tuple[UUID, str | None, str | None]] = {}
+    for source_site, source_job_id, job_id, job_title, company_name in rows:
+        key = (str(source_site or "").lower(), str(source_job_id or ""))
+        if key not in lookup:
+            lookup[key] = (job_id, job_title, company_name)
+    return lookup
+
+
+def _resolve_outbound_matches_for_post(
+    post: SocialHiringPost,
+    lookup: dict[tuple[str, str], tuple[UUID, str | None, str | None]],
+) -> list[OutboundJobMatchSchema]:
+    matches: list[OutboundJobMatchSchema] = []
+    seen: set[tuple[str, str]] = set()
+    for entry in post.outbound_job_urls or ():
+        if not isinstance(entry, dict):
+            continue
+        src = str(entry.get("source_site") or "").strip().lower()
+        src_id = str(entry.get("source_job_id") or "").strip()
+        url = str(entry.get("url") or "").strip()
+        if not src or not src_id or not url:
+            continue
+        key = (src, src_id)
+        if key in seen:
+            continue
+        seen.add(key)
+        hit = lookup.get(key)
+        matches.append(
+            OutboundJobMatchSchema(
+                source_site=src,
+                source_job_id=src_id,
+                url=url,
+                existing_job_id=hit[0] if hit else None,
+                existing_job_title=hit[1] if hit else None,
+                existing_company_name=hit[2] if hit else None,
+            )
+        )
+    return matches
+
+
+def _serialize_capture_config(
+    config: SocialCaptureConfig,
+    *,
+    runs_today: int,
+    sync_summary: dict[str, Any] | None = None,
+) -> SocialCaptureConfigSchema:
+    remaining = max(0, int(config.max_runs_per_day) - int(runs_today))
+    return SocialCaptureConfigSchema(
+        provider=config.provider,
+        queries=list(config.queries or []),
+        date_posted=config.date_posted,
+        sort_by=config.sort_by,
+        include_home_feed=bool(config.include_home_feed),
+        home_feed_prefilter_mode=config.home_feed_prefilter_mode,
+        max_queries_per_run=int(config.max_queries_per_run),
+        max_posts_per_query=int(config.max_posts_per_query),
+        max_home_feed_posts=int(config.max_home_feed_posts),
+        max_new_posts_per_run=int(config.max_new_posts_per_run),
+        max_runs_per_day=int(config.max_runs_per_day),
+        scroll_delay_min_s=float(config.scroll_delay_min_s),
+        scroll_delay_max_s=float(config.scroll_delay_max_s),
+        query_delay_min_s=float(config.query_delay_min_s),
+        query_delay_max_s=float(config.query_delay_max_s),
+        schedule_enabled=bool(config.schedule_enabled),
+        cron_expression=config.cron_expression,
+        timezone=config.timezone,
+        runs_today=int(runs_today),
+        remaining_runs_today=remaining,
+        watchlist_presets=list(DEFAULT_WATCHLIST_PRESETS),
+        prefect_schedule_sync=sync_summary,
+        updated_at=config.updated_at,
+    )
+
+
+def _serialize_capture_run(run: SocialCaptureRun) -> SocialCaptureRunSchema:
+    return SocialCaptureRunSchema(
+        id=run.id,
+        trigger_source=run.trigger_source,
+        provider=run.provider,
+        status=run.status,
+        config_snapshot=dict(run.config_snapshot or {}),
+        prefect_flow_run_id=run.prefect_flow_run_id,
+        prefect_ui_url=build_prefect_flow_run_url(run.prefect_flow_run_id),
+        queries_executed=int(run.queries_executed or 0),
+        cards_scanned=int(run.cards_scanned or 0),
+        skipped_promoted=int(run.skipped_promoted or 0),
+        skipped_duplicate=int(run.skipped_duplicate or 0),
+        skipped_prefilter=int(run.skipped_prefilter or 0),
+        posts_ingested=int(run.posts_ingested or 0),
+        leads_created=int(run.leads_created or 0),
+        auto_promoted_count=int(run.auto_promoted_count or 0),
+        stop_reason=run.stop_reason,
+        error_message=run.error_message,
+        started_at=run.started_at,
+        completed_at=run.completed_at,
+        created_at=run.created_at,
+        updated_at=run.updated_at,
+    )
 
 
 def _session_factory_from_db(db: Session):
@@ -135,6 +302,8 @@ def _serialize_lead(
     lead: SocialHiringLead,
     post: SocialHiringPost,
     employer: CanonicalEmployer | None,
+    *,
+    outbound_job_matches: list[OutboundJobMatchSchema] | None = None,
 ) -> SocialHiringLeadItemSchema:
     return SocialHiringLeadItemSchema(
         id=lead.id,
@@ -171,6 +340,7 @@ def _serialize_lead(
             post_url=post.post_url,
             application_cta=lead.application_cta,
         ),
+        outbound_job_matches=list(outbound_job_matches or []),
         operator_edited_fields=list(lead.operator_edited_fields or []),
         promoted_job_id=lead.promoted_job_id,
         auto_promoted=bool(lead.auto_promoted),
@@ -204,14 +374,184 @@ def _load_serialized_lead(
             },
         )
     lead, post, employer = row
-    return _serialize_lead(lead, post, employer)
+    lookup = _build_outbound_job_lookup(db, [post])
+    return _serialize_lead(
+        lead,
+        post,
+        employer,
+        outbound_job_matches=_resolve_outbound_matches_for_post(post, lookup),
+    )
 
 
 @router.get("/providers")
 @router.get("/discovery-status")
 def get_leads_discovery_providers() -> dict[str, Any]:
-    """Report configured LinkedIn hiring post discovery providers and live browser readiness."""
+    """Report configured LinkedIn hiring post discovery providers and browser readiness."""
     return _discovery_provider_status()
+
+
+@router.get("/browser-session", response_model=LinkedInSocialBrowserStatusSchema)
+def get_linkedin_social_browser_session() -> LinkedInSocialBrowserStatusSchema:
+    """Inspect real-time isolated LinkedIn Social browser session readiness over CDP HTTP."""
+    snapshot = probe_linkedin_social_browser_status()
+    return LinkedInSocialBrowserStatusSchema(**snapshot.to_dict())
+
+
+@router.get("/capture-config", response_model=SocialCaptureConfigSchema)
+def get_social_capture_config(db: Session = DB_SESSION) -> SocialCaptureConfigSchema:
+    """Fetch persisted watchlist, pacing guardrails, and optional schedule settings."""
+    service = SocialCaptureService(db)
+    config = service.get_or_create_config()
+    runs_today = service.count_runs_today(timezone_name=config.timezone)
+    return _serialize_capture_config(config, runs_today=runs_today)
+
+
+@router.put("/capture-config", response_model=SocialCaptureConfigSchema)
+def update_social_capture_config(
+    request: SocialCaptureConfigUpdateSchema,
+    db: Session = DB_SESSION,
+) -> SocialCaptureConfigSchema:
+    """Update persisted watchlist, pacing guardrails, and optional schedule settings."""
+    service = SocialCaptureService(db)
+    patch = request.model_dump(exclude_unset=True)
+    try:
+        config, sync_summary = service.update_config(patch, sync_prefect=True)
+    except SocialCaptureError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
+    runs_today = service.count_runs_today(timezone_name=config.timezone)
+    return _serialize_capture_config(
+        config,
+        runs_today=runs_today,
+        sync_summary=sync_summary,
+    )
+
+
+@router.get("/capture-runs", response_model=SocialCaptureRunListResponseSchema)
+def list_social_capture_runs(
+    limit: int = Query(default=10, ge=1, le=50),
+    db: Session = DB_SESSION,
+) -> SocialCaptureRunListResponseSchema:
+    """List recent social post capture runs with telemetry and daily budget counters."""
+    service = SocialCaptureService(db)
+    config = service.get_or_create_config()
+    runs = service.list_recent_runs(limit=limit)
+    runs_today = service.count_runs_today(timezone_name=config.timezone)
+    post_status_counts = {
+        str(status): int(count)
+        for status, count in (
+            db.query(SocialHiringPost.triage_status, func.count(SocialHiringPost.id))
+            .filter(SocialHiringPost.triage_status.in_(("pending", "failed")))
+            .group_by(SocialHiringPost.triage_status)
+            .all()
+        )
+    }
+    return SocialCaptureRunListResponseSchema(
+        items=[_serialize_capture_run(run) for run in runs],
+        runs_today=runs_today,
+        max_runs_per_day=int(config.max_runs_per_day),
+        remaining_runs_today=max(0, int(config.max_runs_per_day) - runs_today),
+        pending_posts_count=post_status_counts.get("pending", 0),
+        failed_posts_count=post_status_counts.get("failed", 0),
+    )
+
+
+@router.post("/capture-runs", response_model=SocialCaptureTriggerResponseSchema)
+async def trigger_social_capture_run(
+    request: SocialCaptureTriggerRequestSchema | None = OPTIONAL_CAPTURE_BODY,
+    db: Session = DB_SESSION,
+) -> SocialCaptureTriggerResponseSchema:
+    """Create and execute/dispatch a controlled Social Hiring Posts capture run."""
+    service = SocialCaptureService(db)
+    config = service.get_or_create_config()
+    overrides = (
+        request.model_dump(exclude_unset=True) if request is not None else {}
+    )
+    selected_provider = (
+        str(overrides.get("provider") or config.provider or "linkedin_cdp")
+        .strip()
+        .lower()
+    )
+
+    if selected_provider == "linkedin_cdp":
+        browser_status = probe_linkedin_social_browser_status()
+        if not browser_status.ready_for_capture:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "LINKEDIN_SOCIAL_BROWSER_NOT_READY",
+                    "browser_status": browser_status.status,
+                    "message": browser_status.message,
+                },
+            )
+    else:
+        provider_status = _discovery_provider_status()
+        provider_info = provider_status["providers"].get(selected_provider)
+        if not provider_info or not provider_info["configured"]:
+            env_var = provider_info["env_var"] if provider_info else "SERPER_API_KEY"
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "DISCOVERY_PROVIDER_NOT_CONFIGURED",
+                    "provider": selected_provider,
+                    "message": (
+                        f"LinkedIn post discovery provider '{selected_provider}' is not configured "
+                        f"({env_var} is missing)."
+                    ),
+                },
+            )
+
+    try:
+        run = service.create_capture_run(trigger_source="manual", overrides=overrides)
+    except SocialCaptureError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
+
+    orchestrator = PrefectOrchestrator()
+    trigger_fn = getattr(orchestrator, "trigger_linkedin_social_capture_flow", None)
+    if callable(trigger_fn) and orchestrator.enabled:
+        trigger_result = trigger_fn(
+            run.id,
+            provider=selected_provider,
+            trigger_source="manual",
+        )
+        if trigger_result.triggered:
+            run.prefect_flow_run_id = trigger_result.flow_run_id
+            run.updated_at = utc_now()
+            db.commit()
+            db.refresh(run)
+            return SocialCaptureTriggerResponseSchema(
+                run=_serialize_capture_run(run),
+                execution="prefect",
+                triggered=True,
+                prefect_ui_url=trigger_result.prefect_ui_url,
+            )
+        # Never leave a non-dispatched run stuck in 'queued' blocking future runs.
+        run.status = "failed"
+        run.stop_reason = trigger_result.reason or "prefect_dispatch_failed"
+        run.error_message = (
+            "Could not dispatch linkedin-social-capture flow to Prefect crawler work pool "
+            f"({run.stop_reason}). Ensure prefect-deploy and prefect-worker-crawler are running."
+        )
+        run.completed_at = utc_now()
+        run.updated_at = utc_now()
+        db.commit()
+        db.refresh(run)
+        return SocialCaptureTriggerResponseSchema(
+            run=_serialize_capture_run(run),
+            execution="prefect",
+            triggered=False,
+            reason=trigger_result.reason,
+        )
+
+    # Prefect disabled: execute inline cleanly.
+    await service.execute_capture_run(run.id)
+    db.refresh(run)
+    return SocialCaptureTriggerResponseSchema(
+        run=_serialize_capture_run(run),
+        execution="inline",
+        triggered=False,
+    )
 
 
 @router.post("/triage")
@@ -230,6 +570,22 @@ async def trigger_leads_triage(
     if cleaned_queries:
         provider_info = provider_status["providers"].get(selected_provider)
         if not provider_info or not provider_info["configured"]:
+            if selected_provider == "linkedin_cdp":
+                social_browser = provider_status.get("linkedin_social_browser") or {}
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "LINKEDIN_SOCIAL_BROWSER_NOT_READY",
+                        "provider": selected_provider,
+                        "browser_status": social_browser.get("status", "browser_closed"),
+                        "message": social_browser.get(
+                            "message",
+                            "Isolated LinkedIn Social browser is not open or signed in. "
+                            "Launch it from AI & Leads and sign in first.",
+                        ),
+                        "configured_providers": provider_status["configured_providers"],
+                    },
+                )
             env_var = provider_info["env_var"] if provider_info else "SERPER_API_KEY"
             raise HTTPException(
                 status_code=409,
@@ -246,14 +602,87 @@ async def trigger_leads_triage(
             )
 
     orchestrator = PrefectOrchestrator()
+    if selected_provider == "linkedin_cdp" and cleaned_queries:
+        service = SocialCaptureService(db)
+        try:
+            run = service.create_capture_run(
+                trigger_source="manual",
+                overrides={
+                    "provider": "linkedin_cdp",
+                    "queries": cleaned_queries,
+                    "date_posted": req.date_posted,
+                    "max_posts_per_query": min(req.limit_per_query, 50),
+                    "include_home_feed": False,
+                    "include_pending": req.include_pending,
+                },
+            )
+        except SocialCaptureError as exc:
+            db.rollback()
+            raise HTTPException(
+                status_code=exc.status_code, detail=exc.to_detail()
+            ) from exc
+        trigger_capture_fn = getattr(
+            orchestrator, "trigger_linkedin_social_capture_flow", None
+        )
+        if callable(trigger_capture_fn) and orchestrator.enabled:
+            trigger_result = trigger_capture_fn(
+                run.id,
+                provider="linkedin_cdp",
+                trigger_source="manual",
+            )
+            if trigger_result.triggered:
+                run.prefect_flow_run_id = trigger_result.flow_run_id
+                run.updated_at = utc_now()
+                db.commit()
+                return {
+                    "status": "queued",
+                    "triggered": True,
+                    "execution": "prefect",
+                    "provider": selected_provider,
+                    "queries": cleaned_queries,
+                    "include_pending": req.include_pending,
+                    "capture_run_id": str(run.id),
+                    "flow_run_id": trigger_result.flow_run_id,
+                    "prefect_ui_url": trigger_result.prefect_ui_url,
+                }
+            run.status = "failed"
+            run.stop_reason = trigger_result.reason or "prefect_dispatch_failed"
+            run.completed_at = utc_now()
+            run.updated_at = utc_now()
+            db.commit()
+            return {
+                "status": "not_dispatched",
+                "triggered": False,
+                "execution": "prefect",
+                "provider": selected_provider,
+                "queries": cleaned_queries,
+                "include_pending": req.include_pending,
+                "reason": trigger_result.reason,
+            }
+        summary = await service.execute_capture_run(run.id)
+        return {
+            "status": summary.get("status", "completed"),
+            "triggered": False,
+            "execution": "inline",
+            "provider": selected_provider,
+            "queries": cleaned_queries,
+            "include_pending": req.include_pending,
+            **summary,
+        }
+
     trigger_fn = getattr(orchestrator, "trigger_linkedin_posts_triage_flow", None)
     if callable(trigger_fn) and orchestrator.enabled:
-        trigger_result = trigger_fn(
-            queries=cleaned_queries,
-            provider=selected_provider,
-            limit_per_query=req.limit_per_query,
-            include_pending=req.include_pending,
-        )
+        trigger_kwargs: dict[str, Any] = {
+            "queries": cleaned_queries,
+            "provider": selected_provider,
+            "limit_per_query": req.limit_per_query,
+            "include_pending": req.include_pending,
+        }
+        if req.date_posted:
+            trigger_kwargs["date_posted"] = req.date_posted
+        if req.retry_failed:
+            trigger_kwargs["retry_failed"] = True
+        trigger_result = trigger_fn(**trigger_kwargs)
         if trigger_result.triggered:
             return {
                 "status": "queued",
@@ -262,6 +691,7 @@ async def trigger_leads_triage(
                 "provider": selected_provider,
                 "queries": cleaned_queries,
                 "include_pending": req.include_pending,
+                "retry_failed": req.retry_failed,
                 "flow_run_id": trigger_result.flow_run_id,
                 "prefect_ui_url": trigger_result.prefect_ui_url,
             }
@@ -272,6 +702,7 @@ async def trigger_leads_triage(
             "provider": selected_provider,
             "queries": cleaned_queries,
             "include_pending": req.include_pending,
+            "retry_failed": req.retry_failed,
             "reason": trigger_result.reason,
         }
 
@@ -285,7 +716,9 @@ async def trigger_leads_triage(
         queries=cleaned_queries,
         provider_name=selected_provider,
         limit_per_query=req.limit_per_query,
+        date_posted=req.date_posted,
         include_pending=req.include_pending,
+        retry_failed=req.retry_failed,
         session_factory=_session_factory_from_db(db),
     )
     return {
@@ -295,6 +728,7 @@ async def trigger_leads_triage(
         "provider": selected_provider,
         "queries": cleaned_queries,
         "include_pending": req.include_pending,
+        "retry_failed": req.retry_failed,
         **summary,
     }
 
@@ -488,8 +922,23 @@ def list_leads(
         db
     ).is_auto_promote_high_confidence_leads_enabled()
 
+    outbound_lookup = _build_outbound_job_lookup(
+        db,
+        [post for _lead, post, _employer in rows],
+    )
+
     return LeadListResponseSchema(
-        items=[_serialize_lead(lead, post, employer) for lead, post, employer in rows],
+        items=[
+            _serialize_lead(
+                lead,
+                post,
+                employer,
+                outbound_job_matches=_resolve_outbound_matches_for_post(
+                    post, outbound_lookup
+                ),
+            )
+            for lead, post, employer in rows
+        ],
         total=total,
         page=page,
         page_size=page_size,
