@@ -13,6 +13,7 @@ from croniter import CroniterBadCronError, CroniterBadDateError, croniter
 
 from app.models.schedule import ScrapeSchedule
 from app.workflows.prefect_runtime import (
+    LINKEDIN_SOCIAL_CAPTURE_DEPLOYMENT_NAME,
     SCHEDULED_AUTOMATION_DEPLOYMENT_NAME,
     PrefectOrchestrator,
 )
@@ -222,5 +223,78 @@ def remove_schedule_deployment(
             exc,
         )
         return False
+    finally:
+        runtime._close_if_owned(client)
+
+
+def sync_social_capture_schedule(
+    config: Any,
+    *,
+    orchestrator: PrefectOrchestrator | None = None,
+) -> dict[str, Any]:
+    """Push singleton SocialCaptureConfig optional schedule one-way to Prefect."""
+    runtime = orchestrator or PrefectOrchestrator()
+    active = bool(getattr(config, "schedule_enabled", False)) and bool(
+        str(getattr(config, "cron_expression", "") or "").strip()
+    )
+    cron_expression = str(getattr(config, "cron_expression", "") or "").strip() or None
+    timezone = str(getattr(config, "timezone", "Asia/Hong_Kong") or "Asia/Hong_Kong")
+    schedules_payload: list[dict[str, Any]] = []
+    if cron_expression:
+        schedules_payload.append(
+            {
+                "schedule": {
+                    "cron": cron_expression,
+                    "timezone": timezone,
+                    "day_or": True,
+                },
+                "active": active,
+            }
+        )
+    summary: dict[str, Any] = {
+        "synced": False,
+        "deployment_name": LINKEDIN_SOCIAL_CAPTURE_DEPLOYMENT_NAME,
+        "active": active,
+        "cron_expression": cron_expression,
+        "timezone": timezone,
+        "reason": None,
+    }
+    if not runtime.enabled or not runtime.api_url:
+        summary["reason"] = "prefect_disabled"
+        return summary
+
+    client = runtime._client()
+    try:
+        lookup = client.get(
+            f"{runtime.api_url}/deployments/name/{LINKEDIN_SOCIAL_CAPTURE_DEPLOYMENT_NAME}"
+        )
+        if lookup.status_code == 404:
+            logger.warning(
+                "Prefect deployment %s is not registered; skipping social capture schedule sync.",
+                LINKEDIN_SOCIAL_CAPTURE_DEPLOYMENT_NAME,
+            )
+            summary["reason"] = "deployment_not_found"
+            return summary
+        lookup.raise_for_status()
+        deployment_id = lookup.json().get("id")
+        if not deployment_id:
+            summary["reason"] = "deployment_id_missing"
+            return summary
+
+        patch_resp = client.patch(
+            f"{runtime.api_url}/deployments/{deployment_id}",
+            json={
+                "paused": not active,
+                "parameters": {"run_id": None, "trigger_source": "scheduled"},
+                "schedules": schedules_payload,
+            },
+        )
+        patch_resp.raise_for_status()
+        summary["synced"] = True
+        return summary
+    except (httpx.HTTPError, ValueError, RuntimeError, OSError) as exc:
+        logger.warning("One-way Prefect social capture schedule sync failed: %s", exc)
+        summary["reason"] = f"prefect_sync_failed:{type(exc).__name__}"
+        return summary
     finally:
         runtime._close_if_owned(client)

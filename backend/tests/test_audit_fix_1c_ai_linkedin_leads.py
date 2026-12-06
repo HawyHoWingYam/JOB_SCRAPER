@@ -1634,9 +1634,26 @@ async def test_leads_discovery_triage_promotion_and_api_end_to_end(monkeypatch):
         app.dependency_overrides[get_db] = override_db
         client = TestClient(app)
 
+        from app.leads.cdp_session import LinkedInSocialSessionStatus
+
         monkeypatch.setattr(settings, "serper_api_key", None)
         monkeypatch.setattr(settings, "brave_search_api_key", None)
         monkeypatch.setattr(settings, "apify_api_token", None)
+        monkeypatch.setattr(
+            leads_api,
+            "probe_linkedin_social_browser_status",
+            lambda: LinkedInSocialSessionStatus(
+                status="browser_closed",
+                available=False,
+                ready_for_capture=False,
+                browser_profile_path=None,
+                browser_channel="chromium",
+                debug_port=None,
+                active_url=None,
+                active_title=None,
+                message="Isolated LinkedIn Social browser is closed.",
+            ),
+        )
         prov_resp = client.get("/api/leads/providers")
         assert prov_resp.status_code == 200
         assert prov_resp.json()["configured_providers"] == []

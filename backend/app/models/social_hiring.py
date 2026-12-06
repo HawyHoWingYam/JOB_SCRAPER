@@ -37,6 +37,44 @@ SOCIAL_LEAD_STATUSES = (
     "promoted",
     "dismissed",
 )
+SOCIAL_CAPTURE_PROVIDERS = (
+    "linkedin_cdp",
+    "serper",
+    "brave",
+    "apify",
+)
+SOCIAL_CAPTURE_DATE_POSTED_OPTIONS = (
+    "past-24h",
+    "past-week",
+    "past-month",
+    "any",
+)
+SOCIAL_CAPTURE_SORT_BY_OPTIONS = (
+    "date_posted",
+    "relevance",
+)
+SOCIAL_CAPTURE_HOME_FEED_PREFILTER_MODES = (
+    "broad_bilingual",
+    "none",
+    "watchlist_only",
+)
+SOCIAL_CAPTURE_TRIGGER_SOURCES = (
+    "manual",
+    "scheduled",
+)
+SOCIAL_CAPTURE_RUN_STATUSES = (
+    "queued",
+    "running",
+    "completed",
+    "skipped_browser_unavailable",
+    "paused_auth_required",
+    "rate_limited",
+    "failed",
+)
+ACTIVE_SOCIAL_CAPTURE_RUN_STATUSES = (
+    "queued",
+    "running",
+)
 
 
 class SocialHiringPost(Base):
@@ -269,16 +307,303 @@ class SocialPostJobEvidence(Base):
     lead = relationship("SocialHiringLead", foreign_keys=[lead_id])
 
 
+class SocialCaptureConfig(Base):
+    """Singleton persisted watchlist, safety caps, and optional schedule for social post capture."""
+
+    __tablename__ = "social_capture_configs"
+    __table_args__ = (
+        CheckConstraint(
+            "provider IN ('linkedin_cdp', 'serper', 'brave', 'apify')",
+            name="ck_social_capture_configs_provider",
+        ),
+        CheckConstraint(
+            "date_posted IN ('past-24h', 'past-week', 'past-month', 'any')",
+            name="ck_social_capture_configs_date_posted",
+        ),
+        CheckConstraint(
+            "sort_by IN ('date_posted', 'relevance')",
+            name="ck_social_capture_configs_sort_by",
+        ),
+        CheckConstraint(
+            "home_feed_prefilter_mode IN ('broad_bilingual', 'none', 'watchlist_only')",
+            name="ck_social_capture_configs_prefilter_mode",
+        ),
+        CheckConstraint(
+            "max_queries_per_run >= 1 AND max_queries_per_run <= 10",
+            name="ck_social_capture_configs_max_queries",
+        ),
+        CheckConstraint(
+            "max_posts_per_query >= 1 AND max_posts_per_query <= 50",
+            name="ck_social_capture_configs_max_posts_per_query",
+        ),
+        CheckConstraint(
+            "max_home_feed_posts >= 0 AND max_home_feed_posts <= 60",
+            name="ck_social_capture_configs_max_home_feed_posts",
+        ),
+        CheckConstraint(
+            "max_new_posts_per_run >= 1 AND max_new_posts_per_run <= 80",
+            name="ck_social_capture_configs_max_new_posts",
+        ),
+        CheckConstraint(
+            "max_runs_per_day >= 1 AND max_runs_per_day <= 8",
+            name="ck_social_capture_configs_max_runs_per_day",
+        ),
+        CheckConstraint(
+            "scroll_delay_min_s >= 1.5 AND scroll_delay_min_s <= 15.0 "
+            "AND scroll_delay_max_s >= scroll_delay_min_s AND scroll_delay_max_s <= 20.0",
+            name="ck_social_capture_configs_scroll_delay",
+        ),
+        CheckConstraint(
+            "query_delay_min_s >= 3.0 AND query_delay_min_s <= 30.0 "
+            "AND query_delay_max_s >= query_delay_min_s AND query_delay_max_s <= 60.0",
+            name="ck_social_capture_configs_query_delay",
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, default=1)
+    provider = Column(
+        String(32),
+        nullable=False,
+        default="linkedin_cdp",
+        server_default=text("'linkedin_cdp'"),
+    )
+    queries = Column(JSON, nullable=False, default=list)
+    date_posted = Column(
+        String(16),
+        nullable=False,
+        default="past-week",
+        server_default=text("'past-week'"),
+    )
+    sort_by = Column(
+        String(16),
+        nullable=False,
+        default="date_posted",
+        server_default=text("'date_posted'"),
+    )
+    include_home_feed = Column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
+    )
+    home_feed_prefilter_mode = Column(
+        String(32),
+        nullable=False,
+        default="broad_bilingual",
+        server_default=text("'broad_bilingual'"),
+    )
+    max_queries_per_run = Column(
+        Integer,
+        nullable=False,
+        default=5,
+        server_default=text("5"),
+    )
+    max_posts_per_query = Column(
+        Integer,
+        nullable=False,
+        default=20,
+        server_default=text("20"),
+    )
+    max_home_feed_posts = Column(
+        Integer,
+        nullable=False,
+        default=30,
+        server_default=text("30"),
+    )
+    max_new_posts_per_run = Column(
+        Integer,
+        nullable=False,
+        default=60,
+        server_default=text("60"),
+    )
+    max_runs_per_day = Column(
+        Integer,
+        nullable=False,
+        default=4,
+        server_default=text("4"),
+    )
+    scroll_delay_min_s = Column(
+        Float,
+        nullable=False,
+        default=2.5,
+        server_default=text("2.5"),
+    )
+    scroll_delay_max_s = Column(
+        Float,
+        nullable=False,
+        default=6.0,
+        server_default=text("6.0"),
+    )
+    query_delay_min_s = Column(
+        Float,
+        nullable=False,
+        default=6.0,
+        server_default=text("6.0"),
+    )
+    query_delay_max_s = Column(
+        Float,
+        nullable=False,
+        default=12.0,
+        server_default=text("12.0"),
+    )
+    schedule_enabled = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    cron_expression = Column(String(128), nullable=True)
+    timezone = Column(
+        String(64),
+        nullable=False,
+        default="Asia/Hong_Kong",
+        server_default=text("'Asia/Hong_Kong'"),
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+    )
+
+
+class SocialCaptureRun(Base):
+    """Authoritative run telemetry, fail-closed audit, and daily budget record for social capture."""
+
+    __tablename__ = "social_capture_runs"
+    __table_args__ = (
+        CheckConstraint(
+            "trigger_source IN ('manual', 'scheduled')",
+            name="ck_social_capture_runs_trigger_source",
+        ),
+        CheckConstraint(
+            "provider IN ('linkedin_cdp', 'serper', 'brave', 'apify')",
+            name="ck_social_capture_runs_provider",
+        ),
+        CheckConstraint(
+            "status IN ('queued', 'running', 'completed', 'skipped_browser_unavailable', "
+            "'paused_auth_required', 'rate_limited', 'failed')",
+            name="ck_social_capture_runs_status",
+        ),
+        Index(
+            "ix_social_capture_runs_status_created",
+            "status",
+            "created_at",
+        ),
+        Index(
+            "ix_social_capture_runs_created_at",
+            "created_at",
+        ),
+    )
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    trigger_source = Column(
+        String(16),
+        nullable=False,
+        default="manual",
+        server_default=text("'manual'"),
+    )
+    provider = Column(
+        String(32),
+        nullable=False,
+        default="linkedin_cdp",
+        server_default=text("'linkedin_cdp'"),
+    )
+    status = Column(
+        String(32),
+        nullable=False,
+        default="queued",
+        server_default=text("'queued'"),
+        index=True,
+    )
+    config_snapshot = Column(JSON, nullable=False, default=dict)
+    prefect_flow_run_id = Column(String(128), nullable=True)
+    queries_executed = Column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    cards_scanned = Column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    skipped_promoted = Column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    skipped_duplicate = Column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    skipped_prefilter = Column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    posts_ingested = Column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    leads_created = Column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    auto_promoted_count = Column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    stop_reason = Column(String(64), nullable=True)
+    error_message = Column(Text, nullable=True)
+    started_at = Column(DateTime(timezone=True), nullable=True)
+    completed_at = Column(DateTime(timezone=True), nullable=True)
+    created_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+    )
+    updated_at = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+    )
+
+
 SOCIAL_HIRING_TABLES = (
     SocialHiringPost.__table__,
     SocialHiringLead.__table__,
     SocialPostJobEvidence.__table__,
+    SocialCaptureConfig.__table__,
+    SocialCaptureRun.__table__,
 )
 
 __all__ = [
+    "ACTIVE_SOCIAL_CAPTURE_RUN_STATUSES",
+    "SOCIAL_CAPTURE_DATE_POSTED_OPTIONS",
+    "SOCIAL_CAPTURE_HOME_FEED_PREFILTER_MODES",
+    "SOCIAL_CAPTURE_PROVIDERS",
+    "SOCIAL_CAPTURE_RUN_STATUSES",
+    "SOCIAL_CAPTURE_SORT_BY_OPTIONS",
+    "SOCIAL_CAPTURE_TRIGGER_SOURCES",
     "SOCIAL_HIRING_TABLES",
     "SOCIAL_LEAD_STATUSES",
     "SOCIAL_POST_TRIAGE_STATUSES",
+    "SocialCaptureConfig",
+    "SocialCaptureRun",
     "SocialHiringLead",
     "SocialHiringPost",
     "SocialPostJobEvidence",

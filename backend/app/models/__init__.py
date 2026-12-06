@@ -42,6 +42,8 @@ from app.models.linkedin_coverage import (
     LinkedInKeywordMutationLog,
 )
 from app.models.social_hiring import (
+    SocialCaptureConfig,
+    SocialCaptureRun,
     SocialHiringLead,
     SocialHiringPost,
     SocialPostJobEvidence,
@@ -102,6 +104,8 @@ __all__ = [
     "LinkedInKeywordCsvReview",
     "LinkedInKeywordEntry",
     "LinkedInKeywordMutationLog",
+    "SocialCaptureConfig",
+    "SocialCaptureRun",
     "SocialHiringLead",
     "SocialHiringPost",
     "SocialPostJobEvidence",

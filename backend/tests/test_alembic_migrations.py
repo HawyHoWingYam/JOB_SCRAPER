@@ -34,7 +34,7 @@ from scripts.migrate_db import (
 )
 from tests.db_test_helpers import bootstrap_database, ensure_schema_indexes
 
-HEAD_REVISION = "0010_source_site_slug_checks"
+HEAD_REVISION = "0011_linkedin_social_capture"
 assert len(HEAD_REVISION) <= 32  # alembic_version.version_num is VARCHAR(32) on PostgreSQL
 
 RETIRED_UPGRADE_INDEX_NAMES = (
@@ -82,7 +82,7 @@ def test_alembic_config_and_initial_revision_are_valid() -> None:
     assert initial is not None
     assert initial.revision == INITIAL_REVISION
     assert initial.down_revision is None
-    assert len(Base.metadata.tables) == 51
+    assert len(Base.metadata.tables) == 53
     assert "browser_worker_slot_leases" in Base.metadata.tables
     assert "job_embeddings" not in Base.metadata.tables
     assert "event_outbox" not in Base.metadata.tables
@@ -91,6 +91,8 @@ def test_alembic_config_and_initial_revision_are_valid() -> None:
     assert "social_hiring_posts" in Base.metadata.tables
     assert "social_hiring_leads" in Base.metadata.tables
     assert "social_post_job_evidence" in Base.metadata.tables
+    assert "social_capture_configs" in Base.metadata.tables
+    assert "social_capture_runs" in Base.metadata.tables
     assert "linkedin_keyword_entries" in Base.metadata.tables
     assert "linkedin_keyword_csv_reviews" in Base.metadata.tables
     assert "linkedin_keyword_mutation_logs" in Base.metadata.tables

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from collections.abc import Callable, Sequence
@@ -153,6 +154,10 @@ def extract_outbound_job_urls(text: str | None) -> list[dict[str, str]]:
 
 
 def _build_intent_prompt(post: SocialHiringPost) -> str:
+    schema_json = json.dumps(
+        HiringPostIntentOutput.model_json_schema(),
+        ensure_ascii=False,
+    )
     return (
         "Classify whether the following LinkedIn social post announces one or more "
         "actual open job vacancies from a hiring manager, company, or recruiter.\n"
@@ -161,7 +166,10 @@ def _build_intent_prompt(post: SocialHiringPost) -> str:
         f"Author Headline: {post.author_headline or ''}\n"
         f"Post URL: {post.post_url}\n"
         f"Attached Image URLs: {post.image_urls or []}\n"
-        f"Post Text:\n{post.raw_text}\n"
+        f"Post Text:\n{post.raw_text}\n\n"
+        "Respond with ONLY a valid JSON object matching this schema "
+        "(no markdown code fences or extra commentary):\n"
+        f"{schema_json}"
     )
 
 
@@ -170,9 +178,13 @@ def _build_extraction_prompt(
     *,
     ocr_text: str | None = None,
 ) -> str:
+    schema_json = json.dumps(
+        HiringPostVacanciesOutput.model_json_schema(),
+        ensure_ascii=False,
+    )
     parts = [
         "Extract every distinct open job vacancy announced in this LinkedIn hiring post.",
-        "Return 0..N vacancies. Preserve the exact application call-to-action (DM, email, referral).",
+        "Return 0..N vacancies. Preserve the exact application call-to-action (DM, email, WhatsApp, referral).",
         "Infer country_code ('HK' or 'SG') when Hong Kong or Singapore is mentioned.",
         "Do NOT invent salary numbers or experience years not evidenced in the post or poster image.",
         "",
@@ -188,6 +200,11 @@ def _build_extraction_prompt(
             parts.append(f"  {idx}. {url}")
     if ocr_text and ocr_text.strip():
         parts.append(f"\nPoster Image OCR Text:\n{ocr_text.strip()}")
+    parts.append(
+        "\nRespond with ONLY a valid JSON object matching this schema "
+        "(no markdown code fences or extra commentary):\n"
+        f"{schema_json}"
+    )
     return "\n".join(parts)
 
 
@@ -307,7 +324,12 @@ class SocialHiringTriageService:
         # Strictly direct employers ONLY — NEVER recruitment agencies or unknown employers!
         return str(employer.employer_kind or "").strip().lower() == "direct"
 
-    async def triage_post(self, post_id: UUID) -> dict[str, Any]:
+    async def triage_post(
+        self,
+        post_id: UUID,
+        *,
+        override_vision_image_urls: Sequence[str] | None = None,
+    ) -> dict[str, Any]:
         """Run stages (a) intent gate, (b) outbound URL router, (c) multi-role extraction,
         and (d) opt-in high-confidence direct-employer auto-promotion on one post.
         """
@@ -393,7 +415,14 @@ class SocialHiringTriageService:
         # Stage (c): Multi-vacancy text + vision / poster-image OCR extractor
         ocr_text: str | None = None
         vision_image_urls: list[str] | None = None
-        if post.image_urls:
+        effective_override_images = [
+            str(u).strip()
+            for u in (override_vision_image_urls or ())
+            if isinstance(u, str) and str(u).strip()
+        ]
+        if effective_override_images:
+            vision_image_urls = effective_override_images
+        elif post.image_urls:
             if self.image_ocr_fn is not None:
                 maybe_ocr = self.image_ocr_fn(list(post.image_urls))
                 if hasattr(maybe_ocr, "__await__"):
@@ -575,10 +604,25 @@ async def discover_linkedin_hiring_posts_task(
     provider: Any = None,
     provider_name: str | None = None,
     limit_per_query: int = 20,
+    date_posted: str | None = None,
     session_factory: Any = None,
 ) -> list[str]:
-    """Discover cookieless LinkedIn hiring posts and persist deduplicated rows."""
-    resolved_provider = provider or build_post_discovery_provider(provider_name)
+    """Discover LinkedIn hiring posts and persist deduplicated rows."""
+    if provider is not None:
+        resolved_provider = provider
+    else:
+        provider_kwargs: dict[str, Any] = {}
+        if date_posted and str(provider_name or "").strip().lower() in {
+            "",
+            "serper",
+            "brave",
+            "linkedin_cdp",
+        }:
+            provider_kwargs["date_posted"] = date_posted
+        resolved_provider = build_post_discovery_provider(
+            provider_name,
+            **provider_kwargs,
+        )
     discovered = await resolved_provider.discover(
         queries,
         limit_per_query=limit_per_query,
@@ -624,15 +668,17 @@ async def linkedin_hiring_posts_triage_flow(
     provider: Any = None,
     provider_name: str | None = None,
     limit_per_query: int = 20,
+    date_posted: str | None = None,
     post_ids: Sequence[str] | None = None,
     include_pending: bool = True,
+    retry_failed: bool = False,
     session_factory: Any = None,
     intent_client: Any = None,
     extraction_client: Any = None,
     outbound_router: Callable[[list[dict[str, str]], Session], Any] | None = None,
     image_ocr_fn: Callable[[list[str]], Any] | None = None,
 ) -> dict[str, Any]:
-    """End-to-end Prefect 3 flow: cookieless discovery -> deduplication -> 3-stage triage."""
+    """End-to-end Prefect 3 flow: discovery -> deduplication -> 3-stage triage."""
     target_post_ids: list[str] = list(post_ids or [])
     if queries:
         discover_fn = getattr(
@@ -645,16 +691,22 @@ async def linkedin_hiring_posts_triage_flow(
             provider=provider,
             provider_name=provider_name,
             limit_per_query=limit_per_query,
+            date_posted=date_posted,
             session_factory=session_factory,
         )
         target_post_ids.extend(discovered_ids)
 
+    queued_statuses: list[str] = []
     if include_pending:
+        queued_statuses.append("pending")
+    if retry_failed:
+        queued_statuses.append("failed")
+    if queued_statuses:
         pending_db = (session_factory or SessionLocal)()
         try:
             pending_rows = pending_db.scalars(
                 select(SocialHiringPost.id)
-                .where(SocialHiringPost.triage_status == "pending")
+                .where(SocialHiringPost.triage_status.in_(queued_statuses))
                 .order_by(SocialHiringPost.discovered_at.asc(), SocialHiringPost.id.asc())
             ).all()
             target_post_ids.extend(str(pid) for pid in pending_rows)
@@ -702,6 +754,57 @@ async def linkedin_hiring_posts_triage_flow(
     }
 
 
+@flow(name="linkedin-social-capture-flow", log_prints=True)
+async def linkedin_social_capture_flow(
+    run_id: str | None = None,
+    *,
+    trigger_source: str = "manual",
+    session_factory: Any = None,
+    provider_instance: Any = None,
+    intent_client: Any = None,
+    extraction_client: Any = None,
+    outbound_router: Callable[[list[dict[str, str]], Session], Any] | None = None,
+    image_ocr_fn: Callable[[list[str]], Any] | None = None,
+) -> dict[str, Any]:
+    """Prefect 3 crawler-pool flow for isolated CDP LinkedIn Social capture & triage."""
+    from app.leads.capture_service import SocialCaptureError, SocialCaptureService
+
+    db = (session_factory or SessionLocal)()
+    try:
+        service = SocialCaptureService(db)
+        if run_id:
+            target_run_id = UUID(str(run_id))
+        else:
+            config = service.get_or_create_config()
+            if trigger_source == "scheduled" and not config.schedule_enabled:
+                return {"status": "skipped_schedule_disabled"}
+            try:
+                run = service.create_capture_run(trigger_source=trigger_source)
+            except SocialCaptureError as exc:
+                logger.info(
+                    "Scheduled/automatic social capture skipped (%s): %s",
+                    exc.code,
+                    exc.message,
+                )
+                return {
+                    "status": "skipped",
+                    "stop_reason": exc.code.lower(),
+                    "error": exc.message,
+                }
+            target_run_id = run.id
+
+        return await service.execute_capture_run(
+            target_run_id,
+            provider_instance=provider_instance,
+            intent_client=intent_client,
+            extraction_client=extraction_client,
+            outbound_router=outbound_router,
+            image_ocr_fn=image_ocr_fn,
+        )
+    finally:
+        db.close()
+
+
 __all__ = [
     "AUTO_PROMOTE_CONFIDENCE_THRESHOLD",
     "ExtractedVacancyOutput",
@@ -712,5 +815,6 @@ __all__ = [
     "extract_outbound_job_urls",
     "is_deterministic_job_seeker_post",
     "linkedin_hiring_posts_triage_flow",
+    "linkedin_social_capture_flow",
     "triage_social_hiring_post_task",
 ]

@@ -26,6 +26,9 @@ COMPANY_ENRICHMENT_DEPLOYMENT_NAME = (
 LINKEDIN_POSTS_TRIAGE_DEPLOYMENT_NAME = (
     "linkedin-hiring-posts-triage-flow/linkedin-posts-triage"
 )
+LINKEDIN_SOCIAL_CAPTURE_DEPLOYMENT_NAME = (
+    "linkedin-social-capture-flow/linkedin-social-capture"
+)
 DEFAULT_WORK_POOL = "default"
 CRAWLER_WORK_POOL = "crawler"
 BROWSER_WORKERS_CONCURRENCY_LIMIT_NAME = "browser-workers"
@@ -295,7 +298,9 @@ class PrefectOrchestrator:
         queries: list[str] | None = None,
         provider: str | None = None,
         limit_per_query: int = 10,
+        date_posted: str | None = None,
         include_pending: bool = True,
+        retry_failed: bool = False,
     ) -> PrefectTriggerResult:
         """Trigger Prefect LinkedIn hiring posts discovery & triage flow one-way."""
         normalized_queries = [
@@ -306,15 +311,40 @@ class PrefectOrchestrator:
             "limit_per_query": int(limit_per_query),
             "include_pending": bool(include_pending),
         }
+        if retry_failed:
+            parameters["retry_failed"] = True
         normalized_provider = str(provider or "").strip()
         if normalized_provider:
             parameters["provider_name"] = normalized_provider
+        normalized_date = str(date_posted or "").strip()
+        if normalized_date:
+            parameters["date_posted"] = normalized_date
         return self._trigger_deployment(
             deployment_name=LINKEDIN_POSTS_TRIAGE_DEPLOYMENT_NAME,
             work_pool=DEFAULT_WORK_POOL,
             parameters=parameters,
             tags=["leads", "source:linkedin", "triage"],
             run_name="linkedin-posts-triage",
+        )
+
+    def trigger_linkedin_social_capture_flow(
+        self,
+        run_id: str | UUID,
+        *,
+        provider: str = "linkedin_cdp",
+        trigger_source: str = "manual",
+    ) -> PrefectTriggerResult:
+        """Trigger Prefect crawler-pool LinkedIn Social capture flow one-way."""
+        return self._trigger_deployment(
+            deployment_name=LINKEDIN_SOCIAL_CAPTURE_DEPLOYMENT_NAME,
+            work_pool=CRAWLER_WORK_POOL,
+            parameters={
+                "run_id": str(run_id),
+                "trigger_source": str(trigger_source or "manual"),
+            },
+            tags=["leads", "source:linkedin", "social-capture", f"provider:{provider}"],
+            run_name=f"linkedin-social-capture-{str(run_id)[:8]}",
+            idempotency_key=f"social-capture-run:{run_id}",
         )
 
     def cancel_flow_run(

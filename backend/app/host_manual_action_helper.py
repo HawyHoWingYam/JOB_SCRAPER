@@ -22,7 +22,7 @@ from urllib.parse import quote
 from urllib.request import Request, urlopen
 from uuid import UUID
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -55,6 +55,14 @@ logger = logging.getLogger(__name__)
 class ManualActionRequest(BaseModel):
     crawl_job_id: UUID
     worker_count: int | None = Field(default=None, ge=1, le=MAX_ISOLATED_WORKERS)
+
+
+class LinkedInSocialBrowserActionRequest(BaseModel):
+    browser_profile_path: str | None = None
+    browser_channel: str | None = None
+
+
+OPTIONAL_LINKEDIN_SOCIAL_BODY = Body(default=None)
 
 
 def reserve_remote_debugging_port() -> int:
@@ -124,6 +132,7 @@ def _allowed_host_browser_profile_roots() -> tuple[Path, ...]:
     for configured in (
         settings.jobsdb_headed_browser_user_data_dir,
         settings.offertoday_headed_browser_user_data_dir,
+        settings.linkedin_social_browser_user_data_dir,
     ):
         raw = str(configured or "").strip()
         if not raw:
@@ -1320,6 +1329,158 @@ def build_host_manual_action_helper_app(
         return await run_in_threadpool(
             screenshot_capturer,
             **screenshot_kwargs,
+        )
+
+    def _resolve_social_request_profile_and_channel(
+        request: LinkedInSocialBrowserActionRequest | None,
+    ) -> tuple[str, str]:
+        from app.leads.cdp_session import (
+            LINKEDIN_SOCIAL_PROFILE_DIR_NAME,
+            resolve_linkedin_social_browser_channel,
+            resolve_linkedin_social_browser_profile_path,
+        )
+
+        requested_profile = (
+            str(request.browser_profile_path or "").strip() if request is not None else ""
+        )
+        if requested_profile:
+            if (
+                PureWindowsPath(normalize_browser_profile_path(requested_profile)).name.lower()
+                != LINKEDIN_SOCIAL_PROFILE_DIR_NAME
+            ):
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        "LinkedIn Social browser endpoint only accepts the isolated "
+                        f"'{LINKEDIN_SOCIAL_PROFILE_DIR_NAME}' profile."
+                    ),
+                )
+            browser_profile_path = requested_profile
+        else:
+            browser_profile_path = resolve_linkedin_social_browser_profile_path() or ""
+
+        requested_channel = (
+            str(request.browser_channel or "").strip() if request is not None else ""
+        )
+        browser_channel = requested_channel or resolve_linkedin_social_browser_channel()
+        if not browser_profile_path or not browser_channel:
+            raise HTTPException(
+                status_code=409,
+                detail="LinkedIn Social browser profile configuration is missing",
+            )
+        _ensure_non_default_browser_profile(browser_profile_path)
+        return browser_profile_path, browser_channel
+
+    @app.post("/manual-actions/linkedin-social/open-browser")
+    async def open_linkedin_social_browser(
+        request: LinkedInSocialBrowserActionRequest | None = OPTIONAL_LINKEDIN_SOCIAL_BODY,
+    ):
+        from app.leads.cdp_session import (
+            LINKEDIN_SOCIAL_ENTRY_URL,
+            find_linkedin_social_live_session,
+            probe_linkedin_social_browser_status,
+        )
+
+        browser_profile_path, browser_channel = _resolve_social_request_profile_and_channel(
+            request
+        )
+
+        existing_session = await run_in_threadpool(
+            _get_reusable_live_browser_session,
+            registry=live_browser_registry,
+            browser_profile_path=browser_profile_path,
+            reachability_probe=session_reachability_probe,
+        )
+        if existing_session is None:
+            matched_alias = find_linkedin_social_live_session(
+                live_browser_registry,
+                browser_profile_path,
+            )
+            if matched_alias is not None and await run_in_threadpool(
+                session_reachability_probe,
+                matched_alias,
+            ):
+                existing_session = matched_alias
+                browser_profile_path = matched_alias.browser_profile_path
+
+        if existing_session is None:
+            launcher_kwargs: dict[str, Any] = {
+                "browser_channel": browser_channel,
+                "browser_profile_path": browser_profile_path,
+                "blocked_url": LINKEDIN_SOCIAL_ENTRY_URL,
+                "live_browser_registry": live_browser_registry,
+            }
+            if _callable_accepts_kwarg(browser_launcher, "source_site"):
+                launcher_kwargs["source_site"] = "linkedin_social"
+            launch_result = await run_in_threadpool(
+                browser_launcher,
+                **launcher_kwargs,
+            )
+            _register_launch_result(
+                registry=live_browser_registry,
+                browser_channel=browser_channel,
+                browser_profile_path=browser_profile_path,
+                blocked_url=LINKEDIN_SOCIAL_ENTRY_URL,
+                launch_result=launch_result,
+            )
+            await run_in_threadpool(
+                _wait_for_live_browser_session_ready,
+                registry=live_browser_registry,
+                browser_profile_path=browser_profile_path,
+                reachability_probe=session_reachability_probe,
+            )
+
+        status_snapshot = await run_in_threadpool(
+            probe_linkedin_social_browser_status,
+            registry=live_browser_registry,
+            profile_path=browser_profile_path,
+            cdp_host="127.0.0.1",
+        )
+        payload = status_snapshot.to_dict()
+        if not payload.get("available"):
+            session = live_browser_registry.get(browser_profile_path)
+            if session is not None and int(getattr(session, "debug_port", 0) or 0) > 0:
+                payload["debug_port"] = int(session.debug_port)
+        return payload
+
+    @app.get("/manual-actions/linkedin-social/status")
+    async def linkedin_social_browser_status():
+        from app.leads.cdp_session import (
+            probe_linkedin_social_browser_status,
+            resolve_linkedin_social_browser_profile_path,
+        )
+
+        browser_profile_path = resolve_linkedin_social_browser_profile_path()
+        status_snapshot = await run_in_threadpool(
+            probe_linkedin_social_browser_status,
+            registry=live_browser_registry,
+            profile_path=browser_profile_path,
+            cdp_host="127.0.0.1",
+        )
+        return status_snapshot.to_dict()
+
+    @app.post("/manual-actions/linkedin-social/close-windows")
+    async def close_linkedin_social_browser_windows(
+        request: LinkedInSocialBrowserActionRequest | None = OPTIONAL_LINKEDIN_SOCIAL_BODY,
+    ):
+        from app.leads.cdp_session import find_linkedin_social_live_session
+
+        browser_profile_path, browser_channel = _resolve_social_request_profile_and_channel(
+            request
+        )
+        existing = find_linkedin_social_live_session(
+            live_browser_registry,
+            browser_profile_path,
+        )
+        if existing is not None:
+            browser_profile_path = existing.browser_profile_path
+        return await run_in_threadpool(
+            close_profile_windows,
+            browser_channel=browser_channel,
+            browser_profile_path=browser_profile_path,
+            live_browser_registry=live_browser_registry,
+            process_lister=process_lister,
+            process_killer=process_killer,
         )
 
     return app

@@ -1319,6 +1319,7 @@ def test_serve_prefect_flows_registers_all_seven_and_translates_docker_hosts(mon
         "poll-batch-enrichment-runs-flow/poll-batch-enrichment-runs",
         "linkedin-jobs-crawl-flow/linkedin-jobs-crawl",
         "linkedin-hiring-posts-triage-flow/linkedin-posts-triage",
+        "linkedin-social-capture-flow/linkedin-social-capture",
     }
 
     pool_deployments = serve_prefect_flows.build_deployments(work_pools=True)
@@ -1327,6 +1328,7 @@ def test_serve_prefect_flows_registers_all_seven_and_translates_docker_hosts(mon
     }
     assert pools_by_name["crawl-dispatch-flow/crawl-dispatch"] == "crawler"
     assert pools_by_name["linkedin-jobs-crawl-flow/linkedin-jobs-crawl"] == "crawler"
+    assert pools_by_name["linkedin-social-capture-flow/linkedin-social-capture"] == "crawler"
     assert pools_by_name["job-enrichment-run-flow/job-enrichment"] == "default"
     assert pools_by_name["poll-batch-enrichment-runs-flow/poll-batch-enrichment-runs"] == "default"
 

@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ExternalLink,
+  Link2,
   Loader2,
   MapPin,
   Plus,
@@ -50,6 +51,7 @@ import {
 } from './useAiLeads';
 import {
   extractApiError,
+  formatSourceSiteLabel,
   type EmployerSearchMatch,
   type LeadDiscoveryProviderName,
   type LeadPromoteRequest,
@@ -58,6 +60,7 @@ import {
   type ManualSocialPostIngestResponse,
   type SocialHiringLead,
 } from './types';
+import { SocialCapturePanel } from './SocialCapturePanel';
 
 function formatConfidencePercent(confidence: number): string {
   const clamped = Math.max(0, Math.min(1, Number(confidence) || 0));
@@ -535,6 +538,7 @@ const STATUS_OPTIONS: ReadonlyArray<{ value: LeadStatus; label: string }> = [
 const LEADS_PAGE_SIZE = 20;
 
 const PROVIDER_LABELS: Record<string, string> = {
+  linkedin_cdp: 'Local LinkedIn CDP',
   serper: 'Serper',
   brave: 'Brave',
   apify: 'Apify',
@@ -872,6 +876,9 @@ export function LeadInboxTab() {
 
   return (
     <div className="flex flex-col gap-4">
+      {/* Controlled Local CDP Browser, Watchlist & Capture Telemetry */}
+      <SocialCapturePanel />
+
       {/* Header Bar: Status Filter + Opt-In Auto-Promote + LinkedIn Post Collection */}
       <div className="flex flex-col gap-3 rounded-xl border border-border-subtle bg-surface-1 p-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -942,23 +949,25 @@ export function LeadInboxTab() {
               placeholder="Optional LinkedIn post discovery query (leave blank to triage pending posts)..."
               className="flex-1"
             />
-            <div className="flex flex-wrap items-center gap-2">
-              <NativeSelect
-                id="leads-triage-provider"
-                aria-label="Discovery Provider"
-                value={triageProvider}
-                onChange={(event) =>
-                  setTriageProvider(
-                    event.target.value as 'auto' | LeadDiscoveryProviderName,
-                  )
-                }
-                className="w-36"
-              >
-                <option value="auto">Auto Provider</option>
-                <option value="serper">Serper</option>
-                <option value="brave">Brave</option>
-                <option value="apify">Apify</option>
-              </NativeSelect>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <div className="w-44 shrink-0">
+                <NativeSelect
+                  id="leads-triage-provider"
+                  aria-label="Discovery Provider"
+                  value={triageProvider}
+                  onChange={(event) =>
+                    setTriageProvider(
+                      event.target.value as 'auto' | LeadDiscoveryProviderName,
+                    )
+                  }
+                >
+                  <option value="auto">Auto Provider</option>
+                  <option value="linkedin_cdp">Local LinkedIn CDP</option>
+                  <option value="serper">Serper</option>
+                  <option value="brave">Brave</option>
+                  <option value="apify">Apify</option>
+                </NativeSelect>
+              </div>
 
               <Button
                 type="button"
@@ -1242,6 +1251,54 @@ export function LeadInboxTab() {
                     )}
                   </div>
                 )}
+
+                {/* Outbound Official Job Board Cross-Reference */}
+                {Array.isArray(lead.outbound_job_matches) &&
+                  lead.outbound_job_matches.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border-subtle bg-surface-0/50 px-3 py-2 text-xs">
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+                        <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                        Linked Official Posting:
+                      </span>
+                      {lead.outbound_job_matches.map((match) => {
+                        const sourceLabel = formatSourceSiteLabel(
+                          match.source_site,
+                        );
+                        return match.existing_job_id ? (
+                          <a
+                            key={`${match.source_site}:${match.source_job_id}`}
+                            href={`#/jobs?job_id=${encodeURIComponent(match.existing_job_id)}`}
+                            className="inline-flex items-center gap-1.5 rounded-md border border-status-warning/40 bg-status-warning/10 px-2 py-0.5 text-[11px] font-medium text-ink-primary hover:underline"
+                          >
+                            <span>
+                              Already in Jobs · {sourceLabel} #
+                              {match.source_job_id}
+                            </span>
+                            <ExternalLink
+                              className="h-3 w-3"
+                              aria-hidden="true"
+                            />
+                          </a>
+                        ) : (
+                          <a
+                            key={`${match.source_site}:${match.source_job_id}`}
+                            href={match.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-md border border-border-subtle bg-surface-1 px-2 py-0.5 text-[11px] font-medium text-brand hover:underline"
+                          >
+                            <span>
+                              {sourceLabel} #{match.source_job_id}
+                            </span>
+                            <ExternalLink
+                              className="h-3 w-3"
+                              aria-hidden="true"
+                            />
+                          </a>
+                        );
+                      })}
+                    </div>
+                  )}
               </article>
             );
           })}
