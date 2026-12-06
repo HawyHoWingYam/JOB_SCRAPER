@@ -64,6 +64,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 function getRouteFilterSignature(search: JobsRouteSearch): string {
   return JSON.stringify({
     q: search.q ?? '',
+    retrieval_mode: search.retrieval_mode ?? 'hybrid',
     source_site: search.source_site ?? '',
     country: search.country ?? '',
     skill_ids: search.skill_ids ?? '',
@@ -72,6 +73,7 @@ function getRouteFilterSignature(search: JobsRouteSearch): string {
     industry: search.industry ?? '',
     sub_industry: search.sub_industry ?? '',
     direct_only: Boolean(search.direct_only),
+    fold_duplicates: search.fold_duplicates !== false,
     currency: search.currency ?? '',
     min_salary: search.min_salary ?? null,
     max_salary: search.max_salary ?? null,
@@ -140,17 +142,26 @@ export function JobsWorkspace() {
     (
       nextFilters: JobsFilterState,
       extras?: { drawer?: 'add' | 'edit'; intake?: string; job_id?: string },
+      { replace = true }: { replace?: boolean } = {},
     ) => {
       const nextRouteSearch = routeSearchFromFilters(nextFilters, extras);
-      lastRouteSignatureRef.current = getRouteFilterSignature(nextRouteSearch);
+      const nextSignature = getRouteFilterSignature(nextRouteSearch);
+      const extrasChanged =
+        (extras?.drawer ?? undefined) !== routeSearch.drawer ||
+        (extras?.intake ?? undefined) !== routeSearch.intake ||
+        (extras?.job_id ?? undefined) !== routeSearch.job_id;
+      if (nextSignature === lastRouteSignatureRef.current && !extrasChanged) {
+        return;
+      }
+      lastRouteSignatureRef.current = nextSignature;
       void navigate({
         to: '/jobs',
         search: nextRouteSearch,
-        replace: true,
+        replace,
         resetScroll: false,
       });
     },
-    [navigate],
+    [navigate, routeSearch.drawer, routeSearch.intake, routeSearch.job_id],
   );
 
   const commitFilters = React.useCallback(
@@ -161,10 +172,14 @@ export function JobsWorkspace() {
       if (hasActiveFilters(nextFilters)) {
         setRecentSearches(recordRecentSearch(nextFilters));
       }
-      syncRouteSearch(nextFilters, {
-        drawer: routeSearch.drawer,
-        intake: routeSearch.intake,
-      });
+      syncRouteSearch(
+        nextFilters,
+        {
+          drawer: routeSearch.drawer,
+          intake: routeSearch.intake,
+        },
+        { replace: false },
+      );
     },
     [routeSearch.drawer, routeSearch.intake, syncRouteSearch],
   );
@@ -234,10 +249,7 @@ export function JobsWorkspace() {
   React.useEffect(() => {
     if (incomingSignature === lastRouteSignatureRef.current) return;
     lastRouteSignatureRef.current = incomingSignature;
-    const synced: JobsFilterState = {
-      ...filtersFromRouteSearch(routeSearch),
-      retrievalMode: draftFiltersRef.current.retrievalMode,
-    };
+    const synced = filtersFromRouteSearch(routeSearch);
     draftFiltersRef.current = synced;
     setDraftFilters(synced);
     setAppliedFilters(synced);

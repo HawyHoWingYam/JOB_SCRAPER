@@ -6,7 +6,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { apiPath } from '@/api/base';
-import { apiFetchJson } from '@/api/client';
+import { HEAVY_API_TIMEOUT_MS, apiFetchJson } from '@/api/client';
 import {
   DEFAULT_INDUSTRY_CATALOG,
   normalizeIndustryCatalog,
@@ -132,7 +132,7 @@ async function fetchCurrentEnrichmentRun(
   try {
     const payload = (await apiFetchJson(
       apiPath('/companies/enrichment-runs/current'),
-      { signal },
+      { signal, timeoutMs: HEAVY_API_TIMEOUT_MS },
     )) as CompanyEnrichmentRun | null;
     if (!payload || typeof payload !== 'object' || !payload.id) {
       return null;
@@ -219,6 +219,7 @@ export function useStartCompanyEnrichmentMutation() {
     ): Promise<CompanyEnrichmentStartResult> => {
       return (await apiFetchJson(apiPath('/companies/enrichment-runs'), {
         method: 'POST',
+        timeoutMs: HEAVY_API_TIMEOUT_MS,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           mode: 'generate_missing',
@@ -254,6 +255,7 @@ export function useRetryFailedCompanyEnrichmentMutation() {
         ),
         {
           method: 'POST',
+          timeoutMs: HEAVY_API_TIMEOUT_MS,
         },
       )) as CompanyEnrichmentRun;
     },

@@ -17,6 +17,8 @@ export default defineConfig({
       '/api': {
         target: process.env.VITE_PROXY_TARGET || process.env.VITE_API_URL || 'http://127.0.0.1:8000',
         changeOrigin: true,
+        timeout: 300_000,
+        proxyTimeout: 300_000,
       },
     },
   },

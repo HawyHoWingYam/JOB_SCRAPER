@@ -35,6 +35,7 @@ export function useUpdateAiSettingsMutation() {
     mutationFn: async (payload) => {
       return (await apiFetchJson(apiPath('/settings/ai'), {
         method: 'PUT',
+        timeoutMs: 300_000,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       })) as AiSettingsResponse;
@@ -57,7 +58,7 @@ export function useTestAiProfileMutation() {
     mutationFn: async (payload) => {
       return (await apiFetchJson(apiPath('/settings/ai/test'), {
         method: 'POST',
-        timeoutMs: 45_000,
+        timeoutMs: 300_000,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       })) as AiSettingsTestResponse;

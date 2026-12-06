@@ -345,6 +345,43 @@ async def test_efinancialcareers_connector_listing_detail_and_waf() -> None:
             await connector.fetch_listing_page(blocked_client, {"native_id": "all_hk"}, page=1)
 
 
+def test_efinancialcareers_detail_parser_rejects_maintenance_banner_headings() -> None:
+    maintenance_html = """<!doctype html><html><body>
+      <header><h1>Scheduled Maintenance</h1></header>
+      <p>We are upgrading our platform.</p>
+    </body></html>"""
+    parsed = parse_efinancialcareers_detail_html(
+        maintenance_html,
+        source_url="https://www.efinancialcareers.hk/jobs-Hong_Kong-VP_IT.id24976308",
+        fallback_card={
+            "source_job_id": "24976308",
+            "title": "Vice President, IT Infrastructure",
+            "description": "<p>Manage Linux & Storage.</p>",
+        },
+    )
+    assert parsed.title == "Vice President, IT Infrastructure"
+    assert "Manage Linux & Storage." in (parsed.description or "")
+
+    scoped_html = """<!doctype html><html><body>
+      <div class="site-banner"><h1>Under Maintenance</h1></div>
+      <main><h1 data-testid="job-title">Market Data Engineer | Hong Kong, HK | In-Office</h1></main>
+    </body></html>"""
+    scoped = parse_efinancialcareers_detail_html(
+        scoped_html,
+        source_url="https://www.efinancialcareers.hk/jobs-Hong_Kong-Market_Data.id25007303",
+        fallback_card={"source_job_id": "25007303", "title": ""},
+    )
+    assert scoped.title == "Market Data Engineer"
+
+    denied_html = """<!doctype html><html><body><h1>Access Denied</h1></body></html>"""
+    denied = parse_efinancialcareers_detail_html(
+        denied_html,
+        source_url="https://www.efinancialcareers.hk/jobs-Hong_Kong-Quant.id25029341",
+        fallback_card={"source_job_id": "25029341", "title": "Electronic Trading Senior Software Engineer"},
+    )
+    assert denied.title == "Electronic Trading Senior Software Engineer"
+
+
 # ---------------------------------------------------------------------------
 # 4. cpjobs HK
 # ---------------------------------------------------------------------------
@@ -923,7 +960,7 @@ async def test_jump_mingpao_browser_connector_and_cloudflare_block() -> None:
         <span class="employment-type">Full-time</span>
         <time class="post-date">2026-12-04</time>
       </div>
-      <a rel="next" href="/job/search/Jobs?keyword=Social+Worker&page=2">Next</a>
+      <a rel="next" href="/job/search/Jobs/2?Keyword=Social+Worker">Next</a>
     </body></html>"""
 
     detail_html = """<!doctype html><html><body>
@@ -995,9 +1032,9 @@ async def test_jump_mingpao_browser_connector_and_cloudflare_block() -> None:
 
     fake_browser = _FakeBrowserRunner(
         {
-            "/job/search/Jobs": BrowserFetchResult(
+            "/job/search/Jobs/2": BrowserFetchResult(
                 html=listing_html,
-                final_url="https://jump.mingpao.com/job/search/Jobs?keyword=Social+Worker&page=2",
+                final_url="https://jump.mingpao.com/job/search/Jobs/2?Keyword=Social+Worker",
                 status_code=200,
             ),
             "/job/detail/Jobs/987654": BrowserFetchResult(
@@ -1016,8 +1053,8 @@ async def test_jump_mingpao_browser_connector_and_cloudflare_block() -> None:
             page=2,
             browser_runner=fake_browser,
         )
-        assert "keyword=Social+Worker" in fake_browser.requested_urls[0]
-        assert "page=2" in fake_browser.requested_urls[0]
+        assert "/job/search/Jobs/2" in fake_browser.requested_urls[0]
+        assert "Keyword=Social+Worker" in fake_browser.requested_urls[0]
         detail = await connector.fetch_job_detail(
             client,
             page.cards[0].to_listing_payload(),

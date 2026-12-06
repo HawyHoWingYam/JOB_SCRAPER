@@ -304,7 +304,7 @@ class RetrievalService:
         from app.search.deterministic_order import apply_deterministic_lexical_order
         from app.services.job_search_facets import JobSearchFacets
 
-        candidate_scope = build_semantic_candidate_scope(request.scope)
+        candidate_scope = request.scope
         candidate_query = apply_deterministic_lexical_order(
             prepare_browser_page_query(build_lexical_query(self.db, candidate_scope))
         )
@@ -318,7 +318,9 @@ class RetrievalService:
             applied_scope=request.scope,
             layer_summaries=layer_summaries,
             facets=(
-                JobSearchFacets(self.db).build(candidate_scope)
+                JobSearchFacets(self.db).build(
+                    build_semantic_candidate_scope(request.scope)
+                )
                 if include_facets
                 else None
             ),
@@ -382,7 +384,7 @@ class RetrievalService:
 
         from app.search.deterministic_order import apply_deterministic_lexical_order
 
-        candidate_scope = build_semantic_candidate_scope(request.scope)
+        candidate_scope = request.scope
         candidate_query = apply_deterministic_lexical_order(
             prepare_csv_export_query(build_lexical_query(self.db, candidate_scope))
         )

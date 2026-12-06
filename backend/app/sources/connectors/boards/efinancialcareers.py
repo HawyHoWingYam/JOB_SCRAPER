@@ -54,6 +54,57 @@ _EFC_TITLE_SUFFIX_RE = re.compile(
     re.IGNORECASE,
 )
 
+_EFC_MAINTENANCE_OR_BANNER_RE = re.compile(
+    r"\b(?:"
+    r"scheduled\s+maintenance"
+    r"|under\s+maintenance"
+    r"|site\s+maintenance"
+    r"|access\s+denied"
+    r"|just\s+a\s+moment"
+    r"|attention\s+required"
+    r"|service\s+unavailable"
+    r"|temporarily\s+unavailable"
+    r"|403\s+forbidden"
+    r"|404\s+not\s+found"
+    r"|page\s+not\s+found"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_EFC_JOB_TITLE_SELECTORS: tuple[str, ...] = (
+    "[data-testid='job-title']",
+    "[data-cy='job-title']",
+    "h1[data-testid*='title']",
+    "h1[class*='job']",
+    "main h1",
+    "article h1",
+    ".job-header h1",
+    ".job-details h1",
+    "h1",
+)
+
+
+def is_efc_maintenance_or_banner_title(title: str | None) -> bool:
+    """Return True if title is empty or a site-wide maintenance/WAF/error heading."""
+    cleaned = clean_text(title)
+    if not cleaned:
+        return False
+    if cleaned.casefold() in {"error", "maintenance"}:
+        return True
+    return bool(_EFC_MAINTENANCE_OR_BANNER_RE.search(cleaned))
+
+
+def _extract_efc_html_job_title(soup: BeautifulSoup, fallback_title: str) -> str:
+    """Prefer job-scoped heading selectors and reject site-wide maintenance/banner headings."""
+    for selector in _EFC_JOB_TITLE_SELECTORS:
+        for node in soup.select(selector):
+            candidate = clean_text(
+                _EFC_TITLE_SUFFIX_RE.sub("", node.get_text(" ", strip=True))
+            )
+            if candidate and not is_efc_maintenance_or_banner_title(candidate):
+                return candidate
+    return fallback_title
+
 
 def _format_efc_salary(item: Mapping[str, Any]) -> str | None:
     direct = clean_text(item.get("salary"))
@@ -231,9 +282,14 @@ def parse_efinancialcareers_detail_html(
             fallback_title=fallback_title,
         )
         # Prefer clean title without trailing "| Hong Kong, HK | In-Office" suffix.
-        resolved_title = fallback_title or clean_text(
+        cleaned_jsonld_title = clean_text(
             _EFC_TITLE_SUFFIX_RE.sub("", detail.title)
-        ) or detail.title
+        )
+        if is_efc_maintenance_or_banner_title(cleaned_jsonld_title):
+            cleaned_jsonld_title = ""
+        resolved_title = fallback_title or cleaned_jsonld_title or (
+            "" if is_efc_maintenance_or_banner_title(detail.title) else detail.title
+        )
         return JobDetailData(
             source_job_id=fallback_id or detail.source_job_id,
             source_url=detail.source_url or source_url,
@@ -254,8 +310,7 @@ def parse_efinancialcareers_detail_html(
         )
 
     soup = BeautifulSoup(raw_html or "", "html.parser")
-    h1 = soup.find("h1")
-    title = clean_text(h1.get_text(" ", strip=True)) if h1 else fallback_title
+    title = _extract_efc_html_job_title(soup, fallback_title)
     description = extract_main_description(
         soup,
         selectors=(

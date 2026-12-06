@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
@@ -376,6 +377,19 @@ async def test_jobsdb_detail_always_uses_mode_aware_browser_transport(
         jobsdb_crawl,
         "JobsDBBrowserDetailScraper",
         FakeBrowserDetailScraper,
+    )
+
+    @asynccontextmanager
+    async def _noop_slot(*_args, **_kwargs):
+        yield
+
+    monkeypatch.setattr(
+        jobsdb_crawl,
+        "get_browser_worker_budget_coordinator",
+        lambda: SimpleNamespace(
+            acquire_slot=_noop_slot,
+            release_all_for_crawl_job_sync=lambda *_a, **_k: 0,
+        ),
     )
     args = SimpleNamespace(
         crawl_job_id="jobsdb-detail-route",

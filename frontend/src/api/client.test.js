@@ -522,4 +522,23 @@ describe('api client', () => {
     expect(logErrorSpy).not.toHaveBeenCalled();
   });
 
+  it('uses a 15000ms default timeout when timeoutMs is omitted', async () => {
+    vi.useFakeTimers();
+    try {
+      globalThis.fetch = vi.fn((_url, init) => new Promise((_resolve, reject) => {
+        init.signal.addEventListener('abort', () => {
+          reject(new DOMException('signal is aborted without reason', 'AbortError'));
+        });
+      }));
+      const result = apiFetchJson('/api/stats/overview').catch((error) => error);
+      await vi.advanceTimersByTimeAsync(15_000);
+      expect(await result).toMatchObject({
+        code: 'REQUEST_TIMEOUT',
+        message: 'Request timed out after 15000 ms',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
 });

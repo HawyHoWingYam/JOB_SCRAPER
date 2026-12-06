@@ -168,12 +168,24 @@ export function filtersFromRouteSearch(search: JobsRouteSearch): JobsFilterState
     !rawSubIndustry && rawIndustry
       ? findIndustryByCode(DEFAULT_INDUSTRY_CATALOG, rawIndustry)
       : null;
+  const rawRetrievalMode = search.retrieval_mode?.trim().toLowerCase();
+  const retrievalMode: RetrievalMode =
+    rawRetrievalMode === 'lexical' ||
+    rawRetrievalMode === 'semantic' ||
+    rawRetrievalMode === 'hybrid'
+      ? rawRetrievalMode
+      : 'hybrid';
 
   return {
     ...DEFAULT_JOBS_FILTERS,
     q: search.q?.trim() ?? '',
+    retrievalMode,
     country: normalizeCountry(search.country),
     directOnly: Boolean(search.direct_only),
+    foldDuplicates:
+      search.fold_duplicates !== undefined
+        ? Boolean(search.fold_duplicates)
+        : true,
     industryL1: resolved ? resolved.l1Code : rawIndustry,
     industryL2: resolved?.l2Code ?? rawSubIndustry,
     sources: sources.map((item) => item.toLowerCase() as SourceSiteKey),
@@ -199,8 +211,12 @@ export function routeSearchFromFilters(
 ): JobsRouteSearch {
   const next: JobsRouteSearch = {};
   if (filters.q.trim()) next.q = filters.q.trim();
+  if (filters.retrievalMode !== 'hybrid') {
+    next.retrieval_mode = filters.retrievalMode;
+  }
   if (filters.country !== 'ALL') next.country = filters.country;
   if (filters.directOnly) next.direct_only = true;
+  if (!filters.foldDuplicates) next.fold_duplicates = false;
   if (filters.industryL1) next.industry = filters.industryL1;
   if (filters.industryL2) next.sub_industry = filters.industryL2;
   if (filters.sources.length > 0) next.source_site = filters.sources.join(',');
@@ -952,10 +968,12 @@ export function recordRecentSearch(filters: JobsFilterState): RecentSearchEntry[
   if (!hasActiveFilters(filters)) return readRecentSearches();
   const label = summarizeFilterState(filters);
   const current = readRecentSearches();
-  const signature = JSON.stringify(filters);
-  const deduped = current.filter(
-    (entry) => JSON.stringify(entry.filters) !== signature,
-  );
+  const { retrievalMode: _ignoredMode, ...comparableFilters } = filters;
+  const signature = JSON.stringify(comparableFilters);
+  const deduped = current.filter((entry) => {
+    const { retrievalMode: _entryMode, ...entryComparable } = entry.filters;
+    return JSON.stringify(entryComparable) !== signature;
+  });
   const next: RecentSearchEntry[] = [
     {
       id: `recent-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`,

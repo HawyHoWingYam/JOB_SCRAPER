@@ -78,8 +78,8 @@ from app.schemas.job_search import (
     JobSearchRequestSchema,
     JobSearchScopeSchema,
 )
-from app.search.csv_export import JOB_SEARCH_EXPORT_MAX_ROWS
 from app.search.meilisearch_service import (
+    MEILISEARCH_MAX_TOTAL_HITS,
     MeilisearchSyncService,
     build_gemini_rest_embedder_config,
     build_index_settings,
@@ -403,7 +403,8 @@ def test_company_id_expansion_source_sites_single_sided_salary_and_cross_layer_c
 def test_meilisearch_embedder_settings_and_gemini_header_security():
     none_cfg = build_index_settings(embedding_backend="none")
     assert none_cfg["embedders"] is None
-    assert none_cfg["pagination"]["maxTotalHits"] == JOB_SEARCH_EXPORT_MAX_ROWS + 1
+    assert MEILISEARCH_MAX_TOTAL_HITS == 200_000
+    assert none_cfg["pagination"]["maxTotalHits"] == MEILISEARCH_MAX_TOTAL_HITS
 
     rest_cfg = build_gemini_rest_embedder_config("AIzaSecretKey999")
     assert "?key=" not in rest_cfg["url"]
@@ -1361,3 +1362,169 @@ def test_docker_and_env_example_contracts():
     # .env.example cleaned up
     assert "REDIS_URL" not in env_example
     assert "http://localhost:5174,http://127.0.0.1:5174" in env_example
+
+
+def test_source_classification_raw_codes_resolve_from_registry_and_efc_repair_is_idempotent():
+    from app.api.jobs_routes.search import get_filter_options
+    from app.models.crawl_job_listing import CrawlJobListing
+    from app.models.source_classification import SourceClassification
+    from scripts.repair_efc_titles_and_reindex import repair_corrupted_efc_titles
+
+    db, engine = _make_sqlite_db()
+    try:
+        Base.metadata.create_all(
+            engine,
+            tables=[CrawlJobListing.__table__, SourceClassification.__table__],
+        )
+        company = Company(
+            company_id="efc-co",
+            source_site="efinancialcareers",
+            source_company_id="efc-co",
+            name="EFC Bank",
+        )
+        db.add(company)
+        db.flush()
+
+        corrupted_job = Job(
+            job_id="efinancialcareers:24976308",
+            source_site="efinancialcareers",
+            source_job_id="24976308",
+            company_id=company.id,
+            title="Scheduled Maintenance",
+            raw_data={"title": "Scheduled Maintenance"},
+        )
+        raw_cls_job = Job(
+            job_id="recruit_hk:999",
+            source_site="recruit_hk",
+            source_job_id="999",
+            company_id=company.id,
+            title="IT Manager",
+        )
+        db.add_all([corrupted_job, raw_cls_job])
+        db.flush()
+
+        db.add(
+            CrawlJobListing(
+                crawl_job_id=uuid.uuid4(),
+                source_site="efinancialcareers",
+                source_job_id="24976308",
+                source_url="https://www.efinancialcareers.hk/jobs-1",
+                listing_payload={"title": "Scheduled Maintenance"},
+                created_at=datetime(2026, 12, 5, 1, 0),
+            )
+        )
+        db.add(
+            CrawlJobListing(
+                crawl_job_id=uuid.uuid4(),
+                source_site="efinancialcareers",
+                source_job_id="24976308",
+                source_url="https://www.efinancialcareers.hk/jobs-1",
+                listing_payload={"title": "VP, IT Infrastructure"},
+                created_at=datetime(2026, 12, 6, 1, 0),
+            )
+        )
+
+        db.add_all(
+            [
+                SourceClassification(
+                    source_site="recruit_hk",
+                    classification_id="recruit_hk:26000",
+                    native_id="26000",
+                    label="Information Technology (IT)",
+                    depth=0,
+                    is_top_level=True,
+                    is_active=True,
+                    query_metadata={},
+                ),
+                SourceClassification(
+                    source_site="jobmarket_hk",
+                    classification_id="jobmarket_hk:11",
+                    native_id="11",
+                    label="Information Technology",
+                    depth=0,
+                    is_top_level=True,
+                    is_active=True,
+                    query_metadata={},
+                ),
+            ]
+        )
+
+        path_1 = JobSourceClassificationPath(
+            job_id=raw_cls_job.id,
+            source_site="recruit_hk",
+            source_order=0,
+            path_fingerprint="b" * 64,
+            is_primary=True,
+            primary_basis="source_declared",
+            provenance={},
+        )
+        path_2 = JobSourceClassificationPath(
+            job_id=corrupted_job.id,
+            source_site="jobmarket_hk",
+            source_order=0,
+            path_fingerprint="c" * 64,
+            is_primary=True,
+            primary_basis="source_declared",
+            provenance={},
+        )
+        db.add_all([path_1, path_2])
+        db.flush()
+        db.add_all(
+            [
+                JobSourceClassificationPathNode(
+                    path_id=path_1.id,
+                    source_site="recruit_hk",
+                    source_position=0,
+                    native_depth=0,
+                    source_classification_id="recruit_hk:26000",
+                    native_id="26000",
+                    label="26000",
+                ),
+                JobSourceClassificationPathNode(
+                    path_id=path_2.id,
+                    source_site="jobmarket_hk",
+                    source_position=0,
+                    native_depth=0,
+                    source_classification_id="jobmarket_hk:11",
+                    native_id="11",
+                    label="11",
+                ),
+            ]
+        )
+        db.commit()
+
+        # 1. Verify raw numeric codes resolve cleanly in SQL facets, Meilisearch facets, and /filters
+        sql_facets = JobSearchFacets(db).build(_scope_from_filters({}))
+        sql_labels = {opt.id: opt.label for opt in sql_facets.source_classifications}
+        assert sql_labels["recruit_hk:26000"] == "Information Technology (IT)"
+        assert sql_labels["jobmarket_hk:11"] == "Information Technology"
+
+        ms_facets = MeilisearchSyncService(embedding_backend="none")._assemble_facet_schema(
+            db, {"source_classifications": {"recruit_hk:26000": 1}}
+        )
+        ms_labels = {opt.id: opt.label for opt in ms_facets.source_classifications}
+        assert ms_labels["recruit_hk:26000"] == "Information Technology (IT)"
+        assert ms_labels["jobmarket_hk:11"] == "Information Technology"
+
+        filter_opts = get_filter_options(db=db)
+        filter_labels = {opt.id: opt.label for opt in filter_opts.source_classifications}
+        assert filter_labels["recruit_hk:26000"] == "Information Technology (IT)"
+        assert filter_labels["jobmarket_hk:11"] == "Information Technology"
+
+        # 2. Verify EFC repair dry_run, apply, and idempotency
+        dry_summary = repair_corrupted_efc_titles(db, dry_run=True)
+        assert dry_summary == {"scanned": 1, "repaired": 1, "unrecoverable": 0}
+        db.refresh(corrupted_job)
+        assert corrupted_job.title == "Scheduled Maintenance"
+
+        apply_summary = repair_corrupted_efc_titles(db, dry_run=False)
+        assert apply_summary == {"scanned": 1, "repaired": 1, "unrecoverable": 0}
+        db.refresh(corrupted_job)
+        assert corrupted_job.title == "VP, IT Infrastructure"
+        assert corrupted_job.raw_data["title"] == "VP, IT Infrastructure"
+
+        second_summary = repair_corrupted_efc_titles(db, dry_run=False)
+        assert second_summary == {"scanned": 0, "repaired": 0, "unrecoverable": 0}
+    finally:
+        db.close()
+        engine.dispose()

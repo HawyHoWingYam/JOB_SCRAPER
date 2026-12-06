@@ -123,6 +123,8 @@ export function AutomationSheet({
     React.useState<AutomationReview | null>(null);
   const [preparedPlan, setPreparedPlan] =
     React.useState<DispatchPlanPreparation | null>(null);
+  const userEditedRef = React.useRef(false);
+  const lastSyncedCatalogKeyRef = React.useRef<string | null>(null);
 
   const activeClassifications = React.useMemo(
     () =>
@@ -132,18 +134,39 @@ export function AutomationSheet({
     [classificationsQuery.data],
   );
 
-  // Reset form state whenever the sheet target opens or changes
+  // Reset form state whenever the sheet closes, opens, or changes target
   React.useEffect(() => {
-    if (!target) return;
-    const meta = getSourceMetadata(target.sourceSite, sourceCatalog);
-    setValidationError(null);
-    setReviewResult(null);
-    setPreparedPlan(null);
     reviewMutation.reset();
     createMutation.reset();
     updateMutation.reset();
     preparePlanMutation.reset();
     dispatchPlanMutation.reset();
+    setValidationError(null);
+    setReviewResult(null);
+    setPreparedPlan(null);
+    userEditedRef.current = false;
+
+    if (!target) {
+      lastSyncedCatalogKeyRef.current = null;
+      setName('');
+      setDescription('');
+      setPhase('listing');
+      setScopeMode('all');
+      setSelectedClassificationIds([]);
+      setCrawlMode('headless');
+      setPageDepth('3');
+      setRunPageCap('500');
+      setBacklogKind('source_backlog');
+      setLimitKind('stop_after');
+      setDetailRunCap('100');
+      setCronExpression('0 4 * * *');
+      setTimezone('Asia/Hong_Kong');
+      setInitialState('paused');
+      return;
+    }
+
+    const meta = getSourceMetadata(target.sourceSite, sourceCatalog);
+    lastSyncedCatalogKeyRef.current = `${target.kind}:${target.sourceSite}:${sourceCatalog.isLive}`;
 
     if (target.kind === 'edit') {
       const row = target.initialRow;
@@ -189,6 +212,29 @@ export function AutomationSheet({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target]);
+
+  // Re-sync source-metadata defaults if live sourceCatalog loads while sheet is open
+  React.useEffect(() => {
+    if (!target || target.kind === 'edit' || !sourceCatalog.isLive) {
+      return;
+    }
+    const syncKey = `${target.kind}:${target.sourceSite}:true`;
+    if (
+      lastSyncedCatalogKeyRef.current === syncKey ||
+      userEditedRef.current
+    ) {
+      return;
+    }
+    lastSyncedCatalogKeyRef.current = syncKey;
+    const meta = getSourceMetadata(target.sourceSite, sourceCatalog);
+    setScopeMode(meta.requiresSingleClassification ? 'selected' : 'all');
+    setCrawlMode(meta.defaultCrawlMode);
+    setPageDepth(String(meta.defaultPageDepth));
+    setRunPageCap(String(meta.defaultRunPageCap));
+    setBacklogKind(
+      meta.requiresSingleClassification ? 'crawl_scope' : 'source_backlog',
+    );
+  }, [target, sourceCatalog]);
 
   // Hydrate edit fields once full automation detail loads
   React.useEffect(() => {
@@ -256,6 +302,7 @@ export function AutomationSheet({
   ]);
 
   const invalidatePreview = () => {
+    userEditedRef.current = true;
     setValidationError(null);
     if (reviewResult) setReviewResult(null);
     if (preparedPlan) setPreparedPlan(null);
@@ -686,6 +733,7 @@ export function AutomationSheet({
                         variant={scopeMode === 'all' ? 'primary' : 'secondary'}
                         onClick={() => {
                           setScopeMode('all');
+                          setSelectedClassificationIds([]);
                           invalidatePreview();
                         }}
                       >

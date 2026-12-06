@@ -26,6 +26,7 @@ from app.models.linkedin_coverage import LinkedInKeywordEntry
 from app.repositories.company_repository import CompanyRepository
 from app.repositories.crawl_job_listing_repository import CrawlJobListingRepository
 from app.repositories.crawl_job_repository import CrawlJobRepository
+from app.repositories.job_repository import JobRepository
 from app.scraper.isolated_worker_pool import (
     IsolatedWorkerPoolCoordinator,
     clamp_worker_count,
@@ -562,6 +563,33 @@ def _stage_listing_best_effort(
         db.rollback()
         logger.debug("Skipping LinkedIn listing staging for %s: %s", card.get("source_job_id"), exc)
         return None
+    finally:
+        db.close()
+
+
+def _load_existing_linkedin_source_job_ids(
+    session_factory: Any,
+    source_job_ids: Sequence[str],
+) -> set[str]:
+    """Return source_job_ids already published in the jobs table for LinkedIn."""
+    normalized_ids = [
+        str(item or "").strip() for item in source_job_ids if str(item or "").strip()
+    ]
+    if not normalized_ids:
+        return set()
+    db = session_factory()
+    try:
+        if not _table_exists(db, "jobs"):
+            return set()
+        existing = JobRepository().list_existing_jobs_by_source_ids(
+            db,
+            source_site="linkedin",
+            source_job_ids=normalized_ids,
+            raise_on_error=False,
+        )
+        return set(existing.keys())
+    except Exception:  # noqa: BLE001
+        return set()
     finally:
         db.close()
 
@@ -1252,6 +1280,7 @@ async def linkedin_jobs_crawl_flow(
     emit_manual_action_on_block: bool | None = None,
     cdp_fetcher: Callable[..., Any] | None = None,
     detail_runtime_plan: Any | None = None,
+    skip_existing: bool = True,
 ) -> dict[str, Any]:
     """Run cookieless LinkedIn Jobs collection for HK/SG f_F targets with HITL & polite pacing."""
 
@@ -1363,6 +1392,9 @@ async def linkedin_jobs_crawl_flow(
     raw_resume_offset = resume_state.get("start_offset")
     resume_start_offset = (
         int(raw_resume_offset) if raw_resume_offset is not None else None
+    )
+    resume_source_job_id = (
+        str(resume_state.get("source_job_id") or "").strip() or None
     )
 
     ingested_job_ids: list[str] = []
@@ -1574,6 +1606,28 @@ async def linkedin_jobs_crawl_flow(
             target_new_ids += len(decision.new_ids)
             target_dup_ids += len(decision.duplicate_ids)
             new_id_set = set(decision.new_ids)
+            existing_published_ids: set[str] = (
+                _load_existing_linkedin_source_job_ids(
+                    resolved_factory,
+                    list(new_id_set),
+                )
+                if skip_existing and fetch_details and new_id_set
+                else set()
+            )
+            page_resume_skip_until_id: str | None = None
+            if (
+                resume_source_job_id is not None
+                and target_idx == resume_target_index
+                and resume_start_offset is not None
+                and offset == resume_start_offset
+                and any(
+                    str(card.get("source_job_id") or "").strip()
+                    == resume_source_job_id
+                    for card in cards
+                )
+            ):
+                page_resume_skip_until_id = resume_source_job_id
+            reached_resume_card = page_resume_skip_until_id is None
             _record_linkedin_progress_best_effort(
                 resolved_factory,
                 crawl_job_uuid=crawl_job_uuid,
@@ -1593,7 +1647,16 @@ async def linkedin_jobs_crawl_flow(
                     target_aborted = True
                     break
                 source_job_id = card["source_job_id"]
+                if not reached_resume_card:
+                    if source_job_id == page_resume_skip_until_id:
+                        reached_resume_card = True
+                    else:
+                        jobs_skipped += 1
+                        continue
                 if source_job_id not in new_id_set:
+                    continue
+                if skip_existing and fetch_details and source_job_id in existing_published_ids:
+                    jobs_skipped += 1
                     continue
 
                 listing_rank_counter += 1

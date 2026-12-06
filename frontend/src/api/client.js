@@ -4,6 +4,10 @@ import { formatApiErrorDetail } from './errors';
 const TRANSIENT_STATUS_CODES = new Set([500, 502, 503, 504]);
 const TRANSIENT_RETRY_DELAYS_MS = [250, 500, 1000];
 
+export const DEFAULT_API_TIMEOUT_MS = 15000;
+export const HEAVY_API_TIMEOUT_MS = 45000;
+export const CSV_EXPORT_TIMEOUT_MS = 60000;
+
 export class ApiRequestError extends Error {
   constructor(
     message,
@@ -83,7 +87,7 @@ function waitForRetry(delayMs, signal) {
 
 async function apiFetch(url, options, bodyType) {
   const {
-    timeoutMs = 15000,
+    timeoutMs = DEFAULT_API_TIMEOUT_MS,
     requestId = createMonitoringId('req'),
     retryTransient = false,
     ...fetchOptions

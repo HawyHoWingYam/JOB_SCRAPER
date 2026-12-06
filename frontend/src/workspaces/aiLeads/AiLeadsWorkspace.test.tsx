@@ -1287,4 +1287,133 @@ describe('AiLeadsWorkspace', () => {
       retry_failed: true,
     });
   });
+
+  it('auto-refreshes expanded RunItemsPanel while Job AI run is active and clears collectionNotice / renders promoted job link in LeadInboxTab', async () => {
+    const user = userEvent.setup();
+    let itemFetchCount = 0;
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+      if (url.pathname === '/api/ai/overview') {
+        return jsonResponse({
+          total_jobs: 10,
+          enriched_jobs: 5,
+          pending_jobs: 5,
+          running_runs: 1,
+          active_runs: 1,
+          failed_jobs: 0,
+        });
+      }
+      if (url.pathname === '/api/ai/pending/filter-options') {
+        return jsonResponse({ sources: [] });
+      }
+      if (url.pathname === '/api/ai/runs') {
+        return jsonResponse({
+          runs: [
+            {
+              id: 'run-live-items',
+              status: 'running',
+              total_items: 1,
+              pending_items: 1,
+              completed_items: 0,
+              failed_items: 0,
+              excluded_items: 0,
+              execution_mode: 'interactive',
+            },
+          ],
+        });
+      }
+      if (url.pathname === '/api/ai/runs/run-live-items/items') {
+        itemFetchCount += 1;
+        return jsonResponse({
+          items: [
+            {
+              id: 'item-live-1',
+              run_id: 'run-live-items',
+              job_id: 'job-live-1',
+              position: 1,
+              status: itemFetchCount >= 2 ? 'completed' : 'pending',
+              error_message: null,
+            },
+          ],
+        });
+      }
+      if (url.pathname === '/api/leads/ingest-posts') {
+        return jsonResponse({
+          ingested_count: 1,
+          duplicate_count: 0,
+          leads_created: 1,
+          skipped: [],
+        });
+      }
+      if (url.pathname === '/api/leads') {
+        const status = url.searchParams.get('status') ?? 'pending_review';
+        return jsonResponse({
+          items:
+            status === 'promoted'
+              ? [
+                  {
+                    ...makeSampleLeads()[0],
+                    id: 'lead-promoted-1',
+                    status: 'promoted',
+                    promoted_job_id: 'job-promoted-42',
+                  },
+                ]
+              : [],
+          total: status === 'promoted' ? 1 : 0,
+          page: 1,
+          page_size: 20,
+          counts_by_status: { pending_review: 0, promoted: 1, dismissed: 0 },
+          auto_promote_high_confidence_leads: false,
+        });
+      }
+      if (url.pathname === '/api/settings/ai') {
+        return jsonResponse({
+          persisted_config: { auto_promote_high_confidence_leads: false },
+          effective_config: { auto_promote_high_confidence_leads: false },
+        });
+      }
+      return jsonResponse({});
+    });
+
+    renderAiLeadsWorkspace({
+      initialTab: 'jobs',
+      initialRunId: 'run-live-items',
+      pollIntervalMs: 40,
+    });
+
+    expect(await screen.findByText('Queued')).toBeInTheDocument();
+    expect(await screen.findByText('Completed')).toBeInTheDocument();
+    expect(itemFetchCount).toBeGreaterThanOrEqual(2);
+
+    // Switch to Lead Inbox, import post -> notice appears, then switch to Promoted -> notice clears & View Promoted Job link shows
+    await user.click(screen.getByRole('tab', { name: /LinkedIn Lead Inbox/i }));
+    await user.click(screen.getByRole('button', { name: /Import Post/i }));
+    const importDialog = await screen.findByRole('dialog');
+    await user.type(
+      within(importDialog).getByLabelText(/Hiring Post Text/i),
+      'Hiring Staff Engineer in HK',
+    );
+    await user.click(
+      within(importDialog).getByRole('button', {
+        name: /Import & Extract Leads/i,
+      }),
+    );
+    expect(
+      await screen.findByText(/Imported 1 post · 1 lead extracted/i),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Promoted/i }));
+    expect(
+      screen.queryByText(/Imported 1 post · 1 lead extracted/i),
+    ).not.toBeInTheDocument();
+
+    const jumpLink = await screen.findByRole('link', {
+      name: /View Promoted Job/i,
+    });
+    expect(jumpLink).toHaveAttribute('href', '#/jobs?job_id=job-promoted-42');
+  });
 });

@@ -7,6 +7,7 @@ import {
 import { apiPath } from '@/api/base';
 import {
   ApiRequestError,
+  CSV_EXPORT_TIMEOUT_MS,
   apiFetchBlobResponse,
   apiFetchJson,
   apiFetchJsonResponse,
@@ -316,6 +317,7 @@ export async function exportJobsCsv(filters: JobsFilterState): Promise<string> {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+      timeoutMs: CSV_EXPORT_TIMEOUT_MS,
     },
   )) as { blob: Blob; headers: Headers };
 

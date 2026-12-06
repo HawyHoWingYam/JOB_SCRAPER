@@ -67,11 +67,11 @@ from app.schemas.job_search import (
     SourceSiteFilter,
 )
 from app.search.browser_page_query import prepare_browser_page_query
-from app.search.classification_catalog import source_classification_catalog_query
 from app.search.deterministic_order import apply_deterministic_lexical_order
 from app.search.meilisearch_service import (
     _lookup_company_canonical_employer_id,
     _safe_orm_attr,
+    build_source_classification_facet_entries,
     expand_company_industry_codes,
     resolve_effective_salary_currency_filter,
     resolve_scope_effective_salary_currency,
@@ -1592,29 +1592,17 @@ def get_filter_options(
         )
     employment_types = employment_type_query.order_by(EmploymentType.sort_order).all()
 
-    classification_rows = []
-    if include_source_classifications:
-        classification_rows = source_classification_catalog_query(db).all()
     source_classifications: list[SourceClassificationOption] = []
-    seen_classification_ids: set[str] = set()
-    current_path_id = None
-    breadcrumb: list[str] = []
-    for row in classification_rows:
-        if row.id != current_path_id:
-            current_path_id = row.id
-            breadcrumb = []
-        breadcrumb.append(row.label)
-        if row.source_classification_id in seen_classification_ids:
-            continue
-        seen_classification_ids.add(row.source_classification_id)
-        source_classifications.append(
+    if include_source_classifications:
+        source_classifications = [
             SourceClassificationOption(
-                id=row.source_classification_id,
-                label=row.label,
-                source=row.source_site,
-                path=" / ".join(breadcrumb),
+                id=entry["id"],
+                label=entry["label"],
+                source=entry["source"],
+                path=entry["path"],
             )
-        )
+            for entry in build_source_classification_facet_entries(db)
+        ]
 
     raw_locations = [loc[0] for loc in locations if loc[0]]
 

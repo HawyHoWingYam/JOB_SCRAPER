@@ -1163,6 +1163,38 @@ def test_sync_meilisearch_task_batches_uuids_via_sync_job_ids_best_effort(
     assert res["job_ids"] == [str(u) for u in uuids]
 
 
+def test_sync_meilisearch_task_handles_dict_return_without_type_error(
+    stage8_db_factory,
+    monkeypatch,
+) -> None:
+    """sync_meilisearch_task safely unpacks dict[str, int] from sync_job_ids_best_effort."""
+    import app.workflows.crawl_flows as crawl_flows
+
+    uuids = [uuid4() for _ in range(3)]
+    monkeypatch.setattr(
+        crawl_flows,
+        "sync_job_ids_best_effort",
+        lambda _db, batch: {"indexed": len(batch), "deleted": 0},
+    )
+    res = crawl_flows.sync_meilisearch_task.fn(
+        [str(u) for u in uuids],
+        session_factory=stage8_db_factory,
+    )
+    assert res["synced_count"] == 3
+    assert res["job_ids"] == [str(u) for u in uuids]
+
+    monkeypatch.setattr(
+        crawl_flows,
+        "sync_job_ids_best_effort",
+        lambda _db, _batch: {"indexed": 0, "deleted": 0},
+    )
+    empty_res = crawl_flows.sync_meilisearch_task.fn(
+        [str(u) for u in uuids],
+        session_factory=stage8_db_factory,
+    )
+    assert empty_res == {"synced_count": 0, "job_ids": []}
+
+
 def test_prefect_sync_browser_worker_concurrency_limit_patch_and_create() -> None:
     """PrefectOrchestrator mirrors global browser budget via PATCH or 404 -> POST."""
     from app.workflows.prefect_runtime import (

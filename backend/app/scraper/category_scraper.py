@@ -33,6 +33,7 @@ from app.scraper.proxy_rotation import (
     build_source_proxy_runtime,
     get_active_source_proxy_runtime,
 )
+from app.sources.connectors.browser_runner import is_target_closed_error
 from app.sources.jobsdb.request import build_jobsdb_search_params
 from app.sources.seek.config import SeekSiteConfig, get_seek_site_config
 from app.sources.seek.parsers import (
@@ -197,6 +198,30 @@ class _VerifiedBrowserCDPListingClient:
         page_url: str,
     ) -> dict[str, Any]:
         """Navigate the operator's verified browser tab to a SEEK listing page and extract jobs."""
+        try:
+            return await self._fetch_category_page_inner(
+                classification_id=classification_id,
+                page=page,
+                page_url=page_url,
+            )
+        except ManualActionRequiredError:
+            raise
+        except Exception as exc:
+            if is_target_closed_error(exc):
+                raise self._build_unavailable_error(
+                    "Verification browser session was closed or disconnected. "
+                    "Reopen the verification browser or choose Fresh Profile."
+                ) from exc
+            raise
+
+    async def _fetch_category_page_inner(
+        self,
+        *,
+        classification_id: int,
+        page: int,
+        page_url: str,
+    ) -> dict[str, Any]:
+        """Inner browser-page extraction helper for verified CDP sessions."""
         tab = await self._pick_reusable_page()
         current_tab_url = str(getattr(tab, "url", "") or "").strip()
         reused_current_tab = False
@@ -838,6 +863,7 @@ class CategoryListScraper:
 
         before_request = self.before_request
         effective_sleep = self.sleep
+        is_browser_page_mode = False
         async with self._open_listing_client() as client:
             is_browser_page_mode = hasattr(client, "fetch_category_page")
             if is_browser_page_mode and max_pages and initial_page > max_pages:
@@ -1045,6 +1071,41 @@ class CategoryListScraper:
                         on_progress(page, total_pages, len(job_ids))
 
         if total_count > 0 and not job_ids:
+            if (
+                is_browser_page_mode
+                or self.resume_strategy == RESUME_STRATEGY_REUSE_OPEN_BROWSER
+            ):
+                raise build_session_recovery_manual_action(
+                    source_site=self.source_site,
+                    stage="category_page",
+                    blocked_url=self._build_category_page_url(
+                        classification_id,
+                        page=page,
+                    ),
+                    referer=self.base_url,
+                    classification="waf_challenge",
+                    message=(
+                        f"{self.source_site} browser session returned 0 job cards despite "
+                        f"advertising {total_count} jobs on category {classification_id} page {page}. "
+                        "Inspect the verification browser, complete any challenge or wait for the "
+                        "category results to load, then resume."
+                    ),
+                    resume_context={
+                        "classification_id": classification_id,
+                        "page": page,
+                        "total_count": total_count,
+                        "browser_channel": (
+                            self.browser_channel or settings.jobsdb_headed_browser_channel
+                        ),
+                        "browser_profile_path": (
+                            self.browser_profile_path
+                            or derive_source_browser_profile_path(
+                                self.source_site,
+                                settings.jobsdb_headed_browser_user_data_dir,
+                            )
+                        ),
+                    },
+                )
             raise JobsDBListingPaginationInconsistentError(
                 total_count=total_count,
                 total_pages=total_pages,

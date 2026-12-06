@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlencode
+from weakref import WeakKeyDictionary
 
 import httpx
 
@@ -310,6 +311,76 @@ def resolve_linkedin_browser_profile_path() -> str | None:
     return str(derived_path.with_name("linkedin-browser-profile"))
 
 
+_CDP_INTERNAL_TAB_PREFIXES: tuple[str, ...] = (
+    "about:",
+    "chrome://",
+    "edge://",
+    "devtools://",
+    "chrome-extension://",
+    "extension://",
+)
+
+_LIVE_BROWSER_PROFILE_LOCKS: WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[str, asyncio.Lock]
+] = WeakKeyDictionary()
+
+
+def _get_live_browser_profile_lock(profile_path: str) -> asyncio.Lock:
+    """Serialize CDP tab navigation per (event loop, profile_path) when reusing one tab."""
+    loop = asyncio.get_running_loop()
+    per_loop = _LIVE_BROWSER_PROFILE_LOCKS.get(loop)
+    if per_loop is None:
+        per_loop = {}
+        _LIVE_BROWSER_PROFILE_LOCKS[loop] = per_loop
+    lock = per_loop.get(profile_path)
+    if lock is None:
+        lock = asyncio.Lock()
+        per_loop[profile_path] = lock
+    return lock
+
+
+def _select_reusable_cdp_page(context: Any) -> Any | None:
+    """Pick an existing open tab in a CDP browser context (mirroring JobsDB reuse)."""
+    raw_pages = list(getattr(context, "pages", ()) or ())
+    open_pages = [
+        p
+        for p in raw_pages
+        if not (callable(getattr(p, "is_closed", None)) and p.is_closed())
+    ]
+    if not open_pages:
+        return None
+    linkedin_page = next(
+        (
+            p
+            for p in open_pages
+            if "linkedin.com" in str(getattr(p, "url", "") or "").lower()
+        ),
+        None,
+    )
+    if linkedin_page is not None:
+        return linkedin_page
+    web_page = next(
+        (
+            p
+            for p in open_pages
+            if str(getattr(p, "url", "") or "").startswith(("http://", "https://"))
+        ),
+        None,
+    )
+    if web_page is not None:
+        return web_page
+    return next(
+        (
+            p
+            for p in open_pages
+            if not str(getattr(p, "url", "") or "").startswith(
+                _CDP_INTERNAL_TAB_PREFIXES
+            )
+        ),
+        None,
+    )
+
+
 async def fetch_linkedin_html_via_live_browser(
     url: str,
     *,
@@ -321,9 +392,9 @@ async def fetch_linkedin_html_via_live_browser(
     """Fetch a public LinkedIn guest URL using the operator's live verified CDP browser.
 
     Strictly compliant Human-in-the-Loop reuse: connects only to an operator-opened
-    verification browser registered in ``LiveBrowserRegistry``, opens a temporary tab
-    for the public guest URL, closes the tab afterward, and never harvests cookies or
-    attempts CAPTCHA/authwall bypasses.
+    verification browser registered in ``LiveBrowserRegistry``, reuses an existing open
+    tab instead of repeatedly spawning/closing tabs (avoiding macOS window focus-stealing
+    and popup flicker), and never harvests cookies or attempts CAPTCHA/authwall bypasses.
     """
 
     from app.manual_actions.live_browser_registry import get_live_browser_registry
@@ -349,37 +420,42 @@ async def fetch_linkedin_html_via_live_browser(
 
     from playwright.async_api import async_playwright
 
-    async with async_playwright() as pw:
-        try:
-            browser = await pw.chromium.connect_over_cdp(
-                f"http://{cdp_connect_host}:{session.debug_port}"
-            )
-        except Exception as exc:  # noqa: BLE001
-            raise RuntimeError(
-                f"reuse_open_browser_unavailable: failed to connect over CDP ({exc})"
-            ) from exc
-
-        context = browser.contexts[0] if browser.contexts else None
-        if context is None:
-            raise RuntimeError(
-                "reuse_open_browser_unavailable: attached browser has no open context"
-            )
-
-        page = await context.new_page()
-        try:
-            response = await page.goto(
-                full_url,
-                wait_until="domcontentloaded",
-                timeout=timeout_ms,
-            )
-            status_code = response.status if response is not None else 200
-            final_url = page.url or full_url
-            html = await page.content()
-        finally:
+    profile_lock = _get_live_browser_profile_lock(resolved_profile)
+    async with profile_lock:
+        async with async_playwright() as pw:
             try:
-                await page.close()
-            except Exception:  # noqa: BLE001
-                pass
+                browser = await pw.chromium.connect_over_cdp(
+                    f"http://{cdp_connect_host}:{session.debug_port}"
+                )
+            except Exception as exc:  # noqa: BLE001
+                raise RuntimeError(
+                    f"reuse_open_browser_unavailable: failed to connect over CDP ({exc})"
+                ) from exc
+
+            context = browser.contexts[0] if browser.contexts else None
+            if context is None:
+                raise RuntimeError(
+                    "reuse_open_browser_unavailable: attached browser has no open context"
+                )
+
+            reused_page = _select_reusable_cdp_page(context)
+            created_new_page = reused_page is None
+            page = reused_page if reused_page is not None else await context.new_page()
+            try:
+                response = await page.goto(
+                    full_url,
+                    wait_until="domcontentloaded",
+                    timeout=timeout_ms,
+                )
+                status_code = response.status if response is not None else 200
+                final_url = page.url or full_url
+                html = await page.content()
+            finally:
+                if created_new_page:
+                    try:
+                        await page.close()
+                    except Exception:  # noqa: BLE001
+                        pass
 
     start_offset = int(request_params.get("start", 0) or 0)
     evidence = classify_linkedin_guest_response(

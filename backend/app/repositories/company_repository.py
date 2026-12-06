@@ -37,19 +37,36 @@ class CompanyRepository:
         try:
             # Compare current facts, with the Company lock held through the write
             # and any caller-owned Job/projection/settlement transaction.
-            existing = (
-                db.query(Company)
-                .filter(
-                    Company.source_site == source_site,
-                    Company.source_company_id == source_company_id,
-                    Company.is_deleted.is_(False),
-                )
-                .populate_existing()
-                .with_for_update(of=Company)
-                .first()
+            existing = self._get_company_by_source_key_for_update(
+                db,
+                source_site=source_site,
+                source_company_id=source_company_id,
             )
             if existing is None:
-                return self.create_company(db, normalized_data, auto_commit=auto_commit), "created"
+                if not auto_commit:
+                    try:
+                        with db.begin_nested():
+                            return (
+                                self.create_company(
+                                    db, normalized_data, auto_commit=False
+                                ),
+                                "created",
+                            )
+                    except IntegrityError:
+                        existing = self._get_company_by_source_key_for_update(
+                            db,
+                            source_site=source_site,
+                            source_company_id=source_company_id,
+                        )
+                        if existing is None:
+                            raise
+                else:
+                    return (
+                        self.create_company(
+                            db, normalized_data, auto_commit=True
+                        ),
+                        "created",
+                    )
 
             previous_name = existing.name
             changed = False
@@ -91,6 +108,25 @@ class CompanyRepository:
             if auto_commit and db.in_transaction():
                 db.rollback()
             raise
+
+    def _get_company_by_source_key_for_update(
+        self,
+        db: Session,
+        *,
+        source_site: str,
+        source_company_id: str,
+    ) -> Optional[Company]:
+        return (
+            db.query(Company)
+            .filter(
+                Company.source_site == source_site,
+                Company.source_company_id == source_company_id,
+                Company.is_deleted.is_(False),
+            )
+            .populate_existing()
+            .with_for_update(of=Company)
+            .first()
+        )
 
     def get_company_by_source_key(
         self,
@@ -258,10 +294,12 @@ class CompanyRepository:
                 raise
             logger.warning(f"Integrity error creating company: {e}")
             if source_company_id:
-                existing = self.get_company_by_source_key(
+                existing = self._get_company_by_source_key_for_update(
                     db, source_site=source_site, source_company_id=source_company_id,
                 )
                 if existing:
+                    db.commit()
+                    db.refresh(existing)
                     return existing
             elif company_data.get("name"):
                 existing = self.get_company_by_name(db, company_data["name"])

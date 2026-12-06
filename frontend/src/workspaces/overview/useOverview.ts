@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { apiPath } from '@/api/base';
-import { apiFetchJson } from '@/api/client';
+import { HEAVY_API_TIMEOUT_MS, apiFetchJson } from '@/api/client';
 import type {
   DashboardSkillStats,
   JobSearchFacets,
@@ -38,6 +38,7 @@ export function useOverviewAiQuery() {
     queryFn: async ({ signal }) => {
       return (await apiFetchJson(apiPath('/ai/overview'), {
         signal,
+        timeoutMs: HEAVY_API_TIMEOUT_MS,
       })) as OverviewAiSummary;
     },
     retry: false,

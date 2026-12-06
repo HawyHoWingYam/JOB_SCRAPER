@@ -52,7 +52,6 @@ MORGAN_PHILIPS_HK_FUNCTIONS: tuple[tuple[str, str], ...] = (
     ("sales-marketing-8800", "Sales & Marketing"),
     ("supply-chain-procurement-8806", "Supply Chain & Procurement"),
     ("technical-operations-engineering-8805", "Technical, Operations & Engineering"),
-    ("telecommunications-8802", "Telecommunications"),
 )
 
 _FUNCTION_BY_SLUG: dict[str, str] = dict(MORGAN_PHILIPS_HK_FUNCTIONS)

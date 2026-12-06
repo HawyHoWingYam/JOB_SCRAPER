@@ -63,6 +63,16 @@ interface SourceLaunchDraft {
   maxPages: string;
 }
 
+function isEligibleBackloggedSource(
+  row: MultiSourceBacklogSummaryRowV1,
+  phase: LaunchPhase,
+): boolean {
+  if (phase === 'listing') {
+    return false;
+  }
+  return row.pending_detail_count > 0 && !row.has_active_detail_conflict;
+}
+
 function buildDefaultDraft(
   row: MultiSourceBacklogSummaryRowV1,
 ): SourceLaunchDraft {
@@ -176,6 +186,9 @@ export function MultiSourceLaunchDialog({
     [backlogSummary?.sources],
   );
 
+  const { reset: resetPreviewMutation } = previewMutation;
+  const { reset: resetDispatchMutation } = dispatchMutation;
+
   // Reset transient workflow state whenever dialog closes
   React.useEffect(() => {
     if (!open) {
@@ -185,8 +198,10 @@ export function MultiSourceLaunchDialog({
       setDispatchResult(null);
       setValidationError(null);
       setRequestError(null);
+      resetPreviewMutation();
+      resetDispatchMutation();
     }
-  }, [open]);
+  }, [open, resetPreviewMutation, resetDispatchMutation]);
 
   // Seed drafts for newly loaded sources without overwriting operator edits
   React.useEffect(() => {
@@ -243,8 +258,7 @@ export function MultiSourceLaunchDialog({
         const existing = prev[row.source_site] ?? buildDefaultDraft(row);
         next[row.source_site] = {
           ...existing,
-          selected:
-            row.pending_detail_count > 0 && !row.has_active_detail_conflict,
+          selected: isEligibleBackloggedSource(row, phase),
         };
       }
       return next;
@@ -318,8 +332,8 @@ export function MultiSourceLaunchDialog({
   );
 
   const selectedRows = summarySources.filter((row) => getDraft(row).selected);
-  const eligibleBacklogCount = summarySources.filter(
-    (row) => row.pending_detail_count > 0 && !row.has_active_detail_conflict,
+  const eligibleBacklogCount = summarySources.filter((row) =>
+    isEligibleBackloggedSource(row, phase),
   ).length;
   const httpOnlyCount = summarySources.filter(
     (row) => !row.is_browser_backed,
@@ -609,8 +623,17 @@ export function MultiSourceLaunchDialog({
               <Button
                 variant="secondary"
                 onClick={() => {
+                  const resetDrafts: Record<string, SourceLaunchDraft> = {};
+                  for (const row of summarySources) {
+                    resetDrafts[row.source_site] = buildDefaultDraft(row);
+                  }
+                  setDrafts(resetDrafts);
                   setDispatchResult(null);
                   setPreviewResult(null);
+                  setValidationError(null);
+                  setRequestError(null);
+                  previewMutation.reset();
+                  dispatchMutation.reset();
                   void backlogSummaryQuery.refetch();
                 }}
               >
@@ -648,9 +671,13 @@ export function MultiSourceLaunchDialog({
                 <Button
                   size="sm"
                   variant="secondary"
-                  disabled={summarySources.length === 0}
+                  disabled={summarySources.length === 0 || eligibleBacklogCount === 0}
                   onClick={handleSelectAllBacklogged}
-                  title={`Select all Sources with pending detail backlog and no active detail run conflict (${eligibleBacklogCount} eligible)`}
+                  title={
+                    phase === 'listing'
+                      ? 'Backlogged source selection applies to Detail or Listing + Detail phases'
+                      : `Select all Sources with pending detail backlog and no active detail run conflict (${eligibleBacklogCount} eligible)`
+                  }
                 >
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                   Select All Backlogged Sources

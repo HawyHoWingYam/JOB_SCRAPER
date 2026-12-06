@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -946,6 +947,19 @@ def test_ctgoodjobs_detail_pool_launches_isolated_workers_for_slots_2_and_3(
             IsolatedWorkerPoolCoordinator,
             "wait_stagger",
             lambda self, *args, **kwargs: asyncio.sleep(0, result=True),
+        )
+
+        @asynccontextmanager
+        async def _noop_slot(*_args, **_kwargs):
+            yield
+
+        monkeypatch.setattr(
+            ct_crawl,
+            "get_browser_worker_budget_coordinator",
+            lambda: SimpleNamespace(
+                acquire_slot=_noop_slot,
+                release_all_for_crawl_job_sync=lambda *_a, **_k: 0,
+            ),
         )
 
         args = SimpleNamespace(

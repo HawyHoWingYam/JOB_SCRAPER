@@ -136,7 +136,7 @@ def test_declarative_source_spec_registry_invariants():
             assert spec.canonical_agency_name
             assert detect_agency_kind(spec.canonical_agency_name) == "agency"
 
-    # 4 legacy browser + 4 new WAF browser = 8 browser-backed; 22 HTTP-only
+    # 4 legacy browser + 5 new WAF browser (incl. ambition_hk) = 9 browser-backed; 21 HTTP-only
     assert BROWSER_BACKED_SOURCES == frozenset(
         {
             "jobsdb",
@@ -147,9 +147,10 @@ def test_declarative_source_spec_registry_invariants():
             "jump_mingpao",
             "wellfound",
             "robert_walters",
+            "ambition_hk",
         }
     )
-    assert len(HTTP_ONLY_SOURCES) == 22
+    assert len(HTTP_ONLY_SOURCES) == 21
     assert not is_browser_backed_source("indeed_hk")
     assert not is_browser_backed_source("hkstp")
     assert not is_browser_backed_source("michael_page")
@@ -631,14 +632,14 @@ def test_review_fixes_capabilities_enrichment_multi_source_caps_and_backlog_snap
     assert caps["hkstp"]["payload_hydrates_detail"] is True
     assert caps["cyberport"]["is_browser_backed"] is True
 
-    # 2. MultiSourceLaunch accepts all 22 HTTP-only sources & 30 sources / 60 dispatch items (Critical #3)
+    # 2. MultiSourceLaunch accepts all 21 HTTP-only sources & 30 sources / 60 dispatch items (Critical #3)
     http_specs = [
         MultiSourceLaunchSourceSpecV1(source_site=s)
         for s in sorted(HTTP_ONLY_SOURCES)
     ]
-    assert len(http_specs) == 22
+    assert len(http_specs) == 21
     preview_req = MultiSourceLaunchPreviewRequestV1(phase="detail", sources=http_specs)
-    assert len(preview_req.sources) == 22
+    assert len(preview_req.sources) == 21
 
     all_dispatch_items = [
         MultiSourceLaunchDispatchItemV1(

@@ -237,7 +237,7 @@ export function OverviewWorkspace({
               >
                 <span>
                   {manualActionCrawlRuns} crawl run
-                  {manualActionCrawlRuns === 1 ? '' : 's'} need manual action
+                  {manualActionCrawlRuns === 1 ? ' needs' : 's need'} manual action
                 </span>
                 <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
@@ -325,7 +325,7 @@ export function OverviewWorkspace({
             </p>
           ) : (
             <>
-              <div className="h-72 w-full">
+              <div className="h-80 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart
                     data={topSkills}
@@ -341,7 +341,8 @@ export function OverviewWorkspace({
                     <YAxis
                       type="category"
                       dataKey="name"
-                      width={130}
+                      width={145}
+                      interval={0}
                       stroke="#a7afbc"
                       fontSize={12}
                       tickLine={false}
@@ -349,10 +350,14 @@ export function OverviewWorkspace({
                     <Tooltip
                       cursor={{ fill: 'rgba(106, 165, 255, 0.08)' }}
                       contentStyle={TOOLTIP_CONTENT_STYLE}
+                      itemStyle={{ color: '#f4f6f8' }}
+                      labelStyle={{ color: '#cbd5e1' }}
                     />
                     <Bar
                       dataKey="count"
                       name="Jobs"
+                      fill="#6aa5ff"
+                      minPointSize={4}
                       radius={[0, 4, 4, 0]}
                       className="cursor-pointer"
                       onClick={(entry) => {
@@ -455,7 +460,11 @@ export function OverviewWorkspace({
                         />
                       ))}
                     </Pie>
-                    <Tooltip contentStyle={TOOLTIP_CONTENT_STYLE} />
+                    <Tooltip
+                      contentStyle={TOOLTIP_CONTENT_STYLE}
+                      itemStyle={{ color: '#f4f6f8' }}
+                      labelStyle={{ color: '#cbd5e1' }}
+                    />
                   </PieChart>
                 </ResponsiveContainer>
               </div>
@@ -511,27 +520,47 @@ export function OverviewWorkspace({
           </p>
         ) : (
           <>
-            <div className="h-64 w-full">
+            <div
+              className="w-full"
+              style={{
+                height: `${Math.max(256, sourceBreakdown.length * 26)}px`,
+              }}
+            >
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
                   data={sourceBreakdown}
-                  margin={{ top: 8, right: 16, bottom: 8, left: 8 }}
+                  layout="vertical"
+                  margin={{ top: 8, right: 20, bottom: 8, left: 16 }}
                 >
                   <XAxis
+                    type="number"
+                    scale="sqrt"
+                    domain={[0, 'auto']}
+                    stroke="#a0aab9"
+                    fontSize={12}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    type="category"
                     dataKey="label"
+                    width={165}
+                    interval={0}
                     stroke="#a7afbc"
                     fontSize={12}
                     tickLine={false}
                   />
-                  <YAxis stroke="#a0aab9" fontSize={12} tickLine={false} />
                   <Tooltip
                     cursor={{ fill: 'rgba(106, 165, 255, 0.08)' }}
                     contentStyle={TOOLTIP_CONTENT_STYLE}
+                    itemStyle={{ color: '#f4f6f8' }}
+                    labelStyle={{ color: '#cbd5e1' }}
                   />
                   <Bar
                     dataKey="count"
                     name="Jobs"
-                    radius={[4, 4, 0, 0]}
+                    fill="#6aa5ff"
+                    minPointSize={4}
+                    radius={[0, 4, 4, 0]}
                     className="cursor-pointer"
                     onClick={(entry) => {
                       const sourceId =

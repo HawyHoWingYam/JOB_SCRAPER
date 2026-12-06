@@ -1,3 +1,4 @@
+import * as React from 'react';
 import {
   keepPreviousData,
   useMutation,
@@ -5,7 +6,7 @@ import {
   useQueryClient,
 } from '@tanstack/react-query';
 import { apiPath } from '@/api/base';
-import { apiFetchJson } from '@/api/client';
+import { HEAVY_API_TIMEOUT_MS, apiFetchJson } from '@/api/client';
 import { MANUAL_ACTION_HELPER_URL } from '@/workspaces/collection/types';
 import type { AiSettingsResponse } from '@/workspaces/settings/types';
 import type {
@@ -41,7 +42,7 @@ import type {
   SocialCaptureTriggerResponse,
 } from './types';
 
-export const DEFAULT_AI_POLL_INTERVAL_MS = 2500;
+export const DEFAULT_AI_POLL_INTERVAL_MS = 5000;
 
 export const aiLeadsKeys = {
   all: ['ai-leads'] as const,
@@ -110,7 +111,7 @@ export function useAiOverviewQuery(options?: {
     queryFn: async ({ signal }) => {
       return (await apiFetchJson(
         apiPath('/ai/overview?include_excluded_job_ids=false'),
-        { signal },
+        { signal, timeoutMs: HEAVY_API_TIMEOUT_MS },
       )) as AiOverviewResponse;
     },
     refetchInterval: (query) => {
@@ -127,7 +128,7 @@ export function useAiPendingFilterOptionsQuery() {
     queryFn: async ({ signal }) => {
       const payload = (await apiFetchJson(
         apiPath('/ai/pending/filter-options'),
-        { signal },
+        { signal, timeoutMs: HEAVY_API_TIMEOUT_MS },
       )) as AiPendingFilterOptionsResponse | null;
       return {
         sources: Array.isArray(payload?.sources) ? payload.sources : [],
@@ -149,7 +150,7 @@ export function useAiRunsQuery(options?: { pollIntervalMs?: number }) {
         apiPath(
           '/ai/runs?limit=20&include_job_ids=false&include_excluded_job_ids=false',
         ),
-        { signal },
+        { signal, timeoutMs: HEAVY_API_TIMEOUT_MS },
       )) as JobEnrichmentRunsResponse | null;
       return Array.isArray(payload?.runs) ? payload.runs : [];
     },
@@ -161,9 +162,36 @@ export function useAiRunsQuery(options?: { pollIntervalMs?: number }) {
 
 export function useAiRunItemsQuery(
   runId: string | null,
-  options?: { status?: string; enabled?: boolean },
+  options?: {
+    status?: string;
+    enabled?: boolean;
+    isRunActive?: boolean;
+    pollIntervalMs?: number;
+  },
 ) {
+  const queryClient = useQueryClient();
   const enabled = Boolean(runId) && (options?.enabled ?? true);
+  const pollIntervalMs =
+    options?.pollIntervalMs ?? DEFAULT_AI_POLL_INTERVAL_MS;
+  const runsData = queryClient.getQueryData<JobEnrichmentRun[]>(
+    aiLeadsKeys.jobRuns(),
+  );
+  const parentRun = runId
+    ? runsData?.find((item) => item.id === runId) ?? null
+    : null;
+  const isParentActive =
+    options?.isRunActive ?? (parentRun ? isActiveJobRun(parentRun) : false);
+
+  const wasActiveRef = React.useRef(isParentActive);
+  React.useEffect(() => {
+    if (wasActiveRef.current && !isParentActive && runId && enabled) {
+      void queryClient.invalidateQueries({
+        queryKey: ['ai-leads', 'job-run-items', runId],
+      });
+    }
+    wasActiveRef.current = isParentActive;
+  }, [enabled, isParentActive, queryClient, runId]);
+
   return useQuery<JobEnrichmentRunItemsResponse>({
     queryKey: aiLeadsKeys.jobRunItems(runId ?? '', options?.status),
     enabled,
@@ -176,7 +204,7 @@ export function useAiRunItemsQuery(
       const suffix = queryStr ? `?${queryStr}` : '';
       const payload = (await apiFetchJson(
         apiPath(`/ai/runs/${encodeURIComponent(runId!)}/items${suffix}`),
-        { signal },
+        { signal, timeoutMs: HEAVY_API_TIMEOUT_MS },
       )) as JobEnrichmentRunItemsResponse | null;
       return {
         items: Array.isArray(payload?.items) ? payload.items : [],
@@ -185,6 +213,7 @@ export function useAiRunItemsQuery(
         page_size: payload?.page_size,
       };
     },
+    refetchInterval: () => (isParentActive ? pollIntervalMs : false),
     retry: false,
   });
 }
@@ -198,6 +227,7 @@ export function useAiPendingPreviewMutation() {
     mutationFn: async ({ filters, limit }) => {
       return (await apiFetchJson(apiPath('/ai/pending/preview'), {
         method: 'POST',
+        timeoutMs: HEAVY_API_TIMEOUT_MS,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           filters,
@@ -223,6 +253,7 @@ export function useLaunchAiRunMutation() {
     mutationFn: async ({ filters, limit, executionMode }) => {
       return (await apiFetchJson(apiPath('/ai/runs'), {
         method: 'POST',
+        timeoutMs: HEAVY_API_TIMEOUT_MS,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           filters,
@@ -245,7 +276,7 @@ export function useStopAiRunMutation() {
     mutationFn: async (runId) => {
       return (await apiFetchJson(
         apiPath(`/ai/runs/${encodeURIComponent(runId)}/stop`),
-        { method: 'POST' },
+        { method: 'POST', timeoutMs: HEAVY_API_TIMEOUT_MS },
       )) as JobEnrichmentRun;
     },
     onSuccess: () => {
@@ -261,7 +292,7 @@ export function useRetryFailedAiRunMutation() {
     mutationFn: async (runId) => {
       return (await apiFetchJson(
         apiPath(`/ai/runs/${encodeURIComponent(runId)}/retry-failed`),
-        { method: 'POST' },
+        { method: 'POST', timeoutMs: HEAVY_API_TIMEOUT_MS },
       )) as JobEnrichmentRun;
     },
     onSuccess: () => {
@@ -296,7 +327,7 @@ export function useCurrentCompanyRunQuery(options?: {
       try {
         const payload = (await apiFetchJson(
           apiPath('/companies/enrichment-runs/current'),
-          { signal },
+          { signal, timeoutMs: HEAVY_API_TIMEOUT_MS },
         )) as CompanyEnrichmentRunRecord | null;
         if (!payload || typeof payload !== 'object' || !payload.id) {
           return null;
@@ -331,7 +362,7 @@ export function useCompanyRunItemsQuery(
         apiPath(
           `/companies/enrichment-runs/${encodeURIComponent(runId!)}/items`,
         ),
-        { signal },
+        { signal, timeoutMs: HEAVY_API_TIMEOUT_MS },
       )) as CompanyEnrichmentRunItemsResponse | null;
       return {
         items: Array.isArray(payload?.items) ? payload.items : [],
@@ -351,6 +382,7 @@ export function useLaunchCompanyRunMutation() {
     mutationFn: async (payload) => {
       return (await apiFetchJson(apiPath('/companies/enrichment-runs'), {
         method: 'POST',
+        timeoutMs: HEAVY_API_TIMEOUT_MS,
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       })) as CompanyEnrichmentRunRecord | { status: 'empty'; run: null };
@@ -374,7 +406,7 @@ export function useRetryFailedCompanyRunMutation() {
         apiPath(
           `/companies/enrichment-runs/${encodeURIComponent(runId)}/retry-failed`,
         ),
-        { method: 'POST' },
+        { method: 'POST', timeoutMs: HEAVY_API_TIMEOUT_MS },
       )) as CompanyEnrichmentRunRecord;
     },
     onSuccess: (data) => {

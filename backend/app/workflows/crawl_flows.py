@@ -7,6 +7,7 @@ import inspect
 import logging
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -175,8 +176,14 @@ def sync_meilisearch_task(
     db = (session_factory or SessionLocal)()
     try:
         if parsed_uuids:
-            synced_count = sync_job_ids_best_effort(db, parsed_uuids)
-            if synced_count > 0:
+            sync_result = sync_job_ids_best_effort(db, parsed_uuids)
+            if isinstance(sync_result, Mapping):
+                indexed_count = int(sync_result.get("indexed", 0) or 0)
+                deleted_count = int(sync_result.get("deleted", 0) or 0)
+            else:
+                indexed_count = int(sync_result or 0)
+                deleted_count = 0
+            if indexed_count > 0 or deleted_count > 0:
                 synced_ids.extend(str(uid) for uid in parsed_uuids)
         for text_id in fallback_strings:
             if sync_job_id_best_effort(db, text_id):

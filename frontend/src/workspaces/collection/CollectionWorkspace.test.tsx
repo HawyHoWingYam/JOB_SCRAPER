@@ -3441,4 +3441,97 @@ describe('CollectionWorkspace', () => {
       screen.getByLabelText('Robert Walters HK pacing settings'),
     ).toBeInTheDocument();
   });
+
+  it('clears AutomationSheet categories when switching to All Categories and filters MultiSourceLaunchDialog backlog selection by phase', async () => {
+    const { fetchMock } = createApiMock();
+    vi.stubGlobal('fetch', fetchMock);
+    const user = userEvent.setup();
+
+    renderCollectionWorkspace({ initialTab: 'automations' });
+    expect(await screen.findByText('Morning jobsdb sweep')).toBeInTheDocument();
+
+    // Open New Schedule sheet, select a category, switch to All Categories, then back to Selected
+    await user.click(screen.getByRole('button', { name: /New Schedule/i }));
+    const sheet = await screen.findByRole('dialog');
+    await user.click(within(sheet).getByRole('button', { name: /^Selected$/i }));
+    const firstCheckbox = (
+      await within(sheet).findAllByRole('checkbox')
+    )[0];
+    await user.click(firstCheckbox);
+    expect(firstCheckbox).toBeChecked();
+
+    await user.click(
+      within(sheet).getByRole('button', { name: /All Categories/i }),
+    );
+    await user.click(within(sheet).getByRole('button', { name: /^Selected$/i }));
+    expect(
+      (await within(sheet).findAllByRole('checkbox'))[0],
+    ).not.toBeChecked();
+
+    await user.click(within(sheet).getByRole('button', { name: /^Cancel$/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    // Open Multi-Source Launch dialog and switch Launch Phase to Listing Only
+    await user.click(
+      screen.getByRole('button', { name: /Multi-Source Launch/i }),
+    );
+    const dialog = await screen.findByRole('dialog');
+    await within(dialog).findByText('120 pending');
+    const backloggedBtn = within(dialog).getByRole('button', {
+      name: /Select All Backlogged Sources/i,
+    });
+    expect(backloggedBtn).toBeEnabled();
+
+    await user.selectOptions(
+      within(dialog).getByLabelText('Launch Phase'),
+      'listing',
+    );
+    expect(backloggedBtn).toBeDisabled();
+  });
+
+  it('prevents duplicate Resume Run requests via synchronous in-flight lock per crawl_job_id', async () => {
+    const { fetchMock, calls } = createApiMock({ helperOnline: true });
+    const resumeDeferred: { resolve?: (value: Response) => void } = {};
+    const wrappedFetch = vi.fn(
+      (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = (init?.method || 'GET').toUpperCase();
+        if (
+          url.includes('/api/crawl-jobs/') &&
+          url.endsWith('/resume') &&
+          method === 'POST'
+        ) {
+          calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+          return new Promise<Response>((resolve) => {
+            resumeDeferred.resolve = resolve;
+          });
+        }
+        return fetchMock(input, init);
+      },
+    );
+    vi.stubGlobal('fetch', wrappedFetch);
+    const user = userEvent.setup();
+
+    renderCollectionWorkspace({ initialTab: 'runs' });
+    await user.click(
+      await screen.findByRole('button', {
+        name: /JobsDB.*Manual Action Required/i,
+      }),
+    );
+    const resumeBtn = await screen.findByRole('button', {
+      name: /^Resume Run$/i,
+    });
+    await user.dblClick(resumeBtn);
+
+    const resumeCalls = calls.filter((c) => c.url.endsWith('/resume'));
+    expect(resumeCalls).toHaveLength(1);
+    expect(resumeBtn).toBeDisabled();
+
+    resumeDeferred.resolve?.(jsonResponse({ id: 'run-manual-1', status: 'queued' }));
+    await waitFor(() =>
+      expect(screen.getByText(/Run resume requested/i)).toBeInTheDocument(),
+    );
+  });
 });

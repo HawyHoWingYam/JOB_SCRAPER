@@ -426,6 +426,10 @@ def test_company_endpoints_industries_filters_and_operator_classification_overri
     assert body["grouped_sources"] == ["jobsdb", "jobstreet_sg"]
     assert body["countries"] == ["HK", "SG"]
     assert body["job_count"] == 2
+    assert len(body["linked_companies"]) == 2
+    assert {
+        item["source_site"]: item["job_count"] for item in body["linked_companies"]
+    } == {"jobsdb": 1, "jobstreet_sg": 1}
     assert set(synced_company_ids) == {dbs_hk_id, dbs_sg_id}
 
     # Updating DBS HK immediately reflects on DBS SG because they share one CanonicalEmployer.

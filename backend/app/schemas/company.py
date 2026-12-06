@@ -81,6 +81,19 @@ class CompanyClassificationUpdateSchema(BaseModel):
     primary_industry_code: Optional[str] = Field(default=None, max_length=64)
 
 
+class LinkedSourceCompanySchema(BaseModel):
+    """Individual source Company record linked to a Canonical Employer."""
+
+    id: UUID
+    company_id: Optional[str] = None
+    name: str
+    source_site: Optional[str] = None
+    country_code: Optional[str] = None
+    location: Optional[str] = None
+    website: Optional[str] = None
+    job_count: int = 0
+
+
 class CompanyProductSchema(CompanySchema):
     """Company response enriched with Canonical Employer and 2-level Company Industry metadata."""
 
@@ -96,3 +109,4 @@ class CompanyProductSchema(CompanySchema):
     grouped_sources: list[str] = Field(default_factory=list)
     countries: list[str] = Field(default_factory=list)
     job_count: int = 0
+    linked_companies: list[LinkedSourceCompanySchema] = Field(default_factory=list)

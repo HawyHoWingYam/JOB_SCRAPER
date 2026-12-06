@@ -21,6 +21,8 @@ class Settings(BaseSettings):
 
     # Database
     database_url: str = "postgresql://admin:dev_password@postgres-db:5432/jobsdb"
+    db_pool_size: int = 10
+    db_max_overflow: int = 20
 
     # Security (Fernet encryption key for persisted LLM API keys)
     app_secret_key: Optional[str] = None

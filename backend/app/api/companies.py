@@ -75,6 +75,10 @@ def _build_company_canonical_payloads(
     }
     employers_by_id: dict[UUID, CanonicalEmployer] = {}
     sibling_company_ids_by_ce: dict[UUID, set[UUID]] = defaultdict(set)
+    siblings_by_ce: dict[
+        UUID,
+        list[tuple[UUID, str | None, str, str | None, str | None, str | None]],
+    ] = defaultdict(list)
     grouped_sources_by_ce: dict[UUID, set[str]] = defaultdict(set)
 
     if has_ce and canonical_ids:
@@ -85,8 +89,24 @@ def _build_company_canonical_payloads(
         ):
             employers_by_id[employer.id] = employer
 
-        for sib_id, sib_ce_id, sib_source in (
-            db.query(Company.id, Company.canonical_employer_id, Company.source_site)
+        for (
+            sib_id,
+            sib_company_id,
+            sib_name,
+            sib_ce_id,
+            sib_source,
+            sib_location,
+            sib_website,
+        ) in (
+            db.query(
+                Company.id,
+                Company.company_id,
+                Company.name,
+                Company.canonical_employer_id,
+                Company.source_site,
+                Company.location,
+                Company.website,
+            )
             .filter(
                 Company.canonical_employer_id.in_(canonical_ids),
                 Company.is_deleted.is_(False),
@@ -95,6 +115,16 @@ def _build_company_canonical_payloads(
         ):
             if sib_ce_id is not None:
                 sibling_company_ids_by_ce[sib_ce_id].add(sib_id)
+                siblings_by_ce[sib_ce_id].append(
+                    (
+                        sib_id,
+                        sib_company_id,
+                        sib_name,
+                        sib_source,
+                        sib_location,
+                        sib_website,
+                    )
+                )
                 if sib_source:
                     grouped_sources_by_ce[sib_ce_id].add(str(sib_source))
 
@@ -165,6 +195,59 @@ def _build_company_canonical_payloads(
                 if inferred:
                     countries.add(inferred)
 
+        sibling_rows = (
+            siblings_by_ce.get(ce_id, [])
+            if ce_id is not None and sibling_company_ids_by_ce.get(ce_id)
+            else [
+                (
+                    company.id,
+                    company.company_id,
+                    company.name,
+                    source_site,
+                    company.location,
+                    company.website,
+                )
+            ]
+        )
+        linked_companies: list[dict[str, object]] = []
+        for (
+            sib_id,
+            sib_company_id,
+            sib_name,
+            sib_source,
+            sib_location,
+            sib_website,
+        ) in sibling_rows:
+            sib_countries = sorted(countries_by_company.get(sib_id, set()))
+            sib_country = (
+                sib_countries[0]
+                if sib_countries
+                else (
+                    SOURCE_DEFAULT_COUNTRY_CODES.get(str(sib_source))
+                    if sib_source
+                    else None
+                )
+            )
+            linked_companies.append(
+                {
+                    "id": sib_id,
+                    "company_id": sib_company_id,
+                    "name": sib_name,
+                    "source_site": sib_source,
+                    "country_code": sib_country,
+                    "location": sib_location,
+                    "website": sib_website,
+                    "job_count": job_counts_by_company.get(sib_id, 0),
+                }
+            )
+        linked_companies.sort(
+            key=lambda item: (
+                -int(item["job_count"]),
+                str(item["name"]).lower(),
+                str(item["id"]),
+            )
+        )
+
         industry_code = employer.primary_industry_code if employer is not None else None
         label_pair = industries_by_code.get(industry_code) if industry_code else None
         enriched[company.id] = {
@@ -190,6 +273,7 @@ def _build_company_canonical_payloads(
             "grouped_sources": grouped_sources,
             "countries": sorted(countries),
             "job_count": total_jobs,
+            "linked_companies": linked_companies,
         }
     return enriched
 

@@ -33,6 +33,7 @@ export interface RawCompanyRecord
     | 'job_count'
     | 'industry_override_by_operator'
     | 'employer_kind_override_by_operator'
+    | 'linked_companies'
   > {
   canonical_employer_id?: string | null;
   canonical_employer_name?: string | null;

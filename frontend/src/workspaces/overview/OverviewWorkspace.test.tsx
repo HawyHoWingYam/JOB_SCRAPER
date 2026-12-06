@@ -335,4 +335,30 @@ describe('OverviewWorkspace', () => {
       ),
     ).toBe(true);
   });
+
+  it('uses singular grammar when exactly 1 crawl run needs manual action', async () => {
+    mockOverviewEndpoints({
+      failedJobs: 1,
+      manualCrawlTotal: 1,
+      pendingLeadsTotal: 1,
+    });
+
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <OverviewWorkspace />
+      </QueryClientProvider>,
+    );
+
+    expect(
+      await screen.findByRole('button', {
+        name: /1 crawl run needs manual action/i,
+      }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /1 failed AI enrichment job$/i }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: /1 hiring lead pending review/i }),
+    ).toBeInTheDocument();
+  });
 });

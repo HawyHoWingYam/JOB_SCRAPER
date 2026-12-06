@@ -807,6 +807,7 @@ async def generic_source_crawl_flow(
         targets_run = 0
         stalled_targets: list[str] = []
         global_seen_ids: set[str] = set()
+        staged_job_ids: set[str] = set()
         page_budget_lock = asyncio.Lock()
         coordinator = IsolatedWorkerPoolCoordinator()
         queue: asyncio.Queue[tuple[int, dict[str, Any], int]] = asyncio.Queue()
@@ -849,7 +850,26 @@ async def generic_source_crawl_flow(
             async with client:
                 try:
                     if browser_cm is not None:
-                        await browser_cm.__aenter__()
+                        try:
+                            await browser_cm.__aenter__()
+                        except SourceBlockedError as exc:
+                            resume_ctx: dict[str, Any] = {
+                                "target_index": resume_target_index,
+                                "page": resume_start_page,
+                            }
+                            if 0 <= resume_target_index < len(targets):
+                                resume_ctx["classification_id"] = targets[
+                                    resume_target_index
+                                ].get("classification_id")
+                            coordinator.signal_manual_action(
+                                _build_manual_action_from_block(
+                                    source_site=resolved_source,
+                                    stage="listing",
+                                    exc=exc,
+                                    resume_context=resume_ctx,
+                                )
+                            )
+                            return
                     while not coordinator.should_stop() and not _is_cancelled(cancel_check):
                         try:
                             target_idx, target, start_page = queue.get_nowait()
@@ -897,6 +917,23 @@ async def generic_source_crawl_flow(
                                         )
                                     )
                                     return
+                                except httpx.HTTPStatusError as exc:
+                                    status_code = (
+                                        exc.response.status_code
+                                        if exc.response is not None
+                                        else None
+                                    )
+                                    if status_code in {404, 410}:
+                                        logger.warning(
+                                            "Skipping dead listing target source=%s classification_id=%s page=%s status=%s url=%s",
+                                            resolved_source,
+                                            target.get("classification_id"),
+                                            page_num,
+                                            status_code,
+                                            exc.request.url if exc.request is not None else "",
+                                        )
+                                        break
+                                    raise
 
                                 new_in_page = 0
                                 for rank, card in enumerate(page_result.cards, start=1):
@@ -917,7 +954,11 @@ async def generic_source_crawl_flow(
                                         listing_page=page_num,
                                         listing_rank=rank,
                                     )
-                                    if staged_id is not None:
+                                    if (
+                                        staged_id is not None
+                                        and card.source_job_id not in staged_job_ids
+                                    ):
+                                        staged_job_ids.add(card.source_job_id)
                                         listings_staged += 1
 
                                 _record_progress(
@@ -1049,7 +1090,23 @@ async def generic_source_crawl_flow(
         async with client:
             try:
                 if browser_cm is not None:
-                    await browser_cm.__aenter__()
+                    try:
+                        await browser_cm.__aenter__()
+                    except SourceBlockedError as exc:
+                        detail_resume_ctx: dict[str, Any] = {}
+                        if resume_state.get("listing_id") is not None:
+                            detail_resume_ctx["listing_id"] = resume_state["listing_id"]
+                        if resume_state.get("source_job_id") is not None:
+                            detail_resume_ctx["source_job_id"] = resume_state["source_job_id"]
+                        coordinator.signal_manual_action(
+                            _build_manual_action_from_block(
+                                source_site=resolved_source,
+                                stage="detail",
+                                exc=exc,
+                                resume_context=detail_resume_ctx,
+                            )
+                        )
+                        return
                 while not coordinator.should_stop() and not _is_cancelled(cancel_check):
                     try:
                         item = detail_queue.get_nowait()
@@ -1125,6 +1182,40 @@ async def generic_source_crawl_flow(
                             crawl_job_uuid=crawl_job_uuid,
                             published_job_id=outcome.get("job_id"),
                         )
+                    except httpx.HTTPStatusError as exc:
+                        status_code = (
+                            exc.response.status_code if exc.response is not None else None
+                        )
+                        listing_ids = item.get("listing_ids") or [item["listing_id"]]
+                        if status_code in {404, 410}:
+                            logger.info(
+                                "Detail target terminal unavailable source=%s job=%s status=%s",
+                                resolved_source,
+                                item.get("source_job_id"),
+                                status_code,
+                            )
+                            _mark_listing_detail_status(
+                                resolved_factory,
+                                listing_ids=listing_ids,
+                                status="terminal_unavailable",
+                                crawl_job_uuid=crawl_job_uuid,
+                                error_message=str(exc),
+                            )
+                        else:
+                            jobs_failed += 1
+                            logger.warning(
+                                "Detail crawl error source=%s job=%s: %s",
+                                resolved_source,
+                                item.get("source_job_id"),
+                                exc,
+                            )
+                            _mark_listing_detail_status(
+                                resolved_factory,
+                                listing_ids=listing_ids,
+                                status="failed",
+                                crawl_job_uuid=crawl_job_uuid,
+                                error_message=str(exc),
+                            )
                     except InvalidIngestPayloadError as exc:
                         jobs_failed += 1
                         _mark_listing_detail_status(
