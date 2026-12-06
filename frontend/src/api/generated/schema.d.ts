@@ -2737,6 +2737,8 @@ export interface components {
              * @default 0
              */
             job_count: number;
+            /** Linked Companies */
+            linked_companies?: components["schemas"]["LinkedSourceCompanySchema"][];
             /** Location */
             location?: string | null;
             /** Name */
@@ -4550,6 +4552,34 @@ export interface components {
              * @enum {string}
              */
             status: "browser_closed" | "logged_out" | "checkpoint_required" | "logged_in_ready" | "open_unverified";
+        };
+        /**
+         * LinkedSourceCompanySchema
+         * @description Individual source Company record linked to a Canonical Employer.
+         */
+        LinkedSourceCompanySchema: {
+            /** Company Id */
+            company_id?: string | null;
+            /** Country Code */
+            country_code?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Job Count
+             * @default 0
+             */
+            job_count: number;
+            /** Location */
+            location?: string | null;
+            /** Name */
+            name: string;
+            /** Source Site */
+            source_site?: string | null;
+            /** Website */
+            website?: string | null;
         };
         /** ListingBatchBacklogScopeV1 */
         ListingBatchBacklogScopeV1: {

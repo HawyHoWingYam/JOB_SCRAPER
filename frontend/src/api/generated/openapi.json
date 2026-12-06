@@ -2118,6 +2118,13 @@
             "title": "Job Count",
             "type": "integer"
           },
+          "linked_companies": {
+            "items": {
+              "$ref": "#/components/schemas/LinkedSourceCompanySchema"
+            },
+            "title": "Linked Companies",
+            "type": "array"
+          },
           "location": {
             "anyOf": [
               {
@@ -8212,6 +8219,86 @@
           "message"
         ],
         "title": "LinkedInSocialBrowserStatusSchema",
+        "type": "object"
+      },
+      "LinkedSourceCompanySchema": {
+        "description": "Individual source Company record linked to a Canonical Employer.",
+        "properties": {
+          "company_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Id"
+          },
+          "country_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country Code"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "job_count": {
+            "default": 0,
+            "title": "Job Count",
+            "type": "integer"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_site": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Site"
+          },
+          "website": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Website"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "LinkedSourceCompanySchema",
         "type": "object"
       },
       "ListingBatchBacklogScopeV1": {
