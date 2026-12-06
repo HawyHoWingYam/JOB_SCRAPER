@@ -21,6 +21,9 @@ from starlette.concurrency import run_in_threadpool
 from app.ai.gateway import GatewayLLMClient, run_structured_output
 from app.ai.llm_client import LLMUpstreamError, resolve_current_llm_runtime
 from app.ai.schemas import JobInsightOutput
+from app.job_intelligence.current_taxonomies.normalization import (
+    normalize_exact_skill_key,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -197,6 +200,15 @@ class JobInsightExtractor:
     })
     _RELATED_JOB_LIMIT = 5
     _RELATED_JOB_REASON_LIMIT = 300
+    _COMPACT_RELATED_JOB_FIELDS = (
+        "id",
+        "title",
+        "company",
+        "company_name",
+        "location",
+        "employment_types",
+        "posted_date",
+    )
 
     def __init__(self):
         self.llm = None
@@ -317,16 +329,26 @@ class JobInsightExtractor:
         description: str,
         skill_taxonomy_candidates: dict[str, Any] | None = None,
         related_jobs_candidates: list[dict[str, Any]] | None = None,
+        client: Any = None,
+        runtime_status: dict[str, Any] | None = None,
     ) -> CapturedJobInsight:
-        client, runtime = await self._resolve_runtime()
+        if self.llm is None and client is not None:
+            resolved_client = client
+            resolved_runtime = (
+                dict(runtime_status)
+                if runtime_status is not None
+                else {"active_model": getattr(client, "model", None)}
+            )
+        else:
+            resolved_client, resolved_runtime = await self._resolve_runtime()
         insight = await self._extract(
-            client,
+            resolved_client,
             title=title,
             description=description,
             skill_taxonomy_candidates=skill_taxonomy_candidates,
             related_jobs_candidates=related_jobs_candidates,
         )
-        return CapturedJobInsight(insight=insight, runtime_status=runtime)
+        return CapturedJobInsight(insight=insight, runtime_status=resolved_runtime)
 
     async def _extract(
         self,
@@ -353,8 +375,9 @@ class JobInsightExtractor:
                     prompt,
                     client=client,
                     max_retries=2,
+                    temperature=0.0,
                     validator=lambda candidate: self._validate_output_model(
-                        candidate,
+                        self._repair_output_skills(candidate, skill_candidates),
                         skill_taxonomy_candidates=skill_candidates,
                         related_jobs_candidates=related_candidates,
                     ),
@@ -382,6 +405,124 @@ class JobInsightExtractor:
         )
         validated = JobInsightOutput.model_validate(result)
         return validated.to_insight_dict()
+
+    @staticmethod
+    def _repair_output_skills(
+        candidate: JobInsightOutput,
+        skill_taxonomy_candidates: dict[str, Any],
+    ) -> JobInsightOutput:
+        """Deterministically normalize/repair skill mappings before strict validation.
+
+        Never mutates ``related_jobs`` so hallucinated Job IDs still trigger retries.
+        """
+        if not candidate.skills:
+            return candidate
+
+        allowed_codes = {
+            str(code).strip()
+            for code in skill_taxonomy_candidates.get("assignable_skill_codes", [])
+            if str(code).strip()
+        }
+        lower_code_map = {code.casefold(): code for code in allowed_codes}
+
+        exact_map: dict[str, str] = {}
+        raw_exact_map = skill_taxonomy_candidates.get("exact_skill_map")
+        if isinstance(raw_exact_map, dict):
+            for key, code in raw_exact_map.items():
+                norm_key = normalize_exact_skill_key(key)
+                code_str = str(code).strip()
+                if norm_key and code_str and (not allowed_codes or code_str in allowed_codes):
+                    exact_map.setdefault(norm_key, code_str)
+        for code in allowed_codes:
+            norm_code = normalize_exact_skill_key(code)
+            if norm_code:
+                exact_map.setdefault(norm_code, code)
+        for item in skill_taxonomy_candidates.get("existing_skills", []):
+            text = str(item or "").strip()
+            if ":" in text:
+                code_part, label_part = text.split(":", 1)
+                code_str = code_part.strip()
+                label_key = normalize_exact_skill_key(label_part)
+                if (
+                    code_str
+                    and label_key
+                    and (not allowed_codes or code_str in allowed_codes)
+                ):
+                    exact_map.setdefault(label_key, code_str)
+
+        slug_counts: dict[str, int] = {}
+        slug_target: dict[str, str] = {}
+        for code in allowed_codes:
+            slug = code.rsplit(".", 1)[-1].casefold()
+            if not slug:
+                continue
+            slug_counts[slug] = slug_counts.get(slug, 0) + 1
+            slug_target[slug] = code
+        unique_slug_map = {
+            slug: code for slug, code in slug_target.items() if slug_counts.get(slug) == 1
+        }
+
+        def _resolve_code(raw_value: str | None, *, allow_slug: bool) -> str | None:
+            cleaned = str(raw_value or "").strip()
+            if not cleaned:
+                return None
+            if cleaned in allowed_codes:
+                return cleaned
+            if match := lower_code_map.get(cleaned.casefold()):
+                return match
+            norm_key = normalize_exact_skill_key(cleaned)
+            if norm_key and (match := exact_map.get(norm_key)):
+                return match
+            if allow_slug:
+                trailing = cleaned.rsplit(".", 1)[-1].casefold()
+                if match := unique_slug_map.get(trailing):
+                    return match
+                norm_trailing = normalize_exact_skill_key(trailing)
+                if norm_trailing and (match := unique_slug_map.get(norm_trailing)):
+                    return match
+            return None
+
+        repaired_skills = []
+        changed = False
+        for skill in candidate.skills:
+            if skill.disposition == "match_existing":
+                if skill.existing_skill in allowed_codes:
+                    repaired_skills.append(skill)
+                    continue
+                resolved = _resolve_code(
+                    skill.existing_skill, allow_slug=True
+                ) or _resolve_code(skill.name, allow_slug=True)
+                if resolved is not None:
+                    repaired_skills.append(
+                        skill.model_copy(update={"existing_skill": resolved})
+                    )
+                else:
+                    repaired_skills.append(
+                        skill.model_copy(
+                            update={"disposition": "unresolved", "existing_skill": None}
+                        )
+                    )
+                changed = True
+            elif skill.disposition == "unresolved":
+                exact_code = _resolve_code(skill.name, allow_slug=False)
+                if exact_code is not None:
+                    repaired_skills.append(
+                        skill.model_copy(
+                            update={
+                                "disposition": "match_existing",
+                                "existing_skill": exact_code,
+                            }
+                        )
+                    )
+                    changed = True
+                else:
+                    repaired_skills.append(skill)
+            else:
+                repaired_skills.append(skill)
+
+        if not changed:
+            return candidate
+        return candidate.model_copy(update={"skills": repaired_skills})
 
     def _validate_output_model(
         self,
@@ -547,14 +688,23 @@ class JobInsightExtractor:
     def _format_related_jobs_candidates(self, values: Any) -> str:
         if not isinstance(values, list) or not values:
             return "- None"
-        return (
-            "\n".join(
-                f"- {json.dumps(value, default=str, sort_keys=True)}"
-                for value in values
-                if isinstance(value, dict)
-            )
-            or "- None"
-        )
+        lines: list[str] = []
+        for value in values:
+            if not isinstance(value, dict):
+                continue
+            compact: dict[str, Any] = {}
+            for field in self._COMPACT_RELATED_JOB_FIELDS:
+                if field not in value:
+                    continue
+                field_value = value[field]
+                if field_value is None or field_value == "" or field_value == []:
+                    continue
+                compact[field] = field_value
+            if compact:
+                lines.append(
+                    f"- {json.dumps(compact, default=str, sort_keys=True, separators=(',', ':'))}"
+                )
+        return "\n".join(lines) or "- None"
 
     def _normalize_skills(self, skills_value: Any) -> list[dict[str, Any]]:
         if not isinstance(skills_value, list):

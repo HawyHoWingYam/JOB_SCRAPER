@@ -556,6 +556,8 @@ class CompanyEnrichmentRunService:
         return run, context
 
     async def execute_run(self, run_id: str, enrichment_service=None) -> CompanyEnrichmentRun:
+        import inspect
+        from app.search.meilisearch_service import BatchedMeilisearchSyncBuffer
         from app.services.company_enrichment_service import CompanyEnrichmentService
 
         # All workers share this run Session, but never a database phase.
@@ -572,8 +574,16 @@ class CompanyEnrichmentRunService:
         for item in context.items:
             item_queue.put_nowait(item)
 
+        sync_buffer = BatchedMeilisearchSyncBuffer(batch_size=50)
         try:
             service = enrichment_service or await run_in_threadpool(CompanyEnrichmentService)
+            supports_buffer_on_id = False
+            if hasattr(service, "enrich_company_id"):
+                try:
+                    sig = inspect.signature(service.enrich_company_id)
+                    supports_buffer_on_id = "meilisearch_sync_buffer" in sig.parameters
+                except (TypeError, ValueError):
+                    supports_buffer_on_id = False
 
             async def worker() -> None:
                 while True:
@@ -594,11 +604,19 @@ class CompanyEnrichmentRunService:
                             context.names[item.company_id],
                         )
                         if hasattr(service, "enrich_company_id"):
-                            await service.enrich_company_id(
-                                item.company_id,
-                                force=context.force,
-                                web_search_enabled=context.web_search_enabled,
-                            )
+                            if supports_buffer_on_id:
+                                await service.enrich_company_id(
+                                    item.company_id,
+                                    force=context.force,
+                                    web_search_enabled=context.web_search_enabled,
+                                    meilisearch_sync_buffer=sync_buffer,
+                                )
+                            else:
+                                await service.enrich_company_id(
+                                    item.company_id,
+                                    force=context.force,
+                                    web_search_enabled=context.web_search_enabled,
+                                )
                         else:
                             # Compatibility services receive the shared Session.
                             # Own it until their entire call has completed.
@@ -635,6 +653,8 @@ class CompanyEnrichmentRunService:
                 # Drain before any caller rollback or Session teardown.
                 await await_owned(asyncio.gather(*workers, return_exceptions=True))
                 raise
+            finally:
+                await run_sync_step(sync_buffer.flush)
         except Exception as exc:
             error_message = safe_llm_error_message(exc)
 

@@ -21,8 +21,9 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
@@ -160,11 +161,13 @@ class LLMResponseFormatError(LLMUpstreamError):
         provider_name: str,
         raw_response: str,
         extracted_text: str,
+        detail: str | None = None,
     ):
         raw_preview = _safe_raw_response_preview(raw_response)
         body_hash = hashlib.sha256(raw_response.encode("utf-8")).hexdigest()
+        detail_segment = f" Validation detail: {detail}." if detail else ""
         message = (
-            f"{provider_name} response was not valid JSON. "
+            f"{provider_name} response was not valid JSON.{detail_segment} "
             f"Extracted text shape: {_safe_raw_response_preview(extracted_text)}. "
             f"Raw response preview: {raw_preview}. body_sha256={body_hash}"
         )
@@ -176,6 +179,7 @@ class LLMResponseFormatError(LLMUpstreamError):
         )
         self.raw_response = raw_response
         self.extracted_text = extracted_text
+        self.detail = detail
 
 
 class LLMResponseShapeError(LLMUpstreamError):
@@ -462,6 +466,97 @@ class GatewayModelConfig:
     extra_headers: dict[str, str] = field(default_factory=dict)
 
 
+def _is_custom_anthropic_proxy(
+    provider: str | None,
+    api_base: str | None,
+    api_format: str | None = None,
+) -> bool:
+    cleaned_base = str(api_base or "").strip()
+    if not cleaned_base:
+        return False
+    normalized_provider = str(provider or "").strip().lower()
+    normalized_format = str(api_format or "").strip().lower()
+    is_anthropic_protocol = normalized_provider in {"anthropic", "claude"} or (
+        normalized_provider == "custom" and normalized_format in {"", "anthropic"}
+    )
+    if not is_anthropic_protocol:
+        return False
+    host = (urlsplit(cleaned_base).hostname or "").strip().lower()
+    if not host:
+        return False
+    return host != "api.anthropic.com" and not host.endswith(".anthropic.com")
+
+
+def _is_official_anthropic_client(client: Any) -> bool:
+    provider = str(getattr(client, "provider", "") or "").strip().lower()
+    if provider not in {"anthropic", "claude"}:
+        return False
+    return not _is_custom_anthropic_proxy(
+        provider,
+        getattr(client, "api_base", None),
+        getattr(client, "api_format", None),
+    )
+
+
+def _format_validation_error_items(errors: Sequence[Any]) -> str:
+    parts: list[str] = []
+    for err in list(errors)[:3]:
+        if not isinstance(err, dict):
+            continue
+        raw_loc = err.get("loc") or ()
+        loc = ".".join(str(segment) for segment in raw_loc) or "<root>"
+        err_type = str(err.get("type") or "validation_error").strip()
+        msg = str(err.get("msg") or "").strip()
+        if msg:
+            parts.append(f"{loc}: {err_type} ({msg[:80]})")
+        else:
+            parts.append(f"{loc}: {err_type}")
+    return "; ".join(parts)
+
+
+def _summarize_structured_output_failure(
+    exc: Exception,
+    retry_parts: Sequence[RetryPromptPart],
+    output_type: type[BaseModel],
+    last_raw: str | None,
+) -> str:
+    if last_raw:
+        try:
+            output_type.model_validate_json(last_raw)
+        except ValidationError as val_exc:
+            summary = _format_validation_error_items(
+                val_exc.errors(include_url=False, include_input=False)
+            )
+            if summary:
+                return summary
+        except Exception:
+            pass
+
+    for part in reversed(retry_parts):
+        content = getattr(part, "content", None)
+        if isinstance(content, list):
+            summary = _format_validation_error_items(content)
+            if summary:
+                return summary
+        elif isinstance(content, str):
+            first_line = content.splitlines()[0].strip()
+            if "input_value=" in first_line:
+                first_line = first_line.split("input_value=", 1)[0].strip()
+            if first_line:
+                return first_line[:200]
+
+    cause = exc.__cause__
+    if isinstance(cause, ValidationError):
+        summary = _format_validation_error_items(
+            cause.errors(include_url=False, include_input=False)
+        )
+        if summary:
+            return summary
+    if cause is not None:
+        return f"{type(cause).__name__}: {str(exc)[:160]}"
+    return str(exc)[:200]
+
+
 def _required_value(value: str | None, field_name: str) -> str:
     if not value:
         raise ValueError(f"Missing required runtime setting: {field_name}")
@@ -489,6 +584,12 @@ def resolve_gateway_model_config(
         )
     if provider in {"anthropic", "claude"}:
         model = _required_value(runtime_settings.anthropic_model, "anthropic_model")
+        api_base = (runtime_settings.anthropic_base_url or "").strip() or None
+        extra_headers = (
+            dict(DEFAULT_ANTHROPIC_HEADERS)
+            if _is_custom_anthropic_proxy("anthropic", api_base)
+            else {}
+        )
         return GatewayModelConfig(
             provider="anthropic",
             model=model,
@@ -496,7 +597,8 @@ def resolve_gateway_model_config(
             api_key=_required_value(
                 runtime_settings.anthropic_api_key, "anthropic_api_key"
             ),
-            api_base=(runtime_settings.anthropic_base_url or "").strip() or None,
+            api_base=api_base,
+            extra_headers=extra_headers,
         )
     if provider == "zhipu":
         model = DEFAULT_ZHIPU_MODEL
@@ -1128,13 +1230,22 @@ class AnthropicClient(GatewayLLMClient):
         provider: str = "anthropic",
         api_format: str | None = None,
     ):
+        resolved_headers = (
+            default_headers
+            if default_headers is not None
+            else (
+                dict(DEFAULT_ANTHROPIC_HEADERS)
+                if _is_custom_anthropic_proxy(provider, base_url, api_format)
+                else None
+            )
+        )
         super().__init__(
             provider=provider,
             model=model,
             api_key=api_key,
             api_base=base_url,
             api_format=api_format,
-            extra_headers=default_headers,
+            extra_headers=resolved_headers,
         )
 
 
@@ -1331,6 +1442,8 @@ def _pydantic_messages_to_litellm(
     info: AgentInfo,
     *,
     image_urls: Sequence[str] | None = None,
+    fold_system_into_user: bool = False,
+    cache_system_prompt: bool = False,
 ) -> list[dict[str, Any]]:
     system_blocks: list[str] = []
     chat_messages: list[dict[str, Any]] = []
@@ -1376,7 +1489,39 @@ def _pydantic_messages_to_litellm(
 
     result: list[dict[str, Any]] = []
     if system_blocks:
-        result.append({"role": "system", "content": "\n\n".join(system_blocks)})
+        combined_system = "\n\n".join(system_blocks)
+        if fold_system_into_user:
+            folded = False
+            for msg in chat_messages:
+                if msg.get("role") != "user":
+                    continue
+                existing = msg.get("content")
+                if isinstance(existing, list):
+                    msg["content"] = [
+                        {"type": "text", "text": combined_system},
+                        *existing,
+                    ]
+                else:
+                    msg["content"] = f"{combined_system}\n\n{existing or ''}"
+                folded = True
+                break
+            if not folded:
+                chat_messages.insert(0, {"role": "user", "content": combined_system})
+        elif cache_system_prompt:
+            result.append(
+                {
+                    "role": "system",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": combined_system,
+                            "cache_control": {"type": "ephemeral"},
+                        }
+                    ],
+                }
+            )
+        else:
+            result.append({"role": "system", "content": combined_system})
     result.extend(chat_messages)
     return result
 
@@ -1393,6 +1538,8 @@ async def run_structured_output[T: BaseModel](
     image_urls: Sequence[str] | None = None,
     validator: Callable[[T], T | None] | None = None,
     scope: str = "jobs",
+    temperature: float | None = None,
+    cache_system_prompt: bool = False,
 ) -> T:
     """Run strict Pydantic v2 structured output extraction with PydanticAI retries.
 
@@ -1428,21 +1575,52 @@ async def run_structured_output[T: BaseModel](
         getattr(resolved_client, "complete_messages", None)
     ):
         last_validator_error: list[Exception] = []
+        last_retry_parts: list[RetryPromptPart] = []
+        last_raw_text: list[str] = []
+        fold_system = _is_custom_anthropic_proxy(
+            getattr(resolved_client, "provider", None),
+            getattr(resolved_client, "api_base", None),
+            getattr(resolved_client, "api_format", None),
+        )
+        use_system_cache = bool(
+            cache_system_prompt and _is_official_anthropic_client(resolved_client)
+        )
+        accepts_temperature = isinstance(resolved_client, GatewayLLMClient)
+        if not accepts_temperature and temperature is not None:
+            try:
+                sig = inspect.signature(resolved_client.complete_messages)
+                accepts_temperature = "temperature" in sig.parameters or any(
+                    param.kind == inspect.Parameter.VAR_KEYWORD
+                    for param in sig.parameters.values()
+                )
+            except (TypeError, ValueError):
+                accepts_temperature = False
 
         async def _model_fn(
             messages: list[ModelMessage], info: AgentInfo
         ) -> ModelResponse:
             last_validator_error.clear()
+            for message in messages:
+                if isinstance(message, ModelRequest):
+                    for part in message.parts:
+                        if isinstance(part, RetryPromptPart):
+                            last_retry_parts.append(part)
             chat_messages = _pydantic_messages_to_litellm(
                 messages,
                 info,
                 image_urls=normalized_image_urls or None,
+                fold_system_into_user=fold_system,
+                cache_system_prompt=use_system_cache,
             )
+            complete_kwargs: dict[str, Any] = {"web_search": web_search}
+            if temperature is not None and accepts_temperature:
+                complete_kwargs["temperature"] = temperature
             raw_text = await resolved_client.complete_messages(
                 chat_messages,
-                web_search=web_search,
+                **complete_kwargs,
             )
             cleaned = _strip_markdown_code_fence(raw_text)
+            last_raw_text[:] = [cleaned]
             return ModelResponse(parts=[TextPart(cleaned)])
 
         agent: Agent[None, T] = Agent(
@@ -1473,10 +1651,18 @@ async def run_structured_output[T: BaseModel](
             provider_name = getattr(
                 resolved_client, "_error_provider_name", "gateway"
             )
+            last_raw = last_raw_text[-1] if last_raw_text else None
+            detail = _summarize_structured_output_failure(
+                exc,
+                last_retry_parts,
+                output_type,
+                last_raw,
+            )
             raise LLMResponseFormatError(
                 provider_name=provider_name,
-                raw_response=str(exc),
-                extracted_text="",
+                raw_response=last_raw if last_raw is not None else str(exc),
+                extracted_text=last_raw or "",
+                detail=detail,
             ) from exc
 
     # Injected test double / MockClient path: single call + strict validation.

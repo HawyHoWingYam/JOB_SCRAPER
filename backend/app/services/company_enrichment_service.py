@@ -88,6 +88,8 @@ class CompanyEnrichmentService:
         db: Session,
         force: bool = False,
         web_search_enabled: bool = False,
+        *,
+        meilisearch_sync_buffer=None,
     ) -> dict:
         """Generate and persist employer intelligence for a Company and its CanonicalEmployer."""
         existing = await run_sync_step(self._existing_description, company, force, db)
@@ -99,6 +101,14 @@ class CompanyEnrichmentService:
             db,
             web_search_enabled=web_search_enabled,
         )
+        if meilisearch_sync_buffer is not None:
+            return await run_sync_step(
+                self._publish_description,
+                company,
+                db,
+                generated,
+                meilisearch_sync_buffer=meilisearch_sync_buffer,
+            )
         return await run_sync_step(self._publish_description, company, db, generated)
 
     async def enrich_canonical_employer(
@@ -250,15 +260,41 @@ class CompanyEnrichmentService:
 
         return linked_company_ids
 
-    def _publish_description(self, company, db, payload):
+    def _publish_description(
+        self, company, db, payload, *, meilisearch_sync_buffer=None
+    ):
         linked_ids = self._stage_description(company, payload, db=db)
         db.commit()
         db.refresh(company)
-        self._sync_linked_company_jobs_best_effort(db, linked_ids)
+        if meilisearch_sync_buffer is not None:
+            self._enqueue_linked_company_jobs_to_buffer(
+                db, linked_ids, meilisearch_sync_buffer
+            )
+        else:
+            self._sync_linked_company_jobs_best_effort(db, linked_ids)
         return {
             "company_id": str(company.id),
             "ai_description": company.ai_description,
         }
+
+    def _enqueue_linked_company_jobs_to_buffer(
+        self,
+        db: Session,
+        company_ids: list[UUID],
+        meilisearch_sync_buffer,
+    ) -> None:
+        if not company_ids or not _table_exists(db, Job.__tablename__):
+            return
+        rows = (
+            db.query(Job.id)
+            .filter(
+                Job.company_id.in_(company_ids),
+                Job.is_deleted.is_(False),
+            )
+            .all()
+        )
+        for (job_id,) in rows:
+            meilisearch_sync_buffer.add(job_id)
 
     def _sync_linked_company_jobs_best_effort(
         self, db: Session, company_ids: list[UUID]
@@ -297,11 +333,21 @@ class CompanyEnrichmentService:
         company_id,
         force: bool = False,
         web_search_enabled: bool = False,
+        *,
+        meilisearch_sync_buffer=None,
     ) -> dict:
         """Generate employer enrichment using an isolated DB session."""
         db = SessionLocal()
         try:
             company = await run_sync_step(self._load_company, db, company_id)
+            if meilisearch_sync_buffer is not None:
+                return await self.enrich_company_description(
+                    company,
+                    db,
+                    force=force,
+                    web_search_enabled=web_search_enabled,
+                    meilisearch_sync_buffer=meilisearch_sync_buffer,
+                )
             return await self.enrich_company_description(
                 company,
                 db,
@@ -317,6 +363,8 @@ class CompanyEnrichmentService:
         db: Session,
         force: bool = False,
         web_search_enabled: bool = False,
+        *,
+        meilisearch_sync_buffer=None,
     ) -> dict:
         """Generate and persist employer intelligence for a batch of companies."""
         enriched_companies = []
@@ -364,7 +412,11 @@ class CompanyEnrichmentService:
                         all_linked_ids.append(cid)
                 enriched_companies.append(company)
             return await run_sync_step(
-                self._publish_batch, enriched_companies, db, all_linked_ids
+                self._publish_batch,
+                enriched_companies,
+                db,
+                all_linked_ids,
+                meilisearch_sync_buffer=meilisearch_sync_buffer,
             )
         except Exception:
             await run_sync_step(db.rollback)
@@ -375,17 +427,24 @@ class CompanyEnrichmentService:
         enriched_companies,
         db,
         linked_company_ids: list[UUID] | None = None,
+        *,
+        meilisearch_sync_buffer=None,
     ):
         if enriched_companies:
             db.commit()
         for company in enriched_companies:
             db.refresh(company)
-        self._sync_linked_company_jobs_best_effort(
-            db,
+        target_company_ids = (
             linked_company_ids
             if linked_company_ids is not None
-            else [c.id for c in enriched_companies if getattr(c, "id", None)],
+            else [c.id for c in enriched_companies if getattr(c, "id", None)]
         )
+        if meilisearch_sync_buffer is not None:
+            self._enqueue_linked_company_jobs_to_buffer(
+                db, target_company_ids, meilisearch_sync_buffer
+            )
+        else:
+            self._sync_linked_company_jobs_best_effort(db, target_company_ids)
 
         return {
             "processed_count": len(enriched_companies),
@@ -434,6 +493,7 @@ class CompanyEnrichmentService:
                 client=self.llm,
                 max_retries=2,
                 web_search=web_search_enabled,
+                temperature=0.0,
             )
             return _GeneratedEmployerProfile(profile=profile, structured=True)
 

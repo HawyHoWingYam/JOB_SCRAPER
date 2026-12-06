@@ -7,10 +7,11 @@ Orchestrates unified job insight enrichment with batch processing.
 import asyncio
 import json
 import logging
+import re
 from typing import Any, Callable, Dict, List, Optional
 from uuid import UUID
 
-from sqlalchemy import inspect as sa_inspect, or_
+from sqlalchemy import func, inspect as sa_inspect, or_
 from sqlalchemy.orm import Session, undefer
 
 from app.ai.job_insight_extractor import JobInsightExtractor, get_job_insight_extractor
@@ -23,10 +24,14 @@ from app.job_intelligence.enrichment_evidence import (
     JobEnrichmentInput,
     SOCIAL_POST_ORIGIN,
 )
+from app.models.current_taxonomy import CurrentJobSkillAssignment
 from app.models.job import Job
 from app.models.social_hiring import SocialPostJobEvidence
 from app.database import SessionLocal
-from app.search.meilisearch_service import sync_job_id_best_effort
+from app.search.meilisearch_service import (
+    BatchedMeilisearchSyncBuffer,
+    sync_job_id_best_effort,
+)
 from app.services.job_recommendation_service import JobRecommendationService
 from app.services.job_role_mode import resolve_job_role_mode
 from app.services.related_jobs_service import RelatedJobsService
@@ -43,7 +48,17 @@ class AIEnrichmentService:
         self.insight_extractor = get_job_insight_extractor()
         self.batch_size = 10
 
-    async def enrich_job(self, job: Job, db: Session) -> Dict[str, Any]:
+    async def enrich_job(
+        self,
+        job: Job,
+        db: Session,
+        *,
+        defer_meilisearch_sync: bool = False,
+        meilisearch_sync_buffer: BatchedMeilisearchSyncBuffer | None = None,
+        llm_client: Any = None,
+        llm_runtime_status: dict[str, Any] | None = None,
+        reuse_identical_enrichment: bool = False,
+    ) -> Dict[str, Any]:
         """Enrich one Job; callers must give this invocation exclusive Session use."""
         try:
             job_id = await run_sync_step(lambda: str(job.id))
@@ -56,18 +71,62 @@ class AIEnrichmentService:
             if prepared is None:
                 return results
             enrichment_input, inputs = prepared
-            extract_with_runtime = getattr(self.insight_extractor, "extract_with_runtime", None)
-            if callable(extract_with_runtime):
-                captured = await extract_with_runtime(**inputs)
-                insight, llm_status = captured.insight, captured.runtime_status
+            reused = None
+            if reuse_identical_enrichment:
+                reused = await run_sync_step(
+                    self._find_reusable_enrichment,
+                    db,
+                    job_id=UUID(results["job_id"]),
+                    enrichment_input=enrichment_input,
+                    inputs=inputs,
+                )
+            if reused is not None:
+                donor_id, insight, llm_status = reused
+                results["reused_from_job_id"] = str(donor_id)
             else:
-                # Keep extract-only adapters compatible. Capture their existing
-                # status seam before generation rather than relabeling afterwards.
-                llm_status = dict(await run_sync_step(get_llm_status, "jobs"))
-                insight = await self.insight_extractor.extract(**inputs)
-            await run_sync_step(
-                self._publish_job, job, db, results, enrichment_input, inputs, insight, llm_status,
+                extract_with_runtime = getattr(
+                    self.insight_extractor, "extract_with_runtime", None
+                )
+                if callable(extract_with_runtime):
+                    if (
+                        llm_client is not None
+                        and isinstance(self.insight_extractor, JobInsightExtractor)
+                        and self.insight_extractor.llm is None
+                    ):
+                        captured = await extract_with_runtime(
+                            **inputs,
+                            client=llm_client,
+                            runtime_status=llm_runtime_status,
+                        )
+                    else:
+                        captured = await extract_with_runtime(**inputs)
+                    insight, llm_status = captured.insight, captured.runtime_status
+                else:
+                    # Keep extract-only adapters compatible. Capture their existing
+                    # status seam before generation rather than relabeling afterwards.
+                    llm_status = dict(await run_sync_step(get_llm_status, "jobs"))
+                    insight = await self.insight_extractor.extract(**inputs)
+            should_defer_sync = bool(
+                defer_meilisearch_sync or meilisearch_sync_buffer is not None
             )
+            await run_sync_step(
+                self._publish_job,
+                job,
+                db,
+                results,
+                enrichment_input,
+                inputs,
+                insight,
+                llm_status,
+                defer_meilisearch_sync=should_defer_sync,
+            )
+            if (
+                meilisearch_sync_buffer is not None
+                and results.get("status") == "success"
+            ):
+                await run_sync_step(
+                    meilisearch_sync_buffer.add, UUID(results["job_id"])
+                )
 
         except LLMUpstreamError as e:
             logger.error(
@@ -132,9 +191,17 @@ class AIEnrichmentService:
             source_subclassification_name=job.source_subclassification_name or "",
             source_classification_name=job.source_classification_name or "",
         )
-        skill_candidates = CurrentSkillEnrichment(db).build_skill_prompt(
-            role_mode=role_mode,
-        )
+        job_text = f"{job.title or ''}\n{job.description or ''}"
+        skill_enrichment = CurrentSkillEnrichment(db)
+        try:
+            skill_candidates = skill_enrichment.build_skill_prompt(
+                role_mode=role_mode,
+                job_text=job_text,
+            )
+        except TypeError:
+            skill_candidates = skill_enrichment.build_skill_prompt(
+                role_mode=role_mode,
+            )
         related_jobs_candidates = JobRecommendationService(db).recommend_for_job(
             job.id,
             limit=10,
@@ -152,10 +219,184 @@ class AIEnrichmentService:
         }
         return enrichment_input, inputs
 
+    @staticmethod
+    def _normalize_reuse_text(value: object) -> str:
+        return re.sub(r"\s+", " ", str(value or "").strip()).casefold()
+
+    def _find_reusable_enrichment(
+        self,
+        db: Session,
+        *,
+        job_id: UUID,
+        enrichment_input: JobEnrichmentInput,
+        inputs: dict[str, Any],
+    ) -> tuple[UUID, dict[str, Any], dict[str, Any]] | None:
+        """Reuse verified enrichment from an identical active source posting."""
+        if enrichment_input.origin in {"manual", SOCIAL_POST_ORIGIN}:
+            return None
+        raw_title = str(inputs.get("title") or "").strip()
+        norm_title = self._normalize_reuse_text(raw_title)
+        norm_desc = self._normalize_reuse_text(inputs.get("description") or "")
+        if not norm_title or len(norm_desc) < 120:
+            return None
+        skill_candidates = inputs.get("skill_taxonomy_candidates") or {}
+        allowed_skill_codes = {
+            str(code).strip()
+            for code in skill_candidates.get("assignable_skill_codes", [])
+            if str(code).strip()
+        }
+        code_labels: dict[str, str] = {}
+        for item in skill_candidates.get("existing_skills", []):
+            text = str(item or "").strip()
+            if ":" in text:
+                code_part, label_part = text.split(":", 1)
+                if code_part.strip() and label_part.strip():
+                    code_labels[code_part.strip()] = label_part.strip()
+
+        try:
+            donors = (
+                db.query(Job)
+                .filter(
+                    Job.id != job_id,
+                    Job.is_deleted.is_(False),
+                    Job.source_site.notin_(("manual", SOCIAL_POST_ORIGIN)),
+                    Job.ai_enriched_at.is_not(None),
+                    Job.ai_summary.is_not(None),
+                    func.length(func.trim(Job.ai_summary)) > 0,
+                    Job.title == raw_title,
+                )
+                .order_by(Job.ai_enriched_at.desc(), Job.id.desc())
+                .limit(10)
+                .all()
+            )
+            for donor in donors:
+                donor_desc = self._normalize_reuse_text(donor.description or "")
+                if len(donor_desc) < 120 or donor_desc != norm_desc:
+                    continue
+                assignments = (
+                    db.query(CurrentJobSkillAssignment)
+                    .filter(CurrentJobSkillAssignment.job_id == donor.id)
+                    .order_by(CurrentJobSkillAssignment.skill_code.asc())
+                    .all()
+                )
+                valid_assignments = [
+                    row
+                    for row in assignments
+                    if not allowed_skill_codes or row.skill_code in allowed_skill_codes
+                ]
+                if not valid_assignments:
+                    continue
+
+                skills = [
+                    {
+                        "name": code_labels.get(row.skill_code)
+                        or row.skill_code.rsplit(".", 1)[-1],
+                        "disposition": "match_existing",
+                        "existing_skill": row.skill_code,
+                        "evidence": "Reused from verified identical posting",
+                    }
+                    for row in valid_assignments[:20]
+                ]
+                level = str(donor.experience_level or "not_specified").strip().lower()
+                if level not in JobInsightExtractor._ALLOWED_EXPERIENCE_LEVELS:
+                    level = "not_specified"
+                min_years = donor.experience_min_years
+                max_years = donor.experience_max_years
+                if (
+                    isinstance(min_years, bool)
+                    or not isinstance(min_years, int)
+                    or min_years < 0
+                ):
+                    min_years = None
+                if (
+                    isinstance(max_years, bool)
+                    or not isinstance(max_years, int)
+                    or max_years < 0
+                ):
+                    max_years = None
+                if (
+                    min_years is not None
+                    and max_years is not None
+                    and max_years < min_years
+                ):
+                    min_years = None
+                    max_years = None
+                if level == "not_specified":
+                    min_years = None
+                    max_years = None
+
+                raw_ev = donor.experience_evidence or []
+                evidence = [
+                    item.strip()
+                    for item in (raw_ev if isinstance(raw_ev, list) else [])
+                    if isinstance(item, str)
+                    and item.strip()
+                    and "operator-authored value preserved" not in item
+                ][:3]
+                related_jobs: list[dict[str, str]] = []
+                seen_rel: set[str] = set()
+                for cand in inputs.get("related_jobs_candidates") or []:
+                    if not isinstance(cand, dict):
+                        continue
+                    cid = str(cand.get("id") or "").strip()
+                    if not cid or cid == str(job_id) or cid in seen_rel:
+                        continue
+                    seen_rel.add(cid)
+                    cand_title = str(cand.get("title") or "related role").strip()
+                    reason = (
+                        f"Similar {cand_title} role with overlapping responsibilities."
+                    )[:300]
+                    related_jobs.append({"job_id": cid, "reason": reason})
+                    if len(related_jobs) >= 5:
+                        break
+
+                confidences = [
+                    float(row.confidence)
+                    for row in valid_assignments
+                    if isinstance(row.confidence, (int, float))
+                ]
+                confidence = (
+                    max(0.0, min(1.0, sum(confidences) / len(confidences)))
+                    if confidences
+                    else 0.9
+                )
+                insight = {
+                    "summary": str(donor.ai_summary).strip(),
+                    "skills": skills,
+                    "experience": {
+                        "experience_level": level,
+                        "experience_min_years": min_years,
+                        "experience_max_years": max_years,
+                        "summary": (
+                            donor.experience_summary.strip() or None
+                            if isinstance(donor.experience_summary, str)
+                            else None
+                        ),
+                        "evidence": evidence,
+                    },
+                    "related_jobs": related_jobs,
+                    "confidence": confidence,
+                }
+                llm_status = {
+                    "active_provider": "reuse",
+                    "active_model": "exact-content-reuse",
+                }
+                return donor.id, insight, llm_status
+            return None
+        finally:
+            db.rollback()
+
     def _publish_job(
-        self, job: Job, db: Session, results: Dict[str, Any],
-        enrichment_input: JobEnrichmentInput, inputs: dict[str, Any],
-        insight: Dict[str, Any], llm_status: Dict[str, Any],
+        self,
+        job: Job,
+        db: Session,
+        results: Dict[str, Any],
+        enrichment_input: JobEnrichmentInput,
+        inputs: dict[str, Any],
+        insight: Dict[str, Any],
+        llm_status: Dict[str, Any],
+        *,
+        defer_meilisearch_sync: bool = False,
     ) -> None:
         """Validate, fence and publish the complete response in one transaction."""
         skill_candidates = inputs["skill_taxonomy_candidates"]
@@ -259,7 +500,8 @@ class AIEnrichmentService:
                 enrichment_input.evidence.evidence_hash
             )
         db.commit()
-        sync_job_id_best_effort(db, job.id)
+        if not defer_meilisearch_sync:
+            sync_job_id_best_effort(db, job.id)
 
     @staticmethod
     def _refresh_job_for_update(job: Job, db: Session, *, job_id: UUID) -> bool:
@@ -375,7 +617,16 @@ class AIEnrichmentService:
 
         return results
 
-    async def enrich_job_id(self, job_id: UUID) -> Dict[str, Any]:
+    async def enrich_job_id(
+        self,
+        job_id: UUID,
+        *,
+        defer_meilisearch_sync: bool = False,
+        meilisearch_sync_buffer: BatchedMeilisearchSyncBuffer | None = None,
+        llm_client: Any = None,
+        llm_runtime_status: dict[str, Any] | None = None,
+        reuse_identical_enrichment: bool = False,
+    ) -> Dict[str, Any]:
         """Enrich a single job by ID using an isolated DB session."""
         db = SessionLocal()
         try:
@@ -386,7 +637,15 @@ class AIEnrichmentService:
                     "status": "error",
                     "error": "job not found",
                 }
-            return await self.enrich_job(job, db)
+            return await self.enrich_job(
+                job,
+                db,
+                defer_meilisearch_sync=defer_meilisearch_sync,
+                meilisearch_sync_buffer=meilisearch_sync_buffer,
+                llm_client=llm_client,
+                llm_runtime_status=llm_runtime_status,
+                reuse_identical_enrichment=reuse_identical_enrichment,
+            )
         finally:
             await run_sync_step(db.close)
 
