@@ -15,7 +15,6 @@ from sqlalchemy import (
     column,
     false,
     func,
-    inspect as sa_inspect,
     not_,
     or_,
     select,
@@ -61,6 +60,7 @@ from app.schemas.job_search import (
     JobSearchRequestSchema,
     JobSearchResponse,
     JobSearchScopeSchema,
+    JobSearchSortBy,
     JobWithCompanySchema,
     LocationHierarchyItem,
     SourceClassificationOption,
@@ -69,6 +69,7 @@ from app.schemas.job_search import (
 from app.search.browser_page_query import prepare_browser_page_query
 from app.search.deterministic_order import apply_deterministic_lexical_order
 from app.search.meilisearch_service import (
+    _get_cached_table_names,
     _lookup_company_canonical_employer_id,
     _safe_orm_attr,
     build_source_classification_facet_entries,
@@ -430,13 +431,7 @@ def _normalize_code_list(values: Optional[List[str]]) -> tuple[str, ...]:
 def _session_table_names(db: Session | None) -> set[str]:
     if db is None:
         return set()
-    try:
-        bind = db.get_bind()
-        if bind is None:
-            return set()
-        return set(sa_inspect(bind).get_table_names())
-    except SQLAlchemyError:
-        return set()
+    return set(_get_cached_table_names(db))
 
 
 def _apply_structured_filters(
@@ -1078,12 +1073,14 @@ def _build_search_response(
     facet_scope: Optional[JobSearchScopeSchema] = None,
     facets_override: Optional[JobSearchFacetsSchema] = None,
     fold_duplicates: bool | None = None,
+    sort_by: str = "relevance",
 ):
     results, total = execute_search_page(
         query,
         page=page,
         page_size=page_size,
         preserve_query_order=preserve_query_order,
+        sort_by=sort_by,
     )
     facets = facets_override
     if (
@@ -1111,11 +1108,14 @@ def execute_search_page(
     page: int,
     page_size: int,
     preserve_query_order: bool = False,
+    sort_by: str = "relevance",
 ):
     offset = (page - 1) * page_size
     results_query = prepare_browser_page_query(query)
     if not preserve_query_order:
-        results_query = apply_deterministic_lexical_order(results_query)
+        results_query = apply_deterministic_lexical_order(
+            results_query, sort_by=sort_by
+        )
     windowed_rows = (
         results_query.add_columns(func.count().over().label("_search_total"))
         .offset(offset)
@@ -1161,6 +1161,8 @@ def _build_search_response_from_results(
             job_meta_map=job_meta_map,
             company_meta_map=company_meta_map,
         )
+        if len(results) > page_size:
+            results = results[:page_size]
 
     intelligence_states = (
         read_job_intelligence_states(db, (job.id for job, _company in results))
@@ -1461,6 +1463,9 @@ def search_jobs(
     fold_duplicates: bool = Query(
         True, description="Fold suspected cross-source duplicate listings"
     ),
+    sort_by: Optional[JobSearchSortBy | Literal[""]] = Query(
+        "relevance", description="Sort order for search results"
+    ),
     page: int = Query(1, ge=1, description="Page number"),
     page_size: int = Query(20, ge=1, le=100, description="Items per page"),
     db: Session = Depends(get_db),
@@ -1505,6 +1510,7 @@ def search_jobs(
     search_request = JobSearchRequestSchema(
         scope=scope,
         retrieval_mode="lexical",
+        sort_by=sort_by or "relevance",
         page=page,
         page_size=page_size,
         include_facets=False,

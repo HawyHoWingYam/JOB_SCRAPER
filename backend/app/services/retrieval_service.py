@@ -216,6 +216,7 @@ class RetrievalService:
 
         include_facets = getattr(request, "include_facets", True)
         fold_duplicates = getattr(request, "fold_duplicates", True)
+        sort_by = getattr(request, "sort_by", "relevance") or "relevance"
         query_text = extract_semantic_query_text(request.scope)
 
         meili = self._resolve_meilisearch_service()
@@ -226,22 +227,42 @@ class RetrievalService:
                     if retrieval_mode in {"semantic", "hybrid"}
                     else None
                 )
+                use_fold_buffer = bool(
+                    fold_duplicates
+                    and isinstance(meili, MeilisearchSyncService)
+                    and request.page == 1
+                    and request.page_size < 100
+                )
+                extra_hits = 12 if use_fold_buffer else 0
+                search_kwargs: dict[str, Any] = {
+                    "retrieval_mode": retrieval_mode,
+                    "page": request.page,
+                    "page_size": request.page_size,
+                    "include_facets": include_facets,
+                    "query_vector": query_vector,
+                }
+                if sort_by != "relevance":
+                    search_kwargs["sort_by"] = sort_by
+                if extra_hits > 0:
+                    search_kwargs["extra_hits"] = extra_hits
+
                 search_result = meili.search_scope(
                     self.db,
                     request.scope,
-                    retrieval_mode=retrieval_mode,
-                    page=request.page,
-                    page_size=request.page_size,
-                    include_facets=include_facets,
-                    query_vector=query_vector,
+                    **search_kwargs,
                 )
                 hydrated_rows = self._hydrate_jobs_in_order(
                     search_result.hits, for_export=False
                 )
+                fetch_target = (
+                    min(request.page_size + extra_hits, 100)
+                    if extra_hits > 0
+                    else request.page_size
+                )
                 total = search_result.total
                 if (
                     request.page == 1
-                    and len(search_result.hits) < request.page_size
+                    and len(search_result.hits) < fetch_target
                     and len(hydrated_rows) < len(search_result.hits)
                 ):
                     total = len(hydrated_rows)
@@ -289,16 +310,21 @@ class RetrievalService:
         # (e.g. isolated SQLite unit tests).
         if retrieval_mode == "lexical" or not query_text:
             query = build_lexical_query(self.db, request.scope)
+            response_kwargs: dict[str, Any] = {
+                "page": request.page,
+                "page_size": request.page_size,
+                "applied_scope": request.scope,
+                "layer_summaries": layer_summaries,
+                "include_facets": include_facets,
+                "preserve_query_order": False,
+                "facets_override": None,
+                "fold_duplicates": fold_duplicates,
+            }
+            if sort_by != "relevance":
+                response_kwargs["sort_by"] = sort_by
             return jobs_api._build_search_response(
                 query,
-                page=request.page,
-                page_size=request.page_size,
-                applied_scope=request.scope,
-                layer_summaries=layer_summaries,
-                include_facets=include_facets,
-                preserve_query_order=False,
-                facets_override=None,
-                fold_duplicates=fold_duplicates,
+                **response_kwargs,
             )
 
         from app.search.deterministic_order import apply_deterministic_lexical_order
@@ -306,7 +332,8 @@ class RetrievalService:
 
         candidate_scope = request.scope
         candidate_query = apply_deterministic_lexical_order(
-            prepare_browser_page_query(build_lexical_query(self.db, candidate_scope))
+            prepare_browser_page_query(build_lexical_query(self.db, candidate_scope)),
+            sort_by=sort_by,
         )
         ranked_rows = candidate_query.limit(RANKED_RESULT_LIMIT).all()
         offset = (request.page - 1) * request.page_size
@@ -345,6 +372,7 @@ class RetrievalService:
         if retrieval_mode not in {"lexical", "semantic", "hybrid"}:
             raise ValueError(f"Unsupported retrieval_mode: {retrieval_mode}")
 
+        sort_by = getattr(request, "sort_by", "relevance") or "relevance"
         query_text = extract_semantic_query_text(request.scope)
         meili = self._resolve_meilisearch_service()
         if meili is not None:
@@ -354,12 +382,17 @@ class RetrievalService:
                     if retrieval_mode in {"semantic", "hybrid"}
                     else None
                 )
+                collect_kwargs: dict[str, Any] = {
+                    "retrieval_mode": retrieval_mode,
+                    "max_rows": JOB_SEARCH_EXPORT_MAX_ROWS,
+                    "query_vector": query_vector,
+                }
+                if sort_by != "relevance":
+                    collect_kwargs["sort_by"] = sort_by
                 hits, total = meili.collect_scope_hits(
                     self.db,
                     request.scope,
-                    retrieval_mode=retrieval_mode,
-                    max_rows=JOB_SEARCH_EXPORT_MAX_ROWS,
-                    query_vector=query_vector,
+                    **collect_kwargs,
                 )
                 jobs_api._validate_export_row_limit(total)
                 hydrated_rows = self._hydrate_jobs_in_order(hits, for_export=True)
@@ -380,13 +413,16 @@ class RetrievalService:
         if retrieval_mode == "lexical" or not query_text:
             query = build_lexical_query(self.db, request.scope)
             jobs_api._validate_export_row_limit(query.order_by(None).count())
-            return jobs_api._build_export_rows(query)
+            if sort_by == "relevance":
+                return jobs_api._build_export_rows(query)
+            return jobs_api._build_export_rows(query, sort_by=sort_by)
 
         from app.search.deterministic_order import apply_deterministic_lexical_order
 
         candidate_scope = request.scope
         candidate_query = apply_deterministic_lexical_order(
-            prepare_csv_export_query(build_lexical_query(self.db, candidate_scope))
+            prepare_csv_export_query(build_lexical_query(self.db, candidate_scope)),
+            sort_by=sort_by,
         )
         ranked_rows = candidate_query.limit(RANKED_RESULT_LIMIT).all()
         jobs_api._validate_export_row_limit(len(ranked_rows))

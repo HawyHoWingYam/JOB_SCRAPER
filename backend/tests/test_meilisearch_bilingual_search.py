@@ -470,7 +470,8 @@ def test_build_index_settings_profiles_and_placeholder_gemini_guard() -> None:
     assert placeholder_cfg["nonSeparatorTokens"] == ["+", "#", "."]
     assert placeholder_cfg["typoTolerance"] == {
         "enabled": True,
-        "minWordSizeForTypos": {"oneTypo": 4, "twoTypos": 8},
+        "minWordSizeForTypos": {"oneTypo": 5, "twoTypos": 9},
+        "disableOnAttributes": ["description"],
     }
 
     # Real Gemini key builds REST embedder targeting gemini-embedding-001

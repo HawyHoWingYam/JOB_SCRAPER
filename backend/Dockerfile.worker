@@ -7,9 +7,9 @@ ENV UV_LINK_MODE=copy \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH"
 
-# Install runtime dependencies only (no dev tools, no Playwright, no PyTorch)
+# Install runtime + zero-PyTorch ONNX dependencies only (no dev tools, no Playwright, no PyTorch)
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-install-project --no-cache --no-dev
+RUN uv sync --frozen --no-install-project --no-cache --no-dev --group onnx
 
 COPY . .
 

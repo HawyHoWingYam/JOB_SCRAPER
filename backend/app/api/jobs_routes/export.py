@@ -83,8 +83,11 @@ def _strip_html_text(value: Optional[str]) -> str:
     return " ".join(html.unescape(without_tags).split())
 
 
-def _build_export_rows(query):
-    results = apply_deterministic_lexical_order(prepare_csv_export_query(query)).all()
+def _build_export_rows(query, *, sort_by: str = "relevance"):
+    results = apply_deterministic_lexical_order(
+        prepare_csv_export_query(query),
+        sort_by=sort_by,
+    ).all()
     return _build_export_rows_from_results(results, db=query.session)
 
 

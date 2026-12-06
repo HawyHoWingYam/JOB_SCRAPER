@@ -7,6 +7,8 @@ import html
 import logging
 import math
 import re
+import time as time_module
+import weakref
 from collections import defaultdict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -37,7 +39,13 @@ from app.models.source_job_attributes import (
     JobSourceClassificationPath,
     JobSourceClassificationPathNode,
 )
-from app.search.classification_catalog import source_classification_catalog_query
+from app.search.classification_catalog import (
+    CLASSIFICATION_CATALOG_CACHE_TTL_SECONDS,
+    get_cached_source_classification_catalog_rows,
+    is_classification_catalog_session_dirty,
+    register_classification_cache_invalidation_listener,
+    resolve_engine_cache_key,
+)
 
 if TYPE_CHECKING:
     from app.schemas.job_search import (
@@ -74,6 +82,7 @@ _SAFE_DOC_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,200}$")
 _UNSAFE_DOC_ID_CHARS_RE = re.compile(r"[^A-Za-z0-9_-]+")
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _TOKEN_RE = re.compile(r"[a-zA-Z0-9+#.]+|[\u4e00-\u9fff\u3400-\u4dbf]")
+_SHORT_ASCII_TOKEN_RE = re.compile(r"^[A-Za-z]{2}$")
 
 MEILISEARCH_SEARCHABLE_ATTRIBUTES: list[str] = [
     "title",
@@ -120,6 +129,16 @@ MEILISEARCH_SORTABLE_ATTRIBUTES: list[str] = [
     "normalized_monthly_salary_max",
     "normalized_monthly_salary_min",
     "created_at_ts",
+    "experience_min_years",
+]
+
+MEILISEARCH_RANKING_RULES: list[str] = [
+    "sort",
+    "words",
+    "typo",
+    "attribute",
+    "proximity",
+    "exactness",
 ]
 
 MEILISEARCH_NON_SEPARATOR_TOKENS: list[str] = ["+", "#", "."]
@@ -127,10 +146,210 @@ MEILISEARCH_NON_SEPARATOR_TOKENS: list[str] = ["+", "#", "."]
 MEILISEARCH_TYPO_TOLERANCE: dict[str, Any] = {
     "enabled": True,
     "minWordSizeForTypos": {
-        "oneTypo": 4,
-        "twoTypos": 8,
+        "oneTypo": 5,
+        "twoTypos": 9,
     },
+    "disableOnAttributes": ["description"],
 }
+
+MEILISEARCH_SYNONYMS: dict[str, list[str]] = {
+    # Tech abbreviations
+    "k8s": ["kubernetes"],
+    "kubernetes": ["k8s"],
+    "golang": ["go"],
+    "go": ["golang"],
+    "js": ["javascript"],
+    "javascript": ["js"],
+    "ts": ["typescript"],
+    "typescript": ["ts"],
+    "postgres": ["postgresql"],
+    "postgresql": ["postgres"],
+    "ml": ["machine learning"],
+    "machine learning": ["ml"],
+    "llm": ["large language model"],
+    "large language model": ["llm"],
+    "genai": ["generative ai"],
+    "generative ai": ["genai"],
+    "sre": ["site reliability engineer"],
+    "site reliability engineer": ["sre"],
+    "pm": ["product manager", "project manager"],
+    "ba": ["business analyst"],
+    "business analyst": ["ba"],
+    "qa": ["quality assurance", "测试", "測試"],
+    "quality assurance": ["qa", "测试", "測試"],
+    "devops": ["dev ops", "运维", "運維"],
+    "dev ops": ["devops", "运维", "運維"],
+    "fullstack": ["full stack"],
+    "full stack": ["fullstack"],
+    "frontend": ["front end", "前端"],
+    "front end": ["frontend", "前端"],
+    "backend": ["back end", "后端", "後端"],
+    "back end": ["backend", "后端", "後端"],
+    "aws": ["amazon web services"],
+    "amazon web services": ["aws"],
+    "gcp": ["google cloud"],
+    "google cloud": ["gcp"],
+    # HK/SG Simplified <-> Traditional Chinese & EN-ZH recruitment pairs
+    "数据分析": ["數據分析", "data analyst", "data analytics"],
+    "數據分析": ["数据分析", "data analyst", "data analytics"],
+    "data analyst": ["data analytics", "数据分析", "數據分析"],
+    "data analytics": ["data analyst", "数据分析", "數據分析"],
+    "软件工程师": ["軟件工程師", "software engineer"],
+    "軟件工程師": ["软件工程师", "software engineer"],
+    "software engineer": ["软件工程师", "軟件工程師"],
+    "前端": ["frontend", "front end"],
+    "后端": ["後端", "backend", "back end"],
+    "後端": ["后端", "backend", "back end"],
+    "算法": ["algorithm"],
+    "algorithm": ["算法"],
+    "人工智能": ["ai"],
+    "ai": ["人工智能"],
+    "运维": ["運維", "devops"],
+    "運維": ["运维", "devops"],
+    "架构师": ["架構師", "architect"],
+    "架構師": ["架构师", "architect"],
+    "architect": ["架构师", "架構師"],
+    "项目经理": ["項目經理", "project manager"],
+    "項目經理": ["项目经理", "project manager"],
+    "project manager": ["项目经理", "項目經理", "pm"],
+    "产品经理": ["產品經理", "product manager"],
+    "產品經理": ["产品经理", "product manager"],
+    "product manager": ["产品经理", "產品經理", "pm"],
+    "测试": ["測試", "qa"],
+    "測試": ["测试", "qa"],
+    "数据库": ["數據庫", "database"],
+    "數據庫": ["数据库", "database"],
+    "database": ["数据库", "數據庫"],
+    "开发": ["開發"],
+    "開發": ["开发"],
+    "工程师": ["工程師"],
+    "工程師": ["工程师"],
+}
+
+_TABLE_NAMES_CACHE_TTL_SECONDS = 120.0
+_TABLE_NAMES_CACHE_LOCK = Lock()
+_TABLE_NAMES_CACHE: dict[tuple[int, str], tuple[float, frozenset[str]]] = {}
+_TABLE_NAMES_FINALIZERS: set[tuple[int, str]] = set()
+
+_REGISTRY_LABELS_CACHE_LOCK = Lock()
+_REGISTRY_LABELS_CACHE: dict[tuple[int, str], tuple[float, dict[str, str]]] = {}
+_REGISTRY_LABELS_FINALIZERS: set[tuple[int, str]] = set()
+
+
+def _evict_table_names_key(cache_key: tuple[int, str]) -> None:
+    with _TABLE_NAMES_CACHE_LOCK:
+        _TABLE_NAMES_CACHE.pop(cache_key, None)
+        _TABLE_NAMES_FINALIZERS.discard(cache_key)
+
+
+def invalidate_table_names_cache(db_or_engine: Any = None) -> None:
+    """Clear cached SQLAlchemy table names globally or for one DB engine."""
+    if db_or_engine is None:
+        with _TABLE_NAMES_CACHE_LOCK:
+            _TABLE_NAMES_CACHE.clear()
+        return
+    resolved = resolve_engine_cache_key(db_or_engine)
+    if resolved is None:
+        return
+    with _TABLE_NAMES_CACHE_LOCK:
+        _TABLE_NAMES_CACHE.pop(resolved[1], None)
+
+
+def _get_cached_table_names(
+    db: Session | None,
+    *,
+    ttl_seconds: float = _TABLE_NAMES_CACHE_TTL_SECONDS,
+) -> frozenset[str]:
+    """Return cached table names for `db`'s SQLAlchemy engine without repeat pg_class lookups."""
+    if db is None:
+        return frozenset()
+    resolved = resolve_engine_cache_key(db)
+    if resolved is None:
+        return frozenset()
+    engine, cache_key = resolved
+    now = time_module.monotonic()
+    with _TABLE_NAMES_CACHE_LOCK:
+        cached = _TABLE_NAMES_CACHE.get(cache_key)
+        if cached is not None and cached[0] > now:
+            return cached[1]
+    try:
+        names = frozenset(inspect(engine).get_table_names())
+    except SQLAlchemyError:
+        return frozenset()
+    expires_at = time_module.monotonic() + float(ttl_seconds)
+    with _TABLE_NAMES_CACHE_LOCK:
+        _TABLE_NAMES_CACHE[cache_key] = (expires_at, names)
+        if cache_key not in _TABLE_NAMES_FINALIZERS:
+            _TABLE_NAMES_FINALIZERS.add(cache_key)
+            try:
+                weakref.finalize(engine, _evict_table_names_key, cache_key)
+            except TypeError:
+                _TABLE_NAMES_FINALIZERS.discard(cache_key)
+    return names
+
+
+def _invalidate_registry_labels_key(cache_key: tuple[int, str] | None) -> None:
+    with _REGISTRY_LABELS_CACHE_LOCK:
+        if cache_key is None:
+            _REGISTRY_LABELS_CACHE.clear()
+        else:
+            _REGISTRY_LABELS_CACHE.pop(cache_key, None)
+
+
+def _evict_registry_labels_key(cache_key: tuple[int, str] | None) -> None:
+    with _REGISTRY_LABELS_CACHE_LOCK:
+        if cache_key is None:
+            _REGISTRY_LABELS_CACHE.clear()
+        else:
+            _REGISTRY_LABELS_CACHE.pop(cache_key, None)
+            _REGISTRY_LABELS_FINALIZERS.discard(cache_key)
+
+
+register_classification_cache_invalidation_listener(_invalidate_registry_labels_key)
+
+
+def _prepare_meilisearch_query_text(query_text: str) -> str:
+    """Wrap bare 2-character ASCII acronyms in double quotes to prevent prefix explosion."""
+    cleaned = str(query_text or "").strip()
+    if not cleaned or '"' in cleaned:
+        return cleaned
+    if _SHORT_ASCII_TOKEN_RE.fullmatch(cleaned):
+        return f'"{cleaned}"'
+    return cleaned
+
+
+def _resolve_meilisearch_sort(
+    sort_by: str | None,
+    *,
+    effective_mode: str,
+    query_text: str,
+) -> list[str] | None:
+    """Translate JobSearchSortBy into Meilisearch sort directives."""
+    normalized = str(sort_by or "relevance").strip().lower() or "relevance"
+    if normalized == "relevance":
+        if effective_mode == "lexical" and not str(query_text or "").strip():
+            return ["posted_date_ts:desc", "created_at_ts:desc"]
+        return None
+    sort_map: dict[str, list[str]] = {
+        "posted_date_desc": ["posted_date_ts:desc", "created_at_ts:desc"],
+        "posted_date_asc": ["posted_date_ts:asc", "created_at_ts:asc"],
+        "salary_desc": [
+            "normalized_monthly_salary_max:desc",
+            "normalized_monthly_salary_min:desc",
+            "salary_max:desc",
+            "posted_date_ts:desc",
+        ],
+        "salary_asc": [
+            "normalized_monthly_salary_min:asc",
+            "normalized_monthly_salary_max:asc",
+            "salary_min:asc",
+            "posted_date_ts:desc",
+        ],
+        "created_at_desc": ["created_at_ts:desc", "posted_date_ts:desc"],
+        "experience_asc": ["experience_min_years:asc", "posted_date_ts:desc"],
+        "experience_desc": ["experience_min_years:desc", "posted_date_ts:desc"],
+    }
+    return sort_map.get(normalized)
 
 MEILISEARCH_MAX_TOTAL_HITS = 200_000
 
@@ -351,10 +570,7 @@ def expand_company_industry_codes(
 
     if db is not None:
         try:
-            bind = db.get_bind()
-            table_names = (
-                set(inspect(bind).get_table_names()) if bind is not None else set()
-            )
+            table_names = _get_cached_table_names(db)
             if "company_industries" in table_names:
                 industries_tbl = table(
                     "company_industries",
@@ -462,43 +678,137 @@ def build_user_provided_embedder_config(
 
 
 class OnnxEmbeddingProvider:
-    """Lazy ONNX sentence-transformers multilingual embedder (zero PyTorch runtime)."""
+    """Lazy pure-ONNX multilingual embedder using onnxruntime + tokenizers (zero PyTorch)."""
+
+    _MODEL_CANDIDATES: tuple[str, ...] = (
+        "onnx/model.onnx",
+        "model.onnx",
+        "onnx/model_quantized.onnx",
+    )
 
     def __init__(
         self,
         model_name: str | None = None,
         *,
         dimensions: int = EMBEDDING_DIMENSIONS,
+        max_length: int = 256,
+        batch_size: int = 32,
     ) -> None:
         self.model_name = model_name or settings.onnx_embedding_model or EMBEDDING_MODEL_NAME
-        self.dimensions = dimensions
-        self._model: Any = None
+        self.dimensions = int(dimensions)
+        self.max_length = max(1, int(max_length))
+        self.batch_size = max(1, int(batch_size))
+        self._runtime: tuple[Any, Any, frozenset[str]] | None = None
+        self._session: Any = None
+        self._tokenizer: Any = None
+        self._input_names: frozenset[str] = frozenset()
         self._lock = Lock()
 
-    def _get_model(self) -> Any:
-        if self._model is not None:
-            return self._model
+    def _ensure_loaded(self) -> tuple[Any, Any, frozenset[str]]:
+        runtime = self._runtime
+        if runtime is not None:
+            return runtime
         with self._lock:
-            if self._model is None:
+            runtime = self._runtime
+            if runtime is None:
                 try:
-                    from sentence_transformers import SentenceTransformer
+                    import onnxruntime as ort
+                    from huggingface_hub import hf_hub_download
+                    from tokenizers import Tokenizer
                 except ImportError as exc:  # pragma: no cover - optional onnx extra
                     raise RuntimeError(
                         "ONNX embedding backend requires the optional 'onnx' dependency group "
-                        "(sentence-transformers + optimum + onnxruntime)."
+                        "(onnxruntime, tokenizers, huggingface-hub, numpy)."
                     ) from exc
-                self._model = SentenceTransformer(self.model_name, backend="onnx")
-        return self._model
+
+                tokenizer_path = hf_hub_download(
+                    repo_id=self.model_name,
+                    filename="tokenizer.json",
+                )
+                tokenizer = Tokenizer.from_file(tokenizer_path)
+                tokenizer.enable_truncation(max_length=self.max_length)
+                pad_token = "<pad>"
+                pad_id = tokenizer.token_to_id(pad_token)
+                if pad_id is None:
+                    pad_token = "[PAD]"
+                    pad_id = tokenizer.token_to_id(pad_token)
+                if pad_id is None:
+                    pad_id = 0
+                tokenizer.enable_padding(pad_id=pad_id, pad_token=pad_token)
+
+                model_path: str | None = None
+                last_error: Exception | None = None
+                for candidate in self._MODEL_CANDIDATES:
+                    try:
+                        model_path = hf_hub_download(
+                            repo_id=self.model_name,
+                            filename=candidate,
+                        )
+                        break
+                    except Exception as exc:  # noqa: BLE001
+                        last_error = exc
+                if model_path is None:
+                    raise RuntimeError(
+                        f"Unable to download ONNX model for '{self.model_name}' "
+                        f"from candidates {self._MODEL_CANDIDATES}"
+                    ) from last_error
+
+                session = ort.InferenceSession(
+                    model_path,
+                    providers=["CPUExecutionProvider"],
+                )
+                input_names = frozenset(inp.name for inp in session.get_inputs())
+                self._input_names = input_names
+                self._tokenizer = tokenizer
+                self._session = session
+                runtime = (session, tokenizer, input_names)
+                self._runtime = runtime
+        return runtime
 
     def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:
         if not texts:
             return []
-        model = self._get_model()
-        vectors = model.encode(list(texts), normalize_embeddings=True)
-        return [[float(value) for value in vector] for vector in vectors]
+        import numpy as np
+
+        session, tokenizer, input_names = self._ensure_loaded()
+        cleaned = [str(text or "") for text in texts]
+        results: list[list[float]] = []
+
+        for start in range(0, len(cleaned), self.batch_size):
+            chunk = cleaned[start : start + self.batch_size]
+            encodings = tokenizer.encode_batch(chunk)
+            input_ids = np.asarray([enc.ids for enc in encodings], dtype=np.int64)
+            attention_mask = np.asarray(
+                [enc.attention_mask for enc in encodings],
+                dtype=np.int64,
+            )
+            feeds: dict[str, Any] = {}
+            if "input_ids" in input_names:
+                feeds["input_ids"] = input_ids
+            if "attention_mask" in input_names:
+                feeds["attention_mask"] = attention_mask
+            if "token_type_ids" in input_names:
+                feeds["token_type_ids"] = np.zeros_like(input_ids, dtype=np.int64)
+
+            outputs = session.run(None, feeds)
+            token_embeddings = np.asarray(outputs[0], dtype=np.float32)
+            if token_embeddings.ndim == 2:
+                pooled = token_embeddings
+            else:
+                mask_expanded = attention_mask[:, :, np.newaxis].astype(np.float32)
+                sum_embeddings = np.sum(token_embeddings * mask_expanded, axis=1)
+                sum_mask = np.clip(mask_expanded.sum(axis=1), a_min=1e-9, a_max=None)
+                pooled = sum_embeddings / sum_mask
+            norms = np.linalg.norm(pooled, axis=1, keepdims=True)
+            normalized = pooled / np.clip(norms, a_min=1e-12, a_max=None)
+            results.extend(
+                [[float(val) for val in row] for row in normalized.tolist()]
+            )
+
+        return results
 
     def embed_query(self, text: str) -> list[float]:
-        return self.embed_texts([text])[0]
+        return self.embed_texts([str(text or "")])[0]
 
 
 class GeminiEmbeddingProvider:
@@ -605,13 +915,18 @@ def build_index_settings(
         "searchableAttributes": list(MEILISEARCH_SEARCHABLE_ATTRIBUTES),
         "filterableAttributes": list(MEILISEARCH_FILTERABLE_ATTRIBUTES),
         "sortableAttributes": list(MEILISEARCH_SORTABLE_ATTRIBUTES),
+        "rankingRules": list(MEILISEARCH_RANKING_RULES),
         "nonSeparatorTokens": list(MEILISEARCH_NON_SEPARATOR_TOKENS),
         "typoTolerance": {
-            "enabled": True,
+            "enabled": bool(MEILISEARCH_TYPO_TOLERANCE["enabled"]),
             "minWordSizeForTypos": dict(
                 MEILISEARCH_TYPO_TOLERANCE["minWordSizeForTypos"]
             ),
+            "disableOnAttributes": list(
+                MEILISEARCH_TYPO_TOLERANCE["disableOnAttributes"]
+            ),
         },
+        "synonyms": {key: list(values) for key, values in MEILISEARCH_SYNONYMS.items()},
         "pagination": {"maxTotalHits": MEILISEARCH_MAX_TOTAL_HITS},
         "faceting": {"maxValuesPerFacet": 500},
     }
@@ -1282,8 +1597,7 @@ class MeilisearchSyncService:
         if not job_ids:
             return skill_names, skill_codes, classification_ids, employment_codes
 
-        bind = db.get_bind()
-        table_names = set(inspect(bind).get_table_names()) if bind is not None else set()
+        table_names = _get_cached_table_names(db)
 
         if {
             "current_job_skill_assignments",
@@ -1365,13 +1679,7 @@ class MeilisearchSyncService:
     ) -> tuple[dict[str, Any], dict[str, str]]:
         canonical_by_id: dict[str, Any] = {}
         industry_parent_by_code: dict[str, str] = {}
-        try:
-            bind = db.get_bind()
-            table_names = (
-                set(inspect(bind).get_table_names()) if bind is not None else set()
-            )
-        except SQLAlchemyError:
-            return canonical_by_id, industry_parent_by_code
+        table_names = _get_cached_table_names(db)
 
         canonical_ids = list(
             dict.fromkeys(
@@ -1441,10 +1749,7 @@ class MeilisearchSyncService:
         evidence_map: dict[UUID, dict[str, Any]] = {}
         if not job_ids:
             return evidence_map
-        try:
-            if not inspect(db.connection()).has_table("social_post_job_evidence"):
-                return evidence_map
-        except SQLAlchemyError:
+        if "social_post_job_evidence" not in _get_cached_table_names(db):
             return evidence_map
 
         from app.models.social_hiring import SocialPostJobEvidence
@@ -1855,22 +2160,30 @@ class MeilisearchSyncService:
             return "", None, True, retrieval_mode, None
 
         if retrieval_mode == "lexical":
-            query_text = extract_meilisearch_query_text(scope)
+            query_text = _prepare_meilisearch_query_text(
+                extract_meilisearch_query_text(scope)
+            )
             return query_text, filter_expr, False, "lexical", None
 
         semantic_text = extract_semantic_query_text(scope)
         if not semantic_text:
-            query_text = extract_meilisearch_query_text(scope)
+            query_text = _prepare_meilisearch_query_text(
+                extract_meilisearch_query_text(scope)
+            )
             return query_text, filter_expr, False, "lexical", None
 
         # Guard semantic/hybrid ranked mode on actual vector support so we never
         # claim ranked vector retrieval while executing plain lexical search.
         vector_available = query_vector is not None or self.has_vector_support
         if not vector_available:
-            query_text = extract_meilisearch_query_text(scope)
+            query_text = _prepare_meilisearch_query_text(
+                extract_meilisearch_query_text(scope)
+            )
             return query_text, filter_expr, False, "lexical", None
 
-        prior_query = extract_meilisearch_query_text(scope, exclude_last_layer=True)
+        prior_query = _prepare_meilisearch_query_text(
+            extract_meilisearch_query_text(scope, exclude_last_layer=True)
+        )
         if prior_query:
             prior_response = self.search_documents(
                 prior_query,
@@ -1914,7 +2227,12 @@ class MeilisearchSyncService:
             if provider is not None:
                 vector = provider.embed_query(semantic_text)
 
-        return semantic_text, filter_expr, False, retrieval_mode, vector
+        lexical_query = (
+            _prepare_meilisearch_query_text(semantic_text)
+            if retrieval_mode == "hybrid"
+            else semantic_text
+        )
+        return lexical_query, filter_expr, False, retrieval_mode, vector
 
     def search_scope(
         self,
@@ -1926,6 +2244,8 @@ class MeilisearchSyncService:
         page_size: int = 20,
         include_facets: bool = True,
         query_vector: Sequence[float] | None = None,
+        sort_by: str = "relevance",
+        extra_hits: int = 0,
     ) -> MeilisearchScopeSearchResult:
         """Execute a paginated multi-layer search scope on Meilisearch."""
         (
@@ -1954,11 +2274,21 @@ class MeilisearchSyncService:
                 effective_mode=effective_mode,
             )
 
-        sort: list[str] | None = None
-        if effective_mode == "lexical" and not query_text:
-            sort = ["posted_date_ts:desc", "created_at_ts:desc"]
+        sort = _resolve_meilisearch_sort(
+            sort_by,
+            effective_mode=effective_mode,
+            query_text=query_text,
+        )
+        fetch_page_size = (
+            min(page_size + int(extra_hits), 100)
+            if (extra_hits and int(extra_hits) > 0 and page == 1 and page_size < 100)
+            else page_size
+        )
 
         is_ranked = effective_mode in {"semantic", "hybrid"}
+        prefetched_facet_distribution: dict[str, dict[str, int]] | None = None
+        prefetched_plan: tuple[dict[str | None, list[tuple[str, str]]], str] | None = None
+
         if is_ranked:
             offset = (page - 1) * page_size
             # Cap ranked retrieval cleanly at RANKED_RESULT_LIMIT (1000).
@@ -1966,6 +2296,7 @@ class MeilisearchSyncService:
                 raw_response = self.search_documents(
                     query_text,
                     filter_expression=filter_expr,
+                    sort=sort,
                     offset=0,
                     limit=0,
                     retrieval_mode=effective_mode,
@@ -1980,12 +2311,13 @@ class MeilisearchSyncService:
                 total = min(estimated, RANKED_RESULT_LIMIT)
                 hits: list[dict[str, Any]] = []
             else:
-                effective_limit = min(page_size, RANKED_RESULT_LIMIT - offset)
+                effective_limit = min(fetch_page_size, RANKED_RESULT_LIMIT - offset)
                 raw_response = self.search_documents(
                     query_text,
                     filter_expression=filter_expr,
+                    sort=sort,
                     page=page,
-                    hits_per_page=page_size,
+                    hits_per_page=fetch_page_size,
                     retrieval_mode=effective_mode,
                     query_vector=resolved_vector,
                     show_ranking_score=True,
@@ -2000,12 +2332,26 @@ class MeilisearchSyncService:
                 hits = list(raw_response.get("hits") or [])[:effective_limit]
             ranked_candidate_count: int | None = min(estimated, RANKED_RESULT_LIMIT)
         else:
+            piggyback_facets: list[str] | None = None
+            if include_facets:
+                grouped_dims, facet_query_text = self._plan_facet_groups(
+                    db,
+                    scope,
+                    retrieval_mode="lexical",
+                )
+                prefetched_plan = (grouped_dims, facet_query_text)
+                if facet_query_text == query_text and filter_expr in grouped_dims:
+                    piggyback_facets = [
+                        attr for _dim, attr in grouped_dims[filter_expr]
+                    ]
+
             raw_response = self.search_documents(
                 query_text,
                 filter_expression=filter_expr,
                 sort=sort,
+                facets=piggyback_facets,
                 page=page,
-                hits_per_page=page_size,
+                hits_per_page=fetch_page_size,
                 retrieval_mode="lexical",
                 attributes_to_retrieve=["id", "db_id", "job_id"],
             )
@@ -2016,9 +2362,20 @@ class MeilisearchSyncService:
             )
             hits = list(raw_response.get("hits") or [])
             ranked_candidate_count = None
+            if piggyback_facets and isinstance(raw_response.get("facetDistribution"), dict):
+                prefetched_facet_distribution = raw_response["facetDistribution"]
 
         facets = (
-            self.build_facets_for_scope(db, scope, retrieval_mode=effective_mode)
+            self.build_facets_for_scope(
+                db,
+                scope,
+                retrieval_mode=effective_mode,
+                _prefetched_distribution=prefetched_facet_distribution,
+                _prefetched_filter_expr=filter_expr
+                if prefetched_facet_distribution is not None
+                else None,
+                _prefetched_plan=prefetched_plan,
+            )
             if include_facets
             else None
         )
@@ -2038,6 +2395,7 @@ class MeilisearchSyncService:
         retrieval_mode: str = "lexical",
         max_rows: int = JOB_SEARCH_EXPORT_MAX_ROWS,
         query_vector: Sequence[float] | None = None,
+        sort_by: str = "relevance",
     ) -> tuple[list[dict[str, Any]], int]:
         """Collect ordered Meilisearch hits for CSV export with exact row-limit checking."""
         (
@@ -2056,10 +2414,10 @@ class MeilisearchSyncService:
             return [], 0
 
         is_ranked = effective_mode in {"semantic", "hybrid"}
-        sort: list[str] | None = (
-            ["posted_date_ts:desc", "created_at_ts:desc"]
-            if (effective_mode == "lexical" and not query_text)
-            else None
+        sort = _resolve_meilisearch_sort(
+            sort_by,
+            effective_mode=effective_mode,
+            query_text=query_text,
         )
         fetch_cap = (
             min(max_rows + 1, RANKED_RESULT_LIMIT) if is_ranked else (max_rows + 1)
@@ -2083,14 +2441,14 @@ class MeilisearchSyncService:
         total = min(estimated, RANKED_RESULT_LIMIT) if is_ranked else max(estimated, len(hits))
         return hits, total
 
-    def build_facets_for_scope(
+    def _plan_facet_groups(
         self,
         db: Session,
         scope: JobSearchScopeSchema,
         *,
         retrieval_mode: str = "lexical",
-    ) -> JobSearchFacetsSchema:
-        """Compute disjunctive facet counts in one Meilisearch multi_search round-trip."""
+    ) -> tuple[dict[str | None, list[tuple[str, str]]], str]:
+        """Group disjunctive facet dimensions sharing an identical Meilisearch filter."""
         scope_currency = resolve_scope_effective_salary_currency(scope)
         facet_scope = scope
         if (
@@ -2100,7 +2458,9 @@ class MeilisearchSyncService:
         ):
             facet_scope = build_semantic_candidate_scope(scope)
 
-        query_text = extract_meilisearch_query_text(facet_scope)
+        query_text = _prepare_meilisearch_query_text(
+            extract_meilisearch_query_text(facet_scope)
+        )
         dimensions = (
             ("sources", _SOURCE_FACET_FIELDS, "source_site"),
             ("employment_types", _EMPLOYMENT_TYPE_FACET_FIELDS, "employment_type_codes"),
@@ -2117,17 +2477,7 @@ class MeilisearchSyncService:
             ),
             ("employer_kinds", _EMPLOYER_KIND_FACET_FIELDS, "employer_kind"),
         )
-        queries: list[dict[str, Any]] = []
-        active_dimensions: list[tuple[str, str]] = []
-        counts_by_dimension: dict[str, dict[str, int]] = {
-            "sources": {},
-            "employment_types": {},
-            "source_classifications": {},
-            "countries": {},
-            "company_industries": {},
-            "employer_kinds": {},
-        }
-
+        grouped: dict[str | None, list[tuple[str, str]]] = {}
         for dim_name, exclude_fields, facet_attr in dimensions:
             filter_expr, impossible = build_meilisearch_filter(
                 facet_scope,
@@ -2137,26 +2487,75 @@ class MeilisearchSyncService:
             )
             if impossible:
                 continue
+            grouped.setdefault(filter_expr, []).append((dim_name, facet_attr))
+        return grouped, query_text
+
+    def build_facets_for_scope(
+        self,
+        db: Session,
+        scope: JobSearchScopeSchema,
+        *,
+        retrieval_mode: str = "lexical",
+        _prefetched_distribution: Mapping[str, Mapping[str, Any]] | None = None,
+        _prefetched_filter_expr: str | None = None,
+        _prefetched_plan: tuple[dict[str | None, list[tuple[str, str]]], str] | None = None,
+    ) -> JobSearchFacetsSchema:
+        """Compute disjunctive facet counts with filter deduplication in one multi_search."""
+        if _prefetched_plan is not None:
+            grouped_dims, query_text = _prefetched_plan
+        else:
+            grouped_dims, query_text = self._plan_facet_groups(
+                db,
+                scope,
+                retrieval_mode=retrieval_mode,
+            )
+
+        counts_by_dimension: dict[str, dict[str, int]] = {
+            "sources": {},
+            "employment_types": {},
+            "source_classifications": {},
+            "countries": {},
+            "company_industries": {},
+            "employer_kinds": {},
+        }
+        queries: list[dict[str, Any]] = []
+        active_groups: list[list[tuple[str, str]]] = []
+
+        for group_filter, group_dims in grouped_dims.items():
+            if (
+                _prefetched_distribution is not None
+                and group_filter == _prefetched_filter_expr
+                and all(attr in _prefetched_distribution for _dim, attr in group_dims)
+            ):
+                for dim_name, facet_attr in group_dims:
+                    dist = _prefetched_distribution.get(facet_attr) or {}
+                    counts_by_dimension[dim_name] = {
+                        str(key): int(val) for key, val in dist.items()
+                    }
+                continue
+
             q_payload: dict[str, Any] = {
                 "indexUid": self.index_name,
                 "q": query_text,
-                "facets": [facet_attr],
+                "facets": [facet_attr for _dim, facet_attr in group_dims],
                 "limit": 0,
                 "matchingStrategy": "all",
             }
-            if filter_expr:
-                q_payload["filter"] = filter_expr
+            if group_filter:
+                q_payload["filter"] = group_filter
             queries.append(q_payload)
-            active_dimensions.append((dim_name, facet_attr))
+            active_groups.append(group_dims)
 
         if queries:
             multi_res = self._client.multi_search(queries)
             results = multi_res.get("results") or []
-            for (dim_name, facet_attr), res in zip(active_dimensions, results):
-                dist = (res.get("facetDistribution") or {}).get(facet_attr) or {}
-                counts_by_dimension[dim_name] = {
-                    str(key): int(val) for key, val in dist.items()
-                }
+            for group_dims, res in zip(active_groups, results):
+                facet_dist = res.get("facetDistribution") or {}
+                for dim_name, facet_attr in group_dims:
+                    dist = facet_dist.get(facet_attr) or {}
+                    counts_by_dimension[dim_name] = {
+                        str(key): int(val) for key, val in dist.items()
+                    }
 
         selected_sources: set[str] = set()
         for layer in scope.layers:
@@ -2204,8 +2603,7 @@ class MeilisearchSyncService:
         ]
 
         emp_counts = counts.get("employment_types") or {}
-        bind = db.get_bind()
-        table_names = set(inspect(bind).get_table_names()) if bind is not None else set()
+        table_names = _get_cached_table_names(db)
 
         employment_types: list[JobSearchFacetOptionSchema] = []
         if "employment_types" in table_names:
@@ -2713,15 +3111,29 @@ def schedule_post_commit_company_sync(db: Session, company_id: UUID) -> None:
         pending.append(company_id)
 
 
-def load_source_classification_registry_labels(db: Session) -> dict[str, str]:
-    """Load authoritative classification_id -> label map from source_classifications."""
-    try:
-        bind = db.get_bind()
-        table_names = set(inspect(bind).get_table_names()) if bind is not None else set()
-    except SQLAlchemyError:
-        return {}
+def load_source_classification_registry_labels(
+    db: Session,
+    *,
+    ttl_seconds: float = CLASSIFICATION_CATALOG_CACHE_TTL_SECONDS,
+) -> dict[str, str]:
+    """Load authoritative classification_id -> label map with a per-engine TTL cache."""
+    table_names = _get_cached_table_names(db)
     if "source_classifications" not in table_names:
         return {}
+
+    dirty = is_classification_catalog_session_dirty(db)
+    resolved = resolve_engine_cache_key(db) if (not dirty and ttl_seconds > 0) else None
+    now = time_module.monotonic()
+    if resolved is not None:
+        engine, cache_key = resolved
+        with _REGISTRY_LABELS_CACHE_LOCK:
+            cached = _REGISTRY_LABELS_CACHE.get(cache_key)
+            if cached is not None and cached[0] > now:
+                return dict(cached[1])
+    else:
+        engine = None
+        cache_key = None
+
     sc_tbl = table(
         "source_classifications",
         column("classification_id"),
@@ -2731,11 +3143,22 @@ def load_source_classification_registry_labels(db: Session) -> dict[str, str]:
         rows = db.execute(select(sc_tbl.c.classification_id, sc_tbl.c.label)).all()
     except SQLAlchemyError:
         return {}
-    return {
+    labels = {
         str(cid): str(label).strip()
         for cid, label in rows
         if cid and label and str(label).strip()
     }
+    if cache_key is not None and engine is not None:
+        expires_at = time_module.monotonic() + float(ttl_seconds)
+        with _REGISTRY_LABELS_CACHE_LOCK:
+            _REGISTRY_LABELS_CACHE[cache_key] = (expires_at, dict(labels))
+            if cache_key not in _REGISTRY_LABELS_FINALIZERS:
+                _REGISTRY_LABELS_FINALIZERS.add(cache_key)
+                try:
+                    weakref.finalize(engine, _evict_registry_labels_key, cache_key)
+                except TypeError:
+                    _REGISTRY_LABELS_FINALIZERS.discard(cache_key)
+    return labels
 
 
 def resolve_source_classification_label(
@@ -2767,7 +3190,7 @@ def build_source_classification_facet_entries(
     counts: Mapping[str, int] | None = None,
 ) -> list[dict[str, Any]]:
     """Build deduplicated Source Category catalog entries with human-readable labels."""
-    rows = source_classification_catalog_query(db).all()
+    rows = get_cached_source_classification_catalog_rows(db)
     registry_labels = load_source_classification_registry_labels(db)
     resolved_counts = counts or {}
     entries: list[dict[str, Any]] = []
@@ -2810,8 +3233,10 @@ __all__ = [
     "MEILISEARCH_FILTERABLE_ATTRIBUTES",
     "MEILISEARCH_MAX_TOTAL_HITS",
     "MEILISEARCH_NON_SEPARATOR_TOKENS",
+    "MEILISEARCH_RANKING_RULES",
     "MEILISEARCH_SEARCHABLE_ATTRIBUTES",
     "MEILISEARCH_SORTABLE_ATTRIBUTES",
+    "MEILISEARCH_SYNONYMS",
     "MEILISEARCH_TYPO_TOLERANCE",
     "BatchedMeilisearchSyncBuffer",
     "DEFAULT_BULK_MEILISEARCH_BATCH_SIZE",
@@ -2823,6 +3248,9 @@ __all__ = [
     "MeilisearchSyncService",
     "OnnxEmbeddingProvider",
     "VectorProvider",
+    "_get_cached_table_names",
+    "_prepare_meilisearch_query_text",
+    "_resolve_meilisearch_sort",
     "build_gemini_rest_embedder_config",
     "build_index_settings",
     "build_job_document",
@@ -2831,6 +3259,7 @@ __all__ = [
     "delete_job_id_best_effort",
     "encode_meilisearch_doc_id",
     "get_meilisearch_service",
+    "invalidate_table_names_cache",
     "reset_default_meilisearch_service",
     "resolve_effective_salary_currency_filter",
     "resolve_scope_effective_salary_currency",

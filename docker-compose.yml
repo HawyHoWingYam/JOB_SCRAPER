@@ -8,9 +8,10 @@ x-shared-runtime-env: &shared-runtime-env
   MEILISEARCH_URL: http://meilisearch:7700
   MEILISEARCH_MASTER_KEY: ${MEILISEARCH_MASTER_KEY:-dev_meili_master_key_change_me}
   MEILISEARCH_INDEX_NAME: ${MEILISEARCH_INDEX_NAME:-jobs}
-  EMBEDDING_BACKEND: ${EMBEDDING_BACKEND:-gemini}
-  MEILISEARCH_EMBEDDING_BACKEND: ${MEILISEARCH_EMBEDDING_BACKEND:-${EMBEDDING_BACKEND:-gemini}}
+  EMBEDDING_BACKEND: ${EMBEDDING_BACKEND:-onnx}
+  MEILISEARCH_EMBEDDING_BACKEND: ${MEILISEARCH_EMBEDDING_BACKEND:-${EMBEDDING_BACKEND:-onnx}}
   ONNX_EMBEDDING_MODEL: ${ONNX_EMBEDDING_MODEL:-sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2}
+  HF_HOME: /cache/huggingface
   CUSTOM_API_KEY: ${CUSTOM_API_KEY:-}
   CUSTOM_BASE_URL: ${CUSTOM_BASE_URL:-https://api.deepseek.com/anthropic}
   CUSTOM_API_FORMAT: ${CUSTOM_API_FORMAT:-anthropic}
@@ -166,6 +167,7 @@ services:
       - "127.0.0.1:5678:5678"
     volumes:
       - ./backend:/app
+      - hf_cache:/cache/huggingface
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
@@ -176,6 +178,7 @@ services:
       MANUAL_ACTION_CDP_HOST: ${MANUAL_ACTION_CDP_HOST:-host.docker.internal}
       DEBUG: "true"
       UVICORN_RELOAD: "false"
+      UVICORN_WORKERS: ${UVICORN_WORKERS:-2}
       LOG_LEVEL: INFO
       CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174,http://localhost:3000,http://127.0.0.1:3000
     depends_on:
@@ -207,6 +210,7 @@ services:
     command: ["sh", "-c", "prefect work-pool create default --type process || true && exec prefect worker start --pool default --limit ${PREFECT_DEFAULT_CONCURRENCY_LIMIT:-4}"]
     volumes:
       - ./backend:/app
+      - hf_cache:/cache/huggingface
     environment:
       <<: *shared-runtime-env
       WORKER_NAME: prefect-worker-default
@@ -237,6 +241,7 @@ services:
     command: ["sh", "-c", "prefect work-pool create crawler --type process || true && exec prefect worker start --pool crawler --limit ${PREFECT_CRAWLER_CONCURRENCY_LIMIT:-8}"]
     volumes:
       - ./backend:/app
+      - hf_cache:/cache/huggingface
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
@@ -290,6 +295,7 @@ services:
 volumes:
   pg_data:
   meili_data:
+  hf_cache:
   frontend_node_modules:
 
 networks:
