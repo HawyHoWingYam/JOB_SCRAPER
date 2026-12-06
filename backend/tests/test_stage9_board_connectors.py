@@ -923,7 +923,7 @@ async def test_jump_mingpao_browser_connector_and_cloudflare_block() -> None:
         <span class="employment-type">Full-time</span>
         <time class="post-date">2026-12-04</time>
       </div>
-      <a rel="next" href="/job/search/Jobs?keyword=Social+Worker&page=2">Next</a>
+      <a rel="next" href="/job/search/Jobs/2?Keyword=Social+Worker">Next</a>
     </body></html>"""
 
     detail_html = """<!doctype html><html><body>
@@ -995,9 +995,9 @@ async def test_jump_mingpao_browser_connector_and_cloudflare_block() -> None:
 
     fake_browser = _FakeBrowserRunner(
         {
-            "/job/search/Jobs": BrowserFetchResult(
+            "/job/search/Jobs/2": BrowserFetchResult(
                 html=listing_html,
-                final_url="https://jump.mingpao.com/job/search/Jobs?keyword=Social+Worker&page=2",
+                final_url="https://jump.mingpao.com/job/search/Jobs/2?Keyword=Social+Worker",
                 status_code=200,
             ),
             "/job/detail/Jobs/987654": BrowserFetchResult(
@@ -1016,8 +1016,8 @@ async def test_jump_mingpao_browser_connector_and_cloudflare_block() -> None:
             page=2,
             browser_runner=fake_browser,
         )
-        assert "keyword=Social+Worker" in fake_browser.requested_urls[0]
-        assert "page=2" in fake_browser.requested_urls[0]
+        assert "/job/search/Jobs/2" in fake_browser.requested_urls[0]
+        assert "Keyword=Social+Worker" in fake_browser.requested_urls[0]
         detail = await connector.fetch_job_detail(
             client,
             page.cards[0].to_listing_payload(),

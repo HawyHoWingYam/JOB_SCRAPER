@@ -81,6 +81,7 @@ from app.sources.contracts import (  # noqa: E402
     build_jobsdb_canonical_job,
     build_seek_canonical_job,
 )
+from app.sources.connectors.browser_runner import is_target_closed_error  # noqa: E402
 from app.sources.seek.config import get_seek_site_config  # noqa: E402
 from app.source_classifications.runtime import load_source_query_plan  # noqa: E402
 from app.workflows.ingest_service import (  # noqa: E402
@@ -1457,6 +1458,43 @@ async def run_detail_phase(args, crawl_runtime: CrawlJobRuntime) -> dict[str, in
                 )
             )
         except Exception as exc:
+            if is_target_closed_error(exc):
+                if hasattr(crawl_runtime, "revert_detail_running_to_pending"):
+                    crawl_runtime.revert_detail_running_to_pending(
+                        listing_ids=listing_ids,
+                        detail_crawl_job_id=args.crawl_job_id,
+                    )
+                site_cfg = get_seek_site_config(source_site)
+                profile_path = (
+                    getattr(args, "manual_action_browser_profile_path", "")
+                    or derive_source_browser_profile_path(
+                        source_site,
+                        settings.jobsdb_headed_browser_user_data_dir,
+                    )
+                )
+                channel = (
+                    getattr(args, "manual_action_browser_channel", "")
+                    or settings.jobsdb_headed_browser_channel
+                )
+                raise ManualActionRequiredError(
+                    source_site=source_site,
+                    stage="browser_session",
+                    blocked_url=f"{site_cfg.base_url.rstrip('/')}/jobs",
+                    referer=site_cfg.base_url,
+                    message=(
+                        f"{source_site} verification browser window was closed or disconnected. "
+                        "Click Open Verification Browser again (keep it open) and resume this crawl."
+                    ),
+                    action_type="human_verification",
+                    instructions=[
+                        "Click Open Verification Browser to launch the visible browser for this source profile.",
+                        "Complete any verification challenge in that browser, then resume with Reuse Open Browser (or choose Fresh Profile).",
+                    ],
+                    resume_context={
+                        "browser_channel": channel,
+                        "browser_profile_path": profile_path,
+                    },
+                ) from exc
             crawl_runtime.mark_detail_failed(
                 listing_ids=listing_ids,
                 detail_crawl_job_id=args.crawl_job_id,

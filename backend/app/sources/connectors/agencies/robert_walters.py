@@ -33,7 +33,7 @@ if TYPE_CHECKING:
 
 BASE_URL = "https://www.robertwalters.com.hk"
 DEFAULT_LISTING_PATH = "/jobs.html"
-PAGE_SIZE_HINT = 20
+PAGE_SIZE_HINT = 10
 
 _PERIMETERX_MARKERS = (
     "perimeterx",
@@ -58,7 +58,7 @@ _EMAIL_RE = re.compile(
     r"[A-Za-z0-9._%+-]+@robertwalters[A-Za-z0-9.-]*",
     re.IGNORECASE,
 )
-_PAGE_PARAM_RE = re.compile(r"[?&]page=(\d+)")
+_PAGE_PARAM_RE = re.compile(r"[?&]p=(\d+)")
 _COUNT_RE = re.compile(r"([\d,]+)\s+jobs?", re.IGNORECASE)
 
 ROBERT_WALTERS_CATEGORIES: tuple[tuple[str, str, str], ...] = (
@@ -160,9 +160,30 @@ def _extract_total_count(soup: BeautifulSoup) -> int | None:
     return None
 
 
+def _active_pagination_page(soup: BeautifulSoup) -> int | None:
+    active_item = soup.select_one(".searchResults-pagination-item.is-active")
+    if active_item is None:
+        return None
+    active_text = clean_text(active_item.get_text(" ", strip=True))
+    if active_text and active_text.isdigit():
+        return int(active_text)
+    return None
+
+
+def _has_pagination_item_for_page(soup: BeautifulSoup, page: int) -> bool:
+    target_str = str(page)
+    for item in soup.select(".searchResults-pagination-item"):
+        if clean_text(item.get_text(" ", strip=True)) == target_str:
+            return True
+    return False
+
+
 def _has_next_page(soup: BeautifulSoup, *, page: int, total_count: int | None, card_count: int) -> bool:
+    active_page = _active_pagination_page(soup)
+    if active_page is not None and active_page < page:
+        return False
     for anchor in soup.select(
-        'a[rel="next"], .pagination__next a, a.pagination__next, a[href*="page="]'
+        'a[rel="next"], .pagination__next a, a.pagination__next, a[href*="p="]'
     ):
         href = str(anchor.get("href") or "")
         match = _PAGE_PARAM_RE.search(href)
@@ -224,7 +245,7 @@ class RobertWaltersHKConnector(RecruitmentAgencyConnector):
         base = normalize_url(url_path, BASE_URL)
         if page > 1:
             sep = "&" if "?" in base else "?"
-            return f"{base}{sep}{urlencode({'page': page})}"
+            return f"{base}{sep}{urlencode({'p': page})}"
         return base
 
     async def _fetch_html_checked(
@@ -632,13 +653,42 @@ class RobertWaltersHKConnector(RecruitmentAgencyConnector):
         browser_runner: GenericBrowserSourceRunner | None = None,
     ) -> ListingPageResult:
         native_id, label, url_path = self._resolve_target(target)
+        wait_selector = "div.search-result, article.job-card, div.job-card, .search-results__item, [data-job-id]"
         url = self.build_listing_url(url_path, page)
         html, final_url = await self._fetch_html_checked(
             client,
             url,
             browser_runner=browser_runner,
-            wait_selector="div.search-result, article.job-card, div.job-card, .search-results__item, [data-job-id]",
+            wait_selector=wait_selector,
         )
+        if (
+            page > 1
+            and browser_runner is not None
+            and hasattr(browser_runner, "click_pagination_item")
+        ):
+            soup = BeautifulSoup(html, "html.parser")
+            active_page = _active_pagination_page(soup)
+            if (
+                active_page is not None
+                and active_page < page
+                and _has_pagination_item_for_page(soup, page)
+            ):
+                click_result = await browser_runner.click_pagination_item(
+                    base_url=self.build_listing_url(url_path, 1),
+                    item_selectors=(".searchResults-pagination-item",),
+                    target_page=page,
+                    wait_selector=wait_selector,
+                )
+                if click_result is not None:
+                    px_block = _detect_perimeterx_block(
+                        source_site=self.source_site,
+                        url=click_result.final_url or url,
+                        body=click_result.html,
+                    )
+                    if px_block is not None:
+                        raise px_block
+                    html = click_result.html
+                    final_url = click_result.final_url or final_url
         return self.parse_listing_html(
             html,
             classification_native_id=native_id,

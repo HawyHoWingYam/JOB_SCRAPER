@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 import re
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from bs4 import BeautifulSoup
 import httpx
@@ -165,7 +165,25 @@ class AmbitionHKConnector(RecruitmentAgencyConnector):
         url: str,
         *,
         params: Mapping[str, Any] | None = None,
+        browser_runner: Any = None,
+        wait_selector: str | None = None,
     ) -> tuple[str, str]:
+        if browser_runner is not None:
+            target_url = f"{url}?{urlencode(params)}" if params else url
+            result = await browser_runner.fetch_page(
+                target_url,
+                wait_selector=wait_selector,
+            )
+            blocked = _detect_aws_waf_or_block(
+                source_site=self.source_site,
+                status_code=result.status_code,
+                url=result.final_url,
+                body=result.html,
+            )
+            if blocked is not None:
+                raise blocked
+            return result.html, result.final_url
+
         response = await client.get(
             url,
             params=params,
@@ -275,12 +293,17 @@ class AmbitionHKConnector(RecruitmentAgencyConnector):
         *,
         browser_runner: Any = None,
     ) -> ListingPageResult:
-        del browser_runner
         native_id, label, url_path = self._resolve_target(target)
         page_num = max(1, int(page))
         url = normalize_url(url_path, AMBITION_BASE_URL)
         params = {"page": str(page_num)} if page_num > 1 else None
-        raw_html, _ = await self._get_ambition_html(client, url, params=params)
+        raw_html, _ = await self._get_ambition_html(
+            client,
+            url,
+            params=params,
+            browser_runner=browser_runner,
+            wait_selector="div.job-details, li.job-result-item, article.job-result",
+        )
         return self.parse_listing_html(
             raw_html,
             page=page_num,
@@ -411,10 +434,14 @@ class AmbitionHKConnector(RecruitmentAgencyConnector):
         *,
         browser_runner: Any = None,
     ) -> JobDetailData:
-        del browser_runner
         url = str(card.get("source_url") or card.get("canonical_job_url") or "").strip()
         if not url:
             raise ValueError("AmbitionHKConnector requires source_url to fetch detail")
-        raw_html, final_url = await self._get_ambition_html(client, url)
+        raw_html, final_url = await self._get_ambition_html(
+            client,
+            url,
+            browser_runner=browser_runner,
+            wait_selector="h1.job-title, h1, div.job-description",
+        )
         enriched_card = {**dict(card), "source_url": final_url or url}
         return self.parse_detail_html(raw_html, card=enriched_card)

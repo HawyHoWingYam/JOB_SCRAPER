@@ -6,8 +6,9 @@ import asyncio
 from dataclasses import dataclass
 import logging
 from pathlib import Path
+import re
 import tempfile
-from typing import Any
+from typing import Any, NoReturn
 
 from app.config import settings
 from app.manual_actions.live_browser_registry import get_live_browser_registry
@@ -32,6 +33,37 @@ from app.sources.connectors.base import (
 )
 
 logger = logging.getLogger(__name__)
+
+_CLOSED_TARGET_MARKERS = (
+    "target page, context or browser has been closed",
+    "browser has been closed",
+    "context or browser has been closed",
+    "browser context is unavailable",
+    "target closed",
+    "connection closed",
+    "session closed",
+)
+
+
+def is_target_closed_error(exc: BaseException) -> bool:
+    """Return True if *exc* represents a closed Playwright page/context/CDP browser."""
+    if type(exc).__name__ == "TargetClosedError":
+        return True
+    msg = str(exc or "").lower()
+    return any(marker in msg for marker in _CLOSED_TARGET_MARKERS)
+
+
+_is_target_closed_error = is_target_closed_error
+
+
+def _page_is_closed(page: Any) -> bool:
+    is_closed = getattr(page, "is_closed", None)
+    if callable(is_closed):
+        try:
+            return bool(is_closed())
+        except Exception:  # noqa: BLE001
+            return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -90,6 +122,8 @@ class GenericBrowserSourceRunner:
         self._playwright: Any = None
         self._cdp_browser: Any = None
         self._context: Any = None
+        self._cdp_work_page: Any = None
+        self._cdp_work_page_owned: bool = False
         self._attached_over_cdp: bool = False
         self._temp_dir: tempfile.TemporaryDirectory[str] | None = None
 
@@ -251,6 +285,67 @@ class GenericBrowserSourceRunner:
         # Handle canonical redirects like /accounting-and-finance/jobs.html -> /expertise/accounting-and-finance/jobs.html
         return bool(t_path and not t.query and e_path.endswith(t_path))
 
+    def _raise_cdp_closed_block(self, url: str, exc: BaseException) -> NoReturn:
+        self._cdp_work_page = None
+        self._cdp_work_page_owned = False
+        raise SourceBlockedError(
+            f"{self.source_site} verification browser window was closed or disconnected. "
+            "Click Open Verification Browser again (keep it open) and resume this crawl.",
+            source_site=self.source_site,
+            classification="waf_challenge",
+            blocked_url=url,
+            evidence={"reason": "browser_target_closed", "error_type": type(exc).__name__},
+        ) from exc
+
+    async def _read_and_validate_page(
+        self,
+        page: Any,
+        *,
+        url: str,
+        status_code: int,
+        wait_selector: str | None,
+        wait_ms: int,
+        selector_timeout_ms: int = 8000,
+    ) -> BrowserFetchResult:
+        if wait_selector:
+            try:
+                await page.wait_for_selector(wait_selector, timeout=selector_timeout_ms)
+            except Exception as exc:  # noqa: BLE001
+                if _is_target_closed_error(exc):
+                    raise
+        elif wait_ms > 0:
+            await asyncio.sleep(wait_ms / 1000.0)
+
+        html = await page.content()
+        final_url = page.url or url
+        blocked = detect_waf_or_block(
+            source_site=self.source_site,
+            status_code=status_code,
+            url=final_url,
+            body=html,
+        )
+        if blocked is not None:
+            raise blocked
+        return BrowserFetchResult(
+            html=html,
+            final_url=final_url,
+            status_code=status_code,
+        )
+
+    async def _get_or_create_cdp_work_page(self, url: str) -> Any:
+        if self._cdp_work_page is not None and _page_is_closed(self._cdp_work_page):
+            self._cdp_work_page = None
+            self._cdp_work_page_owned = False
+        if self._cdp_work_page is None:
+            try:
+                self._cdp_work_page = await self._context.new_page()
+                self._cdp_work_page_owned = True
+            except Exception as exc:  # noqa: BLE001
+                if _is_target_closed_error(exc):
+                    self._raise_cdp_closed_block(url, exc)
+                raise
+        return self._cdp_work_page
+
     async def fetch_page(
         self,
         url: str,
@@ -265,33 +360,64 @@ class GenericBrowserSourceRunner:
         # already-verified open tab on the exact target URL so we don't trigger a fresh
         # WAF re-challenge or disturb the user's open window.
         if self._attached_over_cdp:
-            for existing_page in list(getattr(self._context, "pages", ()) or ()):
+            try:
+                pages = list(getattr(self._context, "pages", ()) or ())
+            except Exception as exc:  # noqa: BLE001
+                if _is_target_closed_error(exc):
+                    self._raise_cdp_closed_block(url, exc)
+                pages = []
+
+            for existing_page in pages:
                 if not self._urls_match_for_reuse(url, getattr(existing_page, "url", "")):
                     continue
                 try:
-                    if wait_selector:
-                        try:
-                            await existing_page.wait_for_selector(wait_selector, timeout=4000)
-                        except Exception:  # noqa: BLE001
-                            pass
-                    existing_html = await existing_page.content()
-                    existing_url = existing_page.url
-                    blocked = detect_waf_or_block(
-                        source_site=self.source_site,
+                    result = await self._read_and_validate_page(
+                        existing_page,
+                        url=url,
                         status_code=200,
-                        url=existing_url,
-                        body=existing_html,
+                        wait_selector=wait_selector,
+                        wait_ms=0,
+                        selector_timeout_ms=4000,
                     )
-                    if blocked is None and existing_html.strip():
-                        return BrowserFetchResult(
-                            html=existing_html,
-                            final_url=existing_url,
-                            status_code=200,
-                        )
-                except Exception:  # noqa: BLE001
-                    pass
+                    if result.html.strip():
+                        return result
+                except SourceBlockedError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    if _is_target_closed_error(exc):
+                        is_connected_fn = getattr(self._cdp_browser, "is_connected", None)
+                        browser_disconnected = callable(is_connected_fn) and not is_connected_fn()
+                        if browser_disconnected or not list(getattr(self._context, "pages", ()) or ()):
+                            self._raise_cdp_closed_block(url, exc)
 
-        page = await self._context.new_page()
+            page = await self._get_or_create_cdp_work_page(url)
+            try:
+                response = await page.goto(
+                    url,
+                    wait_until="domcontentloaded",
+                    timeout=self.navigation_timeout_ms,
+                )
+                status_code = response.status if response is not None else 200
+                return await self._read_and_validate_page(
+                    page,
+                    url=url,
+                    status_code=status_code,
+                    wait_selector=wait_selector,
+                    wait_ms=wait_ms,
+                )
+            except SourceBlockedError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                if _is_target_closed_error(exc):
+                    self._raise_cdp_closed_block(url, exc)
+                raise
+
+        try:
+            page = await self._context.new_page()
+        except Exception as exc:  # noqa: BLE001
+            if self.reuse_open_browser and _is_target_closed_error(exc):
+                self._raise_cdp_closed_block(url, exc)
+            raise
         try:
             response = await page.goto(
                 url,
@@ -299,36 +425,112 @@ class GenericBrowserSourceRunner:
                 timeout=self.navigation_timeout_ms,
             )
             status_code = response.status if response is not None else 200
-            if wait_selector:
-                try:
-                    await page.wait_for_selector(wait_selector, timeout=8000)
-                except Exception:  # noqa: BLE001
-                    pass
-            elif wait_ms > 0:
-                await asyncio.sleep(wait_ms / 1000.0)
-
-            html = await page.content()
-            final_url = page.url
-            blocked = detect_waf_or_block(
-                source_site=self.source_site,
+            return await self._read_and_validate_page(
+                page,
+                url=url,
                 status_code=status_code,
-                url=final_url,
-                body=html,
+                wait_selector=wait_selector,
+                wait_ms=wait_ms,
             )
-            if blocked is not None:
-                raise blocked
-            return BrowserFetchResult(
-                html=html,
-                final_url=final_url,
-                status_code=status_code,
-            )
+        except SourceBlockedError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            if self.reuse_open_browser and _is_target_closed_error(exc):
+                self._raise_cdp_closed_block(url, exc)
+            raise
         finally:
             try:
                 await page.close()
             except Exception:  # noqa: BLE001
                 pass
 
+    async def click_pagination_item(
+        self,
+        *,
+        base_url: str,
+        item_selectors: tuple[str, ...],
+        target_page: int,
+        wait_selector: str | None = None,
+        wait_ms: int = 1200,
+    ) -> BrowserFetchResult | None:
+        """Click a JS/client-side pagination control in-place and return updated HTML."""
+        if self._context is None:
+            raise RuntimeError("GenericBrowserSourceRunner must be entered via async with")
+
+        owned_temp_page = False
+        if self._attached_over_cdp:
+            page = await self._get_or_create_cdp_work_page(base_url)
+        else:
+            page = await self._context.new_page()
+            owned_temp_page = True
+
+        try:
+            current_url = str(getattr(page, "url", "") or "").strip()
+            base_prefix = base_url.split("#", 1)[0].split("?", 1)[0].rstrip("/").lower()
+            if not current_url or current_url == "about:blank" or base_prefix not in current_url.lower():
+                await page.goto(
+                    base_url,
+                    wait_until="domcontentloaded",
+                    timeout=self.navigation_timeout_ms,
+                )
+                if wait_selector:
+                    try:
+                        await page.wait_for_selector(wait_selector, timeout=8000)
+                    except Exception as exc:  # noqa: BLE001
+                        if _is_target_closed_error(exc):
+                            raise
+
+            clicked = False
+            exact_text_re = re.compile(rf"^\s*{int(target_page)}\s*$")
+            for selector in item_selectors:
+                locator = page.locator(selector)
+                numbered = locator.filter(has_text=exact_text_re)
+                if await numbered.count() > 0:
+                    await numbered.first.click(timeout=5000)
+                    clicked = True
+                    break
+                if "next" in selector.lower() and await locator.count() > 0:
+                    await locator.first.click(timeout=5000)
+                    clicked = True
+                    break
+
+            if not clicked:
+                return None
+
+            if wait_ms > 0:
+                await asyncio.sleep(wait_ms / 1000.0)
+            return await self._read_and_validate_page(
+                page,
+                url=base_url,
+                status_code=200,
+                wait_selector=wait_selector,
+                wait_ms=0,
+                selector_timeout_ms=6000,
+            )
+        except SourceBlockedError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            if (self.reuse_open_browser or self._attached_over_cdp) and _is_target_closed_error(exc):
+                self._raise_cdp_closed_block(base_url, exc)
+            raise
+        finally:
+            if owned_temp_page:
+                try:
+                    await page.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
     async def close(self) -> None:
+        if self._cdp_work_page is not None:
+            if self._attached_over_cdp and self._cdp_work_page_owned and self._context is not None:
+                try:
+                    pages = list(getattr(self._context, "pages", ()) or ())
+                    if any(p is not self._cdp_work_page for p in pages):
+                        await self._cdp_work_page.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            self._cdp_work_page = None
+            self._cdp_work_page_owned = False
         if self._context is not None:
             if not self._attached_over_cdp:
                 try:

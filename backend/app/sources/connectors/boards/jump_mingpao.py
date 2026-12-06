@@ -65,6 +65,23 @@ def extract_jump_job_id(href: str) -> str:
     return stable_slug_id("jump_mingpao", href)
 
 
+def _active_jump_pagination_page(soup: BeautifulSoup) -> int | None:
+    for selector in (
+        ".pagination li.active a",
+        ".pagination li.active span",
+        ".pagination .active",
+        "li.active a",
+        "[aria-current='page']",
+    ):
+        node = soup.select_one(selector)
+        if node is None:
+            continue
+        text = clean_text(node.get_text(" ", strip=True))
+        if text and text.isdigit():
+            return int(text)
+    return None
+
+
 def parse_jump_mingpao_listing_html(
     raw_html: str,
     *,
@@ -209,10 +226,22 @@ def parse_jump_mingpao_listing_html(
             )
 
     next_page_num = page + 1
+    active_page = _active_jump_pagination_page(soup)
+    stalled_on_earlier_page = active_page is not None and active_page < page
     has_next = (
-        soup.find("a", attrs={"rel": lambda v: v and "next" in v}) is not None
-        or soup.find("a", href=re.compile(rf"[?&]page={next_page_num}(?:&|$)", re.I)) is not None
-        or soup.select_one("a.next, li.next a, a[aria-label*='Next']") is not None
+        not stalled_on_earlier_page
+        and (
+            soup.find("a", attrs={"rel": lambda v: v and "next" in v}) is not None
+            or soup.find(
+                "a",
+                href=re.compile(
+                    rf"(?:/job/search/Jobs/{next_page_num}(?:[/?#]|$)|[?&](?:p|page)={next_page_num}(?:&|$))",
+                    re.I,
+                ),
+            )
+            is not None
+            or soup.select_one("a.next, li.next a, a[aria-label*='Next']") is not None
+        )
     )
     has_more = bool(cards) and has_next
 
@@ -385,6 +414,9 @@ class JumpMingPaoConnector(BaseSourceConnector):
 
     source_site = "jump_mingpao"
 
+    def __init__(self) -> None:
+        self._last_page_ids_by_target: dict[str, tuple[str, ...]] = {}
+
     def categories(self) -> tuple[ConnectorCategory, ...]:
         return tuple(
             ConnectorCategory(
@@ -399,7 +431,10 @@ class JumpMingPaoConnector(BaseSourceConnector):
         )
 
     def _build_listing_url(self, target: Mapping[str, Any], page: int) -> str:
-        url_path = str(target.get("url_path") or "/job/search/Jobs").strip()
+        url_path = str(target.get("url_path") or "/job/search/Jobs").strip().rstrip("/")
+        page_num = max(1, int(page))
+        if page_num > 1 and not url_path.endswith(f"/{page_num}"):
+            url_path = f"{url_path}/{page_num}"
         base = normalize_url(url_path, JUMP_BASE_URL)
         native_id = str(target.get("native_id") or "all_hk").strip()
         search_term = str(target.get("search_term") or "").strip()
@@ -408,15 +443,10 @@ class JumpMingPaoConnector(BaseSourceConnector):
                 if cat_id == native_id and kw:
                     search_term = kw
                     break
-        query_params: dict[str, Any] = {}
-        if search_term:
-            query_params["keyword"] = search_term
-        if page > 1:
-            query_params["page"] = page
-        if not query_params:
+        if not search_term:
             return base
         sep = "&" if "?" in base else "?"
-        return f"{base}{sep}{urlencode(query_params)}"
+        return f"{base}{sep}{urlencode({'Keyword': search_term})}"
 
     async def fetch_listing_page(
         self,
@@ -432,21 +462,84 @@ class JumpMingPaoConnector(BaseSourceConnector):
         )
         classification_name = str(target.get("classification_name") or native_id)
         page_num = max(1, int(page))
+        wait_selector = "a[href*='/job/detail/']"
 
         url = self._build_listing_url(target, page_num)
         raw_html, _final_url = await self.get_html(
             client,
             url,
             browser_runner=browser_runner,
-            wait_selector="a[href*='/job/detail/']",
+            wait_selector=wait_selector,
         )
-        return parse_jump_mingpao_listing_html(
+        result = parse_jump_mingpao_listing_html(
             raw_html,
             base_url=JUMP_BASE_URL,
             page=page_num,
             classification_id=classification_id,
             classification_name=classification_name,
         )
+
+        target_cache = getattr(self, "_last_page_ids_by_target", None)
+        if target_cache is None:
+            target_cache = {}
+            self._last_page_ids_by_target = target_cache
+        target_key = f"{classification_id}:{str(target.get('search_term') or '').strip()}"
+
+        if page_num == 1:
+            if result.cards:
+                target_cache[target_key] = tuple(card.source_job_id for card in result.cards)
+            return result
+
+        current_ids = tuple(card.source_job_id for card in result.cards)
+        prev_ids = target_cache.get(target_key)
+        is_repeated = bool(
+            current_ids
+            and prev_ids
+            and (current_ids == prev_ids or current_ids[0] == prev_ids[0])
+        )
+        if (
+            is_repeated
+            and browser_runner is not None
+            and hasattr(browser_runner, "click_pagination_item")
+        ):
+            click_result = await browser_runner.click_pagination_item(
+                base_url=self._build_listing_url(target, 1),
+                item_selectors=(
+                    ".pagination li a",
+                    ".pagination a",
+                    "a.next",
+                    "li.next a",
+                    "a[aria-label*='Next']",
+                ),
+                target_page=page_num,
+                wait_selector=wait_selector,
+            )
+            if click_result is not None:
+                result = parse_jump_mingpao_listing_html(
+                    click_result.html,
+                    base_url=JUMP_BASE_URL,
+                    page=page_num,
+                    classification_id=classification_id,
+                    classification_name=classification_name,
+                )
+                current_ids = tuple(card.source_job_id for card in result.cards)
+                is_repeated = bool(
+                    current_ids
+                    and prev_ids
+                    and (current_ids == prev_ids or current_ids[0] == prev_ids[0])
+                )
+
+        if is_repeated:
+            return ListingPageResult(
+                cards=result.cards,
+                has_more=False,
+                next_page=None,
+                total_count=result.total_count,
+            )
+
+        if current_ids:
+            target_cache[target_key] = current_ids
+        return result
 
     async def fetch_job_detail(
         self,

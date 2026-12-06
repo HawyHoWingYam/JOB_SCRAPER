@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 import re
 from typing import Any
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from bs4 import BeautifulSoup
 import httpx
@@ -35,7 +35,6 @@ WELLFOUND_HK_CATEGORIES: tuple[tuple[str, str, str], ...] = (
     ("product_manager", "Product Manager", "/role/l/product-manager/hong-kong"),
     ("designer", "Designer", "/role/l/designer/hong-kong"),
     ("data_scientist", "Data Scientist", "/role/l/data-scientist/hong-kong"),
-    ("devops", "DevOps & Infrastructure", "/role/l/devops/hong-kong"),
     ("marketing", "Marketing", "/role/l/marketing/hong-kong"),
     ("sales", "Sales", "/role/l/sales/hong-kong"),
     ("operations", "Operations", "/role/l/operations/hong-kong"),
@@ -114,14 +113,38 @@ def parse_wellfound_listing_html(
     page: int = 1,
     classification_id: str | None = None,
     classification_name: str | None = None,
+    requested_url: str | None = None,
+    final_url: str | None = None,
 ) -> ListingPageResult:
     """Parse Wellfound HK listing HTML (__NEXT_DATA__ Apollo state + HTML fallback)."""
+    if requested_url and final_url:
+        req_split = urlsplit(requested_url)
+        fin_split = urlsplit(final_url)
+        if req_split.path.rstrip("/").lower() != fin_split.path.rstrip("/").lower():
+            return ListingPageResult(cards=[], has_more=False, next_page=None)
+        if page > 1:
+            fin_pages = parse_qs(fin_split.query).get("page") or []
+            if str(page) not in fin_pages:
+                return ListingPageResult(cards=[], has_more=False, next_page=None)
+
     cards: list[ListingCard] = []
     seen_ids: set[str] = set()
     total_count: int | None = None
     apollo_has_next: bool | None = None
 
     next_data = extract_next_data(raw_html)
+    if page > 1 and isinstance(next_data, Mapping):
+        page_props = (
+            next_data.get("props", {}).get("pageProps", {})
+            if isinstance(next_data.get("props"), Mapping)
+            else {}
+        )
+        if isinstance(page_props, Mapping) and page_props.get("page") is not None:
+            try:
+                if int(page_props["page"]) != page:
+                    return ListingPageResult(cards=[], has_more=False, next_page=None)
+            except (TypeError, ValueError):
+                pass
     apollo = _extract_apollo_data(next_data)
 
     if apollo:
@@ -148,16 +171,39 @@ def parse_wellfound_listing_html(
         # Check ROOT_QUERY for pagination metadata if present.
         root_query = apollo.get("ROOT_QUERY")
         if isinstance(root_query, Mapping):
+            talent_node = root_query.get("talent")
+            if isinstance(talent_node, Mapping):
+                for t_key, t_val in talent_node.items():
+                    if not isinstance(t_val, Mapping):
+                        continue
+                    if str(t_key).startswith("seoLandingPageJobSearchResults"):
+                        if isinstance(t_val.get("pageCount"), (int, float)):
+                            apollo_has_next = page < int(t_val["pageCount"])
+                        if isinstance(t_val.get("totalJobCount"), (int, float)):
+                            total_count = int(t_val["totalJobCount"])
+                        elif (
+                            isinstance(t_val.get("totalStartupCount"), (int, float))
+                            and total_count is None
+                        ):
+                            total_count = int(t_val["totalStartupCount"])
+                        break
             for val in root_query.values():
                 if isinstance(val, Mapping):
                     page_info = val.get("pageInfo") or val.get("pagination")
                     if isinstance(page_info, Mapping):
-                        if isinstance(page_info.get("hasNextPage"), bool):
+                        if apollo_has_next is None and isinstance(
+                            page_info.get("hasNextPage"), bool
+                        ):
                             apollo_has_next = page_info["hasNextPage"]
-                    if isinstance(val.get("totalCount"), (int, float)):
-                        total_count = int(val["totalCount"])
-                    elif isinstance(val.get("total"), (int, float)):
-                        total_count = int(val["total"])
+                    if total_count is None:
+                        if isinstance(val.get("totalCount"), (int, float)):
+                            total_count = int(val["totalCount"])
+                        elif isinstance(val.get("total"), (int, float)):
+                            total_count = int(val["total"])
+                    if apollo_has_next is None and isinstance(val.get("pageCount"), (int, float)):
+                        apollo_has_next = page < int(val["pageCount"])
+                    if total_count is None and isinstance(val.get("totalJobCount"), (int, float)):
+                        total_count = int(val["totalJobCount"])
 
         for ref in ordered_job_refs:
             job = apollo.get(ref)
@@ -381,7 +427,7 @@ class WellfoundHKConnector(BaseSourceConnector):
         page_num = max(1, int(page))
 
         url = self._build_listing_url(target, page_num)
-        raw_html, _final_url = await self.get_html(
+        raw_html, final_url = await self.get_html(
             client,
             url,
             browser_runner=browser_runner,
@@ -393,6 +439,8 @@ class WellfoundHKConnector(BaseSourceConnector):
             page=page_num,
             classification_id=classification_id,
             classification_name=classification_name,
+            requested_url=url,
+            final_url=final_url,
         )
 
     async def fetch_job_detail(
