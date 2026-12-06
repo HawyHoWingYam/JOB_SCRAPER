@@ -59,6 +59,7 @@ from app.schemas.leads import (
 from app.services.ai_runtime_settings_service import AIRuntimeSettingsService
 from app.services.job_detail_read_service import compose_current_job_detail
 from app.sources.linkedin.request import resolve_linkedin_browser_profile_path
+from app.utils.async_work import run_sync_step
 from app.utils.time import utc_now
 from app.workflows.prefect_runtime import (
     PrefectOrchestrator,
@@ -462,96 +463,117 @@ async def trigger_social_capture_run(
     db: Session = DB_SESSION,
 ) -> SocialCaptureTriggerResponseSchema:
     """Create and execute/dispatch a controlled Social Hiring Posts capture run."""
-    service = SocialCaptureService(db)
-    config = service.get_or_create_config()
     overrides = (
         request.model_dump(exclude_unset=True) if request is not None else {}
     )
-    selected_provider = (
-        str(overrides.get("provider") or config.provider or "linkedin_cdp")
-        .strip()
-        .lower()
-    )
 
-    if selected_provider == "linkedin_cdp":
-        browser_status = probe_linkedin_social_browser_status()
-        if not browser_status.ready_for_capture:
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "code": "LINKEDIN_SOCIAL_BROWSER_NOT_READY",
-                    "browser_status": browser_status.status,
-                    "message": browser_status.message,
-                },
-            )
-    else:
-        provider_status = _discovery_provider_status()
-        provider_info = provider_status["providers"].get(selected_provider)
-        if not provider_info or not provider_info["configured"]:
-            env_var = provider_info["env_var"] if provider_info else "SERPER_API_KEY"
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "code": "DISCOVERY_PROVIDER_NOT_CONFIGURED",
-                    "provider": selected_provider,
-                    "message": (
-                        f"LinkedIn post discovery provider '{selected_provider}' is not configured "
-                        f"({env_var} is missing)."
-                    ),
-                },
-            )
-
-    try:
-        run = service.create_capture_run(trigger_source="manual", overrides=overrides)
-    except SocialCaptureError as exc:
-        db.rollback()
-        raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
-
-    orchestrator = PrefectOrchestrator()
-    trigger_fn = getattr(orchestrator, "trigger_linkedin_social_capture_flow", None)
-    if callable(trigger_fn) and orchestrator.enabled:
-        trigger_result = trigger_fn(
-            run.id,
-            provider=selected_provider,
-            trigger_source="manual",
+    def _prepare_and_dispatch() -> tuple[
+        SocialCaptureTriggerResponseSchema | None, SocialCaptureService, Any
+    ]:
+        service = SocialCaptureService(db)
+        config = service.get_or_create_config()
+        selected_provider = (
+            str(overrides.get("provider") or config.provider or "linkedin_cdp")
+            .strip()
+            .lower()
         )
-        if trigger_result.triggered:
-            run.prefect_flow_run_id = trigger_result.flow_run_id
+
+        if selected_provider == "linkedin_cdp":
+            browser_status = probe_linkedin_social_browser_status()
+            if not browser_status.ready_for_capture:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "LINKEDIN_SOCIAL_BROWSER_NOT_READY",
+                        "browser_status": browser_status.status,
+                        "message": browser_status.message,
+                    },
+                )
+        else:
+            provider_status = _discovery_provider_status()
+            provider_info = provider_status["providers"].get(selected_provider)
+            if not provider_info or not provider_info["configured"]:
+                env_var = provider_info["env_var"] if provider_info else "SERPER_API_KEY"
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "DISCOVERY_PROVIDER_NOT_CONFIGURED",
+                        "provider": selected_provider,
+                        "message": (
+                            f"LinkedIn post discovery provider '{selected_provider}' is not configured "
+                            f"({env_var} is missing)."
+                        ),
+                    },
+                )
+
+        try:
+            run = service.create_capture_run(trigger_source="manual", overrides=overrides)
+        except SocialCaptureError as exc:
+            db.rollback()
+            raise HTTPException(status_code=exc.status_code, detail=exc.to_detail()) from exc
+
+        orchestrator = PrefectOrchestrator()
+        trigger_fn = getattr(orchestrator, "trigger_linkedin_social_capture_flow", None)
+        if callable(trigger_fn) and orchestrator.enabled:
+            trigger_result = trigger_fn(
+                run.id,
+                provider=selected_provider,
+                trigger_source="manual",
+            )
+            if trigger_result.triggered:
+                run.prefect_flow_run_id = trigger_result.flow_run_id
+                run.updated_at = utc_now()
+                db.commit()
+                db.refresh(run)
+                return (
+                    SocialCaptureTriggerResponseSchema(
+                        run=_serialize_capture_run(run),
+                        execution="prefect",
+                        triggered=True,
+                        prefect_ui_url=trigger_result.prefect_ui_url,
+                    ),
+                    service,
+                    run,
+                )
+            # Never leave a non-dispatched run stuck in 'queued' blocking future runs.
+            run.status = "failed"
+            run.stop_reason = trigger_result.reason or "prefect_dispatch_failed"
+            run.error_message = (
+                "Could not dispatch linkedin-social-capture flow to Prefect crawler work pool "
+                f"({run.stop_reason}). Ensure prefect-deploy and prefect-worker-crawler are running."
+            )
+            run.completed_at = utc_now()
             run.updated_at = utc_now()
             db.commit()
             db.refresh(run)
-            return SocialCaptureTriggerResponseSchema(
-                run=_serialize_capture_run(run),
-                execution="prefect",
-                triggered=True,
-                prefect_ui_url=trigger_result.prefect_ui_url,
+            return (
+                SocialCaptureTriggerResponseSchema(
+                    run=_serialize_capture_run(run),
+                    execution="prefect",
+                    triggered=False,
+                    reason=trigger_result.reason,
+                ),
+                service,
+                run,
             )
-        # Never leave a non-dispatched run stuck in 'queued' blocking future runs.
-        run.status = "failed"
-        run.stop_reason = trigger_result.reason or "prefect_dispatch_failed"
-        run.error_message = (
-            "Could not dispatch linkedin-social-capture flow to Prefect crawler work pool "
-            f"({run.stop_reason}). Ensure prefect-deploy and prefect-worker-crawler are running."
-        )
-        run.completed_at = utc_now()
-        run.updated_at = utc_now()
-        db.commit()
-        db.refresh(run)
-        return SocialCaptureTriggerResponseSchema(
-            run=_serialize_capture_run(run),
-            execution="prefect",
-            triggered=False,
-            reason=trigger_result.reason,
-        )
+        return None, service, run
+
+    dispatched_response, service, run = await run_sync_step(_prepare_and_dispatch)
+    if dispatched_response is not None:
+        return dispatched_response
 
     # Prefect disabled: execute inline cleanly.
     await service.execute_capture_run(run.id)
-    db.refresh(run)
-    return SocialCaptureTriggerResponseSchema(
-        run=_serialize_capture_run(run),
-        execution="inline",
-        triggered=False,
-    )
+
+    def _serialize_inline() -> SocialCaptureTriggerResponseSchema:
+        db.refresh(run)
+        return SocialCaptureTriggerResponseSchema(
+            run=_serialize_capture_run(run),
+            execution="inline",
+            triggered=False,
+        )
+
+    return await run_sync_step(_serialize_inline)
 
 
 @router.post("/triage")
@@ -564,102 +586,172 @@ async def trigger_leads_triage(
     cleaned_queries = [
         " ".join(str(q).split()) for q in (req.queries or []) if str(q or "").strip()
     ]
-    provider_status = _discovery_provider_status()
-    selected_provider = (req.provider or provider_status["default_provider"]).lower()
 
-    if cleaned_queries:
-        provider_info = provider_status["providers"].get(selected_provider)
-        if not provider_info or not provider_info["configured"]:
-            if selected_provider == "linkedin_cdp":
-                social_browser = provider_status.get("linkedin_social_browser") or {}
+    def _prepare_or_dispatch_triage() -> tuple[
+        dict[str, Any] | None, str, SocialCaptureService | None, Any | None
+    ]:
+        provider_status = _discovery_provider_status()
+        selected_provider = (req.provider or provider_status["default_provider"]).lower()
+
+        if cleaned_queries:
+            provider_info = provider_status["providers"].get(selected_provider)
+            if not provider_info or not provider_info["configured"]:
+                if selected_provider == "linkedin_cdp":
+                    social_browser = provider_status.get("linkedin_social_browser") or {}
+                    raise HTTPException(
+                        status_code=409,
+                        detail={
+                            "code": "LINKEDIN_SOCIAL_BROWSER_NOT_READY",
+                            "provider": selected_provider,
+                            "browser_status": social_browser.get("status", "browser_closed"),
+                            "message": social_browser.get(
+                                "message",
+                                "Isolated LinkedIn Social browser is not open or signed in. "
+                                "Launch it from AI & Leads and sign in first.",
+                            ),
+                            "configured_providers": provider_status["configured_providers"],
+                        },
+                    )
+                env_var = provider_info["env_var"] if provider_info else "SERPER_API_KEY"
                 raise HTTPException(
                     status_code=409,
                     detail={
-                        "code": "LINKEDIN_SOCIAL_BROWSER_NOT_READY",
+                        "code": "DISCOVERY_PROVIDER_NOT_CONFIGURED",
                         "provider": selected_provider,
-                        "browser_status": social_browser.get("status", "browser_closed"),
-                        "message": social_browser.get(
-                            "message",
-                            "Isolated LinkedIn Social browser is not open or signed in. "
-                            "Launch it from AI & Leads and sign in first.",
+                        "message": (
+                            f"LinkedIn post discovery provider '{selected_provider}' is not configured "
+                            f"({env_var} is missing). Configure {env_var}, pick another configured "
+                            "provider, or submit LinkedIn post URLs directly via POST /api/leads/ingest-posts."
                         ),
                         "configured_providers": provider_status["configured_providers"],
                     },
                 )
-            env_var = provider_info["env_var"] if provider_info else "SERPER_API_KEY"
-            raise HTTPException(
-                status_code=409,
-                detail={
-                    "code": "DISCOVERY_PROVIDER_NOT_CONFIGURED",
-                    "provider": selected_provider,
-                    "message": (
-                        f"LinkedIn post discovery provider '{selected_provider}' is not configured "
-                        f"({env_var} is missing). Configure {env_var}, pick another configured "
-                        "provider, or submit LinkedIn post URLs directly via POST /api/leads/ingest-posts."
-                    ),
-                    "configured_providers": provider_status["configured_providers"],
-                },
-            )
 
-    orchestrator = PrefectOrchestrator()
-    if selected_provider == "linkedin_cdp" and cleaned_queries:
-        service = SocialCaptureService(db)
-        try:
-            run = service.create_capture_run(
-                trigger_source="manual",
-                overrides={
-                    "provider": "linkedin_cdp",
-                    "queries": cleaned_queries,
-                    "date_posted": req.date_posted,
-                    "max_posts_per_query": min(req.limit_per_query, 50),
-                    "include_home_feed": False,
-                    "include_pending": req.include_pending,
-                },
+        orchestrator = PrefectOrchestrator()
+        if selected_provider == "linkedin_cdp" and cleaned_queries:
+            service = SocialCaptureService(db)
+            try:
+                run = service.create_capture_run(
+                    trigger_source="manual",
+                    overrides={
+                        "provider": "linkedin_cdp",
+                        "queries": cleaned_queries,
+                        "date_posted": req.date_posted,
+                        "max_posts_per_query": min(req.limit_per_query, 50),
+                        "include_home_feed": False,
+                        "include_pending": req.include_pending,
+                    },
+                )
+            except SocialCaptureError as exc:
+                db.rollback()
+                raise HTTPException(
+                    status_code=exc.status_code, detail=exc.to_detail()
+                ) from exc
+            trigger_capture_fn = getattr(
+                orchestrator, "trigger_linkedin_social_capture_flow", None
             )
-        except SocialCaptureError as exc:
-            db.rollback()
-            raise HTTPException(
-                status_code=exc.status_code, detail=exc.to_detail()
-            ) from exc
-        trigger_capture_fn = getattr(
-            orchestrator, "trigger_linkedin_social_capture_flow", None
-        )
-        if callable(trigger_capture_fn) and orchestrator.enabled:
-            trigger_result = trigger_capture_fn(
-                run.id,
-                provider="linkedin_cdp",
-                trigger_source="manual",
-            )
-            if trigger_result.triggered:
-                run.prefect_flow_run_id = trigger_result.flow_run_id
+            if callable(trigger_capture_fn) and orchestrator.enabled:
+                trigger_result = trigger_capture_fn(
+                    run.id,
+                    provider="linkedin_cdp",
+                    trigger_source="manual",
+                )
+                if trigger_result.triggered:
+                    run.prefect_flow_run_id = trigger_result.flow_run_id
+                    run.updated_at = utc_now()
+                    db.commit()
+                    return (
+                        {
+                            "status": "queued",
+                            "triggered": True,
+                            "execution": "prefect",
+                            "provider": selected_provider,
+                            "queries": cleaned_queries,
+                            "include_pending": req.include_pending,
+                            "capture_run_id": str(run.id),
+                            "flow_run_id": trigger_result.flow_run_id,
+                            "prefect_ui_url": trigger_result.prefect_ui_url,
+                        },
+                        selected_provider,
+                        service,
+                        run,
+                    )
+                run.status = "failed"
+                run.stop_reason = trigger_result.reason or "prefect_dispatch_failed"
+                run.completed_at = utc_now()
                 run.updated_at = utc_now()
                 db.commit()
-                return {
-                    "status": "queued",
-                    "triggered": True,
+                return (
+                    {
+                        "status": "not_dispatched",
+                        "triggered": False,
+                        "execution": "prefect",
+                        "provider": selected_provider,
+                        "queries": cleaned_queries,
+                        "include_pending": req.include_pending,
+                        "reason": trigger_result.reason,
+                    },
+                    selected_provider,
+                    service,
+                    run,
+                )
+            return None, selected_provider, service, run
+
+        trigger_fn = getattr(orchestrator, "trigger_linkedin_posts_triage_flow", None)
+        if callable(trigger_fn) and orchestrator.enabled:
+            trigger_kwargs: dict[str, Any] = {
+                "queries": cleaned_queries,
+                "provider": selected_provider,
+                "limit_per_query": req.limit_per_query,
+                "include_pending": req.include_pending,
+            }
+            if req.date_posted:
+                trigger_kwargs["date_posted"] = req.date_posted
+            if req.retry_failed:
+                trigger_kwargs["retry_failed"] = True
+            trigger_result = trigger_fn(**trigger_kwargs)
+            if trigger_result.triggered:
+                return (
+                    {
+                        "status": "queued",
+                        "triggered": True,
+                        "execution": "prefect",
+                        "provider": selected_provider,
+                        "queries": cleaned_queries,
+                        "include_pending": req.include_pending,
+                        "retry_failed": req.retry_failed,
+                        "flow_run_id": trigger_result.flow_run_id,
+                        "prefect_ui_url": trigger_result.prefect_ui_url,
+                    },
+                    selected_provider,
+                    None,
+                    None,
+                )
+            return (
+                {
+                    "status": "not_dispatched",
+                    "triggered": False,
                     "execution": "prefect",
                     "provider": selected_provider,
                     "queries": cleaned_queries,
                     "include_pending": req.include_pending,
-                    "capture_run_id": str(run.id),
-                    "flow_run_id": trigger_result.flow_run_id,
-                    "prefect_ui_url": trigger_result.prefect_ui_url,
-                }
-            run.status = "failed"
-            run.stop_reason = trigger_result.reason or "prefect_dispatch_failed"
-            run.completed_at = utc_now()
-            run.updated_at = utc_now()
-            db.commit()
-            return {
-                "status": "not_dispatched",
-                "triggered": False,
-                "execution": "prefect",
-                "provider": selected_provider,
-                "queries": cleaned_queries,
-                "include_pending": req.include_pending,
-                "reason": trigger_result.reason,
-            }
-        summary = await service.execute_capture_run(run.id)
+                    "retry_failed": req.retry_failed,
+                    "reason": trigger_result.reason,
+                },
+                selected_provider,
+                None,
+                None,
+            )
+        return None, selected_provider, None, None
+
+    dispatched, selected_provider, capture_service, capture_run = await run_sync_step(
+        _prepare_or_dispatch_triage
+    )
+    if dispatched is not None:
+        return dispatched
+
+    if capture_service is not None and capture_run is not None:
+        summary = await capture_service.execute_capture_run(capture_run.id)
         return {
             "status": summary.get("status", "completed"),
             "triggered": False,
@@ -668,42 +760,6 @@ async def trigger_leads_triage(
             "queries": cleaned_queries,
             "include_pending": req.include_pending,
             **summary,
-        }
-
-    trigger_fn = getattr(orchestrator, "trigger_linkedin_posts_triage_flow", None)
-    if callable(trigger_fn) and orchestrator.enabled:
-        trigger_kwargs: dict[str, Any] = {
-            "queries": cleaned_queries,
-            "provider": selected_provider,
-            "limit_per_query": req.limit_per_query,
-            "include_pending": req.include_pending,
-        }
-        if req.date_posted:
-            trigger_kwargs["date_posted"] = req.date_posted
-        if req.retry_failed:
-            trigger_kwargs["retry_failed"] = True
-        trigger_result = trigger_fn(**trigger_kwargs)
-        if trigger_result.triggered:
-            return {
-                "status": "queued",
-                "triggered": True,
-                "execution": "prefect",
-                "provider": selected_provider,
-                "queries": cleaned_queries,
-                "include_pending": req.include_pending,
-                "retry_failed": req.retry_failed,
-                "flow_run_id": trigger_result.flow_run_id,
-                "prefect_ui_url": trigger_result.prefect_ui_url,
-            }
-        return {
-            "status": "not_dispatched",
-            "triggered": False,
-            "execution": "prefect",
-            "provider": selected_provider,
-            "queries": cleaned_queries,
-            "include_pending": req.include_pending,
-            "retry_failed": req.retry_failed,
-            "reason": trigger_result.reason,
         }
 
     # Prefect disabled: execute the triage flow inline cleanly.
@@ -822,10 +878,13 @@ async def ingest_manual_social_posts(
             )
         )
 
-    service = SocialHiringTriageService(db)
-    persisted = service.ingest_discovered_posts(discovered)
-    persisted_ids = [str(post.id) for post in persisted]
-    duplicate_count = max(0, len(discovered) - len(persisted))
+    def _persist_discovered() -> list[str]:
+        service = SocialHiringTriageService(db)
+        persisted = service.ingest_discovered_posts(discovered)
+        return [str(post.id) for post in persisted]
+
+    persisted_ids = await run_sync_step(_persist_discovered)
+    duplicate_count = max(0, len(discovered) - len(persisted_ids))
 
     triage_results: list[dict[str, Any]] = []
     if request.run_triage and persisted_ids:

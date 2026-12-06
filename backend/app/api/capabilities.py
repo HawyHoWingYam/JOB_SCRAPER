@@ -6,5 +6,5 @@ router = APIRouter(tags=["capabilities"])
 
 
 @router.get("/capabilities")
-async def get_capabilities():
+def get_capabilities():
     return build_runtime_capabilities()

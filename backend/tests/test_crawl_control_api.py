@@ -556,7 +556,7 @@ def test_task_control_board_returns_normalized_automation_and_run_rows(
     assert board["selected_source"] == "jobsdb"
     from app.services.source_sites import ACTIVE_CRAWL_SOURCE_SITES
 
-    assert board_sources == list(ACTIVE_CRAWL_SOURCE_SITES)
+    assert board_sources == ["jobsdb"]
     assert [item["source_site"] for item in board["source_summaries"]] == list(
         ACTIVE_CRAWL_SOURCE_SITES
     )

@@ -102,7 +102,10 @@ def synchronize_skill_taxonomy_on_startup() -> dict[str, int | bool]:
 def reconcile_orphaned_crawl_jobs_on_startup() -> int:
     startup_db = SessionLocal()
     try:
-        return CrawlJobDispatchService().reconcile_orphaned_active_jobs(startup_db)
+        dispatch_service = CrawlJobDispatchService()
+        settled = dispatch_service.reconcile_orphaned_active_jobs(startup_db)
+        settled += dispatch_service._reconcile_terminal_cancelling_jobs_only(startup_db)
+        return settled
     finally:
         startup_db.close()
 

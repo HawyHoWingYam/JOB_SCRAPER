@@ -6,8 +6,8 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from meilisearch.errors import MeilisearchError
-from sqlalchemy import or_, select
-from sqlalchemy.orm import undefer
+from sqlalchemy import inspect as sa_inspect, or_, select
+from sqlalchemy.orm import Load, load_only
 
 from app.job_intelligence.product_read_model import JobIntelligenceProductReadModel
 from app.models.company import Company
@@ -79,6 +79,14 @@ def _meaningful_title_tokens(title: str | None) -> list[str]:
     return tokens
 
 
+def _loaded_description(job_obj: object) -> str | None:
+    """Return Job.description only if already loaded in memory (never trigger TOAST lazy load)."""
+    if hasattr(job_obj, "_sa_instance_state"):
+        if "description" in sa_inspect(job_obj).unloaded:
+            return None
+    return getattr(job_obj, "description", None)
+
+
 def _lexical_similarity_score(source_job: Job, candidate_job: Job) -> float:
     """Compute bounded [0, 1] lexical similarity between source and candidate jobs."""
     source_title_tokens = _tokenize(getattr(source_job, "title", None)) - _TITLE_STOPWORDS
@@ -93,8 +101,8 @@ def _lexical_similarity_score(source_job: Job, candidate_job: Job) -> float:
     title_union = len(source_title_tokens | candidate_title_tokens)
     title_jaccard = title_overlap / title_union if title_union else 0.0
 
-    source_desc_tokens = _tokenize(getattr(source_job, "description", None))
-    candidate_desc_tokens = _tokenize(getattr(candidate_job, "description", None))
+    source_desc_tokens = _tokenize(_loaded_description(source_job))
+    candidate_desc_tokens = _tokenize(_loaded_description(candidate_job))
     if source_desc_tokens and candidate_desc_tokens:
         desc_union = len(source_desc_tokens | candidate_desc_tokens)
         desc_jaccard = (
@@ -102,10 +110,9 @@ def _lexical_similarity_score(source_job: Job, candidate_job: Job) -> float:
             if desc_union
             else 0.0
         )
+        combined = (title_jaccard * 0.80) + (desc_jaccard * 0.20)
     else:
-        desc_jaccard = 0.0
-
-    combined = (title_jaccard * 0.80) + (desc_jaccard * 0.20)
+        combined = title_jaccard
     return max(0.05, min(0.99, round(combined, 4)))
 
 
@@ -187,6 +194,63 @@ def _candidate_title_slot_count(
         else:
             blank_title_count += 1
     return len(seen_titles) + blank_title_count
+
+
+def _narrow_candidates_for_ranking(
+    candidate_rows: list[tuple[Job, Company | None, float]],
+    *,
+    limit: int,
+) -> list[tuple[Job, Company | None, float]]:
+    """Narrow candidate pool before querying governed skills/employment attributes.
+
+    Guarantees distinct-title coverage first so duplicate-title saturation cannot
+    starve the final ``limit`` results, then caps total candidates at
+    ``max(limit, min(limit * 3, 15))``.
+    """
+    narrow_cap = max(limit, min(limit * 3, 15))
+    if len(candidate_rows) <= narrow_cap:
+        return candidate_rows
+
+    prelim_ranked: list[tuple[float, float, float, Job, Company | None]] = []
+    for job, company, semantic_score in candidate_rows:
+        freshness_score = _freshness_score(getattr(job, "posted_date", None))
+        prelim_score = _combined_score(semantic_score, 0.0, freshness_score)
+        prelim_ranked.append(
+            (prelim_score, semantic_score, freshness_score, job, company)
+        )
+    prelim_ranked.sort(key=_recommendation_sort_key, reverse=True)
+
+    selected: list[tuple[Job, Company | None, float]] = []
+    overflow: list[tuple[Job, Company | None, float]] = []
+    seen_titles: set[str] = set()
+    for _prelim, semantic_score, _fresh, job, company in prelim_ranked:
+        title_norm = (getattr(job, "title", "") or "").strip().lower()
+        if title_norm and title_norm in seen_titles:
+            overflow.append((job, company, semantic_score))
+            continue
+        if title_norm:
+            seen_titles.add(title_norm)
+        selected.append((job, company, semantic_score))
+        if len(selected) >= narrow_cap:
+            return selected
+
+    for entry in overflow:
+        if len(selected) >= narrow_cap:
+            break
+        selected.append(entry)
+    return selected
+
+
+_CANDIDATE_JOB_COLUMNS = (
+    Job.id,
+    Job.job_id,
+    Job.source_site,
+    Job.title,
+    Job.location,
+    Job.posted_date,
+    Job.company_id,
+)
+_CANDIDATE_COMPANY_COLUMNS = (Company.id, Company.name)
 
 
 class JobRecommendationService:
@@ -283,17 +347,20 @@ class JobRecommendationService:
         if not candidate_rows:
             return []
 
-        projection_job_ids = [
+        narrowed_candidates = _narrow_candidates_for_ranking(
+            candidate_rows,
+            limit=limit,
+        )
+        skill_job_ids = [
             source_job.id,
-            *(job.id for job, _company, _score in candidate_rows),
+            *(job.id for job, _company, _score in narrowed_candidates),
         ]
         product_reads = JobIntelligenceProductReadModel(self.db)
-        employment_states = product_reads.get_employment_type_states(projection_job_ids)
-        skill_states = product_reads.get_governed_skill_name_states(projection_job_ids)
+        skill_states = product_reads.get_governed_skill_name_states(skill_job_ids)
         source_skills = _normalized_governed_skill_names(skill_states[source_job.id])
 
         ranked: list[tuple[float, float, float, Job, Company | None]] = []
-        for job, company, semantic_score in candidate_rows:
+        for job, company, semantic_score in narrowed_candidates:
             candidate_skills = _normalized_governed_skill_names(skill_states[job.id])
             skill_overlap_score = _skill_overlap_score(source_skills, candidate_skills)
             freshness_score = _freshness_score(getattr(job, "posted_date", None))
@@ -325,10 +392,13 @@ class JobRecommendationService:
                 seen_titles.add(title_normalized)
             deduped.append(entry)
 
+        top_entries = deduped[:limit]
+        employment_states = product_reads.get_employment_type_states(
+            [job.id for _c, _s, _f, job, _co in top_entries]
+        )
+
         recommendations = []
-        for combined_score, semantic_score, freshness_score, job, company in deduped[
-            :limit
-        ]:
+        for combined_score, semantic_score, freshness_score, job, company in top_entries:
             candidate_skills = _normalized_governed_skill_names(skill_states[job.id])
             employment_state = employment_states[job.id]
             skill_state = skill_states[job.id]
@@ -368,7 +438,18 @@ class JobRecommendationService:
     def _load_job(self, job_id: UUID) -> Job | None:
         return (
             self.db.query(Job)
-            .options(undefer(Job.source_site), undefer(Job.source_job_id))
+            .options(
+                load_only(
+                    Job.id,
+                    Job.job_id,
+                    Job.source_site,
+                    Job.source_job_id,
+                    Job.title,
+                    Job.location,
+                    Job.posted_date,
+                    Job.company_id,
+                )
+            )
             .filter(Job.id == job_id, Job.is_deleted.is_(False))
             .one_or_none()
         )
@@ -410,7 +491,10 @@ class JobRecommendationService:
         base_stmt = (
             select(Job, Company)
             .join(Company, Company.id == Job.company_id)
-            .options(undefer(Job.source_site))
+            .options(
+                Load(Job).load_only(*_CANDIDATE_JOB_COLUMNS),
+                Load(Company).load_only(*_CANDIDATE_COMPANY_COLUMNS),
+            )
             .where(Job.id != excluded_job_id, Job.is_deleted.is_(False))
         )
         if db_ids:
@@ -511,7 +595,10 @@ class JobRecommendationService:
             self.db.execute(
                 select(Job, Company)
                 .join(Company, Company.id == Job.company_id)
-                .options(undefer(Job.source_site))
+                .options(
+                    Load(Job).load_only(*_CANDIDATE_JOB_COLUMNS),
+                    Load(Company).load_only(*_CANDIDATE_COMPANY_COLUMNS),
+                )
                 .where(
                     Job.id != source_job.id,
                     Job.is_deleted.is_(False),
@@ -522,7 +609,7 @@ class JobRecommendationService:
                     Job.created_at.desc(),
                     Job.id.desc(),
                 )
-                .limit(max(candidate_window, 200))
+                .limit(max(limit * 6, 50))
             )
             .unique()
             .all()

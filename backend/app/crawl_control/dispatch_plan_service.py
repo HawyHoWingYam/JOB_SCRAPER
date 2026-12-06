@@ -7,6 +7,8 @@ import secrets
 from typing import Callable
 from uuid import UUID, uuid4
 
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.crawl_cancellation import ACTIVE_MANUAL_DETAIL_STATUSES
@@ -47,6 +49,7 @@ from app.crawl_control.errors import (
 from app.crawl_control.scope_service import evaluate_listing_workload
 from app.models.crawl_dispatch_plan import CrawlDispatchPlan
 from app.models.crawl_job import CrawlJob
+from app.models.offertoday_coverage import OfferTodayTaxonomySnapshot
 from app.models.schedule import ScheduleExecution, ScrapeSchedule
 from app.repositories.crawl_job_listing_repository import (
     CrawlJobListingRepository,
@@ -69,6 +72,17 @@ _DETAIL_PACING_CAPABILITY_FIELDS = (
     "burst_size",
     "burst_pause_seconds",
 )
+
+
+def has_verified_offertoday_taxonomy_snapshot(db: Session) -> bool:
+    """Return True when at least one verified OfferToday taxonomy snapshot is persisted."""
+    try:
+        with db.begin_nested():
+            return (
+                db.scalar(select(OfferTodayTaxonomySnapshot.id).limit(1)) is not None
+            )
+    except SQLAlchemyError:
+        return False
 
 
 def _ensure_runtime_readiness(*, crawl_mode: str, source_site: str) -> None:
@@ -131,6 +145,7 @@ class DispatchPlanService:
         ttl: timedelta = DEFAULT_DISPATCH_PLAN_TTL,
         auto_commit: bool = True,
         automation: ScrapeSchedule | None = None,
+        refresh_offertoday_taxonomy: bool | None = None,
     ) -> DispatchPlanPreparationV1:
         """Resolve a One-off or saved Automation into one immutable plan."""
 
@@ -145,10 +160,15 @@ class DispatchPlanService:
                     request.scope.source_site == "offertoday"
                     and listing_settings is not None
                 ):
+                    should_refresh = (
+                        not has_verified_offertoday_taxonomy_snapshot(self.db)
+                        if refresh_offertoday_taxonomy is None
+                        else bool(refresh_offertoday_taxonomy)
+                    )
                     preview = self.scope_service.preview(
                         request.scope,
                         listing_settings=listing_settings,
-                        refresh_offertoday_taxonomy=True,
+                        refresh_offertoday_taxonomy=should_refresh,
                     )
                 else:
                     preview = self.scope_service.preview(

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
+
+from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.config import settings as default_settings
 from app.crawl_control.failed_run_attention import (
@@ -9,6 +12,7 @@ from app.crawl_control.failed_run_attention import (
 )
 from app.crawl_modes import resolve_crawl_mode
 from app.database import SessionLocal
+from app.models.crawl_dispatch_plan import CrawlDispatchPlan
 from app.repositories.crawl_job_repository import CrawlJobRepository
 from app.schemas.scraper_pacing import DetailPacingConfig
 from app.scraper.manual_action import (
@@ -20,6 +24,7 @@ from app.services.crawl_snapshots.snapshot_metrics import (
     ACTIONABLE_CRAWL_JOB_STATUSES,
     ACTIVE_CRAWL_JOB_STATUSES,
     BACKLOG_VISIBLE_WINDOW,
+    DETAIL_PROGRESS_EVENT_TYPES,
     ISSUE_MESSAGE_EVENT_TYPES,
     PROGRESS_CONTEXT_EVENT_TYPES,
     RECENT_TERMINAL_WINDOW,
@@ -36,6 +41,10 @@ from app.services.crawl_snapshots.snapshot_metrics import (
 from app.services.source_category_registry import get_source_category_registry
 from app.utils.time import utc_now
 
+BASE_PROGRESS_CONTEXT_EVENT_TYPES = (
+    PROGRESS_CONTEXT_EVENT_TYPES - DETAIL_PROGRESS_EVENT_TYPES
+)
+
 _EXPLICIT_CLASSIFICATION_TO_ISSUE_CLASS: dict[str, str] = {
     "auth_expired": "session_expired",
     "ip_blocked": "ip_blocked",
@@ -45,19 +54,148 @@ _EXPLICIT_CLASSIFICATION_TO_ISSUE_CLASS: dict[str, str] = {
 }
 
 
+def preload_crawl_job_dispatch_plans(
+    db: Session,
+    crawl_jobs: Sequence[Any],
+) -> None:
+    """Batch-load CrawlDispatchPlan rows in 1 query to eliminate N+1 lazy loads."""
+    orm_jobs = [job for job in crawl_jobs if hasattr(job, "_sa_instance_state")]
+    if not orm_jobs:
+        return
+    plan_ids = list(
+        dict.fromkeys(
+            job.dispatch_plan_id
+            for job in orm_jobs
+            if getattr(job, "dispatch_plan_id", None) is not None
+        )
+    )
+    plans_by_id: dict[Any, CrawlDispatchPlan] = {}
+    if plan_ids:
+        plans_by_id = {
+            plan.id: plan
+            for plan in db.query(CrawlDispatchPlan)
+            .filter(CrawlDispatchPlan.id.in_(plan_ids))
+            .all()
+        }
+    for job in orm_jobs:
+        plan_id = getattr(job, "dispatch_plan_id", None)
+        set_committed_value(
+            job,
+            "dispatch_plan",
+            plans_by_id.get(plan_id) if plan_id is not None else None,
+        )
+
+
+def _needs_detail_attempt_events(crawl_job: Any, latest_event: Any) -> bool:
+    if str(getattr(crawl_job, "source_site", "") or "").strip().lower() != "offertoday":
+        return False
+    event_payload = (
+        latest_event.payload
+        if latest_event is not None and isinstance(getattr(latest_event, "payload", None), dict)
+        else {}
+    )
+    metrics = (
+        crawl_job.metrics
+        if isinstance(getattr(crawl_job, "metrics", None), dict)
+        else {}
+    )
+    if event_payload.get("detail_snapshot_cutoff_at") is not None:
+        return False
+    if metrics.get("detail_snapshot_cutoff_at") is not None:
+        return False
+    return True
+
+
+def list_snapshot_context_events_by_job(
+    db: Session,
+    *,
+    repository: CrawlJobRepository,
+    crawl_jobs: Sequence[Any],
+    latest_events_by_job: dict[Any, Any],
+) -> dict[Any, list[Any]]:
+    """Fetch snapshot context events while skipping noisy crawl.detail_attempt rows when unneeded."""
+    crawl_job_ids = [job.id for job in crawl_jobs]
+    if not crawl_job_ids:
+        return {}
+    events_by_job = repository.list_events_by_job_ids(
+        db,
+        crawl_job_ids=crawl_job_ids,
+        event_types=BASE_PROGRESS_CONTEXT_EVENT_TYPES,
+    )
+    detail_event_job_ids = [
+        job.id
+        for job in crawl_jobs
+        if _needs_detail_attempt_events(job, latest_events_by_job.get(job.id))
+    ]
+    if detail_event_job_ids:
+        detail_events_by_job = repository.list_events_by_job_ids(
+            db,
+            crawl_job_ids=detail_event_job_ids,
+            event_types=DETAIL_PROGRESS_EVENT_TYPES,
+        )
+        for job_id, detail_events in detail_events_by_job.items():
+            merged = list(events_by_job.get(job_id, ()))
+            merged.extend(detail_events)
+            merged.sort(key=lambda ev: int(getattr(ev, "sequence_no", 0) or 0))
+            events_by_job[job_id] = merged
+    return events_by_job
+
+
+def preload_category_lookup_cache(
+    db: Session,
+    *,
+    crawl_jobs: Sequence[Any],
+    latest_events_by_job: dict[Any, Any],
+    category_lookup_cache: dict[str, dict[str, str]],
+) -> None:
+    """Populate category label lookups using the active request Session (no nested SessionLocal)."""
+    needed_sources: list[str] = []
+    seen: set[str] = set()
+    for job in crawl_jobs:
+        source_site = str(getattr(job, "source_site", "") or "")
+        if not source_site or source_site in seen or source_site in category_lookup_cache:
+            continue
+        latest_event = latest_events_by_job.get(job.id)
+        event_payload = (
+            latest_event.payload
+            if latest_event is not None and isinstance(getattr(latest_event, "payload", None), dict)
+            else {}
+        )
+        if event_payload.get("category_name"):
+            continue
+        request_payload = (
+            event_payload.get("request_payload")
+            or getattr(job, "request_payload", None)
+            or {}
+        )
+        category_ids = event_payload.get("category_ids") or request_payload.get("category_ids")
+        if category_ids:
+            seen.add(source_site)
+            needed_sources.append(source_site)
+    for source_site in needed_sources:
+        _resolve_category_lookup(
+            source_site=source_site,
+            category_lookup_cache=category_lookup_cache,
+            db=db,
+        )
+
+
 def _resolve_category_lookup(
     *,
     source_site: str,
     category_lookup_cache: dict[str, dict[str, str]] | None = None,
+    db: Session | None = None,
 ) -> dict[str, str] | None:
     cache_key = str(source_site)
     if category_lookup_cache is not None and cache_key in category_lookup_cache:
         return category_lookup_cache[cache_key]
 
     try:
-        categories = get_source_category_registry().list_categories(
-            source_site=source_site
-        )
+        registry = get_source_category_registry()
+        try:
+            categories = registry.list_categories(source_site=source_site, db=db)
+        except TypeError:
+            categories = registry.list_categories(source_site=source_site)
     except Exception:  # noqa: BLE001
         return None
 
@@ -76,6 +214,7 @@ def _resolve_category_label(
     source_site: str,
     category_ids: list[Any],
     category_lookup_cache: dict[str, dict[str, str]] | None = None,
+    db: Session | None = None,
 ) -> str | None:
     if not category_ids:
         return None
@@ -83,6 +222,7 @@ def _resolve_category_label(
     lookup = _resolve_category_lookup(
         source_site=source_site,
         category_lookup_cache=category_lookup_cache,
+        db=db,
     )
     if not lookup:
         return None
@@ -431,7 +571,7 @@ def is_snapshot_backlog_visible(snapshot: dict[str, Any], *, crawl_job, now) -> 
     return now - updated_at <= BACKLOG_VISIBLE_WINDOW
 
 
-def build_crawl_task_snapshot(
+def build_crawl_task_snapshot_with_control_run(
     crawl_job,
     latest_event,
     *,
@@ -439,7 +579,8 @@ def build_crawl_task_snapshot(
     events: list[Any] | None = None,
     category_lookup_cache: dict[str, dict[str, str]] | None = None,
     settings_obj: Any = None,
-) -> dict[str, Any]:
+    db: Session | None = None,
+) -> tuple[dict[str, Any], Any]:
     active_settings = default_settings if settings_obj is None else settings_obj
     if getattr(latest_event, "event_type", None) == FAILED_ATTENTION_DISMISSED_EVENT_TYPE:
         latest_event = _latest_event_of_types(
@@ -574,6 +715,7 @@ def build_crawl_task_snapshot(
             source_site=crawl_job.source_site,
             category_ids=category_ids,
             category_lookup_cache=category_lookup_cache,
+            db=db,
         )
     if not category_label:
         if category_ids:
@@ -845,6 +987,28 @@ def build_crawl_task_snapshot(
             ),
         }
     )
+    return snapshot, control_run
+
+
+def build_crawl_task_snapshot(
+    crawl_job,
+    latest_event,
+    *,
+    now,
+    events: list[Any] | None = None,
+    category_lookup_cache: dict[str, dict[str, str]] | None = None,
+    settings_obj: Any = None,
+    db: Session | None = None,
+) -> dict[str, Any]:
+    snapshot, _control_run = build_crawl_task_snapshot_with_control_run(
+        crawl_job,
+        latest_event,
+        now=now,
+        events=events,
+        category_lookup_cache=category_lookup_cache,
+        settings_obj=settings_obj,
+        db=db,
+    )
     return snapshot
 
 
@@ -879,15 +1043,23 @@ def collect_progress_payload(
             crawl_jobs_by_id[str(crawl_job.id)] = crawl_job
 
         crawl_jobs = list(crawl_jobs_by_id.values())
+        preload_crawl_job_dispatch_plans(db, crawl_jobs)
         crawl_job_ids = [crawl_job.id for crawl_job in crawl_jobs]
         latest_events_by_job = repo.list_latest_events_for_jobs(
             db,
             crawl_job_ids=crawl_job_ids,
         )
-        activity_events_by_job = repo.list_events_by_job_ids(
+        activity_events_by_job = list_snapshot_context_events_by_job(
             db,
-            crawl_job_ids=crawl_job_ids,
-            event_types=PROGRESS_CONTEXT_EVENT_TYPES,
+            repository=repo,
+            crawl_jobs=crawl_jobs,
+            latest_events_by_job=latest_events_by_job,
+        )
+        preload_category_lookup_cache(
+            db,
+            crawl_jobs=crawl_jobs,
+            latest_events_by_job=latest_events_by_job,
+            category_lookup_cache=category_lookup_cache,
         )
 
         for crawl_job in crawl_jobs:

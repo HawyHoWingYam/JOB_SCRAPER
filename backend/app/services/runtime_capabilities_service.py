@@ -1,35 +1,60 @@
 from __future__ import annotations
 
+import copy
+import threading
+import time
 from types import SimpleNamespace
 from typing import Any
 
+from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import settings
 from app.database import SessionLocal
 from app.models.app_runtime_settings import AppRuntimeSettings
+from app.models.source_classification import SourceClassification
 from app.services.ai_runtime_settings_service import AIRuntimeSettingsService
 from app.services.source_sites import build_source_sites
-from app.services.source_classification_registry import SourceClassificationRegistry
 from app.workflows.prefect_runtime import (
     CRAWLER_WORK_POOL,
     DEFAULT_WORK_POOL,
     get_prefect_runtime_status,
 )
 
+_CAPABILITIES_CACHE_TTL_SECONDS = 15.0
+_capabilities_cache_lock = threading.Lock()
+_capabilities_cache_entry: tuple[float, tuple[Any, ...], dict[str, Any]] | None = None
+
+
+def reset_capabilities_cache() -> None:
+    """Clear the short-lived runtime capabilities cache (used in tests and config refreshes)."""
+    global _capabilities_cache_entry
+    with _capabilities_cache_lock:
+        _capabilities_cache_entry = None
+
 
 def _source_classification_health() -> dict[str, dict[str, Any]]:
+    source_sites = build_source_sites()
     db = SessionLocal()
     try:
-        registry = SourceClassificationRegistry(db)
+        rows = db.execute(
+            select(
+                SourceClassification.source_site,
+                func.count(SourceClassification.id),
+            )
+            .where(
+                SourceClassification.is_top_level.is_(True),
+                SourceClassification.is_active.is_(True),
+            )
+            .group_by(SourceClassification.source_site)
+        ).all()
+        counts = {str(source_site): int(count) for source_site, count in rows}
         return {
             source_site: {
                 "available": True,
-                "active_top_level_count": len(
-                    registry.list_top_level(source_site)
-                ),
+                "active_top_level_count": counts.get(source_site, 0),
             }
-            for source_site in build_source_sites()
+            for source_site in source_sites
         }
     except SQLAlchemyError as exc:
         return {
@@ -39,7 +64,7 @@ def _source_classification_health() -> dict[str, dict[str, Any]]:
                 "reason": "source_classifications_unavailable",
                 "error_type": type(exc).__name__,
             }
-            for source_site in build_source_sites()
+            for source_site in source_sites
         }
     finally:
         db.close()
@@ -146,7 +171,23 @@ def _probe_meilisearch_health() -> dict[str, Any]:
         from app.search.meilisearch_service import MeilisearchSyncService
 
         service = MeilisearchSyncService(timeout=1)
-        healthy = bool(service.is_available(force_check=True))
+        is_default_probe = (
+            getattr(MeilisearchSyncService.is_available, "__module__", None)
+            == "app.search.meilisearch_service"
+            and getattr(MeilisearchSyncService.is_available, "__qualname__", None)
+            == "MeilisearchSyncService.is_available"
+        )
+        if is_default_probe:
+            try:
+                health_payload = service.client.health()
+                healthy = bool(
+                    isinstance(health_payload, dict)
+                    and health_payload.get("status") == "available"
+                )
+            except Exception:  # noqa: BLE001
+                healthy = False
+        else:
+            healthy = bool(service.is_available(force_check=False))
         return {
             "available": healthy,
             "configured": True,
@@ -328,7 +369,35 @@ def _proxy_policy_capability() -> dict[str, Any]:
     }
 
 
-def build_runtime_capabilities() -> dict[str, Any]:
+def _capabilities_cache_key() -> tuple[Any, ...]:
+    meili_is_available = None
+    try:
+        from app.search import meilisearch_service as _ms_mod
+
+        meili_cls = getattr(_ms_mod, "MeilisearchSyncService", None)
+        meili_is_available = getattr(meili_cls, "is_available", None)
+    except Exception:  # noqa: BLE001
+        meili_is_available = None
+    return (
+        _probe_meilisearch_health,
+        _runtime_status,
+        _source_capabilities,
+        _source_classification_health,
+        get_prefect_runtime_status,
+        get_profile_runtime_metadata,
+        SessionLocal,
+        meili_is_available,
+        getattr(settings, "meilisearch_url", None),
+        getattr(settings, "prefect_enabled", None),
+        getattr(settings, "prefect_api_url", None),
+        getattr(settings, "ctgoodjobs_proxy_enabled", None),
+        getattr(settings, "proxy_residential_gateway_url", None),
+        getattr(settings, "retrieval_api_url", None),
+        getattr(settings, "recommendation_api_url", None),
+    )
+
+
+def _compute_runtime_capabilities() -> dict[str, Any]:
     meilisearch_health = _probe_meilisearch_health()
     meili_available = bool(meilisearch_health.get("available", False))
     retrieval = {
@@ -387,3 +456,26 @@ def build_runtime_capabilities() -> dict[str, Any]:
         "source_groups": _source_groups_capability(),
         "proxy_policy": _proxy_policy_capability(),
     }
+
+
+def build_runtime_capabilities(*, use_cache: bool = True) -> dict[str, Any]:
+    global _capabilities_cache_entry
+    if not use_cache:
+        return _compute_runtime_capabilities()
+
+    cache_key = _capabilities_cache_key()
+    now_mono = time.monotonic()
+    with _capabilities_cache_lock:
+        if _capabilities_cache_entry is not None:
+            expires_at, cached_key, cached_payload = _capabilities_cache_entry
+            if now_mono < expires_at and cached_key == cache_key:
+                return copy.deepcopy(cached_payload)
+
+    payload = _compute_runtime_capabilities()
+    with _capabilities_cache_lock:
+        _capabilities_cache_entry = (
+            time.monotonic() + _CAPABILITIES_CACHE_TTL_SECONDS,
+            cache_key,
+            copy.deepcopy(payload),
+        )
+    return payload

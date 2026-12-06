@@ -44,10 +44,13 @@ from app.schemas.crawl_job import (
 )
 from app.services.crawl_request_validation import normalize_source_site
 from app.services.crawl_job_dispatch_service import CrawlJobDispatchService
-from app.services.crawl_task_snapshot_service import (
-    PROGRESS_CONTEXT_EVENT_TYPES,
-    build_crawl_task_snapshot,
+from app.services.crawl_snapshots.snapshot_presenter import (
+    build_crawl_task_snapshot_with_control_run,
+    list_snapshot_context_events_by_job,
+    preload_category_lookup_cache,
+    preload_crawl_job_dispatch_plans,
 )
+from app.services.crawl_task_snapshot_service import build_crawl_task_snapshot
 from app.services.source_sites import is_supported_source_site
 from app.utils.time import utc_now
 
@@ -164,7 +167,6 @@ def list_crawl_tasks(
     db: Session = Depends(get_db),
 ):
     query_page_offset(page, page_size)
-    dispatch_service.reconcile_terminal_cancelling_jobs(db)
     updated_since = _resolve_time_range_start(time_range)
     normalized_source_site = normalize_source_site(source_site) if source_site else None
     rows, total = crawl_job_repository.list_crawl_task_page(
@@ -176,18 +178,26 @@ def list_crawl_tasks(
         crawl_mode=crawl_mode,
         updated_since=updated_since,
     )
+    preload_crawl_job_dispatch_plans(db, rows)
     crawl_job_ids = [row.id for row in rows]
     latest_events_by_job = crawl_job_repository.list_latest_events_for_jobs(
         db,
         crawl_job_ids=crawl_job_ids,
     )
-    events_by_job = crawl_job_repository.list_events_by_job_ids(
+    events_by_job = list_snapshot_context_events_by_job(
         db,
-        crawl_job_ids=crawl_job_ids,
-        event_types=PROGRESS_CONTEXT_EVENT_TYPES,
+        repository=crawl_job_repository,
+        crawl_jobs=rows,
+        latest_events_by_job=latest_events_by_job,
     )
     now = utc_now()
     category_lookup_cache: dict[str, dict[str, str]] = {}
+    preload_category_lookup_cache(
+        db,
+        crawl_jobs=rows,
+        latest_events_by_job=latest_events_by_job,
+        category_lookup_cache=category_lookup_cache,
+    )
     items = [
         build_crawl_task_snapshot(
             row,
@@ -229,25 +239,37 @@ def get_crawl_task_detail(
                 "context": {"crawl_job_id": str(crawl_job_id)},
             },
         )
-    latest_event = crawl_job_repository.list_latest_events_for_jobs(
+    preload_crawl_job_dispatch_plans(db, [crawl_job])
+    latest_events_by_job = crawl_job_repository.list_latest_events_for_jobs(
         db,
         crawl_job_ids=[crawl_job.id],
-    ).get(crawl_job.id)
-    events = crawl_job_repository.list_events_by_job_ids(
+    )
+    latest_event = latest_events_by_job.get(crawl_job.id)
+    events = list_snapshot_context_events_by_job(
         db,
-        crawl_job_ids=[crawl_job.id],
-        event_types=PROGRESS_CONTEXT_EVENT_TYPES,
+        repository=crawl_job_repository,
+        crawl_jobs=[crawl_job],
+        latest_events_by_job=latest_events_by_job,
     ).get(crawl_job.id, [])
-    normalized = build_crawl_task_snapshot(
+    category_lookup_cache: dict[str, dict[str, str]] = {}
+    preload_category_lookup_cache(
+        db,
+        crawl_jobs=[crawl_job],
+        latest_events_by_job=latest_events_by_job,
+        category_lookup_cache=category_lookup_cache,
+    )
+    normalized, control_run = build_crawl_task_snapshot_with_control_run(
         crawl_job,
         latest_event=latest_event,
         now=utc_now(),
         events=events,
-        category_lookup_cache={},
+        category_lookup_cache=category_lookup_cache,
+        db=db,
     )
     return build_crawl_task_detail_projection(
         crawl_job,
         normalized=normalized,
+        control_run=control_run,
     )
 
 

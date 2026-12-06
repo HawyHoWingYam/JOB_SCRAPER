@@ -4,7 +4,11 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, cast
 
+from sqlalchemy import desc, func, select
+
 from app.config import settings
+from app.models.crawl_job import CrawlJob
+from app.models.schedule import ScrapeSchedule
 from app.crawl_control.contracts import (
     DetailSettingsV1,
     ListingSettingsV1,
@@ -544,9 +548,17 @@ def _manual_action_guidance(
     )
 
 
-def _run_actions(crawl_job, normalized: Mapping[str, Any]) -> tuple[BoardActionV1, ...]:
+_UNSET = object()
+
+
+def _run_actions(
+    crawl_job,
+    normalized: Mapping[str, Any],
+    *,
+    manual: Any = _UNSET,
+) -> tuple[BoardActionV1, ...]:
     status = str(normalized.get("status") or crawl_job.status).strip().lower()
-    manual = _manual_action_guidance(normalized)
+    resolved_manual = _manual_action_guidance(normalized) if manual is _UNSET else manual
     cancel_enabled = can_request_cancellation(
         trigger_type=crawl_job.trigger_type,
         status=status,
@@ -554,8 +566,8 @@ def _run_actions(crawl_job, normalized: Mapping[str, Any]) -> tuple[BoardActionV
     )
     resume_enabled = bool(
         status == "manual_action_required"
-        and manual is not None
-        and manual.resume_supported
+        and resolved_manual is not None
+        and resolved_manual.resume_supported
     )
     return (
         BoardActionV1(action="view_task", enabled=True),
@@ -573,16 +585,22 @@ def _run_actions(crawl_job, normalized: Mapping[str, Any]) -> tuple[BoardActionV
         BoardActionV1(
             action="reset_browser_profile",
             enabled=bool(
-                status == "manual_action_required" and manual and manual.reset_supported
+                status == "manual_action_required"
+                and resolved_manual
+                and resolved_manual.reset_supported
             ),
             reason_code=(
                 None
                 if (
                     status == "manual_action_required"
-                    and manual
-                    and manual.reset_supported
+                    and resolved_manual
+                    and resolved_manual.reset_supported
                 )
-                else (manual.reset_reason if manual else "PROFILE_RESET_UNAVAILABLE")
+                else (
+                    resolved_manual.reset_reason
+                    if resolved_manual
+                    else "PROFILE_RESET_UNAVAILABLE"
+                )
             ),
         ),
     )
@@ -645,8 +663,14 @@ def build_crawl_task_detail_projection(
     crawl_job,
     *,
     normalized: Mapping[str, Any],
+    control_run: CrawlControlRunProjectionV1 | None = None,
 ) -> CrawlTaskDetailProjectionV1:
-    run = build_crawl_control_run_projection(crawl_job, normalized=normalized)
+    run = (
+        control_run
+        if control_run is not None
+        else build_crawl_control_run_projection(crawl_job, normalized=normalized)
+    )
+    guidance = _manual_action_guidance(normalized)
     return CrawlTaskDetailProjectionV1(
         run=run,
         persisted_status=str(normalized.get("persisted_status") or crawl_job.status),
@@ -688,9 +712,9 @@ def build_crawl_task_detail_projection(
             run=run,
         ),
         issue=_issue_projection(normalized),
-        manual_action_guidance=_manual_action_guidance(normalized),
+        manual_action_guidance=guidance,
         recovery_attempt=run.recovery_attempt,
-        actions=_run_actions(crawl_job, normalized),
+        actions=_run_actions(crawl_job, normalized, manual=guidance),
     )
 
 
@@ -750,69 +774,182 @@ class TaskControlBoardProjectionService:
         self.db = db
         self.crawl_job_repository = crawl_job_repository or CrawlJobRepository()
 
+    def _summarize_non_selected_sources(
+        self,
+        *,
+        non_selected_sources: tuple[SourceSite, ...],
+        run_limit: int,
+    ) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
+        """Aggregate attention, active-run, and upcoming counts for non-selected sources via SQL."""
+        attention_counts: dict[str, int] = {source: 0 for source in non_selected_sources}
+        active_counts: dict[str, int] = {source: 0 for source in non_selected_sources}
+        upcoming_counts: dict[str, int] = {source: 0 for source in non_selected_sources}
+        if not non_selected_sources:
+            return attention_counts, active_counts, upcoming_counts
+
+        automation_rows = self.db.execute(
+            select(
+                ScrapeSchedule.source_site,
+                ScrapeSchedule.lifecycle_state,
+                func.count(ScrapeSchedule.id),
+            )
+            .where(
+                ScrapeSchedule.scope_contract.is_not(None),
+                ScrapeSchedule.source_site.in_(non_selected_sources),
+            )
+            .group_by(ScrapeSchedule.source_site, ScrapeSchedule.lifecycle_state)
+        ).all()
+        for source_site, lifecycle_state, count in automation_rows:
+            src = str(source_site or "").strip().lower()
+            if src not in upcoming_counts:
+                continue
+            qty = int(count or 0)
+            if lifecycle_state != "archived":
+                upcoming_counts[src] += qty
+            if lifecycle_state == "scope_review_required":
+                attention_counts[src] += qty
+
+        ranked_jobs = (
+            select(
+                CrawlJob.id.label("id"),
+                CrawlJob.source_site.label("source_site"),
+                CrawlJob.status.label("status"),
+                func.row_number()
+                .over(
+                    partition_by=CrawlJob.source_site,
+                    order_by=(
+                        desc(CrawlJob.queued_at),
+                        desc(CrawlJob.created_at),
+                        desc(CrawlJob.id),
+                    ),
+                )
+                .label("rn"),
+            )
+            .where(CrawlJob.source_site.in_(non_selected_sources))
+            .subquery()
+        )
+        interesting_statuses = tuple(ACTIVE_BOARD_RUN_STATUSES | {"failed"})
+        status_rows = self.db.execute(
+            select(
+                ranked_jobs.c.source_site,
+                ranked_jobs.c.status,
+                func.count(ranked_jobs.c.id),
+            )
+            .where(
+                ranked_jobs.c.rn <= run_limit,
+                ranked_jobs.c.status.in_(interesting_statuses),
+            )
+            .group_by(ranked_jobs.c.source_site, ranked_jobs.c.status)
+        ).all()
+
+        has_failed_runs = False
+        for source_site, job_status, count in status_rows:
+            src = str(source_site or "").strip().lower()
+            if src not in active_counts:
+                continue
+            qty = int(count or 0)
+            if job_status in ACTIVE_BOARD_RUN_STATUSES:
+                active_counts[src] += qty
+            if job_status in {"manual_action_required", "cancelling"}:
+                attention_counts[src] += qty
+            elif job_status == "failed" and qty > 0:
+                has_failed_runs = True
+
+        if has_failed_runs:
+            failed_job_rows = self.db.execute(
+                select(ranked_jobs.c.id, ranked_jobs.c.source_site).where(
+                    ranked_jobs.c.rn <= run_limit,
+                    ranked_jobs.c.status == "failed",
+                )
+            ).all()
+            failed_job_ids = [row[0] for row in failed_job_rows]
+            failed_events_by_job = self.crawl_job_repository.list_events_by_job_ids(
+                self.db,
+                crawl_job_ids=failed_job_ids,
+                event_types=set(FAILED_ATTENTION_EVENT_TYPES),
+            )
+            for job_id, source_site in failed_job_rows:
+                src = str(source_site or "").strip().lower()
+                if src not in attention_counts:
+                    continue
+                failed_state = project_failed_attention_state(
+                    failed_events_by_job.get(job_id, ())
+                )
+                if not failed_state.dismissed:
+                    attention_counts[src] += 1
+
+        return attention_counts, active_counts, upcoming_counts
+
     def get_current(
         self,
         *,
         selected_source: SourceSite,
         run_limit: int = 100,
     ) -> TaskControlBoardProjectionV2:
+        from app.services.crawl_snapshots.snapshot_presenter import (
+            build_crawl_task_snapshot_with_control_run,
+            list_snapshot_context_events_by_job,
+            preload_category_lookup_cache,
+            preload_crawl_job_dispatch_plans,
+        )
+
         automation_service = AutomationService(self.db)
-        automation_projections = []
-        rows = []
-        for source in SUPPORTED_BOARD_SOURCES:
-            source_automations, _automation_total = automation_service.list(
-                source_site=source,
-                limit=100,
-            )
-            automation_projections.extend(source_automations)
-            source_rows, _run_total = self.crawl_job_repository.list_crawl_task_page(
-                self.db,
-                page=1,
-                page_size=run_limit,
-                status=None,
-                source_site=source,
-                crawl_mode=None,
-                updated_since=None,
-            )
-            rows.extend(source_rows)
+        selected_automations, _automation_total = automation_service.list(
+            source_site=selected_source,
+            limit=100,
+        )
+        rows, _run_total = self.crawl_job_repository.list_crawl_task_page(
+            self.db,
+            page=1,
+            page_size=run_limit,
+            status=None,
+            source_site=selected_source,
+            crawl_mode=None,
+            updated_since=None,
+        )
+        preload_crawl_job_dispatch_plans(self.db, rows)
         crawl_job_ids = [row.id for row in rows]
         latest_events = self.crawl_job_repository.list_latest_events_for_jobs(
             self.db,
             crawl_job_ids=crawl_job_ids,
         )
-        from app.services.crawl_task_snapshot_service import (
-            PROGRESS_CONTEXT_EVENT_TYPES,
-            build_crawl_task_snapshot,
-        )
-
-        events = self.crawl_job_repository.list_events_by_job_ids(
+        events = list_snapshot_context_events_by_job(
             self.db,
-            crawl_job_ids=crawl_job_ids,
-            event_types=PROGRESS_CONTEXT_EVENT_TYPES,
+            repository=self.crawl_job_repository,
+            crawl_jobs=rows,
+            latest_events_by_job=latest_events,
         )
-        failed_attention_events = self.crawl_job_repository.list_events_by_job_ids(
-            self.db,
-            crawl_job_ids=crawl_job_ids,
-            event_types=set(FAILED_ATTENTION_EVENT_TYPES),
+        failed_job_ids = [
+            row.id for row in rows if str(row.status or "").strip().lower() == "failed"
+        ]
+        failed_attention_events = (
+            self.crawl_job_repository.list_events_by_job_ids(
+                self.db,
+                crawl_job_ids=failed_job_ids,
+                event_types=set(FAILED_ATTENTION_EVENT_TYPES),
+            )
+            if failed_job_ids
+            else {}
         )
         now = utc_now()
         category_lookup_cache: dict[str, dict[str, str]] = {}
+        preload_category_lookup_cache(
+            self.db,
+            crawl_jobs=rows,
+            latest_events_by_job=latest_events,
+            category_lookup_cache=category_lookup_cache,
+        )
         run_entries = []
         for row in rows:
-            normalized = build_crawl_task_snapshot(
+            normalized, control_run = build_crawl_task_snapshot_with_control_run(
                 row,
                 latest_event=latest_events.get(row.id),
                 now=now,
                 events=events.get(row.id, []),
                 category_lookup_cache=category_lookup_cache,
+                db=self.db,
             )
-            run_entries.append(
-                (
-                    row,
-                    normalized,
-                    build_crawl_control_run_projection(row, normalized=normalized),
-                )
-            )
+            run_entries.append((row, normalized, control_run))
 
         active_by_automation = {}
         latest_by_automation = {}
@@ -835,7 +972,7 @@ class TaskControlBoardProjectionService:
                 )
 
         automation_rows: list[AutomationRowProjectionV2] = []
-        for projection in automation_projections:
+        for projection in selected_automations:
             snapshot = projection.snapshot
             configuration = snapshot.configuration
             current_run = active_by_automation.get(snapshot.automation_id)
@@ -892,18 +1029,14 @@ class TaskControlBoardProjectionService:
                 )
             )
 
-        active_runs_by_source: dict[str, list[BoardActiveRunV2]] = {
-            source: [] for source in SUPPORTED_BOARD_SOURCES
-        }
-        attention_by_source: dict[str, list[BoardAttentionItemV2]] = {
-            source: [] for source in SUPPORTED_BOARD_SOURCES
-        }
+        selected_active_list: list[BoardActiveRunV2] = []
+        selected_attention_list: list[BoardAttentionItemV2] = []
         for row, normalized, run in run_entries:
             issue = _issue_projection(normalized)
             guidance = _manual_action_guidance(normalized)
-            actions = _run_actions(row, normalized)
+            actions = _run_actions(row, normalized, manual=guidance)
             if run.status in ACTIVE_BOARD_RUN_STATUSES:
-                active_runs_by_source[run.source_site].append(
+                selected_active_list.append(
                     BoardActiveRunV2(
                         run=run,
                         issue=issue,
@@ -922,11 +1055,11 @@ class TaskControlBoardProjectionService:
                 failure_dismissed=failed_attention.dismissed,
             )
             if attention is not None:
-                attention_by_source[run.source_site].append(attention)
+                selected_attention_list.append(attention)
 
         for automation in automation_rows:
             if automation.lifecycle_state == "scope_review_required":
-                attention_by_source[automation.source_site].append(
+                selected_attention_list.append(
                     BoardAttentionItemV2(
                         item_id=f"automation:{automation.automation_id}:scope",
                         kind="scope_review_required",
@@ -949,51 +1082,62 @@ class TaskControlBoardProjectionService:
                     )
                 )
 
-        upcoming_by_source = {
-            source: [
-                row
-                for row in automation_rows
-                if row.source_site == source and row.lifecycle_state != "archived"
-            ]
-            for source in SUPPORTED_BOARD_SOURCES
-        }
-        archived_by_source = {
-            source: [
-                row
-                for row in automation_rows
-                if row.source_site == source and row.lifecycle_state == "archived"
-            ]
-            for source in SUPPORTED_BOARD_SOURCES
-        }
-        for items in attention_by_source.values():
-            items.sort(key=lambda item: (item.priority, item.item_id))
+        selected_upcoming_list = [
+            row for row in automation_rows if row.lifecycle_state != "archived"
+        ]
+        selected_archived_list = [
+            row for row in automation_rows if row.lifecycle_state == "archived"
+        ]
+        selected_attention_list.sort(key=lambda item: (item.priority, item.item_id))
 
-        source_summaries = tuple(
-            BoardSourceSummaryV2(
-                source_site=source,
-                state=(
-                    "attention"
-                    if attention_by_source[source]
-                    else "running"
-                    if active_runs_by_source[source]
-                    else "all_clear"
-                ),
-                attention_count=len(attention_by_source[source]),
-                active_run_count=len(active_runs_by_source[source]),
-                upcoming_count=len(upcoming_by_source[source]),
-            )
-            for source in SUPPORTED_BOARD_SOURCES
+        non_selected_sources = tuple(
+            source for source in SUPPORTED_BOARD_SOURCES if source != selected_source
         )
-        selected_attention = tuple(attention_by_source.get(selected_source, ()))
-        selected_active = tuple(active_runs_by_source.get(selected_source, ()))
-        selected_upcoming = tuple(upcoming_by_source.get(selected_source, ()))
+        (
+            non_selected_attention_counts,
+            non_selected_active_counts,
+            non_selected_upcoming_counts,
+        ) = self._summarize_non_selected_sources(
+            non_selected_sources=non_selected_sources,
+            run_limit=run_limit,
+        )
+
+        source_summaries = []
+        for source in SUPPORTED_BOARD_SOURCES:
+            if source == selected_source:
+                att_count = len(selected_attention_list)
+                act_count = len(selected_active_list)
+                upc_count = len(selected_upcoming_list)
+            else:
+                att_count = non_selected_attention_counts.get(source, 0)
+                act_count = non_selected_active_counts.get(source, 0)
+                upc_count = non_selected_upcoming_counts.get(source, 0)
+            source_summaries.append(
+                BoardSourceSummaryV2(
+                    source_site=source,
+                    state=(
+                        "attention"
+                        if att_count > 0
+                        else "running"
+                        if act_count > 0
+                        else "all_clear"
+                    ),
+                    attention_count=att_count,
+                    active_run_count=act_count,
+                    upcoming_count=upc_count,
+                )
+            )
+
+        selected_attention = tuple(selected_attention_list)
+        selected_active = tuple(selected_active_list)
+        selected_upcoming = tuple(selected_upcoming_list)
         return TaskControlBoardProjectionV2(
             selected_source=selected_source,
-            source_summaries=source_summaries,
+            source_summaries=tuple(source_summaries),
             needs_attention=selected_attention,
             active_runs=selected_active,
             upcoming=selected_upcoming,
-            archived_automations=tuple(archived_by_source.get(selected_source, ())),
+            archived_automations=tuple(selected_archived_list),
             all_clear=not (selected_attention or selected_active or selected_upcoming),
             refreshed_at=now,
         )
