@@ -7,7 +7,9 @@ import {
   CalendarClock,
   Compass,
   LayoutDashboard,
+  Menu,
   Settings,
+  X,
   type LucideIcon,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -49,6 +51,12 @@ export interface AppSidebarProps {
   className?: string;
 }
 
+const ALL_NAV_ITEMS: readonly WorkspaceNavItem[] = [
+  ...RESEARCH_NAV_ITEMS,
+  ...SYSTEM_OPS_NAV_ITEMS,
+  FOOTER_NAV_ITEM,
+];
+
 function isWorkspaceActive(activePath: string, itemPath: WorkspacePath): boolean {
   return activePath === itemPath || activePath.startsWith(`${itemPath}/`);
 }
@@ -58,6 +66,27 @@ export function AppSidebar({
   onNavigate,
   className,
 }: AppSidebarProps) {
+  const [mobileOpen, setMobileOpen] = React.useState(false);
+
+  const activeItemLabel =
+    ALL_NAV_ITEMS.find((item) => isWorkspaceActive(activePath, item.to))
+      ?.label ?? 'Overview';
+
+  React.useEffect(() => {
+    setMobileOpen(false);
+  }, [activePath]);
+
+  React.useEffect(() => {
+    if (!mobileOpen) return undefined;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [mobileOpen]);
+
   const handleLinkClick = (
     event: React.MouseEvent<HTMLAnchorElement>,
     to: WorkspacePath,
@@ -72,6 +101,7 @@ export function AppSidebar({
     ) {
       return;
     }
+    setMobileOpen(false);
     if (onNavigate) {
       event.preventDefault();
       onNavigate(to);
@@ -109,55 +139,98 @@ export function AppSidebar({
   };
 
   return (
-    <aside
-      className={cn(
-        'flex h-screen w-[220px] shrink-0 flex-col border-r border-border-subtle bg-surface-1 text-ink-primary select-none',
-        className,
-      )}
-    >
-      <div className="border-b border-border-subtle px-4 py-4">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-brand/30 bg-brand/15 text-brand">
-            <Compass className="h-4 w-4" aria-hidden="true" />
-          </div>
-          <div className="min-w-0">
-            <div className="truncate text-sm font-bold tracking-tight text-ink-primary">
-              Job Intelligence
-            </div>
-            <div className="truncate text-xs text-ink-muted">
-              HK &amp; SG Workstation
-            </div>
-          </div>
+    <>
+      <div className="flex shrink-0 items-center justify-between border-b border-border-subtle bg-surface-1 px-4 py-2.5 md:hidden">
+        <button
+          type="button"
+          aria-label={mobileOpen ? 'Close navigation menu' : 'Open navigation menu'}
+          aria-expanded={mobileOpen}
+          aria-controls="app-sidebar-nav"
+          onClick={() => setMobileOpen((prev) => !prev)}
+          className="inline-flex items-center gap-2 rounded-md border border-border-subtle bg-surface-0 px-2.5 py-1.5 text-sm font-medium text-ink-primary hover:bg-surface-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+        >
+          {mobileOpen ? (
+            <X className="h-4 w-4 shrink-0" aria-hidden="true" />
+          ) : (
+            <Menu className="h-4 w-4 shrink-0" aria-hidden="true" />
+          )}
+          <span>{activeItemLabel}</span>
+        </button>
+        <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-brand/30 bg-brand/15 text-brand">
+          <Compass className="h-3.5 w-3.5" aria-hidden="true" />
         </div>
       </div>
 
-      <nav
-        aria-label="Main navigation"
-        className="flex flex-1 flex-col overflow-y-auto px-3 py-4"
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/60 md:hidden"
+          aria-hidden="true"
+          onClick={() => setMobileOpen(false)}
+        />
+      )}
+
+      <aside
+        id="app-sidebar-nav"
+        className={cn(
+          'h-screen w-[220px] shrink-0 flex-col border-r border-border-subtle bg-surface-1 text-ink-primary select-none',
+          mobileOpen
+            ? 'fixed inset-y-0 left-0 z-50 flex shadow-xl md:static md:shadow-none'
+            : 'hidden md:flex',
+          className,
+        )}
       >
-        <div>
-          <h2 className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-            Research
-          </h2>
-          <div className="flex flex-col gap-1">
-            {RESEARCH_NAV_ITEMS.map(renderNavLink)}
+        <div className="border-b border-border-subtle px-4 py-4">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-brand/30 bg-brand/15 text-brand">
+              <Compass className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-sm font-bold tracking-tight text-ink-primary">
+                Job Intelligence
+              </div>
+              <div className="truncate text-xs text-ink-muted">
+                HK &amp; SG Workstation
+              </div>
+            </div>
+            <button
+              type="button"
+              aria-label="Close navigation drawer"
+              onClick={() => setMobileOpen(false)}
+              className="rounded p-1 text-ink-muted hover:bg-surface-2 hover:text-ink-primary md:hidden"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
           </div>
         </div>
 
-        <div className="mt-5">
-          <h2 className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-            System Ops
-          </h2>
-          <div className="flex flex-col gap-1">
-            {SYSTEM_OPS_NAV_ITEMS.map(renderNavLink)}
+        <nav
+          aria-label="Main navigation"
+          className="flex flex-1 flex-col overflow-y-auto px-3 py-4"
+        >
+          <div>
+            <h2 className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+              Research
+            </h2>
+            <div className="flex flex-col gap-1">
+              {RESEARCH_NAV_ITEMS.map(renderNavLink)}
+            </div>
           </div>
-        </div>
 
-        <div className="mt-auto border-t border-border-subtle pt-3">
-          {renderNavLink(FOOTER_NAV_ITEM)}
-        </div>
-      </nav>
-    </aside>
+          <div className="mt-5">
+            <h2 className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
+              System Ops
+            </h2>
+            <div className="flex flex-col gap-1">
+              {SYSTEM_OPS_NAV_ITEMS.map(renderNavLink)}
+            </div>
+          </div>
+
+          <div className="mt-auto border-t border-border-subtle pt-3">
+            {renderNavLink(FOOTER_NAV_ITEM)}
+          </div>
+        </nav>
+      </aside>
+    </>
   );
 }
 

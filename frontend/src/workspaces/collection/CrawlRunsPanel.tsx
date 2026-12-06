@@ -111,6 +111,8 @@ export function CrawlRunsPanel({
   const [copiedCommand, setCopiedCommand] = React.useState<
     'windows' | 'unix' | null
   >(null);
+  const resumingRunIdsRef = React.useRef<Set<string>>(new Set());
+  const [resumingRunIds, setResumingRunIds] = React.useState<string[]>([]);
 
   React.useEffect(() => {
     if (focusedRunId) {
@@ -292,6 +294,10 @@ export function CrawlRunsPanel({
     failedAttentionState.failureEventSequence !== null &&
     !failedAttentionState.dismissed;
 
+  const isSelectedResumeInFlight = Boolean(
+    selectedRunId && resumingRunIds.includes(selectedRunId),
+  );
+
   const isMutating =
     cancelMutation.isPending ||
     resumeMutation.isPending ||
@@ -314,6 +320,28 @@ export function CrawlRunsPanel({
       setActionFeedback(label);
     } catch (error) {
       setActionError(extractErrorInfo(error));
+    }
+  };
+
+  const handleResumeRun = async () => {
+    const targetRunId = selectedRunId;
+    if (!targetRunId || resumingRunIdsRef.current.has(targetRunId)) {
+      return;
+    }
+    resumingRunIdsRef.current.add(targetRunId);
+    setResumingRunIds((prev) =>
+      prev.includes(targetRunId) ? prev : [...prev, targetRunId],
+    );
+    try {
+      await runAction('Run resume requested.', () =>
+        resumeMutation.mutateAsync({
+          crawlJobId: targetRunId,
+          strategy: resumeStrategy,
+        }),
+      );
+    } finally {
+      resumingRunIdsRef.current.delete(targetRunId);
+      setResumingRunIds((prev) => prev.filter((id) => id !== targetRunId));
     }
   };
 
@@ -807,15 +835,8 @@ export function CrawlRunsPanel({
                   <Button
                     size="sm"
                     variant="primary"
-                    disabled={isMutating}
-                    onClick={() =>
-                      void runAction('Run resume requested.', () =>
-                        resumeMutation.mutateAsync({
-                          crawlJobId: selectedRunId,
-                          strategy: resumeStrategy,
-                        }),
-                      )
-                    }
+                    disabled={isMutating || isSelectedResumeInFlight}
+                    onClick={() => void handleResumeRun()}
                   >
                     <Play className="h-3.5 w-3.5" aria-hidden="true" />
                     Resume Run

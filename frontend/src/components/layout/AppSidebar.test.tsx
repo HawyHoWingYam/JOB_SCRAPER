@@ -76,4 +76,35 @@ describe('AppSidebar', () => {
     await user.keyboard('{/Control}');
     expect(onNavigate).toHaveBeenCalledTimes(1);
   });
+
+  it('toggles mobile navigation drawer and closes on Escape or link click', async () => {
+    const user = userEvent.setup();
+    const onNavigate = vi.fn();
+    render(<AppSidebar activePath="/jobs" onNavigate={onNavigate} />);
+
+    const toggleBtn = screen.getByRole('button', {
+      name: 'Open navigation menu',
+    });
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(toggleBtn).toHaveTextContent('Jobs');
+
+    await user.click(toggleBtn);
+    expect(
+      screen.getByRole('button', { name: 'Close navigation menu' }),
+    ).toHaveAttribute('aria-expanded', 'true');
+
+    await user.keyboard('{Escape}');
+    expect(
+      screen.getByRole('button', { name: 'Open navigation menu' }),
+    ).toHaveAttribute('aria-expanded', 'false');
+
+    await user.click(
+      screen.getByRole('button', { name: 'Open navigation menu' }),
+    );
+    await user.click(screen.getByRole('link', { name: 'Companies' }));
+    expect(onNavigate).toHaveBeenCalledWith('/companies');
+    expect(
+      screen.getByRole('button', { name: 'Open navigation menu' }),
+    ).toHaveAttribute('aria-expanded', 'false');
+  });
 });

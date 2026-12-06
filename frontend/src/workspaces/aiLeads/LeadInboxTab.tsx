@@ -813,6 +813,7 @@ export function LeadInboxTab() {
   const showPagination = totalLeads > pageSize || page > 1;
 
   const handleStatusFilterChange = (nextStatus: LeadStatus) => {
+    setCollectionNotice(null);
     setStatusFilter(nextStatus);
     setPage(1);
   };
@@ -851,6 +852,7 @@ export function LeadInboxTab() {
       { leadId, overrides },
       {
         onSuccess: () => {
+          setCollectionNotice(null);
           setSheetOpen(false);
           setReviewLead(null);
         },
@@ -859,7 +861,14 @@ export function LeadInboxTab() {
   };
 
   const handleQuickPromote = (leadId: string) => {
-    promoteMutation.mutate({ leadId });
+    promoteMutation.mutate(
+      { leadId },
+      {
+        onSuccess: () => {
+          setCollectionNotice(null);
+        },
+      },
+    );
   };
 
   const handleDismiss = (leadId: string) => {
@@ -1189,6 +1198,16 @@ export function LeadInboxTab() {
                         Dismiss
                       </Button>
                     </div>
+                  )}
+
+                  {lead.status === 'promoted' && lead.promoted_job_id && (
+                    <a
+                      href={`#/jobs?job_id=${encodeURIComponent(lead.promoted_job_id)}`}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-brand/40 bg-brand/10 px-3 py-1.5 text-xs font-medium text-brand transition-colors hover:bg-brand/20"
+                    >
+                      <span>View Promoted Job</span>
+                      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                    </a>
                   )}
                 </div>
 

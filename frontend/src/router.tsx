@@ -57,6 +57,7 @@ export type { AiLeadsTab, CollectionTab, SettingsSection };
 
 export interface JobsRouteSearch {
   q?: string;
+  retrieval_mode?: 'hybrid' | 'lexical' | 'semantic';
   source_site?: string;
   country?: string;
   skill_ids?: string;
@@ -65,6 +66,7 @@ export interface JobsRouteSearch {
   industry?: string;
   sub_industry?: string;
   direct_only?: boolean;
+  fold_duplicates?: boolean;
   currency?: string;
   min_salary?: number;
   max_salary?: number;
@@ -445,7 +447,7 @@ function RootLayout(): React.ReactElement {
   );
 
   return (
-    <div className="flex h-screen w-screen min-w-[320px] overflow-hidden bg-surface-0 text-ink-primary">
+    <div className="flex h-screen w-screen min-w-[320px] flex-col overflow-hidden bg-surface-0 text-ink-primary md:flex-row">
       <a
         className="fixed left-3 top-3 z-[200] max-w-[calc(100vw-1.5rem)] -translate-y-[calc(100%+1rem)] break-words rounded-md border border-brand bg-surface-1 px-4 py-3 text-sm font-semibold text-ink-primary focus:translate-y-0 focus:outline-2 focus:outline-offset-2 focus:outline-brand"
         href="#main-content"
@@ -468,10 +470,10 @@ function RootLayout(): React.ReactElement {
       <main
         ref={mainRef}
         id="main-content"
-        className="relative h-screen min-w-0 flex-1 overflow-y-auto bg-surface-0 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-brand"
+        className="relative min-h-0 min-w-0 flex-1 overflow-y-auto bg-surface-0 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-brand md:h-screen"
         tabIndex={-1}
       >
-        <div className="mx-auto min-h-full w-full max-w-[1480px] p-6">
+        <div className="mx-auto min-h-full w-full max-w-[1480px] p-4 sm:p-6">
           <Suspense
             fallback={
               <div
@@ -668,6 +670,16 @@ const jobsRoute = createRoute({
     if (subIndustry) search.sub_industry = subIndustry;
     const directOnly = readBooleanParam(raw.direct_only);
     if (directOnly !== undefined) search.direct_only = directOnly;
+    const foldDuplicates = readBooleanParam(raw.fold_duplicates);
+    if (foldDuplicates !== undefined) search.fold_duplicates = foldDuplicates;
+    const retrievalMode = readStringParam(raw.retrieval_mode)?.toLowerCase();
+    if (
+      retrievalMode === 'hybrid' ||
+      retrievalMode === 'lexical' ||
+      retrievalMode === 'semantic'
+    ) {
+      search.retrieval_mode = retrievalMode;
+    }
     const currency = readStringParam(raw.currency);
     if (currency) search.currency = currency;
     const minSalary = readNumberParam(raw.min_salary);

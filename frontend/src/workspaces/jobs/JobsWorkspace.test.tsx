@@ -1421,4 +1421,52 @@ describe('JobsWorkspace', () => {
       }),
     ).toBeInTheDocument();
   });
+
+  it('deduplicates Recent searches across retrieval mode toggles and syncs foldDuplicates & retrievalMode with intra-workspace Back/Forward', async () => {
+    const user = userEvent.setup();
+    installMockApi();
+
+    const { router } = renderJobsWorkspace(
+      '/jobs?q=Data&retrieval_mode=lexical&fold_duplicates=false',
+    );
+    await screen.findByRole('listbox', { name: 'Job postings' });
+
+    // Initial URL params hydrate retrievalMode and foldDuplicates
+    const modeSelect = screen.getByLabelText('Retrieval mode');
+    const foldSwitch = screen.getByRole('switch', {
+      name: 'Fold Duplicate Sources',
+    });
+    expect(modeSelect).toHaveValue('lexical');
+    expect(foldSwitch).not.toBeChecked();
+
+    // Toggling retrieval mode with the same query records only ONE Recent entry
+    await user.selectOptions(modeSelect, 'semantic');
+    await user.selectOptions(modeSelect, 'hybrid');
+    await waitFor(() => {
+      expect(router.state.location.search).toMatchObject({
+        q: 'Data',
+        fold_duplicates: false,
+      });
+    });
+
+    const recentButtons = screen.getAllByRole('button', { name: /“Data”/i });
+    expect(recentButtons).toHaveLength(1);
+
+    // Toggling Fold Duplicate Sources ON clears fold_duplicates param and pushes history
+    await user.click(foldSwitch);
+    await waitFor(() => {
+      expect(router.state.location.search).toMatchObject({ q: 'Data' });
+      expect(router.state.location.search).not.toHaveProperty(
+        'fold_duplicates',
+      );
+    });
+
+    // Browser Back restores fold_duplicates=false and mode
+    router.history.back();
+    await waitFor(() => {
+      expect(
+        screen.getByRole('switch', { name: 'Fold Duplicate Sources' }),
+      ).not.toBeChecked();
+    });
+  });
 });

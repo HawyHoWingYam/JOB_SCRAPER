@@ -85,8 +85,20 @@ function formatRunMode(mode?: string | null): {
   return { label: 'Interactive', isBatch: false };
 }
 
-function RunItemsPanel({ runId }: { runId: string }) {
-  const itemsQuery = useAiRunItemsQuery(runId, { enabled: true });
+function RunItemsPanel({
+  runId,
+  isRunActive,
+  pollIntervalMs,
+}: {
+  runId: string;
+  isRunActive: boolean;
+  pollIntervalMs?: number;
+}) {
+  const itemsQuery = useAiRunItemsQuery(runId, {
+    enabled: true,
+    isRunActive,
+    pollIntervalMs,
+  });
 
   if (itemsQuery.isLoading) {
     return (
@@ -732,7 +744,13 @@ export function JobEnrichmentTab({
                     </dl>
                   </TechnicalDetails>
 
-                  {isExpanded && <RunItemsPanel runId={run.id} />}
+                  {isExpanded && (
+                    <RunItemsPanel
+                      runId={run.id}
+                      isRunActive={active}
+                      pollIntervalMs={pollIntervalMs}
+                    />
+                  )}
                 </article>
               );
             })}

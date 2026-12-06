@@ -6,6 +6,7 @@ import {
 } from '@tanstack/react-query';
 import { apiPath } from '@/api/base';
 import {
+  HEAVY_API_TIMEOUT_MS,
   apiFetchBlobResponse,
   apiFetchJson,
   apiFetchJsonResponse,
@@ -64,11 +65,13 @@ import {
 function jsonRequestInit(
   body: unknown,
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE' = 'POST',
-): RequestInit {
+  timeoutMs?: number,
+): RequestInit & { timeoutMs?: number } {
   return {
     method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
   };
 }
 
@@ -138,7 +141,7 @@ export function useReviewAutomationMutation() {
     mutationFn: async (request) => {
       return (await apiFetchJson(
         apiPath('/automations/reviews'),
-        jsonRequestInit(request, 'POST'),
+        jsonRequestInit(request, 'POST', HEAVY_API_TIMEOUT_MS),
       )) as AutomationReview;
     },
   });
@@ -214,7 +217,7 @@ export function useReviewAutomationDeleteMutation() {
         apiPath(
           `/automations/${encodeURIComponent(automationId)}/delete-reviews`,
         ),
-        jsonRequestInit({}, 'POST'),
+        jsonRequestInit({}, 'POST', HEAVY_API_TIMEOUT_MS),
       )) as AutomationDeleteReviewGrant;
     },
   });
@@ -248,7 +251,7 @@ export function usePrepareDispatchPlanMutation() {
     mutationFn: async (request) => {
       return (await apiFetchJson(
         apiPath('/dispatch-plans'),
-        jsonRequestInit(request, 'POST'),
+        jsonRequestInit(request, 'POST', HEAVY_API_TIMEOUT_MS),
       )) as DispatchPlanPreparation;
     },
   });
@@ -278,6 +281,7 @@ export function useDispatchPlanMutation() {
             confirmation_token: confirmationToken,
           },
           'POST',
+          HEAVY_API_TIMEOUT_MS,
         ),
       )) as DispatchPlanDispatchResponse;
     },
@@ -298,7 +302,7 @@ export function useMultiSourceBacklogSummaryQuery(enabled = true) {
     queryFn: async ({ signal }) => {
       return (await apiFetchJson(
         apiPath('/dispatch-plans/multi-source/backlog-summary'),
-        { signal },
+        { signal, timeoutMs: HEAVY_API_TIMEOUT_MS },
       )) as MultiSourceBacklogSummaryResponseV1;
     },
     retry: false,
@@ -314,7 +318,7 @@ export function useMultiSourceLaunchPreviewMutation() {
     mutationFn: async (request) => {
       return (await apiFetchJson(
         apiPath('/dispatch-plans/multi-source/preview'),
-        jsonRequestInit(request, 'POST'),
+        jsonRequestInit(request, 'POST', HEAVY_API_TIMEOUT_MS),
       )) as MultiSourceLaunchPreviewResponseV1;
     },
   });
@@ -330,7 +334,7 @@ export function useMultiSourceLaunchDispatchMutation() {
     mutationFn: async (request) => {
       return (await apiFetchJson(
         apiPath('/dispatch-plans/multi-source/dispatch'),
-        jsonRequestInit(request, 'POST'),
+        jsonRequestInit(request, 'POST', HEAVY_API_TIMEOUT_MS),
       )) as MultiSourceLaunchDispatchResponseV1;
     },
     onSuccess: () => {
@@ -486,7 +490,7 @@ export function useResumeCrawlJobMutation() {
     mutationFn: async ({ crawlJobId, strategy }) => {
       return (await apiFetchJson(
         apiPath(`/crawl-jobs/${encodeURIComponent(crawlJobId)}/resume`),
-        jsonRequestInit({ strategy }, 'POST'),
+        jsonRequestInit({ strategy }, 'POST', HEAVY_API_TIMEOUT_MS),
       )) as CrawlJobRecord;
     },
     onSuccess: () => {
@@ -798,7 +802,7 @@ export function usePreviewKeywordCsvMutation(source: KeywordSourceSite) {
     mutationFn: async (csvContent) => {
       return (await apiFetchJson(
         apiPath(`${keywordPackBasePath(source)}/csv/preview`),
-        jsonRequestInit({ csv_content: csvContent }, 'POST'),
+        jsonRequestInit({ csv_content: csvContent }, 'POST', HEAVY_API_TIMEOUT_MS),
       )) as KeywordCsvPreview;
     },
   });
@@ -821,6 +825,7 @@ export function useConfirmKeywordCsvMutation(source: KeywordSourceSite) {
               csv_hash: csvHash,
             },
             'POST',
+            HEAVY_API_TIMEOUT_MS,
           ),
           retryTransient: false,
         } as RequestInit,

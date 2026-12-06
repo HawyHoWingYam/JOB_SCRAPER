@@ -57,6 +57,9 @@ import type {
 
 const PAGE_SIZE = 25;
 const SEARCH_DEBOUNCE_MS = 200;
+const DEFAULT_ENRICH_BATCH_SIZE = 10;
+const MIN_ENRICH_BATCH_SIZE = 1;
+const MAX_ENRICH_BATCH_SIZE = 50;
 
 export interface CompaniesWorkspaceProps {
   /** Optional override for enrichment run polling interval (defaults to 2500ms). */
@@ -121,6 +124,9 @@ export function CompaniesWorkspace({
     string | null
   >(routeSearch.company_id ?? null);
   const [emptyRunNotice, setEmptyRunNotice] = React.useState(false);
+  const [enrichBatchSize, setEnrichBatchSize] = React.useState(
+    String(DEFAULT_ENRICH_BATCH_SIZE),
+  );
   const [enrichingCompanyId, setEnrichingCompanyId] = React.useState<
     string | null
   >(null);
@@ -443,10 +449,20 @@ export function CompaniesWorkspace({
     });
   };
 
+  const parsedBatchSize = Number.parseInt(enrichBatchSize, 10);
+  const resolvedBatchLimit = Number.isFinite(parsedBatchSize)
+    ? Math.min(
+        MAX_ENRICH_BATCH_SIZE,
+        Math.max(MIN_ENRICH_BATCH_SIZE, parsedBatchSize),
+      )
+    : DEFAULT_ENRICH_BATCH_SIZE;
+
   const handleStartEnrichmentRun = async () => {
     setEmptyRunNotice(false);
+    setEnrichBatchSize(String(resolvedBatchLimit));
     try {
-      const result = await startEnrichmentMutation.mutateAsync(50);
+      const result =
+        await startEnrichmentMutation.mutateAsync(resolvedBatchLimit);
       if (result.status === 'empty') {
         setEmptyRunNotice(true);
       }
@@ -583,22 +599,44 @@ export function CompaniesWorkspace({
             </span>
           )}
 
-          <Button
-            variant="primary"
-            size="md"
-            disabled={runIsActive || startEnrichmentMutation.isPending}
-            onClick={() => void handleStartEnrichmentRun()}
-          >
-            {startEnrichmentMutation.isPending ? (
-              <Loader2
-                className="h-4 w-4 animate-spin"
-                aria-hidden="true"
-              />
-            ) : (
-              <Sparkles className="h-4 w-4" aria-hidden="true" />
-            )}
-            Enrich Missing Companies
-          </Button>
+          <div className="flex items-center gap-1.5">
+            <label
+              htmlFor="companies-enrich-batch-size"
+              className="text-xs font-medium text-ink-secondary"
+            >
+              Batch
+            </label>
+            <Input
+              id="companies-enrich-batch-size"
+              type="number"
+              min={MIN_ENRICH_BATCH_SIZE}
+              max={MAX_ENRICH_BATCH_SIZE}
+              step={1}
+              aria-label="Company enrichment batch size"
+              title="Number of missing companies to enrich (1–50)"
+              value={enrichBatchSize}
+              disabled={runIsActive || startEnrichmentMutation.isPending}
+              onChange={(event) => setEnrichBatchSize(event.target.value)}
+              onBlur={() => setEnrichBatchSize(String(resolvedBatchLimit))}
+              className="h-9 w-16 px-2 text-center text-xs tabular-nums"
+            />
+            <Button
+              variant="primary"
+              size="md"
+              disabled={runIsActive || startEnrichmentMutation.isPending}
+              onClick={() => void handleStartEnrichmentRun()}
+            >
+              {startEnrichmentMutation.isPending ? (
+                <Loader2
+                  className="h-4 w-4 animate-spin"
+                  aria-hidden="true"
+                />
+              ) : (
+                <Sparkles className="h-4 w-4" aria-hidden="true" />
+              )}
+              Enrich Missing Companies
+            </Button>
+          </div>
         </div>
       </header>
 

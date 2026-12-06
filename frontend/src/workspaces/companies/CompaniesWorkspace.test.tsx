@@ -861,7 +861,7 @@ describe('CompaniesWorkspace', () => {
           completed_items: 0,
           failed_items: 0,
           mode: 'generate_missing',
-          requested_limit: 50,
+          requested_limit: 10,
           web_search_enabled: false,
           current_company_id: null,
           current_company_name: null,
@@ -895,7 +895,7 @@ describe('CompaniesWorkspace', () => {
     expect(startRunBodies).toEqual([
       {
         mode: 'generate_missing',
-        requested_limit: 50,
+        requested_limit: 10,
         web_search_enabled: false,
         regenerate_confirmed: false,
       },
@@ -935,6 +935,100 @@ describe('CompaniesWorkspace', () => {
       ).toBe(true);
     });
     expect(screen.getByRole('button', { name: 'Acme Cloud' })).toBeInTheDocument();
+  });
+
+  it('allows bounded custom batch size (1..50) for Enrich Missing Companies and renders per-source linked_companies job counts in EmployerDetailSheet', async () => {
+    const user = userEvent.setup();
+    const startRunBodies: Array<Record<string, unknown>> = [];
+    const companiesWithLinked = [
+      {
+        ...makeGroupedSampleCompanies()[0],
+        job_count: 940,
+        linked_companies: [
+          {
+            id: '11111111-1111-4111-8111-111111111111',
+            company_id: '998877',
+            name: 'Acme Cloud HK',
+            source_site: 'jobsdb',
+            country_code: 'HK',
+            location: 'Central, Hong Kong',
+            job_count: 379,
+          },
+          {
+            id: '22222222-2222-4222-8222-222222222222',
+            company_id: 'jobstreet_sg:998877',
+            name: 'Acme Cloud SG',
+            source_site: 'jobstreet_sg',
+            country_code: 'SG',
+            location: 'Raffles Place, Singapore',
+            job_count: 287,
+          },
+          {
+            id: '44444444-4444-4444-8444-444444444444',
+            company_id: 'ctgoodjobs:998877',
+            name: 'Acme Cloud',
+            source_site: 'ctgoodjobs',
+            country_code: 'HK',
+            location: null,
+            job_count: 274,
+          },
+        ],
+      },
+    ];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (url.pathname === '/api/companies/industries') {
+        return jsonResponse({ detail: 'Not Found' }, { status: 404 });
+      }
+      if (url.pathname === '/api/companies/enrichment-runs/current') {
+        return jsonResponse(null);
+      }
+      if (url.pathname === '/api/companies/enrichment-runs' && method === 'POST') {
+        const body = JSON.parse(String(init?.body ?? '{}')) as Record<
+          string,
+          unknown
+        >;
+        startRunBodies.push(body);
+        return jsonResponse({ status: 'empty', run: null });
+      }
+      if (url.pathname === '/api/companies' && method === 'GET') {
+        return jsonResponse({
+          items: companiesWithLinked,
+          total: 1,
+          page: 1,
+          page_size: 25,
+          total_pages: 1,
+        });
+      }
+      return jsonResponse({}, { status: 404 });
+    });
+
+    renderCompaniesWorkspace();
+    const acmeBtn = await screen.findByRole('button', { name: 'Acme Cloud' });
+
+    const batchInput = screen.getByLabelText('Company enrichment batch size');
+    expect(batchInput).toHaveValue(10);
+    await user.clear(batchInput);
+    await user.type(batchInput, '99');
+    await user.click(
+      screen.getByRole('button', { name: /Enrich Missing Companies/i }),
+    );
+    await waitFor(() => expect(startRunBodies).toHaveLength(1));
+    expect(startRunBodies[0].requested_limit).toBe(50);
+
+    await user.click(acmeBtn);
+    const dialog = await screen.findByRole('dialog');
+    expect(
+      within(dialog).getByText('Linked Source Records (3)'),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByText('379 jobs')).toBeInTheDocument();
+    expect(within(dialog).getByText('287 jobs')).toBeInTheDocument();
+    expect(within(dialog).getByText('274 jobs')).toBeInTheDocument();
   });
 
   it('sends ONLY modified fields on classification PATCH, invalidates jobs & overview caches, and syncs cleared route search params on navigation', async () => {
