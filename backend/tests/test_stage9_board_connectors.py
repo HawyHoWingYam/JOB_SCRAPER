@@ -345,6 +345,43 @@ async def test_efinancialcareers_connector_listing_detail_and_waf() -> None:
             await connector.fetch_listing_page(blocked_client, {"native_id": "all_hk"}, page=1)
 
 
+def test_efinancialcareers_detail_parser_rejects_maintenance_banner_headings() -> None:
+    maintenance_html = """<!doctype html><html><body>
+      <header><h1>Scheduled Maintenance</h1></header>
+      <p>We are upgrading our platform.</p>
+    </body></html>"""
+    parsed = parse_efinancialcareers_detail_html(
+        maintenance_html,
+        source_url="https://www.efinancialcareers.hk/jobs-Hong_Kong-VP_IT.id24976308",
+        fallback_card={
+            "source_job_id": "24976308",
+            "title": "Vice President, IT Infrastructure",
+            "description": "<p>Manage Linux & Storage.</p>",
+        },
+    )
+    assert parsed.title == "Vice President, IT Infrastructure"
+    assert "Manage Linux & Storage." in (parsed.description or "")
+
+    scoped_html = """<!doctype html><html><body>
+      <div class="site-banner"><h1>Under Maintenance</h1></div>
+      <main><h1 data-testid="job-title">Market Data Engineer | Hong Kong, HK | In-Office</h1></main>
+    </body></html>"""
+    scoped = parse_efinancialcareers_detail_html(
+        scoped_html,
+        source_url="https://www.efinancialcareers.hk/jobs-Hong_Kong-Market_Data.id25007303",
+        fallback_card={"source_job_id": "25007303", "title": ""},
+    )
+    assert scoped.title == "Market Data Engineer"
+
+    denied_html = """<!doctype html><html><body><h1>Access Denied</h1></body></html>"""
+    denied = parse_efinancialcareers_detail_html(
+        denied_html,
+        source_url="https://www.efinancialcareers.hk/jobs-Hong_Kong-Quant.id25029341",
+        fallback_card={"source_job_id": "25029341", "title": "Electronic Trading Senior Software Engineer"},
+    )
+    assert denied.title == "Electronic Trading Senior Software Engineer"
+
+
 # ---------------------------------------------------------------------------
 # 4. cpjobs HK
 # ---------------------------------------------------------------------------

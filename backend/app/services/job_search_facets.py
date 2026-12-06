@@ -30,9 +30,11 @@ from app.schemas.job_search import (
     JobSearchFacetOptionSchema,
     JobSearchScopeSchema,
 )
-from app.search.classification_catalog import source_classification_catalog_query
 from app.search.lexical_query import build_lexical_job_id_query
-from app.search.meilisearch_service import resolve_scope_effective_salary_currency
+from app.search.meilisearch_service import (
+    build_source_classification_facet_entries,
+    resolve_scope_effective_salary_currency,
+)
 
 
 _SOURCE_FIELDS = frozenset({"source_site", "source_sites", "job_origin"})
@@ -446,36 +448,12 @@ class JobSearchFacets:
             counts = {
                 classification_id: count for classification_id, count in count_rows
             }
-        catalog_rows = source_classification_catalog_query(self.db).all()
-
-        options: list[JobSearchFacetOptionSchema] = []
-        seen_ids: set[str] = set()
-        current_path_id = None
-        breadcrumb: list[str] = []
-        parent_id: str | None = None
-        for row in catalog_rows:
-            if row.id != current_path_id:
-                current_path_id = row.id
-                breadcrumb = []
-                parent_id = None
-            breadcrumb.append(row.label)
-            classification_id = row.source_classification_id
-            if classification_id not in seen_ids:
-                seen_ids.add(classification_id)
-                options.append(
-                    JobSearchFacetOptionSchema(
-                        id=classification_id,
-                        label=row.label,
-                        count=counts.get(classification_id, 0),
-                        order=len(options) + 1,
-                        parent_id=parent_id,
-                        level=str(row.native_depth),
-                        source=row.source_site,
-                        path=" / ".join(breadcrumb),
-                    )
-                )
-            parent_id = classification_id
-        return options
+        return [
+            JobSearchFacetOptionSchema(**entry)
+            for entry in build_source_classification_facet_entries(
+                self.db, counts=counts
+            )
+        ]
 
     def _country_options(
         self,

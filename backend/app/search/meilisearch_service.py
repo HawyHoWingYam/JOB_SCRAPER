@@ -8,7 +8,7 @@ import logging
 import math
 import re
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -131,6 +131,8 @@ MEILISEARCH_TYPO_TOLERANCE: dict[str, Any] = {
         "twoTypos": 8,
     },
 }
+
+MEILISEARCH_MAX_TOTAL_HITS = 200_000
 
 _SOURCE_FACET_FIELDS = frozenset({"source_site", "source_sites", "job_origin"})
 _EMPLOYMENT_TYPE_FACET_FIELDS = frozenset({"employment_type", "employment_type_codes"})
@@ -610,7 +612,7 @@ def build_index_settings(
                 MEILISEARCH_TYPO_TOLERANCE["minWordSizeForTypos"]
             ),
         },
-        "pagination": {"maxTotalHits": JOB_SEARCH_EXPORT_MAX_ROWS + 1},
+        "pagination": {"maxTotalHits": MEILISEARCH_MAX_TOTAL_HITS},
         "faceting": {"maxValuesPerFacet": 500},
     }
 
@@ -2091,7 +2093,11 @@ class MeilisearchSyncService:
         """Compute disjunctive facet counts in one Meilisearch multi_search round-trip."""
         scope_currency = resolve_scope_effective_salary_currency(scope)
         facet_scope = scope
-        if retrieval_mode in {"semantic", "hybrid"} and extract_semantic_query_text(scope):
+        if (
+            self.has_vector_support
+            and retrieval_mode in {"semantic", "hybrid"}
+            and extract_semantic_query_text(scope)
+        ):
             facet_scope = build_semantic_candidate_scope(scope)
 
         query_text = extract_meilisearch_query_text(facet_scope)
@@ -2224,33 +2230,12 @@ class MeilisearchSyncService:
             "job_source_classification_paths",
             "job_source_classification_path_nodes",
         }.issubset(table_names):
-            rows = source_classification_catalog_query(db).all()
-            seen_ids: set[str] = set()
-            current_path_id = None
-            breadcrumb: list[str] = []
-            parent_id: str | None = None
-            for row in rows:
-                if row.id != current_path_id:
-                    current_path_id = row.id
-                    breadcrumb = []
-                    parent_id = None
-                breadcrumb.append(row.label)
-                classification_id = row.source_classification_id
-                if classification_id not in seen_ids:
-                    seen_ids.add(classification_id)
-                    source_classifications.append(
-                        JobSearchFacetOptionSchema(
-                            id=classification_id,
-                            label=row.label,
-                            count=cls_counts.get(classification_id, 0),
-                            order=len(source_classifications) + 1,
-                            parent_id=parent_id,
-                            level=str(row.native_depth),
-                            source=row.source_site,
-                            path=" / ".join(breadcrumb),
-                        )
-                    )
-                parent_id = classification_id
+            source_classifications = [
+                JobSearchFacetOptionSchema(**entry)
+                for entry in build_source_classification_facet_entries(
+                    db, counts=cls_counts
+                )
+            ]
 
         country_labels = {"HK": "Hong Kong", "SG": "Singapore"}
         country_counts = counts.get("countries") or {}
@@ -2728,9 +2713,102 @@ def schedule_post_commit_company_sync(db: Session, company_id: UUID) -> None:
         pending.append(company_id)
 
 
+def load_source_classification_registry_labels(db: Session) -> dict[str, str]:
+    """Load authoritative classification_id -> label map from source_classifications."""
+    try:
+        bind = db.get_bind()
+        table_names = set(inspect(bind).get_table_names()) if bind is not None else set()
+    except SQLAlchemyError:
+        return {}
+    if "source_classifications" not in table_names:
+        return {}
+    sc_tbl = table(
+        "source_classifications",
+        column("classification_id"),
+        column("label"),
+    )
+    try:
+        rows = db.execute(select(sc_tbl.c.classification_id, sc_tbl.c.label)).all()
+    except SQLAlchemyError:
+        return {}
+    return {
+        str(cid): str(label).strip()
+        for cid, label in rows
+        if cid and label and str(label).strip()
+    }
+
+
+def resolve_source_classification_label(
+    classification_id: str,
+    node_label: str | None,
+    registry_labels: Mapping[str, str],
+) -> str:
+    """Resolve raw numeric/slug source classification labels using registry metadata."""
+    cleaned = str(node_label or "").strip()
+    native_id = (
+        classification_id.split(":", 1)[1].strip()
+        if ":" in classification_id
+        else classification_id.strip()
+    )
+    registry_label = str(registry_labels.get(classification_id) or "").strip()
+    if registry_label and (
+        not cleaned
+        or cleaned.isdigit()
+        or cleaned.casefold() == native_id.casefold()
+        or cleaned.casefold() == classification_id.casefold()
+    ):
+        return registry_label
+    return cleaned or registry_label or native_id or classification_id
+
+
+def build_source_classification_facet_entries(
+    db: Session,
+    *,
+    counts: Mapping[str, int] | None = None,
+) -> list[dict[str, Any]]:
+    """Build deduplicated Source Category catalog entries with human-readable labels."""
+    rows = source_classification_catalog_query(db).all()
+    registry_labels = load_source_classification_registry_labels(db)
+    resolved_counts = counts or {}
+    entries: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    current_path_id = None
+    breadcrumb: list[str] = []
+    parent_id: str | None = None
+    for row in rows:
+        if row.id != current_path_id:
+            current_path_id = row.id
+            breadcrumb = []
+            parent_id = None
+        classification_id = row.source_classification_id
+        label = resolve_source_classification_label(
+            classification_id,
+            row.label,
+            registry_labels,
+        )
+        breadcrumb.append(label)
+        if classification_id not in seen_ids:
+            seen_ids.add(classification_id)
+            entries.append(
+                {
+                    "id": classification_id,
+                    "label": label,
+                    "count": resolved_counts.get(classification_id, 0),
+                    "order": len(entries) + 1,
+                    "parent_id": parent_id,
+                    "level": str(row.native_depth),
+                    "source": row.source_site,
+                    "path": " / ".join(breadcrumb),
+                }
+            )
+        parent_id = classification_id
+    return entries
+
+
 __all__ = [
     "MEILISEARCH_EMBEDDER_NAME",
     "MEILISEARCH_FILTERABLE_ATTRIBUTES",
+    "MEILISEARCH_MAX_TOTAL_HITS",
     "MEILISEARCH_NON_SEPARATOR_TOKENS",
     "MEILISEARCH_SEARCHABLE_ATTRIBUTES",
     "MEILISEARCH_SORTABLE_ATTRIBUTES",

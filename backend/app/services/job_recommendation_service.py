@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from meilisearch.errors import MeilisearchError
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import undefer
 
 from app.job_intelligence.product_read_model import JobIntelligenceProductReadModel
@@ -18,15 +18,95 @@ from app.search.meilisearch_service import (
     _is_sqlite_session,
     get_meilisearch_service,
 )
+from app.utils.sql_patterns import escape_like_literal
 from app.utils.time import posted_date_sort_key
 
 logger = logging.getLogger(__name__)
 
+_TITLE_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "and",
+        "at",
+        "by",
+        "for",
+        "from",
+        "hk",
+        "hong",
+        "in",
+        "kong",
+        "of",
+        "on",
+        "or",
+        "sg",
+        "singapore",
+        "the",
+        "to",
+        "with",
+    }
+)
+_CJK_CHAR_RE = re.compile(r"[\u4e00-\u9fff\u3400-\u4dbf]")
+
 
 def _tokenize(value: str | None) -> set[str]:
-    return {
-        token for token in re.split(r"[^a-z0-9]+", str(value or "").lower()) if token
+    text = str(value or "").lower()
+    tokens = {
+        token for token in re.split(r"[^a-z0-9\u4e00-\u9fff\u3400-\u4dbf]+", text) if token
     }
+    cjk_chars = _CJK_CHAR_RE.findall(text)
+    for idx in range(len(cjk_chars) - 1):
+        tokens.add(cjk_chars[idx] + cjk_chars[idx + 1])
+    return tokens
+
+
+def _meaningful_title_tokens(title: str | None) -> list[str]:
+    """Extract ordered, non-stopword title tokens for lexical similarity fallback."""
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for raw in re.split(
+        r"[^a-z0-9+#.\u4e00-\u9fff\u3400-\u4dbf]+",
+        str(title or "").lower(),
+    ):
+        cleaned = raw.strip(".")
+        if not cleaned or cleaned in _TITLE_STOPWORDS:
+            continue
+        if len(cleaned) == 1 and not _CJK_CHAR_RE.match(cleaned) and cleaned not in {"c"}:
+            continue
+        if cleaned not in seen:
+            seen.add(cleaned)
+            tokens.append(cleaned)
+    return tokens
+
+
+def _lexical_similarity_score(source_job: Job, candidate_job: Job) -> float:
+    """Compute bounded [0, 1] lexical similarity between source and candidate jobs."""
+    source_title_tokens = _tokenize(getattr(source_job, "title", None)) - _TITLE_STOPWORDS
+    candidate_title_tokens = (
+        _tokenize(getattr(candidate_job, "title", None)) - _TITLE_STOPWORDS
+    )
+    if not source_title_tokens or not candidate_title_tokens:
+        return 0.0
+    title_overlap = len(source_title_tokens & candidate_title_tokens)
+    if title_overlap == 0:
+        return 0.0
+    title_union = len(source_title_tokens | candidate_title_tokens)
+    title_jaccard = title_overlap / title_union if title_union else 0.0
+
+    source_desc_tokens = _tokenize(getattr(source_job, "description", None))
+    candidate_desc_tokens = _tokenize(getattr(candidate_job, "description", None))
+    if source_desc_tokens and candidate_desc_tokens:
+        desc_union = len(source_desc_tokens | candidate_desc_tokens)
+        desc_jaccard = (
+            len(source_desc_tokens & candidate_desc_tokens) / desc_union
+            if desc_union
+            else 0.0
+        )
+    else:
+        desc_jaccard = 0.0
+
+    combined = (title_jaccard * 0.80) + (desc_jaccard * 0.20)
+    return max(0.05, min(0.99, round(combined, 4)))
 
 
 def _cosine_similarity(lhs: list[float], rhs: list[float]) -> float:
@@ -143,52 +223,62 @@ class JobRecommendationService:
             raise ValueError(f"Job not found: {job_id}")
 
         meili = self._resolve_meilisearch_service()
-        if meili is None:
-            return []
-
-        candidate_window = max(limit * 10, self.INITIAL_CANDIDATE_WINDOW)
-        max_candidate_scan = max(
-            candidate_window,
-            min(candidate_window * 4, self.MAX_CANDIDATE_SCAN),
-        )
         candidate_rows: list[tuple[Job, Company | None, float]] = []
-        seen_candidate_ids: set[UUID] = set()
-        candidate_offset = 0
+        used_vector_similar = False
 
-        while candidate_offset < max_candidate_scan:
-            batch_limit = min(candidate_window, max_candidate_scan - candidate_offset)
-            try:
-                raw_hits = self._fetch_similar_hits(
-                    meili,
-                    source_job,
-                    limit=batch_limit,
-                    offset=candidate_offset,
-                )
-            except MeilisearchError as exc:
-                if self._explicit_meilisearch_service is not None:
-                    raise
-                logger.warning(
-                    "Meilisearch similar query failed for job_id=%s: %s",
-                    source_job.job_id,
-                    exc,
-                )
-                return []
-
-            if not raw_hits:
-                break
-
-            hydrated = self._hydrate_similar_hits(
-                source_job.id,
-                raw_hits,
-                seen_ids=seen_candidate_ids,
+        if meili is not None and getattr(meili, "has_vector_support", True):
+            used_vector_similar = True
+            candidate_window = max(limit * 10, self.INITIAL_CANDIDATE_WINDOW)
+            max_candidate_scan = max(
+                candidate_window,
+                min(candidate_window * 4, self.MAX_CANDIDATE_SCAN),
             )
-            candidate_rows.extend(hydrated)
-            candidate_offset += len(raw_hits)
-            if (
-                len(raw_hits) < batch_limit
-                or _candidate_title_slot_count(candidate_rows) >= limit
-            ):
-                break
+            seen_candidate_ids: set[UUID] = set()
+            candidate_offset = 0
+
+            while candidate_offset < max_candidate_scan:
+                batch_limit = min(candidate_window, max_candidate_scan - candidate_offset)
+                try:
+                    raw_hits = self._fetch_similar_hits(
+                        meili,
+                        source_job,
+                        limit=batch_limit,
+                        offset=candidate_offset,
+                    )
+                except MeilisearchError as exc:
+                    logger.warning(
+                        "Meilisearch similar query failed for job_id=%s; falling back to lexical similarity: %s",
+                        source_job.job_id,
+                        exc,
+                    )
+                    candidate_rows = []
+                    used_vector_similar = False
+                    break
+
+                if not raw_hits:
+                    break
+
+                hydrated = self._hydrate_similar_hits(
+                    source_job.id,
+                    raw_hits,
+                    seen_ids=seen_candidate_ids,
+                )
+                candidate_rows.extend(hydrated)
+                candidate_offset += len(raw_hits)
+                if (
+                    len(raw_hits) < batch_limit
+                    or _candidate_title_slot_count(candidate_rows) >= limit
+                ):
+                    break
+
+        if not used_vector_similar or (
+            not candidate_rows and self._explicit_meilisearch_service is None
+        ):
+            candidate_rows = self._fetch_lexical_fallback_candidates(
+                source_job,
+                limit=limit,
+                meili=meili,
+            )
 
         if not candidate_rows:
             return []
@@ -358,3 +448,88 @@ class JobRecommendationService:
             seen_ids.add(job.id)
             hydrated.append((job, company, hit.cosine_score))
         return hydrated
+
+    def _fetch_lexical_fallback_candidates(
+        self,
+        source_job: Job,
+        *,
+        limit: int,
+        meili: MeilisearchSyncService | None,
+    ) -> list[tuple[Job, Company | None, float]]:
+        """Graceful Meilisearch-lexical then SQL-lexical fallback when vector `similar` is unavailable."""
+        title_tokens = _meaningful_title_tokens(getattr(source_job, "title", None))
+        if not title_tokens:
+            return []
+
+        candidate_window = max(limit * 10, self.INITIAL_CANDIDATE_WINDOW)
+        if meili is not None and hasattr(meili, "search_documents"):
+            try:
+                query_text = " ".join(title_tokens[:6])
+                response = meili.search_documents(
+                    query_text,
+                    limit=candidate_window,
+                    retrieval_mode="lexical",
+                    matching_strategy="last",
+                    attributes_to_retrieve=["id", "db_id", "job_id", "title"],
+                )
+                raw_hits = [
+                    MeilisearchSimilarHit(
+                        doc_id=str(item.get("id", "")),
+                        db_id=str(item["db_id"]) if item.get("db_id") else None,
+                        job_id=str(item.get("job_id") or item.get("id") or ""),
+                        title=str(item.get("title") or ""),
+                        cosine_score=0.5,
+                        ranking_score=0.75,
+                    )
+                    for item in (response.get("hits") or [])
+                ]
+                if raw_hits:
+                    hydrated = self._hydrate_similar_hits(
+                        source_job.id,
+                        raw_hits,
+                        seen_ids=set(),
+                    )
+                    scored_meili = [
+                        (job, company, score)
+                        for job, company, _raw in hydrated
+                        if (score := _lexical_similarity_score(source_job, job)) > 0.0
+                    ]
+                    if scored_meili:
+                        return scored_meili
+            except MeilisearchError as exc:
+                logger.warning(
+                    "Meilisearch lexical recommendation fallback failed for job_id=%s: %s",
+                    source_job.job_id,
+                    exc,
+                )
+
+        title_clauses = [
+            Job.title.ilike(f"%{escape_like_literal(token)}%", escape="\\")
+            for token in title_tokens[:6]
+        ]
+        sql_rows = (
+            self.db.execute(
+                select(Job, Company)
+                .join(Company, Company.id == Job.company_id)
+                .options(undefer(Job.source_site))
+                .where(
+                    Job.id != source_job.id,
+                    Job.is_deleted.is_(False),
+                    or_(*title_clauses),
+                )
+                .order_by(
+                    Job.posted_date.desc().nullslast(),
+                    Job.created_at.desc(),
+                    Job.id.desc(),
+                )
+                .limit(max(candidate_window, 200))
+            )
+            .unique()
+            .all()
+        )
+        scored_sql: list[tuple[Job, Company | None, float]] = []
+        for job, company in sql_rows:
+            score = _lexical_similarity_score(source_job, job)
+            if score > 0.0:
+                scored_sql.append((job, company, score))
+        return scored_sql
