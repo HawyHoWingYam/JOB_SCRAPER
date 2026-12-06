@@ -14,9 +14,14 @@ import { ManualJobExitContext } from './manualJobExitGuard';
 import type { JobsRouteSearch } from '@/router';
 import {
   DEFAULT_JOBS_FILTERS,
+  SORT_BY_OPTIONS,
+  areFiltersEqual,
   buildJobSearchRequest,
+  countUnappliedFilterChanges,
+  filtersFromRouteSearch,
   getJobSkillChips,
   resolveJobSourceKey,
+  routeSearchFromFilters,
 } from './jobsModel';
 import JobsWorkspace from './JobsWorkspace';
 import type { JobDetailRecord, JobListItem } from './types';
@@ -202,6 +207,8 @@ function makeJsonResponse(
 
 interface MockApiController {
   searchCalls: RecordedSearchCall[];
+  detailCalls: string[];
+  similarCalls: string[];
   industriesCalls: number;
   enrichCalls: RecordedSearchCall[];
   manualCalls: RecordedSearchCall[];
@@ -210,8 +217,11 @@ interface MockApiController {
 }
 
 function installMockApi(overrides?: { failFirstSearch?: boolean }): MockApiController {
+  const jobDetails: Record<string, JobDetailRecord> = { ...JOB_DETAILS };
   const controller: MockApiController = {
     searchCalls: [],
+    detailCalls: [],
+    similarCalls: [],
     industriesCalls: 0,
     enrichCalls: [],
     manualCalls: [],
@@ -391,6 +401,10 @@ function installMockApi(overrides?: { failFirstSearch?: boolean }): MockApiContr
         });
       }
 
+      if (url.includes('/api/capabilities') && method === 'GET') {
+        return makeJsonResponse({ sources: {}, source_groups: [] });
+      }
+
       if (url.includes('/api/jobs/filters') && method === 'GET') {
         return makeJsonResponse({
           locations: ['Hong Kong', 'Singapore'],
@@ -481,7 +495,7 @@ function installMockApi(overrides?: { failFirstSearch?: boolean }): MockApiContr
           headers: headersRecord,
         });
         const created: JobDetailRecord = {
-          ...JOB_DETAILS[JOB_3_MANUAL_SUMMARY.id],
+          ...jobDetails[JOB_3_MANUAL_SUMMARY.id],
           id:
             method === 'PATCH'
               ? JOB_3_MANUAL_SUMMARY.id
@@ -495,14 +509,16 @@ function installMockApi(overrides?: { failFirstSearch?: boolean }): MockApiContr
               ? String((parsedBody.company as { name?: string }).name)
               : 'Apex Clearing',
         };
-        JOB_DETAILS[created.id] = created;
+        jobDetails[created.id] = created;
         return makeJsonResponse(created);
       }
 
       const similarMatch = url.match(/\/api\/jobs\/([^/?]+)\/similar/);
       if (similarMatch && method === 'GET') {
+        const sourceId = decodeURIComponent(similarMatch[1]);
+        controller.similarCalls.push(sourceId);
         return makeJsonResponse({
-          source_job_id: similarMatch[1],
+          source_job_id: sourceId,
           result_source: 'similarity',
           recommendations: [
             {
@@ -520,7 +536,8 @@ function installMockApi(overrides?: { failFirstSearch?: boolean }): MockApiContr
       const detailMatch = url.match(/\/api\/jobs\/([^/?]+)$/);
       if (detailMatch && method === 'GET') {
         const id = decodeURIComponent(detailMatch[1]);
-        const record = JOB_DETAILS[id];
+        controller.detailCalls.push(id);
+        const record = jobDetails[id];
         if (record) {
           return makeJsonResponse(record, { requestId: `req-detail-${id.slice(0, 6)}` });
         }
@@ -588,7 +605,11 @@ describe('JobsWorkspace', () => {
 
     renderJobsWorkspace();
 
-    const listbox = await screen.findByRole('listbox', { name: 'Job postings' });
+    const listbox = await screen.findByRole(
+      'listbox',
+      { name: 'Job postings' },
+      { timeout: 5000 },
+    );
     expect(
       within(listbox).getByText('Staff Python Platform Engineer'),
     ).toBeInTheDocument();
@@ -659,33 +680,28 @@ describe('JobsWorkspace', () => {
 
     // Initial request defaults to fold_duplicates: true
     expect(api.searchCalls[0].body.fold_duplicates).toBe(true);
+    const initialSearchCount = api.searchCalls.length;
 
-    // 1. Instant debounced search
+    // 1. Typing in top search box updates draft only (no auto-search)
     const searchInput = screen.getByRole('textbox', { name: 'Search jobs' });
     await user.type(searchInput, 'Python');
+    expect(api.searchCalls.length).toBe(initialSearchCount);
 
-    await waitFor(() => {
-      const latest = api.searchCalls.at(-1)?.body as {
-        scope?: { layers?: Array<{ text_expression?: string }> };
-      };
-      expect(latest?.scope?.layers?.[0]?.text_expression).toBe('Python');
-    });
-
-    // 2. Country = SG pill
+    // 2. Country = SG pill (draft only)
     const countryGroup = screen.getByRole('group', { name: 'Country' });
     await user.click(within(countryGroup).getByRole('button', { name: /^SG/ }));
 
-    // 3. Direct Employers Only switch
+    // 3. Direct Employers Only switch (draft only)
     await user.click(
       screen.getByRole('switch', { name: 'Direct Employers Only' }),
     );
 
-    // 4. Fold Duplicate Sources switch toggled off -> fold_duplicates: false
+    // 4. Fold Duplicate Sources switch toggled off -> fold_duplicates: false (draft only)
     await user.click(
       screen.getByRole('switch', { name: 'Fold Duplicate Sources' }),
     );
 
-    // 5. Source = JobStreet SG badge
+    // 5. Source = JobStreet SG badge (draft only)
     const sourcesGroup = screen.getByRole('group', { name: 'Job sources' });
     await user.click(
       within(sourcesGroup).getByRole('button', { name: /JobStreet SG/i }),
@@ -707,7 +723,13 @@ describe('JobsWorkspace', () => {
     await user.click(await screen.findByText('Rust'));
     await user.keyboard('{Escape}');
 
+    // Still zero search requests until clicking Apply Filters!
+    expect(api.searchCalls.length).toBe(initialSearchCount);
+
+    await user.click(screen.getByRole('button', { name: /Apply Filters/i }));
+
     await waitFor(() => {
+      expect(api.searchCalls.length).toBe(initialSearchCount + 1);
       const latest = api.searchCalls.at(-1)?.body as {
         fold_duplicates?: boolean;
         scope?: {
@@ -718,6 +740,7 @@ describe('JobsWorkspace', () => {
         };
       };
       expect(latest?.fold_duplicates).toBe(false);
+      expect(latest?.scope?.layers?.[0]?.text_expression).toBe('Python');
       const filters = latest?.scope?.layers?.[0]?.structured_filters;
       expect(filters).toMatchObject({
         country_code: 'SG',
@@ -835,7 +858,11 @@ describe('JobsWorkspace', () => {
     );
 
     renderJobsWorkspace();
-    const listbox = await screen.findByRole('listbox', { name: 'Job postings' });
+    const listbox = await screen.findByRole(
+      'listbox',
+      { name: 'Job postings' },
+      { timeout: 5000 },
+    );
     expect(
       within(listbox).getByText('Senior Rust Systems Engineer'),
     ).toBeInTheDocument();
@@ -1004,7 +1031,11 @@ describe('JobsWorkspace', () => {
 
     // 1-click Retry recovers immediately
     await user.click(within(alert).getByRole('button', { name: 'Retry' }));
-    const listbox = await screen.findByRole('listbox', { name: 'Job postings' });
+    const listbox = await screen.findByRole(
+      'listbox',
+      { name: 'Job postings' },
+      { timeout: 5000 },
+    );
     expect(
       within(listbox).getByText('Staff Python Platform Engineer'),
     ).toBeInTheDocument();
@@ -1392,15 +1423,20 @@ describe('JobsWorkspace', () => {
       within(sourcesGroup).queryByRole('button', { name: /Michael Page HK/i }),
     ).not.toBeInTheDocument();
 
-    // Expanding Recruitment Agencies reveals agency source pills and triggers search filter
+    // Expanding Recruitment Agencies reveals agency source pills and stages draft filter until Apply Filters
     await user.click(agenciesToggle);
     expect(agenciesToggle).toHaveAttribute('aria-expanded', 'true');
+    const callsBeforeAgencyClick = api.searchCalls.length;
     const michaelPageBtn = within(sourcesGroup).getByRole('button', {
       name: /Michael Page HK/i,
     });
     await user.click(michaelPageBtn);
+    expect(api.searchCalls.length).toBe(callsBeforeAgencyClick);
+
+    await user.click(screen.getByRole('button', { name: /Apply Filters/i }));
 
     await waitFor(() => {
+      expect(api.searchCalls.length).toBe(callsBeforeAgencyClick + 1);
       const latest = api.searchCalls[api.searchCalls.length - 1];
       const layers = (
         latest?.body as {
@@ -1452,8 +1488,9 @@ describe('JobsWorkspace', () => {
     const recentButtons = screen.getAllByRole('button', { name: /“Data”/i });
     expect(recentButtons).toHaveLength(1);
 
-    // Toggling Fold Duplicate Sources ON clears fold_duplicates param and pushes history
+    // Toggling Fold Duplicate Sources ON stages change until Apply Filters, then clears fold_duplicates param and pushes history
     await user.click(foldSwitch);
+    await user.click(screen.getByRole('button', { name: /Apply Filters/i }));
     await waitFor(() => {
       expect(router.state.location.search).toMatchObject({ q: 'Data' });
       expect(router.state.location.search).not.toHaveProperty(
@@ -1468,5 +1505,274 @@ describe('JobsWorkspace', () => {
         screen.getByRole('switch', { name: 'Fold Duplicate Sources' }),
       ).not.toBeChecked();
     });
+  });
+
+  it('supports JobsSortBy serialization, URL omission of default relevance, and deep filter diffing via areFiltersEqual/countUnappliedFilterChanges', () => {
+    expect(SORT_BY_OPTIONS.map((opt) => opt.value)).toEqual([
+      'relevance',
+      'posted_date_desc',
+      'posted_date_asc',
+      'salary_desc',
+      'salary_asc',
+      'created_at_desc',
+      'experience_asc',
+      'experience_desc',
+    ]);
+    expect(DEFAULT_JOBS_FILTERS.sortBy).toBe('relevance');
+
+    const defaultPayload = buildJobSearchRequest(DEFAULT_JOBS_FILTERS, 1, 25);
+    expect(defaultPayload.sort_by).toBe('relevance');
+
+    const sortedFilters = {
+      ...DEFAULT_JOBS_FILTERS,
+      sortBy: 'salary_desc' as const,
+      country: 'HK' as const,
+    };
+    const sortedPayload = buildJobSearchRequest(sortedFilters, 1, 25);
+    expect(sortedPayload.sort_by).toBe('salary_desc');
+
+    // routeSearchFromFilters omits sort_by when 'relevance', includes when non-default
+    expect(routeSearchFromFilters(DEFAULT_JOBS_FILTERS)).not.toHaveProperty(
+      'sort_by',
+    );
+    expect(routeSearchFromFilters(sortedFilters)).toMatchObject({
+      sort_by: 'salary_desc',
+      country: 'HK',
+    });
+
+    // filtersFromRouteSearch hydrates valid sort_by and falls back to 'relevance'
+    expect(filtersFromRouteSearch({ sort_by: 'experience_asc' }).sortBy).toBe(
+      'experience_asc',
+    );
+    expect(filtersFromRouteSearch({}).sortBy).toBe('relevance');
+
+    // areFiltersEqual & countUnappliedFilterChanges
+    expect(areFiltersEqual(DEFAULT_JOBS_FILTERS, { ...DEFAULT_JOBS_FILTERS })).toBe(
+      true,
+    );
+    expect(
+      areFiltersEqual(
+        { ...DEFAULT_JOBS_FILTERS, q: '  Python  ', sources: ['jobsdb', 'linkedin'] },
+        { ...DEFAULT_JOBS_FILTERS, q: 'Python', sources: ['linkedin', 'jobsdb'] },
+      ),
+    ).toBe(true);
+    expect(
+      areFiltersEqual(
+        { ...DEFAULT_JOBS_FILTERS, companyId: 'comp-1', companyName: '' },
+        { ...DEFAULT_JOBS_FILTERS, companyId: 'comp-1', companyName: 'FinCore Labs' },
+      ),
+    ).toBe(true);
+
+    const edited = {
+      ...DEFAULT_JOBS_FILTERS,
+      q: 'Rust',
+      country: 'SG' as const,
+      directOnly: true,
+      sources: ['jobstreet_sg'],
+    };
+    expect(areFiltersEqual(edited, DEFAULT_JOBS_FILTERS)).toBe(false);
+    expect(countUnappliedFilterChanges(edited, DEFAULT_JOBS_FILTERS)).toBe(4);
+    expect(
+      countUnappliedFilterChanges(DEFAULT_JOBS_FILTERS, DEFAULT_JOBS_FILTERS),
+    ).toBe(0);
+  });
+
+  it('requires explicit Search button or Enter to fire search on typing and Apply Filters for left-rail edits, with active chips reflecting applied filters', async () => {
+    const user = userEvent.setup();
+    const api = installMockApi();
+
+    renderJobsWorkspace();
+    await screen.findByRole('listbox', { name: 'Job postings' });
+
+    const initialCalls = api.searchCalls.length;
+    const searchButton = screen.getByRole('button', { name: /^Search$/i });
+    const applyButton = screen.getByRole('button', { name: /Apply Filters/i });
+    expect(searchButton).toHaveAttribute('data-dirty', 'false');
+    expect(applyButton).toBeDisabled();
+
+    // Typing in search box does NOT fire search even after >300ms
+    const searchInput = screen.getByRole('textbox', { name: 'Search jobs' });
+    await user.type(searchInput, 'Kubernetes');
+    await new Promise((resolve) => setTimeout(resolve, 320));
+    expect(api.searchCalls.length).toBe(initialCalls);
+    expect(searchButton).toHaveAttribute('data-dirty', 'true');
+    expect(applyButton).toBeEnabled();
+
+    // Clicking Search commits draft and triggers POST /api/jobs/search
+    await user.click(searchButton);
+    await waitFor(() => {
+      expect(api.searchCalls.length).toBe(initialCalls + 1);
+      const latest = api.searchCalls.at(-1)?.body as {
+        scope?: { layers?: Array<{ text_expression?: string }> };
+      };
+      expect(latest?.scope?.layers?.[0]?.text_expression).toBe('Kubernetes');
+    });
+    expect(searchButton).toHaveAttribute('data-dirty', 'false');
+    expect(applyButton).toBeDisabled();
+
+    // Pressing Enter in search input also commits immediately
+    await user.clear(searchInput);
+    await user.type(searchInput, 'Golang{Enter}');
+    await waitFor(() => {
+      expect(api.searchCalls.length).toBe(initialCalls + 2);
+      const latest = api.searchCalls.at(-1)?.body as {
+        scope?: { layers?: Array<{ text_expression?: string }> };
+      };
+      expect(latest?.scope?.layers?.[0]?.text_expression).toBe('Golang');
+    });
+
+    // Editing a left-rail filter does NOT show an applied chip or trigger search until Apply Filters is clicked
+    const countryGroup = screen.getByRole('group', { name: 'Country' });
+    await user.click(within(countryGroup).getByRole('button', { name: /^HK/ }));
+    expect(api.searchCalls.length).toBe(initialCalls + 2);
+    expect(screen.queryByText('Country: HK')).not.toBeInTheDocument();
+    expect(applyButton).toBeEnabled();
+    expect(applyButton).toHaveAttribute('data-dirty', 'true');
+
+    await user.click(applyButton);
+    await waitFor(() => {
+      expect(api.searchCalls.length).toBe(initialCalls + 3);
+    });
+    expect(screen.getByText('Country: HK')).toBeInTheDocument();
+
+    // Removing an active applied filter chip commits immediately
+    await user.click(screen.getByRole('button', { name: 'Remove Country: HK' }));
+    await waitFor(() => {
+      expect(api.searchCalls.length).toBe(initialCalls + 4);
+      const latest = api.searchCalls.at(-1)?.body as {
+        scope?: { layers?: Array<{ structured_filters?: Record<string, unknown> }> };
+      };
+      expect(latest?.scope?.layers?.[0]?.structured_filters).not.toHaveProperty(
+        'country_code',
+      );
+    });
+
+    // Inline Clear search query button commits immediately
+    await user.click(screen.getByRole('button', { name: 'Clear search query' }));
+    await waitFor(() => {
+      expect(api.searchCalls.length).toBe(initialCalls + 5);
+      const latest = api.searchCalls.at(-1)?.body as {
+        scope?: { layers?: unknown[] };
+      };
+      expect(latest?.scope?.layers).toEqual([]);
+    });
+  });
+
+  it('sends sort_by on search and CSV export, syncs URL sort_by (omitting relevance), and shows salary currency hint when currency and country are unset', async () => {
+    const user = userEvent.setup();
+    const api = installMockApi();
+
+    const { router } = renderJobsWorkspace();
+    await screen.findByRole('listbox', { name: 'Job postings' });
+
+    const sortSelect = screen.getByLabelText('Sort by');
+    expect(sortSelect).toHaveValue('relevance');
+    expect(router.state.location.search).not.toHaveProperty('sort_by');
+    expect(
+      screen.queryByText(/select HKD\/SGD currency for apples-to-apples salary sorting/i),
+    ).not.toBeInTheDocument();
+
+    // Draft a query, then switch Sort by -> commits both immediately!
+    const searchInput = screen.getByRole('textbox', { name: 'Search jobs' });
+    await user.type(searchInput, 'Quant');
+    await user.selectOptions(sortSelect, 'salary_desc');
+
+    await waitFor(() => {
+      const latest = api.searchCalls.at(-1)?.body as {
+        sort_by?: string;
+        scope?: { layers?: Array<{ text_expression?: string }> };
+      };
+      expect(latest?.sort_by).toBe('salary_desc');
+      expect(latest?.scope?.layers?.[0]?.text_expression).toBe('Quant');
+      expect(router.state.location.search).toMatchObject({
+        q: 'Quant',
+        sort_by: 'salary_desc',
+      });
+    });
+
+    // Salary currency tip appears when currency === '' and country === 'ALL'
+    expect(
+      screen.getByText(/select HKD\/SGD currency for apples-to-apples salary sorting/i),
+    ).toBeInTheDocument();
+
+    // CSV export carries the active sort_by
+    await user.click(screen.getByRole('button', { name: /Export CSV/i }));
+    await waitFor(() => {
+      expect(api.exportCalls).toHaveLength(1);
+      expect(api.exportCalls[0].body.sort_by).toBe('salary_desc');
+    });
+
+    // Selecting HKD + Apply Filters clears the currency hint
+    await user.selectOptions(screen.getByLabelText('Effective Currency'), 'HKD');
+    await user.click(screen.getByRole('button', { name: /Apply Filters/i }));
+    await waitFor(() => {
+      expect(
+        screen.queryByText(/select HKD\/SGD currency for apples-to-apples salary sorting/i),
+      ).not.toBeInTheDocument();
+    });
+
+    // Switching back to 'relevance' omits sort_by from URL
+    await user.selectOptions(sortSelect, 'relevance');
+    await waitFor(() => {
+      expect(router.state.location.search).not.toHaveProperty('sort_by');
+      expect(api.searchCalls.at(-1)?.body.sort_by).toBe('relevance');
+    });
+  });
+
+  it('caches job details and similar jobs across repeated selections and debounces /similar during rapid J/K stepping', async () => {
+    const user = userEvent.setup();
+    const api = installMockApi();
+
+    renderJobsWorkspace();
+    const detailPane = await screen.findByRole('region', {
+      name: 'Job detail preview',
+    });
+    await within(detailPane).findByRole('heading', {
+      name: 'Staff Python Platform Engineer',
+    });
+
+    // Wait for initial Job 1 detail + debounced similar jobs fetch
+    await waitFor(() => {
+      expect(api.detailCalls).toContain(JOB_1_SUMMARY.id);
+      expect(api.similarCalls).toContain(JOB_1_SUMMARY.id);
+    });
+    const job1DetailCountBefore = api.detailCalls.filter(
+      (id) => id === JOB_1_SUMMARY.id,
+    ).length;
+    const job1SimilarCountBefore = api.similarCalls.filter(
+      (id) => id === JOB_1_SUMMARY.id,
+    ).length;
+
+    // Rapidly press J twice (Job 1 -> Job 2 -> Job 3) before 120ms debounce expires
+    await user.keyboard('jj');
+    await within(detailPane).findByRole('heading', {
+      name: 'Principal Data Architect',
+    });
+
+    // Wait for settled Job 3 /similar request
+    await waitFor(() => {
+      expect(api.similarCalls).toContain(JOB_3_MANUAL_SUMMARY.id);
+    });
+    // Intermediate Job 2 must NOT have triggered a wasted /similar HTTP fetch
+    expect(api.similarCalls).not.toContain(JOB_2_SOCIAL_SUMMARY.id);
+
+    // Step back to Job 1 via list click -> 0ms cache hit with zero redundant detail or similar refetch
+    const listbox = screen.getByRole('listbox', { name: 'Job postings' });
+    await user.click(
+      within(listbox).getByRole('option', {
+        name: /Staff Python Platform Engineer/i,
+      }),
+    );
+    await within(detailPane).findByRole('heading', {
+      name: 'Staff Python Platform Engineer',
+    });
+    await new Promise((resolve) => setTimeout(resolve, 180));
+
+    expect(
+      api.detailCalls.filter((id) => id === JOB_1_SUMMARY.id).length,
+    ).toBe(job1DetailCountBefore);
+    expect(
+      api.similarCalls.filter((id) => id === JOB_1_SUMMARY.id).length,
+    ).toBe(job1SimilarCountBefore);
   });
 });

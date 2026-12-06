@@ -6817,6 +6817,21 @@
           },
           "scope": {
             "$ref": "#/components/schemas/JobSearchScopeSchema"
+          },
+          "sort_by": {
+            "default": "relevance",
+            "enum": [
+              "relevance",
+              "posted_date_desc",
+              "posted_date_asc",
+              "salary_desc",
+              "salary_asc",
+              "created_at_desc",
+              "experience_asc",
+              "experience_desc"
+            ],
+            "title": "Sort By",
+            "type": "string"
           }
         },
         "required": [
@@ -16845,6 +16860,39 @@
               "description": "Fold suspected cross-source duplicate listings",
               "title": "Fold Duplicates",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Sort order for search results",
+            "in": "query",
+            "name": "sort_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "relevance",
+                    "posted_date_desc",
+                    "posted_date_asc",
+                    "salary_desc",
+                    "salary_asc",
+                    "created_at_desc",
+                    "experience_asc",
+                    "experience_desc"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "const": "",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": "relevance",
+              "description": "Sort order for search results",
+              "title": "Sort By"
             }
           },
           {

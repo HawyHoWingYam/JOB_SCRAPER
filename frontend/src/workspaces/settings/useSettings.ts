@@ -1,6 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiPath } from '@/api/base';
 import { apiFetchJson } from '@/api/client';
+import {
+  CAPABILITIES_QUERY_KEY,
+  CAPABILITIES_STALE_TIME_MS,
+  fetchRuntimeCapabilities,
+  useRuntimeCapabilitiesQuery as useSharedRuntimeCapabilitiesQuery,
+  type RuntimeCapabilitiesPayload,
+} from '@/lib/sourceCatalog';
 import type {
   AiSettingsResponse,
   AiSettingsTestRequest,
@@ -14,7 +21,7 @@ export const settingsKeys = {
   all: ['settings'] as const,
   ai: () => ['settings', 'ai'] as const,
   proxyPolicy: () => ['settings', 'proxy-policy'] as const,
-  capabilities: () => ['settings', 'capabilities'] as const,
+  capabilities: () => CAPABILITIES_QUERY_KEY,
 };
 
 export function useAiSettingsQuery() {
@@ -72,19 +79,19 @@ export function useTestAiProfileMutation() {
   });
 }
 
+const selectRuntimeCapabilities = (
+  payload: RuntimeCapabilitiesPayload,
+): RuntimeCapabilitiesResponse => payload as RuntimeCapabilitiesResponse;
+
 export function useRuntimeCapabilitiesQuery() {
-  return useQuery<RuntimeCapabilitiesResponse>({
-    queryKey: settingsKeys.capabilities(),
-    queryFn: async ({ signal }) => {
-      return (await apiFetchJson(apiPath('/capabilities'), {
-        signal,
-      })) as RuntimeCapabilitiesResponse;
-    },
-    retry: false,
+  return useSharedRuntimeCapabilitiesQuery({
+    select: selectRuntimeCapabilities,
   });
 }
 
 export function useProxyPolicyQuery() {
+  const queryClient = useQueryClient();
+
   return useQuery<ProxyPolicyResponse>({
     queryKey: settingsKeys.proxyPolicy(),
     queryFn: async ({ signal }) => {
@@ -99,11 +106,13 @@ export function useProxyPolicyQuery() {
         if (error instanceof DOMException && error.name === 'AbortError') {
           throw error;
         }
-        // Fallback to /api/capabilities -> proxy_policy
+        // Fallback to shared /api/capabilities -> proxy_policy
       }
 
-      const capabilities = (await apiFetchJson(apiPath('/capabilities'), {
-        signal,
+      const capabilities = (await queryClient.fetchQuery({
+        queryKey: CAPABILITIES_QUERY_KEY,
+        queryFn: ({ signal: capSignal }) => fetchRuntimeCapabilities(capSignal),
+        staleTime: CAPABILITIES_STALE_TIME_MS,
       })) as RuntimeCapabilitiesResponse | null;
       if (capabilities?.proxy_policy) {
         return capabilities.proxy_policy;

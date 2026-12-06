@@ -187,8 +187,14 @@ export function useCompanyEnrichmentRunQuery(options?: {
   const query = useQuery({
     queryKey: companiesKeys.currentRun(),
     queryFn: ({ signal }) => fetchCurrentEnrichmentRun(signal),
-    refetchInterval: (currentQuery) =>
-      isActiveEnrichmentRun(currentQuery.state.data) ? pollIntervalMs : false,
+    refetchInterval: (currentQuery) => {
+      if (!isActiveEnrichmentRun(currentQuery.state.data)) return false;
+      if (currentQuery.state.status === 'error') {
+        const failures = currentQuery.state.fetchFailureCount;
+        return failures >= 2 ? 30_000 : 15_000;
+      }
+      return pollIntervalMs;
+    },
     retry: false,
   });
 

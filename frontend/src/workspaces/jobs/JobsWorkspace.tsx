@@ -3,6 +3,7 @@ import { useNavigate, useSearch } from '@tanstack/react-router';
 import {
   AlertCircle,
   Download,
+  Info,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -10,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import { Badge, Button, Input, NativeSelect, TechnicalDetails } from '@/components/ui';
+import { cn } from '@/lib/utils';
 import type { JobsRouteSearch } from '@/router';
 import { JobDetailPane } from './JobDetailPane';
 import { JobIntakeSheet } from './JobIntakeSheet';
@@ -18,13 +20,16 @@ import { JobsVirtualList } from './JobsVirtualList';
 import {
   DEFAULT_JOBS_FILTERS,
   RETRIEVAL_MODE_OPTIONS,
+  SORT_BY_OPTIONS,
   buildIndustryOptions,
   countActiveFacetFilters,
+  countUnappliedFilterChanges,
   extractRequestError,
   filtersFromRouteSearch,
   formatSourceLabel,
   hasActiveFilters,
   mergeSkillOptions,
+  normalizeSortBy,
   readRecentSearches,
   readSavedSearches,
   recordRecentSearch,
@@ -50,7 +55,6 @@ import type {
 } from './types';
 
 const PAGE_SIZE = 25;
-const SEARCH_DEBOUNCE_MS = 220;
 
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -65,6 +69,7 @@ function getRouteFilterSignature(search: JobsRouteSearch): string {
   return JSON.stringify({
     q: search.q ?? '',
     retrieval_mode: search.retrieval_mode ?? 'hybrid',
+    sort_by: search.sort_by ?? 'relevance',
     source_site: search.source_site ?? '',
     country: search.country ?? '',
     skill_ids: search.skill_ids ?? '',
@@ -103,6 +108,7 @@ export function JobsWorkspace() {
   const [appliedFilters, setAppliedFilters] =
     React.useState<JobsFilterState>(initialFilters);
   const draftFiltersRef = React.useRef<JobsFilterState>(initialFilters);
+  const appliedFiltersRef = React.useRef<JobsFilterState>(initialFilters);
   const [page, setPage] = React.useState(1);
   const [railOpen, setRailOpen] = React.useState(true);
   const [selectedJobId, setSelectedJobId] = React.useState<string | null>(
@@ -125,9 +131,6 @@ export function JobsWorkspace() {
     null,
   );
 
-  const debounceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
   const lastRouteSignatureRef = React.useRef<string>(
     getRouteFilterSignature(routeSearch),
   );
@@ -166,6 +169,7 @@ export function JobsWorkspace() {
 
   const commitFilters = React.useCallback(
     (nextFilters: JobsFilterState) => {
+      appliedFiltersRef.current = nextFilters;
       setAppliedFilters(nextFilters);
       setPage(1);
       setPinnedJobId(null);
@@ -184,12 +188,14 @@ export function JobsWorkspace() {
     [routeSearch.drawer, routeSearch.intake, syncRouteSearch],
   );
 
+  const updateDraft = React.useCallback((patch: Partial<JobsFilterState>) => {
+    const next = { ...draftFiltersRef.current, ...patch };
+    draftFiltersRef.current = next;
+    setDraftFilters(next);
+  }, []);
+
   const updateImmediate = React.useCallback(
     (patch: Partial<JobsFilterState>) => {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-        debounceTimerRef.current = null;
-      }
       const next = { ...draftFiltersRef.current, ...patch };
       draftFiltersRef.current = next;
       setDraftFilters(next);
@@ -198,35 +204,22 @@ export function JobsWorkspace() {
     [commitFilters],
   );
 
-  const updateDebounced = React.useCallback(
+  const updateAppliedChip = React.useCallback(
     (patch: Partial<JobsFilterState>) => {
-      const next = { ...draftFiltersRef.current, ...patch };
-      draftFiltersRef.current = next;
-      setDraftFilters(next);
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-      }
-      debounceTimerRef.current = setTimeout(() => {
-        debounceTimerRef.current = null;
-        commitFilters(draftFiltersRef.current);
-      }, SEARCH_DEBOUNCE_MS);
+      const nextDraft = { ...draftFiltersRef.current, ...patch };
+      const nextApplied = { ...appliedFiltersRef.current, ...patch };
+      draftFiltersRef.current = nextDraft;
+      setDraftFilters(nextDraft);
+      commitFilters(nextApplied);
     },
     [commitFilters],
   );
 
   const flushSearchNow = React.useCallback(() => {
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
     commitFilters(draftFiltersRef.current);
   }, [commitFilters]);
 
   const handleResetFilters = React.useCallback(() => {
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
     const next: JobsFilterState = {
       ...DEFAULT_JOBS_FILTERS,
       retrievalMode: draftFiltersRef.current.retrievalMode,
@@ -236,14 +229,6 @@ export function JobsWorkspace() {
     commitFilters(next);
   }, [commitFilters]);
 
-  React.useEffect(() => {
-    return () => {
-      if (debounceTimerRef.current) {
-        clearTimeout(debounceTimerRef.current);
-      }
-    };
-  }, []);
-
   // Sync external URL navigation (e.g., from Overview or Companies workspace links)
   const incomingSignature = getRouteFilterSignature(routeSearch);
   React.useEffect(() => {
@@ -251,6 +236,7 @@ export function JobsWorkspace() {
     lastRouteSignatureRef.current = incomingSignature;
     const synced = filtersFromRouteSearch(routeSearch);
     draftFiltersRef.current = synced;
+    appliedFiltersRef.current = synced;
     setDraftFilters(synced);
     setAppliedFilters(synced);
     setPage(1);
@@ -365,17 +351,18 @@ export function JobsWorkspace() {
 
   const handleToggleSkillFilter = React.useCallback(
     (skillId: string) => {
-      const exists = draftFilters.skillIds.some(
+      const currentSkills = appliedFiltersRef.current.skillIds;
+      const exists = currentSkills.some(
         (item) => item.toLowerCase() === skillId.toLowerCase(),
       );
       const nextSkills = exists
-        ? draftFilters.skillIds.filter(
+        ? currentSkills.filter(
             (item) => item.toLowerCase() !== skillId.toLowerCase(),
           )
-        : [...draftFilters.skillIds, skillId];
-      updateImmediate({ skillIds: nextSkills });
+        : [...currentSkills, skillId];
+      updateAppliedChip({ skillIds: nextSkills });
     },
-    [draftFilters.skillIds, updateImmediate],
+    [updateAppliedChip],
   );
 
   const handleFilterByCompany = React.useCallback(
@@ -444,10 +431,6 @@ export function JobsWorkspace() {
   };
 
   const handleExecuteSavedSearch = (savedFilters: JobsFilterState) => {
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current);
-      debounceTimerRef.current = null;
-    }
     const next = { ...DEFAULT_JOBS_FILTERS, ...savedFilters };
     draftFiltersRef.current = next;
     setDraftFilters(next);
@@ -466,7 +449,17 @@ export function JobsWorkspace() {
     }
   };
 
-  const activeFacetCount = countActiveFacetFilters(draftFilters);
+  const pendingChangeCount = React.useMemo(
+    () => countUnappliedFilterChanges(draftFilters, appliedFilters),
+    [draftFilters, appliedFilters],
+  );
+  const hasUnappliedChanges = pendingChangeCount > 0;
+  const activeFacetCount = countActiveFacetFilters(appliedFilters);
+  const showSalarySortCurrencyHint =
+    (appliedFilters.sortBy === 'salary_desc' ||
+      appliedFilters.sortBy === 'salary_asc') &&
+    appliedFilters.currency === '' &&
+    appliedFilters.country === 'ALL';
   const searchError = searchQuery.error
     ? extractRequestError(searchQuery.error, 'Could not load job search results.')
     : null;
@@ -479,7 +472,7 @@ export function JobsWorkspace() {
     return map;
   }, [skillOptions]);
 
-  const resolvedCompanyName = React.useMemo(() => {
+  const resolvedDraftCompanyName = React.useMemo(() => {
     if (!draftFilters.companyId) return '';
     if (draftFilters.companyName.trim()) {
       return draftFilters.companyName.trim();
@@ -502,95 +495,116 @@ export function JobsWorkspace() {
     jobs,
   ]);
 
+  const resolvedAppliedCompanyName = React.useMemo(() => {
+    if (!appliedFilters.companyId) return '';
+    if (appliedFilters.companyName.trim()) {
+      return appliedFilters.companyName.trim();
+    }
+    const exactMatch = jobs.find(
+      (job) =>
+        job.company_id === appliedFilters.companyId &&
+        Boolean(job.company_name?.trim()),
+    );
+    if (exactMatch?.company_name) return exactMatch.company_name.trim();
+    const firstNamed = jobs.find((job) => Boolean(job.company_name?.trim()));
+    if (firstNamed?.company_name) return firstNamed.company_name.trim();
+    return '';
+  }, [appliedFilters.companyId, appliedFilters.companyName, jobs]);
+
   const effectiveFacetFilters = React.useMemo<JobsFilterState>(() => {
     if (
       draftFilters.companyId &&
       !draftFilters.companyName &&
-      resolvedCompanyName
+      resolvedDraftCompanyName
     ) {
       return {
         ...draftFilters,
-        companyName: resolvedCompanyName,
+        companyName: resolvedDraftCompanyName,
       };
     }
     return draftFilters;
-  }, [draftFilters, resolvedCompanyName]);
+  }, [draftFilters, resolvedDraftCompanyName]);
 
   const activeChips = React.useMemo<ActiveChip[]>(() => {
     const chips: ActiveChip[] = [];
-    if (draftFilters.country !== 'ALL') {
+    if (appliedFilters.country !== 'ALL') {
       chips.push({
         key: 'country',
-        label: `Country: ${draftFilters.country}`,
-        onRemove: () => updateImmediate({ country: 'ALL' }),
+        label: `Country: ${appliedFilters.country}`,
+        onRemove: () => updateAppliedChip({ country: 'ALL' }),
       });
     }
-    if (draftFilters.directOnly) {
+    if (appliedFilters.directOnly) {
       chips.push({
         key: 'direct-only',
         label: 'Direct Employers Only',
-        onRemove: () => updateImmediate({ directOnly: false }),
+        onRemove: () => updateAppliedChip({ directOnly: false }),
       });
     }
-    if (!draftFilters.foldDuplicates) {
+    if (!appliedFilters.foldDuplicates) {
       chips.push({
         key: 'fold-duplicates',
         label: 'Duplicates: Unfolded',
-        onRemove: () => updateImmediate({ foldDuplicates: true }),
+        onRemove: () => updateAppliedChip({ foldDuplicates: true }),
       });
     }
-    if (draftFilters.industryL1 || draftFilters.industryL2) {
+    if (appliedFilters.industryL1 || appliedFilters.industryL2) {
       const industryLabel = resolveIndustryFilterLabel(
-        draftFilters.industryL1,
-        draftFilters.industryL2,
+        appliedFilters.industryL1,
+        appliedFilters.industryL2,
         industryCatalog,
       );
       chips.push({
         key: 'industry',
         label: `Industry: ${industryLabel}`,
-        onRemove: () => updateImmediate({ industryL1: '', industryL2: '' }),
+        onRemove: () => updateAppliedChip({ industryL1: '', industryL2: '' }),
       });
     }
-    for (const source of draftFilters.sources) {
+    for (const source of appliedFilters.sources) {
       chips.push({
         key: `source:${source}`,
         label: `Source: ${formatSourceLabel(source)}`,
         onRemove: () =>
-          updateImmediate({
-            sources: draftFilters.sources.filter((item) => item !== source),
+          updateAppliedChip({
+            sources: appliedFilters.sources.filter((item) => item !== source),
           }),
       });
     }
-    for (const skillId of draftFilters.skillIds) {
+    for (const skillId of appliedFilters.skillIds) {
       chips.push({
         key: `skill:${skillId}`,
         label: `Skill: ${skillNameMap.get(skillId.toLowerCase()) ?? skillId}`,
-        onRemove: () => handleToggleSkillFilter(skillId),
+        onRemove: () =>
+          updateAppliedChip({
+            skillIds: appliedFilters.skillIds.filter(
+              (item) => item.toLowerCase() !== skillId.toLowerCase(),
+            ),
+          }),
       });
     }
-    if (draftFilters.companyId) {
+    if (appliedFilters.companyId) {
       chips.push({
         key: 'company',
-        label: `Company: ${resolvedCompanyName || draftFilters.companyId}`,
-        onRemove: () => updateImmediate({ companyId: '', companyName: '' }),
+        label: `Company: ${resolvedAppliedCompanyName || appliedFilters.companyId}`,
+        onRemove: () => updateAppliedChip({ companyId: '', companyName: '' }),
       });
     }
-    if (draftFilters.categoryIds.length > 0) {
+    if (appliedFilters.categoryIds.length > 0) {
       chips.push({
         key: 'category',
-        label: `Category: ${draftFilters.categoryIds[0]}`,
-        onRemove: () => updateImmediate({ categoryIds: [] }),
+        label: `Category: ${appliedFilters.categoryIds[0]}`,
+        onRemove: () => updateAppliedChip({ categoryIds: [] }),
       });
     }
     if (
-      draftFilters.currency ||
-      draftFilters.salaryMin.trim() ||
-      draftFilters.salaryMax.trim()
+      appliedFilters.currency ||
+      appliedFilters.salaryMin.trim() ||
+      appliedFilters.salaryMax.trim()
     ) {
-      const currencyPart = draftFilters.currency || 'Any';
+      const currencyPart = appliedFilters.currency || 'Any';
       const rangePart = [
-        draftFilters.salaryMin.trim(),
-        draftFilters.salaryMax.trim(),
+        appliedFilters.salaryMin.trim(),
+        appliedFilters.salaryMax.trim(),
       ]
         .filter(Boolean)
         .join('–');
@@ -600,33 +614,32 @@ export function JobsWorkspace() {
           ? `Salary: ${currencyPart} ${rangePart}/mo`
           : `Currency: ${currencyPart}`,
         onRemove: () =>
-          updateImmediate({ currency: '', salaryMin: '', salaryMax: '' }),
+          updateAppliedChip({ currency: '', salaryMin: '', salaryMax: '' }),
       });
     }
-    if (draftFilters.experienceMin.trim() || draftFilters.experienceMax.trim()) {
+    if (appliedFilters.experienceMin.trim() || appliedFilters.experienceMax.trim()) {
       chips.push({
         key: 'experience',
-        label: `Experience: ${draftFilters.experienceMin || '0'}–${draftFilters.experienceMax || '+'} yrs`,
+        label: `Experience: ${appliedFilters.experienceMin || '0'}–${appliedFilters.experienceMax || '+'} yrs`,
         onRemove: () =>
-          updateImmediate({ experienceMin: '', experienceMax: '' }),
+          updateAppliedChip({ experienceMin: '', experienceMax: '' }),
       });
     }
-    if (draftFilters.postedDateFrom || draftFilters.postedDateTo) {
+    if (appliedFilters.postedDateFrom || appliedFilters.postedDateTo) {
       chips.push({
         key: 'posted',
-        label: `Posted: ${draftFilters.postedDateFrom || '...'} to ${draftFilters.postedDateTo || '...'}`,
+        label: `Posted: ${appliedFilters.postedDateFrom || '...'} to ${appliedFilters.postedDateTo || '...'}`,
         onRemove: () =>
-          updateImmediate({ postedDateFrom: '', postedDateTo: '' }),
+          updateAppliedChip({ postedDateFrom: '', postedDateTo: '' }),
       });
     }
     return chips;
   }, [
-    draftFilters,
-    handleToggleSkillFilter,
+    appliedFilters,
     industryCatalog,
-    resolvedCompanyName,
+    resolvedAppliedCompanyName,
     skillNameMap,
-    updateImmediate,
+    updateAppliedChip,
   ]);
 
   return (
@@ -661,32 +674,72 @@ export function JobsWorkspace() {
               event.preventDefault();
               flushSearchNow();
             }}
-            className="relative flex min-w-[220px] flex-1 items-center"
+            className="flex min-w-[240px] flex-1 items-center gap-1.5"
           >
-            <Search
-              className="pointer-events-none absolute left-3 h-4 w-4 text-ink-muted"
-              aria-hidden="true"
-            />
-            <Input
-              aria-label="Search jobs"
-              placeholder="Search title, company, or description (EN / 中文)..."
-              value={draftFilters.q}
-              onChange={(event) => updateDebounced({ q: event.target.value })}
-              className="pr-8 pl-9"
-            />
-            {draftFilters.q && (
-              <button
-                type="button"
-                aria-label="Clear search query"
-                onClick={() => updateImmediate({ q: '' })}
-                className="absolute right-2 inline-flex h-6 w-6 min-h-0 items-center justify-center rounded border-0 bg-transparent p-0 text-ink-muted hover:bg-surface-2 hover:text-ink-primary"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
+            <div className="relative flex min-w-0 flex-1 items-center">
+              <Search
+                className="pointer-events-none absolute left-3 h-4 w-4 text-ink-muted"
+                aria-hidden="true"
+              />
+              <Input
+                aria-label="Search jobs"
+                placeholder="Search title, company, or description (EN / 中文)..."
+                value={draftFilters.q}
+                onChange={(event) => updateDraft({ q: event.target.value })}
+                className="pr-8 pl-9"
+              />
+              {draftFilters.q && (
+                <button
+                  type="button"
+                  aria-label="Clear search query"
+                  onClick={() => {
+                    if (appliedFilters.q.trim()) {
+                      updateAppliedChip({ q: '' });
+                    } else {
+                      updateDraft({ q: '' });
+                    }
+                  }}
+                  className="absolute right-2 inline-flex h-6 w-6 min-h-0 items-center justify-center rounded border-0 bg-transparent p-0 text-ink-muted hover:bg-surface-2 hover:text-ink-primary"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+            <Button
+              type="submit"
+              variant="primary"
+              size="md"
+              data-dirty={hasUnappliedChanges ? 'true' : 'false'}
+              aria-describedby={
+                hasUnappliedChanges ? 'jobs-unapplied-changes-hint' : undefined
+              }
+              title={
+                hasUnappliedChanges
+                  ? 'Unapplied filter changes — click to update search results'
+                  : 'Run search'
+              }
+              className={cn(
+                'shrink-0',
+                hasUnappliedChanges &&
+                  'ring-2 ring-brand/40 ring-offset-1 ring-offset-surface-1',
+              )}
+            >
+              <span>Search</span>
+              {hasUnappliedChanges && (
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full bg-surface-0"
+                />
+              )}
+            </Button>
+            {hasUnappliedChanges && (
+              <span id="jobs-unapplied-changes-hint" className="sr-only">
+                Unapplied filter changes
+              </span>
             )}
           </form>
 
-          <div className="w-[124px] shrink-0">
+          <div className="w-[116px] shrink-0">
             <NativeSelect
               aria-label="Retrieval mode"
               value={draftFilters.retrievalMode}
@@ -697,6 +750,24 @@ export function JobsWorkspace() {
               }
             >
               {RETRIEVAL_MODE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </NativeSelect>
+          </div>
+
+          <div className="min-w-[168px] flex-1 shrink-0 sm:w-[180px] sm:flex-initial">
+            <NativeSelect
+              aria-label="Sort by"
+              value={draftFilters.sortBy}
+              onChange={(event) =>
+                updateImmediate({
+                  sortBy: normalizeSortBy(event.target.value),
+                })
+              }
+            >
+              {SORT_BY_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
                   {option.label}
                 </option>
@@ -719,6 +790,19 @@ export function JobsWorkspace() {
             Add Job
           </Button>
         </div>
+
+        {/* Subtle currency guidance when sorting by salary without currency/country filter */}
+        {showSalarySortCurrencyHint && (
+          <div
+            role="note"
+            className="flex items-center gap-1.5 text-xs text-ink-secondary"
+          >
+            <Info className="h-3.5 w-3.5 shrink-0 text-brand" aria-hidden="true" />
+            <span>
+              Tip: select HKD/SGD currency for apples-to-apples salary sorting
+            </span>
+          </div>
+        )}
 
         {/* Active filter chips */}
         {activeChips.length > 0 && (
@@ -794,8 +878,11 @@ export function JobsWorkspace() {
             skillOptions={skillOptions}
             savedSearches={savedSearches}
             recentSearches={recentSearches}
-            onChangeImmediate={updateImmediate}
-            onChangeDebounced={updateDebounced}
+            hasUnappliedChanges={hasUnappliedChanges}
+            pendingChangeCount={pendingChangeCount}
+            hasAppliedFilters={hasActiveFilters(appliedFilters)}
+            onChangeDraft={updateDraft}
+            onApplyFilters={flushSearchNow}
             onResetFilters={handleResetFilters}
             onSaveSearch={handleSaveSearch}
             onDeleteSavedSearch={handleDeleteSavedSearch}
@@ -822,7 +909,7 @@ export function JobsWorkspace() {
         <JobDetailPane
           selectedJobId={effectiveSelectedJobId}
           selectedSummary={selectedSummary}
-          activeSkillIds={draftFilters.skillIds}
+          activeSkillIds={appliedFilters.skillIds}
           industryCatalog={industryCatalog}
           searchRequestId={searchRequestId}
           onFilterByCompany={handleFilterByCompany}

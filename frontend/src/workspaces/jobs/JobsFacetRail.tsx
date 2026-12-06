@@ -65,8 +65,11 @@ export interface JobsFacetRailProps {
   skillOptions: SkillOption[];
   savedSearches: SavedSearchEntry[];
   recentSearches: RecentSearchEntry[];
-  onChangeImmediate: (patch: Partial<JobsFilterState>) => void;
-  onChangeDebounced: (patch: Partial<JobsFilterState>) => void;
+  hasUnappliedChanges: boolean;
+  pendingChangeCount: number;
+  hasAppliedFilters?: boolean;
+  onChangeDraft: (patch: Partial<JobsFilterState>) => void;
+  onApplyFilters: () => void;
   onResetFilters: () => void;
   onSaveSearch: (name: string) => void;
   onDeleteSavedSearch: (id: string) => void;
@@ -82,8 +85,11 @@ export function JobsFacetRail({
   skillOptions,
   savedSearches,
   recentSearches,
-  onChangeImmediate,
-  onChangeDebounced,
+  hasUnappliedChanges,
+  pendingChangeCount,
+  hasAppliedFilters = false,
+  onChangeDraft,
+  onApplyFilters,
   onResetFilters,
   onSaveSearch,
   onDeleteSavedSearch,
@@ -213,14 +219,24 @@ export function JobsFacetRail({
     return map;
   }, [skillOptions]);
 
-  const activeFiltersExist = hasActiveFilters(filters);
+  const activeFiltersExist =
+    hasActiveFilters(filters) || hasAppliedFilters || hasUnappliedChanges;
+
+  const handleFilterInputKeyDown = (
+    event: React.KeyboardEvent<HTMLInputElement>,
+  ) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      onApplyFilters();
+    }
+  };
 
   const toggleSource = (sourceId: SourceSiteKey) => {
     const exists = filters.sources.includes(sourceId);
     const nextSources = exists
       ? filters.sources.filter((item) => item !== sourceId)
       : [...filters.sources, sourceId];
-    onChangeImmediate({ sources: nextSources });
+    onChangeDraft({ sources: nextSources });
   };
 
   const toggleSkill = (skillId: string) => {
@@ -230,7 +246,7 @@ export function JobsFacetRail({
     const nextSkills = exists
       ? filters.skillIds.filter((item) => item.toLowerCase() !== skillId.toLowerCase())
       : [...filters.skillIds, skillId];
-    onChangeImmediate({ skillIds: nextSkills });
+    onChangeDraft({ skillIds: nextSkills });
   };
 
   const handleSaveSubmit = (event: React.FormEvent<HTMLFormElement>) => {
@@ -257,9 +273,16 @@ export function JobsFacetRail({
       className="flex w-full shrink-0 flex-col gap-4 rounded-lg border border-border-subtle bg-surface-1 p-3.5 lg:w-[256px]"
     >
       <div className="flex items-center justify-between gap-2 border-b border-border-subtle pb-2.5">
-        <span className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-          Filters
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+            Filters
+          </span>
+          {hasUnappliedChanges && (
+            <Badge variant="default" className="px-1.5 py-0 text-[10px]">
+              {pendingChangeCount} pending
+            </Badge>
+          )}
+        </div>
         {activeFiltersExist && (
           <Button
             variant="ghost"
@@ -290,7 +313,7 @@ export function JobsFacetRail({
                 key={option.value}
                 type="button"
                 aria-pressed={active}
-                onClick={() => onChangeImmediate({ country: option.value })}
+                onClick={() => onChangeDraft({ country: option.value })}
                 className={cn(
                   'inline-flex h-7 min-h-7 items-center justify-center gap-1 rounded border-0 px-2 py-0 text-xs font-semibold transition-colors',
                   active
@@ -320,7 +343,7 @@ export function JobsFacetRail({
           id="jobs-direct-employers-switch"
           aria-label="Direct Employers Only"
           checked={filters.directOnly}
-          onCheckedChange={(checked) => onChangeImmediate({ directOnly: checked })}
+          onCheckedChange={(checked) => onChangeDraft({ directOnly: checked })}
         />
       </div>
 
@@ -337,7 +360,7 @@ export function JobsFacetRail({
           aria-label="Fold Duplicate Sources"
           checked={filters.foldDuplicates}
           onCheckedChange={(checked) =>
-            onChangeImmediate({ foldDuplicates: checked })
+            onChangeDraft({ foldDuplicates: checked })
           }
         />
       </div>
@@ -378,7 +401,7 @@ export function JobsFacetRail({
                     <CommandItem
                       value="All industries clear"
                       onSelect={() => {
-                        onChangeImmediate({ industryL1: '', industryL2: '' });
+                        onChangeDraft({ industryL1: '', industryL2: '' });
                         setIndustryOpen(false);
                       }}
                     >
@@ -395,7 +418,7 @@ export function JobsFacetRail({
                         <CommandItem
                           value={`${group.label} ${l1Code} all`}
                           onSelect={() => {
-                            onChangeImmediate({ industryL1: l1Code, industryL2: '' });
+                            onChangeDraft({ industryL1: l1Code, industryL2: '' });
                             setIndustryOpen(false);
                           }}
                         >
@@ -420,7 +443,7 @@ export function JobsFacetRail({
                             key={item.key}
                             value={`${item.l1Label} ${item.l2Label ?? 'all'} ${item.code} ${item.labelZh ?? ''}`}
                             onSelect={() => {
-                              onChangeImmediate({
+                              onChangeDraft({
                                 industryL1: item.l1,
                                 industryL2: item.l2 ?? '',
                               });
@@ -682,7 +705,7 @@ export function JobsFacetRail({
                     <CommandItem
                       value="__clear_company"
                       onSelect={() => {
-                        onChangeImmediate({ companyId: '', companyName: '' });
+                        onChangeDraft({ companyId: '', companyName: '' });
                         setCompanyOpen(false);
                       }}
                     >
@@ -700,7 +723,7 @@ export function JobsFacetRail({
                           key={company.id}
                           value={company.id}
                           onSelect={() => {
-                            onChangeImmediate({
+                            onChangeDraft({
                               companyId: company.id,
                               companyName: company.name,
                             });
@@ -752,7 +775,7 @@ export function JobsFacetRail({
           value={filters.categoryIds[0] ?? ''}
           onChange={(event) => {
             const value = event.target.value;
-            onChangeImmediate({ categoryIds: value ? [value] : [] });
+            onChangeDraft({ categoryIds: value ? [value] : [] });
           }}
           className="h-8 text-xs"
         >
@@ -781,7 +804,7 @@ export function JobsFacetRail({
             aria-label="Effective Currency"
             value={filters.currency}
             onChange={(event) =>
-              onChangeImmediate({
+              onChangeDraft({
                 currency: normalizeCurrency(event.target.value),
               })
             }
@@ -808,8 +831,9 @@ export function JobsFacetRail({
               placeholder="Min /mo"
               value={filters.salaryMin}
               onChange={(event) =>
-                onChangeDebounced({ salaryMin: event.target.value })
+                onChangeDraft({ salaryMin: event.target.value })
               }
+              onKeyDown={handleFilterInputKeyDown}
               className="h-8 px-2 text-xs"
             />
             <Input
@@ -820,8 +844,9 @@ export function JobsFacetRail({
               placeholder="Max /mo"
               value={filters.salaryMax}
               onChange={(event) =>
-                onChangeDebounced({ salaryMax: event.target.value })
+                onChangeDraft({ salaryMax: event.target.value })
               }
+              onKeyDown={handleFilterInputKeyDown}
               className="h-8 px-2 text-xs"
             />
           </div>
@@ -843,8 +868,9 @@ export function JobsFacetRail({
               placeholder="Min yrs"
               value={filters.experienceMin}
               onChange={(event) =>
-                onChangeDebounced({ experienceMin: event.target.value })
+                onChangeDraft({ experienceMin: event.target.value })
               }
+              onKeyDown={handleFilterInputKeyDown}
               className="h-8 px-2 text-xs"
             />
             <Input
@@ -855,8 +881,9 @@ export function JobsFacetRail({
               placeholder="Max yrs"
               value={filters.experienceMax}
               onChange={(event) =>
-                onChangeDebounced({ experienceMax: event.target.value })
+                onChangeDraft({ experienceMax: event.target.value })
               }
+              onKeyDown={handleFilterInputKeyDown}
               className="h-8 px-2 text-xs"
             />
           </div>
@@ -872,8 +899,9 @@ export function JobsFacetRail({
               aria-label="Posted date from"
               value={filters.postedDateFrom}
               onChange={(event) =>
-                onChangeImmediate({ postedDateFrom: event.target.value })
+                onChangeDraft({ postedDateFrom: event.target.value })
               }
+              onKeyDown={handleFilterInputKeyDown}
               className="h-8 px-1.5 text-xs"
             />
             <Input
@@ -881,8 +909,9 @@ export function JobsFacetRail({
               aria-label="Posted date to"
               value={filters.postedDateTo}
               onChange={(event) =>
-                onChangeImmediate({ postedDateTo: event.target.value })
+                onChangeDraft({ postedDateTo: event.target.value })
               }
+              onKeyDown={handleFilterInputKeyDown}
               className="h-8 px-1.5 text-xs"
             />
           </div>
@@ -964,6 +993,49 @@ export function JobsFacetRail({
               </button>
             ))}
           </div>
+        )}
+      </div>
+
+      {/* Sticky Apply Filters / Reset footer */}
+      <div className="sticky bottom-0 z-10 -mx-3.5 -mb-3.5 mt-auto flex items-center gap-2 rounded-b-lg border-t border-border-subtle bg-surface-1/95 px-3.5 py-2.5 backdrop-blur">
+        <Button
+          type="button"
+          variant={hasUnappliedChanges ? 'primary' : 'secondary'}
+          size="sm"
+          disabled={!hasUnappliedChanges}
+          data-dirty={hasUnappliedChanges ? 'true' : 'false'}
+          title={
+            hasUnappliedChanges
+              ? `Apply ${pendingChangeCount} pending filter change${pendingChangeCount === 1 ? '' : 's'}`
+              : 'All filters applied'
+          }
+          onClick={onApplyFilters}
+          className={cn(
+            'flex-1',
+            hasUnappliedChanges &&
+              'ring-2 ring-brand/35 ring-offset-1 ring-offset-surface-1',
+          )}
+        >
+          <span>Apply Filters</span>
+          {hasUnappliedChanges && (
+            <span
+              aria-hidden="true"
+              className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-surface-0/20 px-1 text-[10px] font-bold"
+            >
+              {pendingChangeCount}
+            </span>
+          )}
+        </Button>
+        {activeFiltersExist && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={onResetFilters}
+            className="shrink-0 px-2 text-xs text-ink-secondary hover:text-ink-primary"
+          >
+            Reset
+          </Button>
         )}
       </div>
     </aside>

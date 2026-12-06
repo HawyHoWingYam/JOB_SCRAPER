@@ -34,6 +34,7 @@ import {
 } from '@/workspaces/jobs/manualJobExitGuard';
 import type { AiLeadsTab } from '@/workspaces/aiLeads/types';
 import type { CollectionTab } from '@/workspaces/collection/types';
+import type { JobsSortBy } from '@/workspaces/jobs/types';
 import type { SettingsSection } from '@/workspaces/settings/types';
 
 const OverviewWorkspace = lazy(
@@ -58,6 +59,7 @@ export type { AiLeadsTab, CollectionTab, SettingsSection };
 export interface JobsRouteSearch {
   q?: string;
   retrieval_mode?: 'hybrid' | 'lexical' | 'semantic';
+  sort_by?: JobsSortBy;
   source_site?: string;
   country?: string;
   skill_ids?: string;
@@ -679,6 +681,21 @@ const jobsRoute = createRoute({
       retrievalMode === 'semantic'
     ) {
       search.retrieval_mode = retrievalMode;
+    }
+    const sortBy = readStringParam(raw.sort_by)?.toLowerCase();
+    if (
+      sortBy === 'relevance' ||
+      sortBy === 'posted_date_desc' ||
+      sortBy === 'posted_date_asc' ||
+      sortBy === 'salary_desc' ||
+      sortBy === 'salary_asc' ||
+      sortBy === 'created_at_desc' ||
+      sortBy === 'experience_asc' ||
+      sortBy === 'experience_desc'
+    ) {
+      search.sort_by = sortBy;
+    } else if ('sort_by' in raw) {
+      search.sort_by = undefined;
     }
     const currency = readStringParam(raw.currency);
     if (currency) search.currency = currency;

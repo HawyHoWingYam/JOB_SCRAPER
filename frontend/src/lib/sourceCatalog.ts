@@ -1123,10 +1123,40 @@ export function mergeCapabilitiesIntoSourceCatalog(
   return buildCatalogObject(mergedEntries, groups, true);
 }
 
-export const SOURCE_CATALOG_QUERY_KEY = [
-  'capabilities',
-  'source-catalog',
-] as const;
+export const CAPABILITIES_QUERY_KEY = ['capabilities'] as const;
+export const CAPABILITIES_STALE_TIME_MS = 60_000;
+export const SOURCE_CATALOG_QUERY_KEY = CAPABILITIES_QUERY_KEY;
+
+export type RuntimeCapabilitiesPayload = CapabilitiesSourceCatalogResponse &
+  Record<string, unknown>;
+
+export async function fetchRuntimeCapabilities(
+  signal?: AbortSignal,
+): Promise<RuntimeCapabilitiesPayload> {
+  const payload = await apiFetchJson(apiPath('/capabilities'), { signal });
+  return (
+    payload && typeof payload === 'object' ? payload : {}
+  ) as RuntimeCapabilitiesPayload;
+}
+
+export function useRuntimeCapabilitiesQuery<
+  TSelected = RuntimeCapabilitiesPayload,
+>(options?: {
+  select?: (data: RuntimeCapabilitiesPayload) => TSelected;
+}) {
+  return useQuery<RuntimeCapabilitiesPayload, unknown, TSelected>({
+    queryKey: CAPABILITIES_QUERY_KEY,
+    queryFn: ({ signal }) => fetchRuntimeCapabilities(signal),
+    staleTime: CAPABILITIES_STALE_TIME_MS,
+    retry: false,
+    select: options?.select,
+  });
+}
+
+const selectSourceCatalog = (
+  payload: RuntimeCapabilitiesPayload,
+): SourceCatalog =>
+  mergeCapabilitiesIntoSourceCatalog(payload, FALLBACK_SOURCE_CATALOG);
 
 export interface UseSourceCatalogResult extends SourceCatalog {
   isLoading: boolean;
@@ -1135,28 +1165,12 @@ export interface UseSourceCatalogResult extends SourceCatalog {
 }
 
 /**
- * Queries GET /api/capabilities and dynamically merges backend sources & source_groups
- * over FALLBACK_SOURCE_CATALOG so initial render is synchronous with zero flash.
+ * Queries GET /api/capabilities via the shared capabilities cache and dynamically
+ * merges backend sources & source_groups over FALLBACK_SOURCE_CATALOG so initial
+ * render is synchronous with zero flash.
  */
 export function useSourceCatalog(): UseSourceCatalogResult {
-  const query = useQuery<SourceCatalog>({
-    queryKey: SOURCE_CATALOG_QUERY_KEY,
-    staleTime: 60_000,
-    retry: false,
-    queryFn: async ({ signal }) => {
-      try {
-        const payload = (await apiFetchJson(apiPath('/capabilities'), {
-          signal,
-        })) as CapabilitiesSourceCatalogResponse | null;
-        return mergeCapabilitiesIntoSourceCatalog(
-          payload,
-          FALLBACK_SOURCE_CATALOG,
-        );
-      } catch {
-        return FALLBACK_SOURCE_CATALOG;
-      }
-    },
-  });
+  const query = useRuntimeCapabilitiesQuery({ select: selectSourceCatalog });
 
   const catalog = query.data ?? FALLBACK_SOURCE_CATALOG;
   return {
