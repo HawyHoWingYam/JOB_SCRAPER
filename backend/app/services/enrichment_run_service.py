@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Dict, Iterable, List, Optional, TypedDict
 
-from sqlalchemy import and_, case, func, inspect as sa_inspect, or_, text, true
+from sqlalchemy import String, and_, case, cast, func, inspect as sa_inspect, or_, text, true
 from sqlalchemy.orm import Session, aliased, defer
 
 from app.job_intelligence.enrichment_evidence import (
@@ -207,9 +207,12 @@ class EnrichmentRunService:
             and_(
                 func.lower(Job.source_site).not_in(non_source_origins),
                 JobSourceAttributeProjection.job_id.is_not(None),
-                or_(
-                    JobRelatedJobsSnapshot.source_evidence_hash.is_(None),
-                    JobRelatedJobsSnapshot.source_evidence_hash != source_hash_expr,
+                case(
+                    (Job.ai_enriched_at.is_(None), True),
+                    (JobRelatedJobsSnapshot.source_evidence_hash.is_(None), True),
+                    else_=(
+                        JobRelatedJobsSnapshot.source_evidence_hash != source_hash_expr
+                    ),
                 ),
             ),
             and_(
@@ -450,48 +453,78 @@ class EnrichmentRunService:
         candidates = self._query_pending_candidates(
             Job.id, func.lower(Job.source_site).label("source_site")
         ).subquery()
-        rows = (
+        rep_rows = (
             self.db.query(
                 candidates.c.source_site,
-                JobSourceClassificationPath.id,
-                JobSourceClassificationPathNode.source_position,
-                JobSourceClassificationPathNode.source_classification_id,
-                JobSourceClassificationPathNode.label,
+                func.min(cast(JobSourceClassificationPath.id, String)),
             )
             .select_from(candidates)
             .outerjoin(
                 JobSourceClassificationPath,
                 JobSourceClassificationPath.job_id == candidates.c.id,
             )
-            .outerjoin(
-                JobSourceClassificationPathNode,
-                JobSourceClassificationPathNode.path_id
-                == JobSourceClassificationPath.id,
+            .group_by(
+                candidates.c.source_site,
+                JobSourceClassificationPath.path_fingerprint,
             )
-            .order_by(
-                candidates.c.source_site.asc(),
-                JobSourceClassificationPath.id.asc(),
-                JobSourceClassificationPathNode.source_position.asc(),
-            )
+            .order_by(candidates.c.source_site.asc())
             .all()
         )
         # Origin belongs to the pending Job, independently of optional paths.
         # A missing path/node yields a source-only option, including Manual Entry.
         paths: dict[tuple[str, str | None], dict[str, object]] = {}
-        for source_site, path_id, source_position, classification_id, label in rows:
-            path = paths.setdefault(
-                (source_site, str(path_id) if path_id is not None else None),
+        rep_path_ids: list[uuid.UUID] = []
+        for source_site, raw_path_id in rep_rows:
+            if raw_path_id is None:
+                paths.setdefault(
+                    (source_site, None),
+                    {"source_site": source_site, "nodes": []},
+                )
+                continue
+            path_uuid = (
+                raw_path_id
+                if isinstance(raw_path_id, uuid.UUID)
+                else uuid.UUID(str(raw_path_id))
+            )
+            rep_path_ids.append(path_uuid)
+            paths.setdefault(
+                (source_site, str(path_uuid)),
                 {"source_site": source_site, "nodes": []},
             )
-            if source_position is None:
-                continue
-            path["nodes"].append(
-                {
-                    "source_position": int(source_position),
-                    "source_classification_id": classification_id,
-                    "label": label,
-                }
+
+        if rep_path_ids:
+            node_rows = (
+                self.db.query(
+                    func.lower(JobSourceClassificationPathNode.source_site),
+                    JobSourceClassificationPathNode.path_id,
+                    JobSourceClassificationPathNode.source_position,
+                    JobSourceClassificationPathNode.source_classification_id,
+                    JobSourceClassificationPathNode.label,
+                )
+                .filter(JobSourceClassificationPathNode.path_id.in_(rep_path_ids))
+                .order_by(
+                    JobSourceClassificationPathNode.path_id.asc(),
+                    JobSourceClassificationPathNode.source_position.asc(),
+                )
+                .all()
             )
+            for (
+                source_site,
+                path_id,
+                source_position,
+                classification_id,
+                label,
+            ) in node_rows:
+                path = paths.get((source_site, str(path_id)))
+                if path is None:
+                    continue
+                path["nodes"].append(
+                    {
+                        "source_position": int(source_position),
+                        "source_classification_id": classification_id,
+                        "label": label,
+                    }
+                )
         return list(paths.values())
 
     def _job_queue_counts_query(self):

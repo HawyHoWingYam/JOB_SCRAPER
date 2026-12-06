@@ -372,3 +372,56 @@ def test_offertoday_requires_one_root_and_uses_operator_cap_above_generic_ceilin
             AuthoredCrawlScopeV1(source_site="offertoday", mode="all")
         ).selected_classifications
     ) == 2
+
+
+def test_offertoday_detail_selected_scope_expands_active_children(scope_db):
+    _seed_offertoday(scope_db)
+    root = scope_db.query(SourceClassification).filter_by(
+        classification_id="offertoday:118000"
+    ).one()
+    scope_db.add(
+        SourceClassification(
+            source_site="offertoday",
+            classification_id="offertoday:118002",
+            native_id="118002",
+            label="Inactive Subcategory",
+            parent_id=root.id,
+            depth=1,
+            is_top_level=False,
+            is_active=False,
+            query_metadata={"queryable": True, "supports_exact": True},
+        )
+    )
+    scope_db.commit()
+
+    service = CrawlScopeService(
+        scope_db,
+        adapters={"offertoday": OfferTodayAdapter()},
+    )
+    resolved = service.resolve_for_run(
+        AuthoredCrawlScopeV1(
+            source_site="offertoday",
+            mode="selected",
+            classification_ids=("offertoday:118000",),
+        )
+    )
+
+    assert resolved.authored_scope.classification_ids == ("offertoday:118000",)
+    assert [
+        item.classification_id for item in resolved.selected_classifications
+    ] == ["offertoday:118000", "offertoday:118001"]
+    assert resolved.selected_classifications[1].native_path == (
+        "Information Technology",
+        "Developers",
+    )
+    assert [target.classification_id for target in resolved.query_targets] == [
+        "offertoday:118000",
+        "offertoday:118001",
+    ]
+
+    all_resolved = service.resolve_for_run(
+        AuthoredCrawlScopeV1(source_site="offertoday", mode="all")
+    )
+    assert [
+        item.classification_id for item in all_resolved.selected_classifications
+    ] == ["offertoday:118000", "offertoday:119000"]

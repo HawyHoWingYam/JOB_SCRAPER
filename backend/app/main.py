@@ -25,6 +25,7 @@ from app.database import SessionLocal
 from app.logging_config import configure_logging, redact_url
 from app.request_monitoring import CORS_EXPOSED_HEADERS, install_request_monitoring
 from app.server_runtime import run_api_app
+from app.services.crawl_job_dispatch_service import CrawlJobDispatchService
 from app.services.source_classification_registry import (
     build_source_classification_adapters,
     synchronize_source_classification_adapters,
@@ -98,6 +99,14 @@ def synchronize_skill_taxonomy_on_startup() -> dict[str, int | bool]:
         startup_db.close()
 
 
+def reconcile_orphaned_crawl_jobs_on_startup() -> int:
+    startup_db = SessionLocal()
+    try:
+        return CrawlJobDispatchService().reconcile_orphaned_active_jobs(startup_db)
+    finally:
+        startup_db.close()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Run application startup and shutdown lifecycle."""
@@ -120,6 +129,14 @@ async def lifespan(app: FastAPI):
         logger.info("Skill taxonomy startup summary: %s", skill_taxonomy_summary)
     except Exception:
         logger.exception("Skill taxonomy startup sync failed")
+
+    try:
+        reconciled_count = await asyncio.to_thread(
+            reconcile_orphaned_crawl_jobs_on_startup
+        )
+        logger.info("Orphaned crawl job startup reconciliation: %s settled", reconciled_count)
+    except Exception:
+        logger.exception("Orphaned crawl job startup reconciliation failed")
 
     try:
         yield

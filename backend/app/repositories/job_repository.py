@@ -64,22 +64,37 @@ class JobRepository:
         try:
             # Locked reads need owned failure cleanup too. Reload before comparing:
             # another writer may have committed while this Session retained old facts.
-            existing = (
-                db.query(Job)
-                .filter(
-                    Job.source_site == source_site,
-                    Job.source_job_id == source_job_id,
-                    Job.is_deleted.is_(False),
-                )
-                .populate_existing()
-                .with_for_update(of=Job)
-                .first()
+            existing = self._get_job_by_source_key_for_update(
+                db,
+                source_site=source_site,
+                source_job_id=source_job_id,
             )
             if existing is None:
-                return (
-                    self._create_source_job(db, normalized_data, auto_commit=auto_commit),
-                    "created",
-                )
+                try:
+                    if not auto_commit:
+                        with db.begin_nested():
+                            return (
+                                self._create_source_job(
+                                    db, normalized_data, auto_commit=False
+                                ),
+                                "created",
+                            )
+                    created = self._create_source_job(
+                        db, normalized_data, auto_commit=False
+                    )
+                    db.commit()
+                    db.refresh(created)
+                    return created, "created"
+                except IntegrityError:
+                    if auto_commit and db.in_transaction():
+                        db.rollback()
+                    existing = self._get_job_by_source_key_for_update(
+                        db,
+                        source_site=source_site,
+                        source_job_id=source_job_id,
+                    )
+                    if existing is None:
+                        raise
 
             changed = False
             if not skip_existing:
@@ -159,6 +174,25 @@ class JobRepository:
         except Exception as e:
             logger.error(f"Error querying job by job_id {job_id}: {e}")
             return None
+
+    def _get_job_by_source_key_for_update(
+        self,
+        db: Session,
+        *,
+        source_site: str,
+        source_job_id: str,
+    ) -> Optional[Job]:
+        return (
+            db.query(Job)
+            .filter(
+                Job.source_site == source_site,
+                Job.source_job_id == source_job_id,
+                Job.is_deleted.is_(False),
+            )
+            .populate_existing()
+            .with_for_update(of=Job)
+            .first()
+        )
 
     def get_job_by_source_key(
         self,

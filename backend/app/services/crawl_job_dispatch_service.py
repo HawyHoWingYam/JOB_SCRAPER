@@ -1,13 +1,18 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any, Callable, Literal, cast
 
+import httpx
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.crawl_cancellation import (
+    ACTIVE_EXECUTION_STATUSES,
     ACTIVE_MANUAL_DETAIL_STATUSES,
     can_request_cancellation,
 )
@@ -56,6 +61,7 @@ from app.crawl_control.errors import (
     ScopeRuleInvalidError,
 )
 from app.models.crawl_job import CrawlJob
+from app.models.crawl_job_execution import CrawlJobExecution
 from app.models.schedule import ScrapeSchedule, ScheduleExecution
 from app.repositories.crawl_job_listing_repository import CrawlJobListingRepository
 from app.repositories.crawl_job_repository import CrawlJobRepository
@@ -151,6 +157,8 @@ class CrawlJobDispatchService:
         self._dispatch_plan_service_factory = (
             dispatch_plan_service_factory or DispatchPlanService
         )
+        self._orphan_reconcile_lock = threading.Lock()
+        self._last_orphan_reconcile_at: float | None = None
 
     def dispatch_manual_crawl_job(
         self,
@@ -165,6 +173,7 @@ class CrawlJobDispatchService:
         detail_limit: int = 100,
         requested_by: str | None = None,
     ) -> CrawlJobDispatchResult:
+        self.reconcile_orphaned_active_jobs(db)
         plan_request = self._build_manual_plan_request(
             source_site=source_site,
             crawl_phase=crawl_phase,
@@ -279,6 +288,7 @@ class CrawlJobDispatchService:
         requested_by: str = "scheduler-worker",
         trigger_type: str = "schedule",
     ) -> CrawlJobDispatchResult:
+        self.reconcile_orphaned_active_jobs(db)
         if schedule.scope_contract is None or trigger_type != "schedule":
             raise DispatchPlanReviewRequiredError(
                 automation_id=schedule.id,
@@ -318,6 +328,8 @@ class CrawlJobDispatchService:
     ) -> CrawlJobDispatchResult:
         """Consume a reviewed plan and create every durable run artifact once."""
 
+        if not db.new and not db.dirty and not db.deleted:
+            self.reconcile_orphaned_active_jobs(db)
         plan_service = self._dispatch_plan_service_factory(db)
         try:
             plan, prepared_snapshot = plan_service.lock_prepared_for_dispatch(
@@ -606,8 +618,284 @@ class CrawlJobDispatchService:
             )
         return crawl_job
 
+    @staticmethod
+    def _normalize_utc(value: datetime | None) -> datetime | None:
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)
+
+    def _is_recently_updated(
+        self,
+        crawl_job: CrawlJob,
+        *,
+        now: datetime,
+        grace_seconds: float = 30.0,
+    ) -> bool:
+        reference = (
+            self._normalize_utc(getattr(crawl_job, "updated_at", None))
+            or self._normalize_utc(getattr(crawl_job, "created_at", None))
+            or self._normalize_utc(getattr(crawl_job, "queued_at", None))
+        )
+        if reference is None:
+            return False
+        normalized_now = self._normalize_utc(now)
+        assert normalized_now is not None
+        return (normalized_now - reference).total_seconds() < grace_seconds
+
+    def _inspect_orphaned_prefect_flow_run(
+        self,
+        flow_run_id: str,
+    ) -> tuple[bool, bool, str | None]:
+        terminal_prefect_states = frozenset(
+            {"CRASHED", "CANCELLED", "FAILED", "COMPLETED", "NOT_FOUND"}
+        )
+        if not getattr(self.prefect_orchestrator, "enabled", True):
+            return False, False, None
+
+        api_url = str(getattr(self.prefect_orchestrator, "api_url", "") or "").rstrip("/")
+        if api_url and hasattr(self.prefect_orchestrator, "_client"):
+            client = self.prefect_orchestrator._client()
+            try:
+                run_resp = client.get(f"{api_url}/flow_runs/{flow_run_id}")
+                if run_resp.status_code == 404:
+                    return True, False, "Prefect flow run not found (NOT_FOUND)."
+                run_resp.raise_for_status()
+                flow_run = run_resp.json() if run_resp.content else {}
+                if not isinstance(flow_run, dict):
+                    return False, False, None
+
+                state_type = str(flow_run.get("state_type") or "").strip().upper()
+                if not state_type and isinstance(flow_run.get("state"), dict):
+                    state_type = str(
+                        flow_run["state"].get("type") or ""
+                    ).strip().upper()
+                if state_type in terminal_prefect_states:
+                    return (
+                        True,
+                        False,
+                        f"Prefect flow run already terminated ({state_type}).",
+                    )
+                if state_type not in {"RUNNING", "PENDING"}:
+                    return False, False, None
+
+                work_pool_name = str(flow_run.get("work_pool_name") or "").strip()
+                start_time = PrefectOrchestrator._parse_prefect_timestamp(
+                    flow_run.get("start_time")
+                )
+                if not work_pool_name or start_time is None:
+                    return False, False, None
+
+                workers_resp = client.post(
+                    f"{api_url}/work_pools/{work_pool_name}/workers/filter",
+                    json={},
+                )
+                if workers_resp.status_code != 200 or not workers_resp.content:
+                    return False, False, None
+                workers = workers_resp.json()
+                if not isinstance(workers, list):
+                    return False, False, None
+
+                skew_grace = timedelta(seconds=60)
+                has_surviving_worker = False
+                for worker in workers:
+                    if not isinstance(worker, dict):
+                        continue
+                    if str(worker.get("status") or "").strip().upper() != "ONLINE":
+                        continue
+                    created_at = PrefectOrchestrator._parse_prefect_timestamp(
+                        worker.get("created")
+                    )
+                    if created_at is None or created_at <= start_time + skew_grace:
+                        has_surviving_worker = True
+                        break
+
+                if has_surviving_worker:
+                    return False, False, None
+
+                marked_crashed = False
+                try:
+                    crash_resp = client.post(
+                        f"{api_url}/flow_runs/{flow_run_id}/set_state",
+                        json={
+                            "state": {
+                                "type": "CRASHED",
+                                "name": "Crashed",
+                                "message": "Orphaned active flow run after worker restart",
+                            },
+                            "force": True,
+                        },
+                    )
+                    marked_crashed = crash_resp.status_code in {200, 201}
+                except (httpx.HTTPError, ValueError, RuntimeError, OSError):
+                    marked_crashed = False
+                return (
+                    True,
+                    marked_crashed,
+                    f"Prefect {state_type} flow run orphaned after worker restart (pool={work_pool_name}).",
+                )
+            except (httpx.HTTPError, ValueError, RuntimeError, OSError):
+                return False, False, None
+            finally:
+                if hasattr(self.prefect_orchestrator, "_close_if_owned"):
+                    self.prefect_orchestrator._close_if_owned(client)
+                else:
+                    client.close()
+
+        if hasattr(self.prefect_orchestrator, "get_flow_run_state_type"):
+            state_type = self.prefect_orchestrator.get_flow_run_state_type(flow_run_id)
+            if state_type in terminal_prefect_states:
+                return (
+                    True,
+                    False,
+                    f"Prefect flow run already terminated ({state_type}).",
+                )
+        return False, False, None
+
+    def reconcile_orphaned_active_jobs_throttled(
+        self,
+        db: Session,
+        *,
+        min_interval_seconds: float = 15.0,
+    ) -> int:
+        now_mono = time.monotonic()
+        with self._orphan_reconcile_lock:
+            if (
+                self._last_orphan_reconcile_at is not None
+                and (now_mono - self._last_orphan_reconcile_at) < min_interval_seconds
+            ):
+                return 0
+            self._last_orphan_reconcile_at = now_mono
+        return self.reconcile_orphaned_active_jobs(db)
+
+    def reconcile_orphaned_active_jobs(self, db: Session) -> int:
+        """Settle active CrawlJobs whose Prefect run is terminal or orphaned."""
+        if not getattr(self.prefect_orchestrator, "enabled", False):
+            return 0
+        orphan_statuses = ("dispatching", "queued", "running")
+        try:
+            with db.begin_nested():
+                candidates = (
+                    db.query(CrawlJob)
+                    .filter(CrawlJob.status.in_(orphan_statuses))
+                    .all()
+                )
+        except Exception:  # noqa: BLE001
+            return 0
+        if not candidates:
+            return 0
+
+        now = utc_now()
+        candidate_ids = [
+            row.id
+            for row in candidates
+            if not self._is_recently_updated(row, now=now)
+        ]
+        if not candidate_ids:
+            return 0
+
+        settled = 0
+        for job_id in candidate_ids:
+            try:
+                crawl_job = self.crawl_job_repository.get_crawl_job_by_id_for_update(
+                    db, job_id
+                )
+                if crawl_job is None or crawl_job.status not in orphan_statuses:
+                    continue
+                if self._is_recently_updated(crawl_job, now=utc_now()):
+                    continue
+
+                flow_run_id = getattr(crawl_job, "prefect_flow_run_id", None)
+                if not flow_run_id:
+                    continue
+                is_orphaned, marked_crashed, reason = (
+                    self._inspect_orphaned_prefect_flow_run(str(flow_run_id))
+                )
+                if not is_orphaned:
+                    continue
+
+                timestamp = utc_now()
+                recovered_records = self.cancellation_service.release_running_detail_rows(
+                    db,
+                    crawl_job_id=crawl_job.id,
+                    dispatch_plan_id=getattr(crawl_job, "dispatch_plan_id", None),
+                    timestamp=timestamp,
+                    outcome="orphaned_retryable",
+                )
+                active_executions = (
+                    db.query(CrawlJobExecution)
+                    .filter(
+                        CrawlJobExecution.crawl_job_id == crawl_job.id,
+                        CrawlJobExecution.status.in_(list(ACTIVE_EXECUTION_STATUSES)),
+                    )
+                    .with_for_update()
+                    .all()
+                )
+                for execution in active_executions:
+                    self.execution_repository.mark_exit(
+                        execution,
+                        status="stale",
+                        exit_code=None,
+                    )
+
+                crawl_phase = resolve_crawl_phase(
+                    (crawl_job.request_payload or {}).get("crawl_phase")
+                )
+                effective_reason = reason or "Orphaned active crawl run reconciled as failed."
+                crawl_job.status = "failed"
+                crawl_job.completed_at = timestamp
+                crawl_job.error_message = effective_reason
+                self.crawl_job_repository.append_event(
+                    db,
+                    crawl_job_id=crawl_job.id,
+                    event_type="crawl.failed",
+                    payload={
+                        "crawl_job_id": str(crawl_job.id),
+                        "source_site": crawl_job.source_site,
+                        "crawl_phase": crawl_phase,
+                        "status": "failed",
+                        "reason": effective_reason,
+                        "orphaned_reconciled": True,
+                        "prefect_marked_crashed": marked_crashed,
+                        "released_detail_rows": len(recovered_records),
+                    },
+                    emitted_by="prefect-control-plane",
+                    auto_commit=False,
+                )
+                self.crawl_job_repository._sync_linked_schedule_execution(
+                    db,
+                    crawl_job=crawl_job,
+                    event_type="crawl.failed",
+                    payload={"status": "failed", "reason": effective_reason},
+                )
+                db.commit()
+                db.refresh(crawl_job)
+                try:
+                    from app.scraper.browser_worker_budget import (
+                        get_browser_worker_budget_coordinator,
+                    )
+
+                    get_browser_worker_budget_coordinator().release_all_for_crawl_job_sync(
+                        str(crawl_job.id)
+                    )
+                except Exception:  # noqa: BLE001
+                    logger.debug(
+                        "Best-effort browser budget cleanup skipped on orphan reconcile crawl_job_id=%s",
+                        crawl_job.id,
+                    )
+                settled += 1
+            except Exception:  # noqa: BLE001
+                db.rollback()
+                logger.debug(
+                    "Best-effort orphan reconciliation skipped crawl_job_id=%s",
+                    job_id,
+                )
+        return settled
+
     def reconcile_terminal_cancelling_jobs(self, db: Session) -> int:
         """Settle orphaned 'cancelling' runs whose Prefect flow run already terminated."""
+        self.reconcile_orphaned_active_jobs_throttled(db)
         terminal_prefect_states = frozenset(
             {"CANCELLED", "CRASHED", "FAILED", "COMPLETED", "NOT_FOUND"}
         )
@@ -672,9 +960,23 @@ class CrawlJobDispatchService:
         requested_by: str | None = None,
         strategy: ResumeStrategy | None = None,
     ) -> CrawlJob:
-        crawl_job = self.crawl_job_repository.get_crawl_job_by_id(db, crawl_job_id)
+        crawl_job = self.crawl_job_repository.get_crawl_job_by_id_for_update(
+            db, crawl_job_id
+        )
         if crawl_job is None:
             raise ValueError(f"Crawl job not found: {crawl_job_id}")
+        if crawl_job.status in {"dispatching", "queued", "running"}:
+            resume_context = getattr(crawl_job, "resume_context", None)
+            if isinstance(resume_context, dict) and resume_context:
+                latest_event = self.crawl_job_repository.get_latest_manual_action_event(
+                    db, crawl_job_id
+                )
+                if (
+                    latest_event is None
+                    or resume_context.get("manual_action_event_sequence")
+                    == latest_event.sequence_no
+                ):
+                    return crawl_job
         execution_authority = DispatchPlanService(db).load_execution_authority(
             crawl_job.id
         )
@@ -1342,6 +1644,7 @@ class CrawlJobDispatchService:
     ) -> MultiSourceLaunchDispatchResponseV1:
         """Independently dispatch each confirmed single-Source Dispatch Plan."""
 
+        self.reconcile_orphaned_active_jobs(db)
         results: list[MultiSourceLaunchDispatchResultRowV1] = []
 
         for item in request.items:

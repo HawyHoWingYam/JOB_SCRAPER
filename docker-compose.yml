@@ -57,6 +57,7 @@ services:
   postgres-db:
     image: pgvector/pgvector:pg15
     container_name: postgres-db
+    restart: unless-stopped
     environment:
       POSTGRES_DB: jobsdb
       POSTGRES_USER: admin
@@ -77,6 +78,7 @@ services:
   meilisearch:
     image: getmeili/meilisearch:v1.13
     container_name: meilisearch
+    restart: unless-stopped
     environment:
       MEILI_MASTER_KEY: ${MEILISEARCH_MASTER_KEY:-dev_meili_master_key_change_me}
       MEILI_ENV: development
@@ -113,6 +115,7 @@ services:
   prefect-server:
     image: prefecthq/prefect:3-latest
     container_name: prefect-server
+    restart: unless-stopped
     command: prefect server start --host 0.0.0.0 --port 4200
     ports:
       - "127.0.0.1:4200:4200"
@@ -156,6 +159,7 @@ services:
       context: ./backend
       dockerfile: Dockerfile.dev
     container_name: backend-api
+    restart: unless-stopped
     command: python -m app.main
     ports:
       - "127.0.0.1:8000:8000"
@@ -199,12 +203,15 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile.worker
-    command: ["sh", "-c", "prefect work-pool create default --type process || true && exec prefect worker start --pool default"]
+    restart: unless-stopped
+    command: ["sh", "-c", "prefect work-pool create default --type process || true && exec prefect worker start --pool default --limit ${PREFECT_DEFAULT_CONCURRENCY_LIMIT:-4}"]
     volumes:
       - ./backend:/app
     environment:
       <<: *shared-runtime-env
       WORKER_NAME: prefect-worker-default
+      DB_POOL_SIZE: "2"
+      DB_MAX_OVERFLOW: "4"
     depends_on:
       postgres-db:
         condition: service_healthy
@@ -225,8 +232,9 @@ services:
     build:
       context: ./backend
       dockerfile: Dockerfile.crawler
+    restart: unless-stopped
     shm_size: "2gb"
-    command: ["sh", "-c", "prefect work-pool create crawler --type process || true && exec prefect worker start --pool crawler"]
+    command: ["sh", "-c", "prefect work-pool create crawler --type process || true && exec prefect worker start --pool crawler --limit ${PREFECT_CRAWLER_CONCURRENCY_LIMIT:-8}"]
     volumes:
       - ./backend:/app
     extra_hosts:
@@ -238,6 +246,8 @@ services:
       OFFERTODAY_HEADED_BROWSER_CHANNEL: ${OFFERTODAY_HEADED_BROWSER_CHANNEL:-chromium}
       MANUAL_ACTION_CDP_HOST: ${MANUAL_ACTION_CDP_HOST:-host.docker.internal}
       WORKER_NAME: prefect-worker-crawler
+      DB_POOL_SIZE: "2"
+      DB_MAX_OVERFLOW: "4"
     depends_on:
       postgres-db:
         condition: service_healthy
@@ -257,6 +267,7 @@ services:
       context: ./frontend
       dockerfile: Dockerfile.dev
     container_name: frontend-ui
+    restart: unless-stopped
     ports:
       - "127.0.0.1:3000:5173"
     volumes:

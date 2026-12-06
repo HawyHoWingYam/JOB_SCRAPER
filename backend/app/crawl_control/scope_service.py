@@ -235,15 +235,51 @@ class CrawlScopeService:
             row.classification_id: row
             for row in self.registry.list_top_level(authored_scope.source_site)
         }
-        selected = tuple(
-            SelectedClassificationSnapshotV1.from_registry_row(
-                roots[classification_id]
-            )
+        selected_rows: list[tuple[SourceClassification, tuple[str, ...]]] = [
+            (roots[classification_id], (roots[classification_id].label,))
             for classification_id in ordinary.classification_ids
+        ]
+        compiled_targets = list(ordinary.query_targets)
+        if (
+            authored_scope.source_site == "offertoday"
+            and listing_settings is None
+            and authored_scope.mode == "selected"
+        ):
+            adapter = self.adapters.get("offertoday")
+            seen_ids = {row.classification_id for row, _ in selected_rows}
+            for classification_id in ordinary.classification_ids:
+                root = roots[classification_id]
+                children = self.db.scalars(
+                    select(SourceClassification)
+                    .where(
+                        SourceClassification.source_site == "offertoday",
+                        SourceClassification.parent_id == root.id,
+                        SourceClassification.is_active.is_(True),
+                        SourceClassification.is_top_level.is_(False),
+                    )
+                    .order_by(SourceClassification.classification_id)
+                )
+                for child in children:
+                    if child.classification_id in seen_ids:
+                        continue
+                    seen_ids.add(child.classification_id)
+                    selected_rows.append((child, (root.label, child.label)))
+                    if adapter is not None:
+                        compiled_targets.extend(
+                            adapter.compile(source_classification_node(child))
+                        )
+
+        selected = tuple(
+            SelectedClassificationSnapshotV1.from_registry_row(row).model_copy(
+                update={"native_path": native_path}
+            )
+            if len(native_path) > 1
+            else SelectedClassificationSnapshotV1.from_registry_row(row)
+            for row, native_path in selected_rows
         )
         query_targets = tuple(
             QueryTargetSnapshotV1.from_source_target(target)
-            for target in ordinary.query_targets
+            for target in compiled_targets
         )
         canonical_scope = (
             authored_scope
