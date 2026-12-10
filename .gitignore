@@ -117,3 +117,10 @@ backend/.manual-action-venv*/
 # Temporary report outputs (keep docs/adr/ and docs/runbooks/ tracked)
 docs/reports/*.tmp
 .backups/
+
+# NAS deployment secrets and database dumps (never commit)
+deploy/nas/auth.caddy
+deploy/nas/.env.nas
+.env.nas
+*.dump
+*.sql.gz

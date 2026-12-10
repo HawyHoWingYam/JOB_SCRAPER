@@ -1,0 +1,5 @@
+# Copy to deploy/nas/auth.caddy on the NAS (chmod 600; gitignored) and generate a bcrypt hash:
+#   docker run --rm caddy:2-alpine caddy hash-password --plaintext 'YOUR_STRONG_PASSWORD'
+basic_auth {
+	family $2a$14$REPLACE_WITH_BCRYPT_HASH_FROM_CADDY_HASH_PASSWORD
+}
