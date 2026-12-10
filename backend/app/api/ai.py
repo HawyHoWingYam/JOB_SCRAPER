@@ -37,7 +37,7 @@ from app.services.ai_exclusion_summary import ExcludedDetail, derive_excluded_su
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/ai", tags=["ai"])
 ACTIVE_AI_RUN_STATUSES = {"pending", "running", "stopping"}
-MAX_PENDING_RUN_LIMIT = 5000
+MAX_PENDING_RUN_LIMIT = 10000
 BATCH_CAPABLE_LLM_PROVIDERS = frozenset({"gemini", "anthropic", "claude", "mock"})
 
 

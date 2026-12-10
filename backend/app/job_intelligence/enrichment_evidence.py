@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Iterable, Literal
+from uuid import UUID
 
 from sqlalchemy import Text, cast, func, literal
 from sqlalchemy.orm import Session
@@ -17,6 +18,7 @@ from app.job_intelligence.source_attributes import (
 from app.models.job import Job
 from app.models.manual_job import ManualJobEvidence
 from app.models.social_hiring import SocialPostJobEvidence
+from app.models.source_job_attributes import JobSourceAttributeProjection
 
 
 MANUAL_ORIGIN = "manual"
@@ -102,6 +104,72 @@ class JobEnrichmentEvidence:
         if origin == SOCIAL_POST_ORIGIN:
             return self._inspect_social_post(job)
         return self._inspect_source(job)
+
+    def _existing_evidence_ids(
+        self, model: type, job_ids: list[UUID], *, chunk_size: int = 500
+    ) -> set[UUID]:
+        if not job_ids:
+            return set()
+        found: set[UUID] = set()
+        for start in range(0, len(job_ids), chunk_size):
+            chunk = job_ids[start : start + chunk_size]
+            rows = (
+                self.db.query(model.job_id)
+                .filter(model.job_id.in_(chunk))
+                .all()
+            )
+            found.update(row[0] for row in rows)
+        return found
+
+    def inspect_support_batch(
+        self, jobs: Iterable[Job]
+    ) -> dict[UUID, tuple[bool, str | None]]:
+        """Batch-check enrichment eligibility without N+1 attribute hydration queries."""
+        job_list = list(jobs)
+        if not job_list:
+            return {}
+
+        manual_ids: list[UUID] = []
+        social_ids: list[UUID] = []
+        source_ids: list[UUID] = []
+        for job in job_list:
+            origin = str(job.source_site or "").strip().lower()
+            if origin == MANUAL_ORIGIN:
+                manual_ids.append(job.id)
+            elif origin == SOCIAL_POST_ORIGIN:
+                social_ids.append(job.id)
+            else:
+                source_ids.append(job.id)
+
+        manual_present = self._existing_evidence_ids(ManualJobEvidence, manual_ids)
+        social_present = self._existing_evidence_ids(SocialPostJobEvidence, social_ids)
+        source_present = self._existing_evidence_ids(
+            JobSourceAttributeProjection, source_ids
+        )
+
+        results: dict[UUID, tuple[bool, str | None]] = {}
+        for job in job_list:
+            origin = str(job.source_site or "").strip().lower()
+            if origin == MANUAL_ORIGIN:
+                if job.id not in manual_present:
+                    results[job.id] = (False, "manual_evidence_missing")
+                elif not str(job.description or "").strip():
+                    results[job.id] = (False, "needs_job_description")
+                else:
+                    results[job.id] = (True, None)
+            elif origin == SOCIAL_POST_ORIGIN:
+                if job.id not in social_present:
+                    results[job.id] = (False, "social_post_evidence_missing")
+                elif not str(job.description or "").strip():
+                    results[job.id] = (False, "needs_job_description")
+                else:
+                    results[job.id] = (True, None)
+            else:
+                if job.id not in source_present:
+                    results[job.id] = (False, "source_attributes_missing")
+                else:
+                    results[job.id] = (True, None)
+        return results
 
     def _inspect_manual(self, job: Job) -> JobEnrichmentInspection:
         evidence = self.db.get(ManualJobEvidence, job.id, populate_existing=True)

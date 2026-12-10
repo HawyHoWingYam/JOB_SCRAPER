@@ -1,5 +1,6 @@
-import uuid
 import asyncio
+import logging
+import uuid
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -47,6 +48,11 @@ TERMINAL_RUN_STATUSES = (
 )
 RESERVED_RUN_STATUSES = ("waiting", *ACTIVE_RUN_STATUSES)
 ACTIVE_SLOT_LOCK_KEY = "job_scraper:enrichment_run:active_slot"
+TERMINAL_PREFECT_FLOW_STATES = frozenset(
+    {"CANCELLED", "CRASHED", "FAILED", "COMPLETED", "NOT_FOUND"}
+)
+
+logger = logging.getLogger(__name__)
 
 _TRANSIENT_RESULT_ERROR_MARKERS = (
     "429",
@@ -351,9 +357,75 @@ class EnrichmentRunService:
             .first()
         )
 
+    def _get_prefect_flow_state_type(
+        self, flow_run_id: str | None
+    ) -> Optional[str]:
+        if not flow_run_id:
+            return None
+        if not hasattr(self.prefect_orchestrator, "get_flow_run_state_type"):
+            return None
+        try:
+            state_type = self.prefect_orchestrator.get_flow_run_state_type(flow_run_id)
+        except Exception:  # noqa: BLE001
+            return None
+        normalized = str(state_type or "").strip().upper()
+        return normalized or None
+
+    def _is_prefect_flow_terminal(self, flow_run_id: str | None) -> bool:
+        state_type = self._get_prefect_flow_state_type(flow_run_id)
+        return state_type in TERMINAL_PREFECT_FLOW_STATES
+
+    def reconcile_terminal_stopping_runs(self) -> int:
+        """Settle orphaned 'stopping' runs whose Prefect flow run has already terminated."""
+        try:
+            with self.db.begin_nested():
+                stopping_rows = (
+                    self.db.query(EnrichmentRun.id, EnrichmentRun.prefect_flow_run_id)
+                    .filter(EnrichmentRun.status == "stopping")
+                    .all()
+                )
+        except Exception:  # noqa: BLE001
+            return 0
+        if not stopping_rows:
+            return 0
+
+        settled = 0
+        for run_id, flow_run_id in stopping_rows:
+            if not flow_run_id or not self._is_prefect_flow_terminal(flow_run_id):
+                continue
+            try:
+                run = (
+                    self.db.query(EnrichmentRun)
+                    .filter(EnrichmentRun.id == run_id)
+                    .with_for_update()
+                    .one_or_none()
+                )
+                if run is None or run.status != "stopping":
+                    self.db.rollback()
+                    continue
+                self._finalize_stopping_run(run, error_message="Stopped by operator")
+                self.db.commit()
+                settled += 1
+            except Exception:  # noqa: BLE001
+                self.db.rollback()
+                logger.debug(
+                    "Best-effort stopping enrichment reconciliation skipped run_id=%s",
+                    run_id,
+                )
+        return settled
+
     def _require_active_slot(self) -> None:
         self._acquire_active_slot_lock()
         active_run = self.get_active_run()
+        if (
+            active_run is not None
+            and active_run.status == "stopping"
+            and self._is_prefect_flow_terminal(
+                getattr(active_run, "prefect_flow_run_id", None)
+            )
+        ):
+            self._finalize_stopping_run(active_run, error_message="Stopped by operator")
+            active_run = self.get_active_run()
         if active_run is not None:
             raise ActiveEnrichmentRunError(active_run.id)
 
@@ -511,13 +583,15 @@ class EnrichmentRunService:
         supported: list[Job] = []
         excluded_reasons: dict[str, str] = {}
         grouped: dict[tuple[str | None, str | None, str], _ExcludedTaxonomyGroup] = {}
-        evidence = JobEnrichmentEvidence(self.db)
+        support_by_job_id = JobEnrichmentEvidence(self.db).inspect_support_batch(jobs)
         for job in jobs:
-            inspection = evidence.inspect(job)
-            if inspection.supported:
+            is_supported, failure_reason = support_by_job_id.get(
+                job.id, (False, "job_enrichment_not_supported")
+            )
+            if is_supported:
                 supported.append(job)
                 continue
-            reason = inspection.reason or "job_enrichment_not_supported"
+            reason = failure_reason or "job_enrichment_not_supported"
             job_id = str(job.id)
             excluded_reasons[job_id] = reason
             key = (
@@ -1366,21 +1440,51 @@ class EnrichmentRunService:
         )
         if run is None or run.status in TERMINAL_RUN_STATUSES:
             return run
+        flow_run_id = getattr(run, "prefect_flow_run_id", None)
         if run.status in {"waiting", "pending"}:
+            if flow_run_id:
+                self.prefect_orchestrator.cancel_flow_run(
+                    flow_run_id,
+                    message="Stopped by operator",
+                )
             return self.cancel_run(run.id, "Stopped by operator")
         if run.status == "running":
+            execution_mode = (
+                getattr(run, "execution_mode", "interactive") or "interactive"
+            )
+            provider_batch_id = getattr(run, "provider_batch_id", None)
+            if execution_mode == "batch" and provider_batch_id:
+                return self.cancel_run(run.id, "Stopped by operator")
             run.status = "stopping"
             run.stop_requested_at = utc_now()
             run.error_message = (
                 "Stop requested by operator; in-flight items are finishing"
             )
             self.db.flush()
-            flow_run_id = getattr(run, "prefect_flow_run_id", None)
-            if flow_run_id:
-                self.prefect_orchestrator.cancel_flow_run(
-                    flow_run_id,
-                    message="Stopped by operator",
+            if flow_run_id and self._is_prefect_flow_terminal(flow_run_id):
+                return self._finalize_stopping_run(
+                    run, error_message="Stopped by operator"
                 )
+            return run
+        if run.status == "stopping":
+            if not flow_run_id or self._is_prefect_flow_terminal(flow_run_id):
+                return self._finalize_stopping_run(
+                    run, error_message="Stopped by operator"
+                )
+            cancelled_sent = self.prefect_orchestrator.cancel_flow_run(
+                flow_run_id,
+                message="Force-stopped by operator",
+            )
+            if not cancelled_sent:
+                state_type = self._get_prefect_flow_state_type(flow_run_id)
+                if state_type in TERMINAL_PREFECT_FLOW_STATES or state_type is None:
+                    return self._finalize_stopping_run(
+                        run, error_message="Stopped by operator"
+                    )
+            run.error_message = (
+                "Force stop requested by operator; terminating worker"
+            )
+            self.db.flush()
         return run
 
     def _finalize_stopping_run(
@@ -1392,7 +1496,7 @@ class EnrichmentRunService:
         items = self.list_run_items(run.id)
         timestamp = utc_now()
         for item in items:
-            if item.status != "pending":
+            if item.status not in {"pending", "running"}:
                 continue
             item.status = "cancelled"
             item.error_message = error_message
@@ -1846,6 +1950,21 @@ class EnrichmentRunService:
         self.mark_run_failed(run_id, error_message)
         self.db.commit()
 
+    def _handle_cancelled_execution(self, run_id: str) -> None:
+        self.db.rollback()
+        self.db.expire_all()
+        run = (
+            self.db.query(EnrichmentRun)
+            .filter(EnrichmentRun.id == run_id)
+            .with_for_update()
+            .one_or_none()
+        )
+        if run is None or run.status != "stopping":
+            self.db.rollback()
+            return
+        self._finalize_stopping_run(run, error_message="Stopped by operator")
+        self.db.commit()
+
     async def execute_run(
         self,
         run_id: str,
@@ -1977,7 +2096,15 @@ class EnrichmentRunService:
                     group.exception()
                 raise
         except asyncio.CancelledError:
-            await db_step(self.db.rollback)
+            await db_step(self._handle_cancelled_execution, run_id)
+            if sync_buffer.pending_count > 0:
+                try:
+                    await run_sync_step(sync_buffer.flush)
+                except Exception:  # noqa: BLE001
+                    logger.debug(
+                        "Best-effort Meilisearch flush skipped on cancellation for run_id=%s",
+                        run_id,
+                    )
             raise
         except Exception as exc:
             await db_step(self._fail_execution, run_id, str(exc))
@@ -1986,7 +2113,7 @@ class EnrichmentRunService:
         try:
             finalized = await db_step(self._finalize_execution, run_id)
         except asyncio.CancelledError:
-            await db_step(self.db.rollback)
+            await db_step(self._handle_cancelled_execution, run_id)
             raise
         if sync_buffer.pending_count > 0:
             await run_sync_step(sync_buffer.flush)

@@ -656,6 +656,10 @@ async def poll_batch_enrichment_runs_flow(
     pending_company_runs: list[str] = []
     synced_job_ids: list[str] = []
     try:
+        # Reconcile any stopping interactive runs whose Prefect flow already terminated.
+        if _table_exists(db, EnrichmentRun.__tablename__):
+            EnrichmentRunService(db).reconcile_terminal_stopping_runs()
+
         # Fast existence pre-check avoids loading run rows or adapters when idle.
         has_active_job_batches = (
             hasattr(EnrichmentRun, "execution_mode")

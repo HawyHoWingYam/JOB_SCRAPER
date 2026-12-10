@@ -3479,7 +3479,7 @@
           },
           "limit": {
             "default": 100,
-            "maximum": 5000.0,
+            "maximum": 10000.0,
             "minimum": 1.0,
             "title": "Limit",
             "type": "integer"
@@ -4698,7 +4698,7 @@
           },
           "limit": {
             "default": 100,
-            "maximum": 5000.0,
+            "maximum": 10000.0,
             "minimum": 1.0,
             "title": "Limit",
             "type": "integer"
@@ -10526,7 +10526,7 @@
           },
           "limit": {
             "default": 100,
-            "maximum": 5000.0,
+            "maximum": 10000.0,
             "minimum": 1.0,
             "title": "Limit",
             "type": "integer"
