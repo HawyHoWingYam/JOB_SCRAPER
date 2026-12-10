@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from collections import Counter
+from dataclasses import dataclass
 import re
+from threading import RLock
+import time
 import unicodedata
 from typing import Mapping, Sequence
 from uuid import UUID
+import weakref
 
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.orm import Session
 
 from app.job_intelligence.current_taxonomies.contracts import (
@@ -15,6 +19,8 @@ from app.job_intelligence.current_taxonomies.contracts import (
 )
 from app.job_intelligence.current_taxonomies.store import CurrentTaxonomyStore
 from app.job_intelligence.current_taxonomies.skill_curation import (
+    get_prompt_curation_terms,
+    get_technical_hint_keywords,
     resolve_skill_curation,
 )
 from app.job_intelligence.foundation import normalized_content_hash
@@ -24,10 +30,136 @@ from app.models.current_taxonomy import (
     CurrentTaxonomyAliasRecord,
     CurrentTaxonomyNodeRecord,
 )
+from app.services.job_role_mode import (
+    ROLE_MODE_PRODUCT_BA_SUPPORT,
+    build_role_mode_guidance,
+)
 from app.utils.time import utc_now
 
 
 _DASHES = ("\u2010", "\u2011", "\u2012", "\u2013", "\u2014", "\u2212")
+_SKILL_TAXONOMY_CACHE_TTL_SECONDS = 60.0
+_SKILL_TAXONOMY_CACHE_LOCK = RLock()
+_SKILL_TAXONOMY_CACHE: weakref.WeakKeyDictionary[
+    object, "_CachedSkillTaxonomySnapshot"
+] = weakref.WeakKeyDictionary()
+_PRODUCT_BA_SUPPORT_SKILL_HINTS = frozenset(
+    {
+        "jira",
+        "confluence",
+        "excel",
+        "sql",
+        "tableau",
+        "power bi",
+        "salesforce",
+        "sap",
+        "servicenow",
+        "zendesk",
+        "figma",
+        "notion",
+        "miro",
+        "asana",
+        "trello",
+        "hubspot",
+        "dynamics",
+        "sharepoint",
+        "looker",
+        "google analytics",
+        "scrum",
+        "kanban",
+        "crm",
+        "erp",
+        "bi",
+        "product",
+        "support",
+    }
+)
+
+
+@dataclass(frozen=True)
+class _SkillNodeEntry:
+    code: str
+    parent_code: str | None
+    label: str
+    formatted: str
+    is_assignable: bool
+    sort_order: int
+
+
+@dataclass(frozen=True)
+class _CachedSkillTaxonomySnapshot:
+    categories: tuple[str, ...]
+    technologies: tuple[str, ...]
+    skill_nodes: tuple[_SkillNodeEntry, ...]
+    skill_by_code: Mapping[str, _SkillNodeEntry]
+    skills_by_parent: Mapping[str, tuple[str, ...]]
+    assignable_skill_codes: tuple[str, ...]
+    exact_skill_map: Mapping[str, str]
+    short_matchers: tuple[tuple[str, re.Pattern[str], str], ...]
+    long_matchers: tuple[tuple[str, str], ...]
+    created_monotonic: float
+
+
+def _resolve_cache_engine(db: Session) -> object | None:
+    bind = db.get_bind()
+    if bind is None:
+        return None
+    return getattr(bind, "engine", bind)
+
+
+def invalidate_skill_taxonomy_cache(bind: object | None = None) -> None:
+    """Clear cached skill taxonomy snapshots globally or for one SQLAlchemy bind."""
+    with _SKILL_TAXONOMY_CACHE_LOCK:
+        if bind is None:
+            _SKILL_TAXONOMY_CACHE.clear()
+            return
+        engine = getattr(bind, "engine", bind)
+        _SKILL_TAXONOMY_CACHE.pop(engine, None)
+
+
+_SKILL_TAXONOMY_MUTATION_MODELS = (
+    CurrentTaxonomyNodeRecord,
+    CurrentTaxonomyAliasRecord,
+)
+
+
+def _session_has_taxonomy_changes(session: Session) -> bool:
+    return any(
+        isinstance(obj, _SKILL_TAXONOMY_MUTATION_MODELS)
+        for group in (session.new, session.dirty, session.deleted)
+        for obj in group
+    )
+
+
+@event.listens_for(Session, "before_flush")
+def _mark_skill_taxonomy_dirty(session: Session, _flush_context, _instances) -> None:
+    if _session_has_taxonomy_changes(session):
+        session.info["_skill_taxonomy_dirty"] = True
+        invalidate_skill_taxonomy_cache(session.get_bind())
+
+
+@event.listens_for(Session, "after_commit")
+def _invalidate_skill_taxonomy_on_commit(session: Session) -> None:
+    if session.info.pop("_skill_taxonomy_dirty", False):
+        invalidate_skill_taxonomy_cache(session.get_bind())
+
+
+@event.listens_for(Session, "after_rollback")
+def _clear_skill_taxonomy_dirty_on_rollback(session: Session) -> None:
+    if session.info.pop("_skill_taxonomy_dirty", False):
+        invalidate_skill_taxonomy_cache(session.get_bind())
+
+
+def _normalize_job_scan_text(job_text: str) -> str:
+    text = normalize_skill_text(job_text).casefold()
+    text = re.sub(r"[^a-z0-9+#./\-\s\u4e00-\u9fff\u3400-\u4dbf]+", " ", text)
+    text = re.sub(r"\s*([+#./-])\s*", r"\1", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _compile_short_key_pattern(key: str) -> re.Pattern[str]:
+    left = r"(?<![a-z0-9.])" if key[0].isalnum() else r"(?<![a-z0-9])"
+    return re.compile(rf"{left}{re.escape(key)}(?![a-z0-9+#])")
 
 
 def normalize_skill_text(value: object) -> str:
@@ -63,7 +195,19 @@ class CurrentSkillEnrichment:
         self.db = db
         self.store = CurrentTaxonomyStore(db)
 
-    def build_skill_prompt(self, *, role_mode: str) -> dict[str, object]:
+    def _get_taxonomy_snapshot(self) -> _CachedSkillTaxonomySnapshot:
+        engine = _resolve_cache_engine(self.db)
+        now_monotonic = time.monotonic()
+        if engine is not None:
+            with _SKILL_TAXONOMY_CACHE_LOCK:
+                cached = _SKILL_TAXONOMY_CACHE.get(engine)
+                if (
+                    cached is not None
+                    and (now_monotonic - cached.created_monotonic)
+                    < _SKILL_TAXONOMY_CACHE_TTL_SECONDS
+                ):
+                    return cached
+
         nodes = tuple(
             self.db.scalars(
                 select(CurrentTaxonomyNodeRecord)
@@ -77,29 +221,233 @@ class CurrentSkillEnrichment:
                 )
             )
         )
-        values_by_level: dict[str, list[str]] = {
-            "category": [],
-            "technology": [],
-            "skill": [],
-        }
-        for node in nodes:
-            if node.level in values_by_level:
-                label = _display_label(node.labels)
-                values_by_level[node.level].append(
-                    f"{node.code}: {label}" if node.level == "skill" else label
+        aliases = tuple(
+            self.db.scalars(
+                select(CurrentTaxonomyAliasRecord)
+                .where(CurrentTaxonomyAliasRecord.taxonomy == "skill")
+                .order_by(
+                    CurrentTaxonomyAliasRecord.node_code,
+                    CurrentTaxonomyAliasRecord.alias,
                 )
+            )
+        )
+
+        categories: list[str] = []
+        technologies: list[str] = []
+        skill_nodes: list[_SkillNodeEntry] = []
+        assignable_nodes: list[CurrentTaxonomyNodeRecord] = []
+        assignable_skill_codes: list[str] = []
+        skills_by_parent_lists: dict[str, list[str]] = {}
+
+        for node in nodes:
+            label = _display_label(node.labels)
+            if node.level == "category":
+                categories.append(label)
+            elif node.level == "technology":
+                technologies.append(label)
+            elif node.level == "skill":
+                entry = _SkillNodeEntry(
+                    code=node.code,
+                    parent_code=node.parent_code,
+                    label=label,
+                    formatted=f"{node.code}: {label}",
+                    is_assignable=bool(node.is_assignable),
+                    sort_order=int(node.sort_order or 0),
+                )
+                skill_nodes.append(entry)
+                if node.parent_code:
+                    skills_by_parent_lists.setdefault(node.parent_code, []).append(
+                        node.code
+                    )
+                if node.is_assignable:
+                    assignable_skill_codes.append(node.code)
+                    assignable_nodes.append(node)
+
+        exact: dict[str, str] = {}
+        assignable_code_set = set(assignable_skill_codes)
+        for node in sorted(assignable_nodes, key=lambda item: item.code):
+            for value in (node.code, *node.labels.values()):
+                key = normalize_exact_skill_key(value)
+                if key:
+                    exact.setdefault(key, node.code)
+        for alias in aliases:
+            if alias.node_code not in assignable_code_set:
+                continue
+            key = normalize_exact_skill_key(alias.normalized_alias or alias.alias)
+            if key:
+                exact.setdefault(key, alias.node_code)
+
+        short_matchers: list[tuple[str, re.Pattern[str], str]] = []
+        long_matchers: list[tuple[str, str]] = []
+        for key, code in exact.items():
+            if not key:
+                continue
+            if len(key) <= 3:
+                short_matchers.append((key, _compile_short_key_pattern(key), code))
+            else:
+                long_matchers.append((key, code))
+
+        snapshot = _CachedSkillTaxonomySnapshot(
+            categories=tuple(categories),
+            technologies=tuple(technologies),
+            skill_nodes=tuple(skill_nodes),
+            skill_by_code={entry.code: entry for entry in skill_nodes},
+            skills_by_parent={
+                parent: tuple(codes) for parent, codes in skills_by_parent_lists.items()
+            },
+            assignable_skill_codes=tuple(assignable_skill_codes),
+            exact_skill_map=exact,
+            short_matchers=tuple(short_matchers),
+            long_matchers=tuple(long_matchers),
+            created_monotonic=now_monotonic,
+        )
+        if engine is not None and nodes:
+            with _SKILL_TAXONOMY_CACHE_LOCK:
+                _SKILL_TAXONOMY_CACHE[engine] = snapshot
+        return snapshot
+
+    @staticmethod
+    def _match_direct_skill_codes(
+        job_text: str,
+        snapshot: _CachedSkillTaxonomySnapshot,
+    ) -> list[str]:
+        scan_text = _normalize_job_scan_text(job_text)
+        if not scan_text:
+            return []
+        matched_codes: set[str] = set()
+        for key, code in snapshot.long_matchers:
+            if key in scan_text:
+                matched_codes.add(code)
+        for key, pattern, code in snapshot.short_matchers:
+            if key in scan_text and pattern.search(scan_text):
+                matched_codes.add(code)
+        return [
+            entry.code
+            for entry in snapshot.skill_nodes
+            if entry.code in matched_codes
+        ]
+
+    @staticmethod
+    def _select_candidate_skills(
+        snapshot: _CachedSkillTaxonomySnapshot,
+        *,
+        role_mode: str,
+        job_text: str | None,
+        max_candidate_skills: int | None,
+    ) -> list[str]:
+        if (
+            not job_text
+            or not str(job_text).strip()
+            or max_candidate_skills is None
+            or len(snapshot.skill_nodes) <= max_candidate_skills
+        ):
+            return [entry.formatted for entry in snapshot.skill_nodes]
+
+        budget = max(1, int(max_candidate_skills))
+        selected_codes: list[str] = []
+        selected_set: set[str] = set()
+
+        def _add(code: str) -> bool:
+            if code in selected_set or code not in snapshot.skill_by_code:
+                return False
+            if len(selected_codes) >= budget:
+                return False
+            selected_set.add(code)
+            selected_codes.append(code)
+            return True
+
+        # Tier 1: all direct hits from local text scan against codes, labels, and aliases.
+        direct_hits = CurrentSkillEnrichment._match_direct_skill_codes(
+            job_text, snapshot
+        )
+        for code in direct_hits:
+            _add(code)
+
+        # Tier 2: 2-level technology siblings of every direct hit.
+        if len(selected_codes) < budget and direct_hits:
+            seen_parents: set[str] = set()
+            for code in direct_hits:
+                entry = snapshot.skill_by_code.get(code)
+                parent_code = entry.parent_code if entry is not None else None
+                if not parent_code or parent_code in seen_parents:
+                    continue
+                seen_parents.add(parent_code)
+                for sibling_code in snapshot.skills_by_parent.get(parent_code, ()):
+                    if len(selected_codes) >= budget:
+                        break
+                    _add(sibling_code)
+
+        # Tier 3: high-signal role-mode skills, then deterministic taxonomy order.
+        if len(selected_codes) < budget:
+            role_hints = (
+                _PRODUCT_BA_SUPPORT_SKILL_HINTS
+                if role_mode == ROLE_MODE_PRODUCT_BA_SUPPORT
+                else get_technical_hint_keywords()
+            )
+            for entry in snapshot.skill_nodes:
+                if len(selected_codes) >= budget:
+                    break
+                if entry.code in selected_set:
+                    continue
+                label_key = normalize_exact_skill_key(entry.label)
+                code_lower = entry.code.casefold()
+                if (
+                    label_key in role_hints
+                    or any(hint in label_key for hint in role_hints if len(hint) >= 3)
+                    or any(hint in code_lower for hint in role_hints if len(hint) >= 4)
+                ):
+                    _add(entry.code)
+
+        if len(selected_codes) < budget:
+            for entry in snapshot.skill_nodes:
+                if len(selected_codes) >= budget:
+                    break
+                _add(entry.code)
+
+        return [snapshot.skill_by_code[code].formatted for code in selected_codes]
+
+    def build_skill_prompt(
+        self,
+        *,
+        role_mode: str,
+        job_text: str | None = None,
+        max_candidate_skills: int | None = 120,
+    ) -> dict[str, object]:
+        snapshot = self._get_taxonomy_snapshot()
+        selected_skills = self._select_candidate_skills(
+            snapshot,
+            role_mode=role_mode,
+            job_text=job_text,
+            max_candidate_skills=max_candidate_skills,
+        )
+        review_only_terms, all_suppressed_terms = get_prompt_curation_terms()
+        if job_text and str(job_text).strip() and len(all_suppressed_terms) > 25:
+            scan_text = _normalize_job_scan_text(job_text)
+            matched_suppressed = [
+                term
+                for term in all_suppressed_terms
+                if (key := normalize_exact_skill_key(term)) and key in scan_text
+            ]
+            matched_set = set(matched_suppressed)
+            suppressed_terms = list(matched_suppressed)
+            for term in all_suppressed_terms:
+                if len(suppressed_terms) >= 25:
+                    break
+                if term not in matched_set:
+                    suppressed_terms.append(term)
+        else:
+            suppressed_terms = all_suppressed_terms
+
         return {
-            "existing_categories": values_by_level["category"],
-            "existing_technologies": values_by_level["technology"],
-            "existing_skills": values_by_level["skill"],
-            "assignable_skill_codes": [
-                node.code
-                for node in nodes
-                if node.level == "skill" and node.is_assignable
-            ],
-            "review_only_terms": [],
-            "suppressed_review_terms": [],
+            "existing_categories": list(snapshot.categories),
+            "existing_technologies": list(snapshot.technologies),
+            "existing_skills": selected_skills,
+            "assignable_skill_codes": list(snapshot.assignable_skill_codes),
+            "exact_skill_map": dict(snapshot.exact_skill_map),
+            "review_only_terms": review_only_terms,
+            "suppressed_review_terms": suppressed_terms,
             "role_mode": role_mode,
+            "role_mode_guidance": build_role_mode_guidance(role_mode),
         }
 
     def replace_job_skills(
@@ -192,15 +540,29 @@ class CurrentSkillEnrichment:
                     f"{payload.get('existing_skill')}"
                 )
             if disposition == "unresolved":
-                mention_resolution = "candidate"
-                skill_code = None
-                candidate = self._upsert_candidate(
-                    normalized_key=normalized_key,
-                    raw_name=raw_name,
-                    now=now,
-                )
-                candidate_id = candidate.id
-                touched_candidate_ids.add(candidate.id)
+                exact_match_code = exact_skills.get(normalized_key)
+                if exact_match_code is not None:
+                    mention_resolution = "match_existing"
+                    skill_code = exact_match_code
+                    matched_codes.append(exact_match_code)
+                elif local_disposition is not None and local_disposition.kind == "generic":
+                    mention_resolution = "generic_tag"
+                    generic_tag = local_disposition.generic_tag
+                    skill_code = None
+                elif local_disposition is not None and local_disposition.kind == "reject":
+                    mention_resolution = "rejected"
+                    rejection_reason = local_disposition.rejection_reason
+                    skill_code = None
+                else:
+                    mention_resolution = "candidate"
+                    skill_code = None
+                    candidate = self._upsert_candidate(
+                        normalized_key=normalized_key,
+                        raw_name=raw_name,
+                        now=now,
+                    )
+                    candidate_id = candidate.id
+                    touched_candidate_ids.add(candidate.id)
             elif disposition == "generic":
                 mention_resolution = "generic_tag"
                 generic_tag = raw_name
@@ -314,34 +676,7 @@ class CurrentSkillEnrichment:
         }
 
     def _exact_skill_codes(self) -> dict[str, str]:
-        nodes = tuple(
-            self.db.scalars(
-                select(CurrentTaxonomyNodeRecord).where(
-                    CurrentTaxonomyNodeRecord.taxonomy == "skill",
-                    CurrentTaxonomyNodeRecord.is_active.is_(True),
-                    CurrentTaxonomyNodeRecord.is_assignable.is_(True),
-                )
-            )
-        )
-        exact: dict[str, str] = {}
-        for node in sorted(nodes, key=lambda item: item.code):
-            for value in (node.code, *node.labels.values()):
-                key = normalize_exact_skill_key(value)
-                if key:
-                    exact.setdefault(key, node.code)
-        aliases = self.db.scalars(
-            select(CurrentTaxonomyAliasRecord)
-            .where(CurrentTaxonomyAliasRecord.taxonomy == "skill")
-            .order_by(
-                CurrentTaxonomyAliasRecord.node_code,
-                CurrentTaxonomyAliasRecord.alias,
-            )
-        )
-        for alias in aliases:
-            key = normalize_exact_skill_key(alias.normalized_alias or alias.alias)
-            if key:
-                exact.setdefault(key, alias.node_code)
-        return exact
+        return dict(self._get_taxonomy_snapshot().exact_skill_map)
 
     def _upsert_candidate(
         self,
@@ -415,6 +750,7 @@ class CurrentSkillEnrichment:
 
 __all__ = [
     "CurrentSkillEnrichment",
+    "invalidate_skill_taxonomy_cache",
     "normalize_exact_skill_key",
     "normalize_skill_text",
 ]

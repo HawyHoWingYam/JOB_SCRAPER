@@ -29,10 +29,8 @@ def load_skill_curation_rules() -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
-def resolve_skill_curation(value: object) -> SkillCurationDisposition | None:
-    key = normalize_exact_skill_key(value)
-    if not key:
-        return None
+@lru_cache(maxsize=1)
+def _get_generic_tags_map() -> dict[str, str]:
     rules = load_skill_curation_rules()
     generic_tags = {
         normalize_exact_skill_key(term): normalize_skill_text(term)
@@ -46,14 +44,58 @@ def resolve_skill_curation(value: object) -> SkillCurationDisposition | None:
             if normalize_exact_skill_key(alias) and normalize_skill_text(canonical_tag)
         }
     )
-    if generic_tag := generic_tags.get(key):
-        return SkillCurationDisposition(kind="generic", generic_tag=generic_tag)
-    suppressed = {
-        normalize_exact_skill_key(term)
+    return generic_tags
+
+
+@lru_cache(maxsize=1)
+def _get_suppressed_keys() -> frozenset[str]:
+    rules = load_skill_curation_rules()
+    return frozenset(
+        key
         for term in rules.get("suppressed_review_terms") or []
-        if normalize_exact_skill_key(term)
-    }
-    if key in suppressed:
+        if (key := normalize_exact_skill_key(term))
+    )
+
+
+@lru_cache(maxsize=1)
+def _get_prompt_curation_terms_cached() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    rules = load_skill_curation_rules()
+    review_only = tuple(
+        cleaned
+        for term in rules.get("review_only_terms") or []
+        if (cleaned := normalize_skill_text(term))
+    )
+    suppressed = tuple(
+        cleaned
+        for term in rules.get("suppressed_review_terms") or []
+        if (cleaned := normalize_skill_text(term))
+    )
+    return review_only, suppressed
+
+
+@lru_cache(maxsize=1)
+def get_technical_hint_keywords() -> frozenset[str]:
+    rules = load_skill_curation_rules()
+    return frozenset(
+        key
+        for term in rules.get("technical_hint_keywords") or []
+        if (key := normalize_exact_skill_key(term))
+    )
+
+
+def get_prompt_curation_terms() -> tuple[list[str], list[str]]:
+    """Return fresh lists of curated (review_only_terms, suppressed_review_terms)."""
+    review_only, suppressed = _get_prompt_curation_terms_cached()
+    return list(review_only), list(suppressed)
+
+
+def resolve_skill_curation(value: object) -> SkillCurationDisposition | None:
+    key = normalize_exact_skill_key(value)
+    if not key:
+        return None
+    if generic_tag := _get_generic_tags_map().get(key):
+        return SkillCurationDisposition(kind="generic", generic_tag=generic_tag)
+    if key in _get_suppressed_keys():
         return SkillCurationDisposition(
             kind="reject",
             rejection_reason="suppressed_generic_term",
@@ -63,6 +105,8 @@ def resolve_skill_curation(value: object) -> SkillCurationDisposition | None:
 
 __all__ = [
     "SkillCurationDisposition",
+    "get_prompt_curation_terms",
+    "get_technical_hint_keywords",
     "load_skill_curation_rules",
     "resolve_skill_curation",
 ]

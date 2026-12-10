@@ -65,6 +65,8 @@ function buildSafeDescriptionHtml(raw?: string | null): string {
   return DOMPurify.sanitize(candidate, { USE_PROFILES: { html: true } });
 }
 
+const SIMILAR_JOBS_DEBOUNCE_MS = 120;
+
 export function JobDetailPane({
   selectedJobId,
   selectedSummary,
@@ -77,8 +79,23 @@ export function JobDetailPane({
   onSelectJobById,
   onEditJob,
 }: JobDetailPaneProps) {
+  const [debouncedSimilarJobId, setDebouncedSimilarJobId] = React.useState<
+    string | null
+  >(selectedJobId);
+
+  React.useEffect(() => {
+    if (!selectedJobId) {
+      setDebouncedSimilarJobId(null);
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSimilarJobId(selectedJobId);
+    }, SIMILAR_JOBS_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [selectedJobId]);
+
   const detailQuery = useJobDetailQuery(selectedJobId);
-  const similarQuery = useSimilarJobsQuery(selectedJobId);
+  const similarQuery = useSimilarJobsQuery(debouncedSimilarJobId);
   const enrichMutation = useEnrichJobMutation();
 
   const [alternatesExpanded, setAlternatesExpanded] = React.useState(true);
@@ -230,7 +247,10 @@ export function JobDetailPane({
   const postUrl = getSafeHttpUrl(contact?.post_url);
   const canEdit = isManualEditableJob(job);
   const diagnosticId = detailQuery.data?.requestId ?? searchRequestId;
-  const recommendations = similarQuery.data?.recommendations ?? [];
+  const recommendations =
+    debouncedSimilarJobId === selectedJobId
+      ? (similarQuery.data?.recommendations ?? [])
+      : [];
 
   return (
     <section

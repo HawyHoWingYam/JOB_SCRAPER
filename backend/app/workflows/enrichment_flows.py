@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
+import threading
 from typing import Any
 
 from prefect import flow, task
@@ -19,6 +20,7 @@ from app.models.company import Company
 from app.models.company_enrichment_run import CompanyEnrichmentRun
 from app.models.enrichment_run import EnrichmentRun, EnrichmentRunItem
 from app.models.job import Job
+from app.search.meilisearch_service import BatchedMeilisearchSyncBuffer
 from app.services.ai_enrichment_service import AIEnrichmentService
 from app.services.ai_runtime_settings_service import AIRuntimeSettingsService
 from app.services.company_enrichment_run_service import CompanyEnrichmentRunService
@@ -558,10 +560,49 @@ async def job_enrichment_run_flow(
             batch_adapter=batch_adapter,
         )
 
+    synced_chunks_count = 0
+    synced_chunk_job_ids: list[str] = []
+    synced_chunks_lock = threading.Lock()
+
+    def _sync_batch_chunk(_db: Any, batch: Any) -> None:
+        nonlocal synced_chunks_count
+        chunk_ids = [str(jid) for jid in batch]
+        if not chunk_ids:
+            return
+        chunk_res = sync_meilisearch_task(chunk_ids, session_factory=resolved_factory)
+        with synced_chunks_lock:
+            synced_chunks_count += int((chunk_res or {}).get("synced_count") or 0)
+            synced_chunk_job_ids.extend(
+                str(jid) for jid in ((chunk_res or {}).get("job_ids") or chunk_ids)
+            )
+
+    sync_buffer = BatchedMeilisearchSyncBuffer(
+        batch_size=50,
+        sync_fn=_sync_batch_chunk,
+        manages_own_session=True,
+    )
+
     db = resolved_factory()
     try:
         service = EnrichmentRunService(db)
-        run = await service.execute_run(run_id, enrichment_service=enrichment_service)
+        try:
+            sig = inspect.signature(service.execute_run)
+            accepts_buffer = "meilisearch_sync_buffer" in sig.parameters or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD
+                for p in sig.parameters.values()
+            )
+        except (TypeError, ValueError):
+            accepts_buffer = False
+        if accepts_buffer:
+            run = await service.execute_run(
+                run_id,
+                enrichment_service=enrichment_service,
+                meilisearch_sync_buffer=sync_buffer,
+            )
+        else:
+            run = await service.execute_run(
+                run_id, enrichment_service=enrichment_service
+            )
         completed_job_ids = [
             str(item.job_id)
             for item in db.query(EnrichmentRunItem)
@@ -577,11 +618,18 @@ async def job_enrichment_run_flow(
     finally:
         db.close()
 
-    sync_summary = (
-        sync_meilisearch_task(completed_job_ids, session_factory=resolved_factory)
-        if completed_job_ids
-        else {"synced_count": 0, "job_ids": []}
-    )
+    sync_buffer.flush()
+    if sync_buffer.total_flushed > 0:
+        sync_summary = {
+            "synced_count": synced_chunks_count,
+            "job_ids": synced_chunk_job_ids,
+        }
+    elif completed_job_ids:
+        sync_summary = sync_meilisearch_task(
+            completed_job_ids, session_factory=resolved_factory
+        )
+    else:
+        sync_summary = {"synced_count": 0, "job_ids": []}
     return {
         "run_id": run_id,
         "execution_mode": "interactive",
@@ -608,21 +656,60 @@ async def poll_batch_enrichment_runs_flow(
     pending_company_runs: list[str] = []
     synced_job_ids: list[str] = []
     try:
-        active_job_runs: list[EnrichmentRun] = []
-        if (
+        # Reconcile any stopping interactive runs whose Prefect flow already terminated.
+        if _table_exists(db, EnrichmentRun.__tablename__):
+            EnrichmentRunService(db).reconcile_terminal_stopping_runs()
+
+        # Fast existence pre-check avoids loading run rows or adapters when idle.
+        has_active_job_batches = (
             hasattr(EnrichmentRun, "execution_mode")
             and hasattr(EnrichmentRun, "provider_batch_id")
             and _table_exists(db, EnrichmentRun.__tablename__)
-        ):
-            active_job_runs = (
-                db.query(EnrichmentRun)
-                .filter(
-                    EnrichmentRun.execution_mode == "batch",
-                    EnrichmentRun.provider_batch_id.isnot(None),
-                    EnrichmentRun.status == "running",
-                )
-                .all()
+            and db.query(EnrichmentRun.id)
+            .filter(
+                EnrichmentRun.execution_mode == "batch",
+                EnrichmentRun.provider_batch_id.isnot(None),
+                EnrichmentRun.status == "running",
             )
+            .limit(1)
+            .first()
+            is not None
+        )
+        has_active_company_batches = (
+            hasattr(CompanyEnrichmentRun, "execution_mode")
+            and hasattr(CompanyEnrichmentRun, "provider_batch_id")
+            and _table_exists(db, CompanyEnrichmentRun.__tablename__)
+            and db.query(CompanyEnrichmentRun.id)
+            .filter(
+                CompanyEnrichmentRun.execution_mode == "batch",
+                CompanyEnrichmentRun.provider_batch_id.isnot(None),
+                CompanyEnrichmentRun.status == "running",
+            )
+            .limit(1)
+            .first()
+            is not None
+        )
+        if not has_active_job_batches and not has_active_company_batches:
+            return {
+                "checked": 0,
+                "settled_runs": [],
+                "pending_runs": [],
+                "settled_company_runs": [],
+                "pending_company_runs": [],
+                "synced_jobs": 0,
+            }
+
+        active_job_runs: list[EnrichmentRun] = (
+            db.query(EnrichmentRun)
+            .filter(
+                EnrichmentRun.execution_mode == "batch",
+                EnrichmentRun.provider_batch_id.isnot(None),
+                EnrichmentRun.status == "running",
+            )
+            .all()
+            if has_active_job_batches
+            else []
+        )
 
         if active_job_runs:
             adapter = _resolve_batch_adapter(
@@ -746,21 +833,17 @@ async def poll_batch_enrichment_runs_flow(
                 settled_runs.append(run.id)
 
         # Poll active Canonical Employer / Company batch runs as well
-        active_company_runs: list[CompanyEnrichmentRun] = []
-        if (
-            hasattr(CompanyEnrichmentRun, "execution_mode")
-            and hasattr(CompanyEnrichmentRun, "provider_batch_id")
-            and _table_exists(db, CompanyEnrichmentRun.__tablename__)
-        ):
-            active_company_runs = (
-                db.query(CompanyEnrichmentRun)
-                .filter(
-                    CompanyEnrichmentRun.execution_mode == "batch",
-                    CompanyEnrichmentRun.provider_batch_id.isnot(None),
-                    CompanyEnrichmentRun.status == "running",
-                )
-                .all()
+        active_company_runs: list[CompanyEnrichmentRun] = (
+            db.query(CompanyEnrichmentRun)
+            .filter(
+                CompanyEnrichmentRun.execution_mode == "batch",
+                CompanyEnrichmentRun.provider_batch_id.isnot(None),
+                CompanyEnrichmentRun.status == "running",
             )
+            .all()
+            if has_active_company_batches
+            else []
+        )
 
         if active_company_runs:
             companies_adapter = _resolve_batch_adapter(

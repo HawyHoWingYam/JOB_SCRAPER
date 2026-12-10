@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import threading
+import weakref
+from typing import Any
+
 from sqlalchemy import func, inspect as sa_inspect, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload, undefer
@@ -42,6 +46,42 @@ _JOB_DETAIL_SCALAR_FIELDS = (
 
 
 _ALTERNATE_SOURCES_CANDIDATE_LIMIT = 100
+_TABLE_EXISTS_CACHE_LOCK = threading.Lock()
+_TABLE_EXISTS_CACHE: weakref.WeakKeyDictionary[Any, dict[str, bool]] = (
+    weakref.WeakKeyDictionary()
+)
+
+
+def reset_table_existence_cache() -> None:
+    """Clear cached table-existence probes (used in tests)."""
+    with _TABLE_EXISTS_CACHE_LOCK:
+        _TABLE_EXISTS_CACHE.clear()
+
+
+def _has_table_cached(db: Session, table_name: str) -> bool:
+    try:
+        raw_bind = db.get_bind()
+    except Exception:  # noqa: BLE001
+        raw_bind = getattr(db, "bind", None)
+    engine = getattr(raw_bind, "engine", raw_bind) if raw_bind is not None else None
+    if engine is not None:
+        try:
+            with _TABLE_EXISTS_CACHE_LOCK:
+                per_engine = _TABLE_EXISTS_CACHE.get(engine)
+                if per_engine is not None and table_name in per_engine:
+                    return per_engine[table_name]
+        except TypeError:
+            engine = None
+
+    exists = bool(sa_inspect(db.connection()).has_table(table_name))
+    if engine is not None:
+        try:
+            with _TABLE_EXISTS_CACHE_LOCK:
+                per_engine = _TABLE_EXISTS_CACHE.setdefault(engine, {})
+                per_engine[table_name] = exists
+        except TypeError:
+            pass
+    return exists
 
 
 def _find_alternate_sources_for_job(
@@ -169,8 +209,12 @@ def _find_alternate_sources_for_job(
 
 def compose_current_job_detail(db: Session, job: Job) -> JobDetailSchema:
     """Compose Job Detail without touching retired governed ORM relationships."""
-    has_social = sa_inspect(db.connection()).has_table(
-        SocialPostJobEvidence.__tablename__
+    has_social = _has_table_cached(db, SocialPostJobEvidence.__tablename__)
+    has_canonical_employers = _has_table_cached(db, "canonical_employers")
+    company_load = (
+        joinedload(Job.company).joinedload(Company.canonical_employer)
+        if has_canonical_employers
+        else joinedload(Job.company)
     )
 
     # Read facts and their saved/current input markers from one database snapshot.
@@ -203,7 +247,7 @@ def compose_current_job_detail(db: Session, job: Job) -> JobDetailSchema:
             .outerjoin(SocialPostJobEvidence, SocialPostJobEvidence.job_id == Job.id)
             .where(Job.id == job.id)
             .options(
-                joinedload(Job.company),
+                company_load,
                 undefer(Job.source_site),
                 undefer(Job.source_job_id),
             )
@@ -230,7 +274,7 @@ def compose_current_job_detail(db: Session, job: Job) -> JobDetailSchema:
                 .outerjoin(ManualJobEvidence, ManualJobEvidence.job_id == Job.id)
                 .where(Job.id == job.id)
                 .options(
-                    joinedload(Job.company),
+                    company_load,
                     undefer(Job.source_site),
                     undefer(Job.source_job_id),
                 )
@@ -276,8 +320,7 @@ def compose_current_job_detail(db: Session, job: Job) -> JobDetailSchema:
     company = job.company
     canonical_employer = (
         getattr(company, "canonical_employer", None)
-        if company is not None
-        and sa_inspect(db.connection()).has_table("canonical_employers")
+        if company is not None and has_canonical_employers
         else None
     )
     employer_kind = (
@@ -410,4 +453,4 @@ def compose_current_job_detail(db: Session, job: Job) -> JobDetailSchema:
     return JobDetailSchema.model_validate(payload)
 
 
-__all__ = ["compose_current_job_detail"]
+__all__ = ["compose_current_job_detail", "reset_table_existence_cache"]

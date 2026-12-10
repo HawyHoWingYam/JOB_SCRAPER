@@ -553,13 +553,14 @@ def test_meilisearch_facets_parity_sqlite_uuids_export_pagination_and_vector_gua
             recorded_multi_queries.extend(queries)
             return {
                 "results": [
-                    {"facetDistribution": {q["facets"][0]: {}}} for q in queries
+                    {"facetDistribution": {attr: {} for attr in q["facets"]}}
+                    for q in queries
                 ]
             }
 
         service._client = SimpleNamespace(multi_search=fake_multi_search)
         ms_facets = service.build_facets_for_scope(db, _scope_from_filters({}))
-        facet_attrs = [q["facets"][0] for q in recorded_multi_queries]
+        facet_attrs = [attr for q in recorded_multi_queries for attr in q["facets"]]
         assert "company_industry_codes" in facet_attrs
         assert "company_industry_code" not in facet_attrs
 

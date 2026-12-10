@@ -17,6 +17,7 @@ from app.services.crawl_task_snapshot_service import (
     collect_progress_payload,
 )
 from app.services.source_category_registry import get_source_category_registry
+from app.utils.async_work import run_sync_step
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/scrape", tags=["progress"])
@@ -432,7 +433,7 @@ async def _progress_event_generator(
 
     try:
         while True:
-            event_data = _collect_progress_payload()
+            event_data = await run_sync_step(_collect_progress_payload)
             summary = _build_progress_stream_summary(event_data)
             latest_summary = summary
             if summary != previous_summary:
@@ -520,4 +521,4 @@ async def get_progress():
     Get current scraping progress (non-streaming).
     Useful for initial state or polling fallback.
     """
-    return _collect_progress_payload()
+    return await run_sync_step(_collect_progress_payload)

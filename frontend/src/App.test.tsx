@@ -283,7 +283,7 @@ describe('App 5-workspace shell', () => {
     };
 
     await navigateViaLegacyHash(
-      '#jobs?source_site=jobsdb&skill_ids=python&company_id=42&q=backend',
+      '#jobs?source_site=jobsdb&skill_ids=python&company_id=42&q=backend&sort_by=salary_desc',
     );
     await screen.findByRole('heading', { name: 'Jobs workspace' });
     await waitFor(() => {
@@ -295,7 +295,16 @@ describe('App 5-workspace shell', () => {
         skill_ids: 'python',
         company_id: '42',
         q: 'backend',
+        sort_by: 'salary_desc',
       });
+    });
+
+    await navigateViaLegacyHash('#jobs?q=backend&sort_by=not_a_real_sort');
+    await waitFor(() => {
+      const parsed = JSON.parse(
+        screen.getByTestId('jobs-search').textContent || '{}',
+      );
+      expect(parsed).toEqual({ q: 'backend' });
     });
 
     await navigateViaLegacyHash('#add-job');

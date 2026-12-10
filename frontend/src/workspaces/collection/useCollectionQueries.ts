@@ -12,6 +12,11 @@ import {
   apiFetchJsonResponse,
 } from '@/api/client';
 import {
+  CAPABILITIES_QUERY_KEY,
+  CAPABILITIES_STALE_TIME_MS,
+  fetchRuntimeCapabilities,
+} from '@/lib/sourceCatalog';
+import {
   hasActiveOrCancellingRuns,
   isActiveOrCancellingStatus,
   MANUAL_ACTION_HELPER_URL,
@@ -61,6 +66,30 @@ import {
   type SourceClassificationsResponse,
   type TaskControlBoardProjection,
 } from './types';
+
+export const ACTIVE_COLLECTION_POLL_INTERVAL_MS = 5_000;
+export const ERROR_COLLECTION_POLL_BACKOFF_BASE_MS = 15_000;
+export const ERROR_COLLECTION_POLL_BACKOFF_MAX_MS = 30_000;
+
+export function resolveCollectionPollInterval(
+  isActive: boolean,
+  status: 'pending' | 'error' | 'success',
+  errorUpdateCount: number,
+  activePollIntervalMs = ACTIVE_COLLECTION_POLL_INTERVAL_MS,
+): number | false {
+  if (!isActive) return false;
+  if (status === 'error') {
+    const step = Math.max(0, Math.min(errorUpdateCount - 1, 1));
+    return Math.min(
+      ERROR_COLLECTION_POLL_BACKOFF_MAX_MS,
+      Math.max(
+        activePollIntervalMs,
+        ERROR_COLLECTION_POLL_BACKOFF_BASE_MS * 2 ** step,
+      ),
+    );
+  }
+  return activePollIntervalMs;
+}
 
 function jsonRequestInit(
   body: unknown,
@@ -388,7 +417,11 @@ export function useCrawlTasksQuery(filters: CrawlTasksFilter) {
     },
     refetchInterval: (query) => {
       const items = query.state.data?.data?.items ?? [];
-      return hasActiveOrCancellingRuns(items) ? 4000 : false;
+      return resolveCollectionPollInterval(
+        hasActiveOrCancellingRuns(items),
+        query.state.status,
+        query.state.errorUpdateCount,
+      );
     },
     placeholderData: keepPreviousData,
     retry: false,
@@ -414,10 +447,14 @@ export function useCrawlTaskDetailQuery(
     },
     refetchInterval: (query) => {
       const detailStatus = query.state.data?.data?.run?.status;
-      if (detailStatus) {
-        return isActiveOrCancellingStatus(detailStatus) ? 4000 : false;
-      }
-      return pollActive ? 4000 : false;
+      const isActive = detailStatus
+        ? isActiveOrCancellingStatus(detailStatus)
+        : pollActive;
+      return resolveCollectionPollInterval(
+        isActive,
+        query.state.status,
+        query.state.errorUpdateCount,
+      );
     },
     retry: false,
   });
@@ -438,7 +475,12 @@ export function useCrawlJobEventsQuery(
         { signal },
       )) as CrawlJobEventsResponse;
     },
-    refetchInterval: pollActive ? 4000 : false,
+    refetchInterval: (query) =>
+      resolveCollectionPollInterval(
+        pollActive,
+        query.state.status,
+        query.state.errorUpdateCount,
+      ),
     retry: false,
   });
 }
@@ -1010,6 +1052,8 @@ export function useApplySourceBalancedPacingMutation() {
 }
 
 export function useProxyPolicyQuery() {
+  const queryClient = useQueryClient();
+
   return useQuery<ProxyPolicyResponse>({
     queryKey: ['collection', 'proxy-policy'],
     queryFn: async ({ signal }) => {
@@ -1021,11 +1065,16 @@ export function useProxyPolicyQuery() {
         if (direct && typeof direct === 'object' && direct.sources) {
           return direct;
         }
-      } catch {
-        // Fallback to /api/capabilities when /api/settings/proxy-policy is unavailable
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
+          throw error;
+        }
+        // Fallback to shared /api/capabilities when /api/settings/proxy-policy is unavailable
       }
-      const capabilities = (await apiFetchJson(apiPath('/capabilities'), {
-        signal,
+      const capabilities = (await queryClient.fetchQuery({
+        queryKey: CAPABILITIES_QUERY_KEY,
+        queryFn: ({ signal: capSignal }) => fetchRuntimeCapabilities(capSignal),
+        staleTime: CAPABILITIES_STALE_TIME_MS,
       })) as CapabilitiesFallbackResponse | null;
       if (capabilities?.proxy_policy && capabilities.proxy_policy.sources) {
         return capabilities.proxy_policy;

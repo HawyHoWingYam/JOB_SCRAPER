@@ -901,8 +901,24 @@ async def batch_enrich_company_descriptions(
     db: Session = Depends(get_db),
 ):
     """Generate concise AI descriptions for multiple companies in a single request."""
+    import inspect
+    from app.search.meilisearch_service import BatchedMeilisearchSyncBuffer
+
     pending_companies = await run_sync_step(_prepare_batch_companies, db, payload.company_ids)
     service = await run_in_threadpool(CompanyEnrichmentService)
+    try:
+        sig = inspect.signature(service.enrich_company_descriptions)
+        supports_buffer = "meilisearch_sync_buffer" in sig.parameters
+    except (TypeError, ValueError):
+        supports_buffer = False
+    if supports_buffer and len(pending_companies) > 1:
+        sync_buffer = BatchedMeilisearchSyncBuffer(batch_size=50)
+        try:
+            return await service.enrich_company_descriptions(
+                pending_companies, db, meilisearch_sync_buffer=sync_buffer
+            )
+        finally:
+            await run_sync_step(sync_buffer.flush)
     return await service.enrich_company_descriptions(pending_companies, db)
 
 

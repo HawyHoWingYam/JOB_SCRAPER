@@ -3,6 +3,16 @@ import type { KnownSourceOriginKey } from '@/lib/sourceCatalog';
 
 export type RetrievalMode = 'hybrid' | 'lexical' | 'semantic';
 
+export type JobsSortBy =
+  | 'relevance'
+  | 'posted_date_desc'
+  | 'posted_date_asc'
+  | 'salary_desc'
+  | 'salary_asc'
+  | 'created_at_desc'
+  | 'experience_asc'
+  | 'experience_desc';
+
 export type CountryCode = 'ALL' | 'HK' | 'SG';
 
 export type SourceSiteKey = KnownSourceOriginKey | (string & {});
@@ -124,6 +134,7 @@ export interface ExtendedFilterOptionsResponse extends BaseFilterOptionsResponse
 export interface JobsFilterState {
   q: string;
   retrievalMode: RetrievalMode;
+  sortBy: JobsSortBy;
   country: CountryCode;
   directOnly: boolean;
   foldDuplicates: boolean;

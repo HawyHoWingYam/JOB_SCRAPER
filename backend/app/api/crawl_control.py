@@ -33,7 +33,10 @@ from app.crawl_control.dispatch_plan_contracts import (
     OneOffRunV1,
     SavedAutomationRunV1,
 )
-from app.crawl_control.dispatch_plan_service import DispatchPlanService
+from app.crawl_control.dispatch_plan_service import (
+    DispatchPlanService,
+    has_verified_offertoday_taxonomy_snapshot,
+)
 from app.crawl_control.errors import CrawlControlError
 from app.crawl_control.errors import AutomationReviewStaleError
 from app.crawl_control.scope_service import CrawlScopeService
@@ -124,18 +127,17 @@ def preview_crawl_scope(
     db: Session = Depends(get_db),
 ) -> CrawlScopePreviewV1:
     try:
+        should_refresh_offertoday = (
+            request.scope.source_site == "offertoday"
+            and request.listing_settings is not None
+            and not has_verified_offertoday_taxonomy_snapshot(db)
+        )
         preview = CrawlScopeService(db).preview(
             request.scope,
             listing_settings=request.listing_settings,
-            refresh_offertoday_taxonomy=(
-                request.scope.source_site == "offertoday"
-                and request.listing_settings is not None
-            ),
+            refresh_offertoday_taxonomy=should_refresh_offertoday,
         )
-        if (
-            request.scope.source_site == "offertoday"
-            and request.listing_settings is not None
-        ):
+        if should_refresh_offertoday:
             db.commit()
         return preview
     except CrawlControlError as exc:
@@ -529,7 +531,6 @@ def get_task_control_board(
     run_limit: int = Query(default=100, ge=1, le=100),
     db: Session = Depends(get_db),
 ) -> TaskControlBoardProjectionV2:
-    crawl_job_dispatch_service.reconcile_terminal_cancelling_jobs(db)
     normalized_source_site = _normalize_control_source_site(source_site)
     return TaskControlBoardProjectionService(db).get_current(
         selected_source=normalized_source_site or "jobsdb",

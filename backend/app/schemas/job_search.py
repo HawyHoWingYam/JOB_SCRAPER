@@ -51,6 +51,16 @@ SourceSiteFilter = Literal[
     "social_post",
 ]
 EmployerKindFilter = Literal["direct", "agency"]
+JobSearchSortBy = Literal[
+    "relevance",
+    "posted_date_desc",
+    "posted_date_asc",
+    "salary_desc",
+    "salary_asc",
+    "created_at_desc",
+    "experience_asc",
+    "experience_desc",
+]
 JOB_ORIGIN_LABELS: dict[str, str] = {
     **{spec.key: spec.resolved_origin_label for spec in ALL_SOURCE_SPECS},
     "manual": "Manual Entry",
@@ -391,10 +401,21 @@ class JobSearchScopeSchema(BaseModel):
 class JobSearchRequestSchema(BaseModel):
     scope: JobSearchScopeSchema
     retrieval_mode: Literal["lexical", "semantic", "hybrid"] = "lexical"
+    sort_by: JobSearchSortBy = "relevance"
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=20, ge=1, le=100)
     include_facets: bool = True
     fold_duplicates: bool = True
+
+    @field_validator("sort_by", mode="before")
+    @classmethod
+    def _normalize_sort_by(cls, value):
+        if value is None:
+            return "relevance"
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            return normalized or "relevance"
+        return value
 
     @model_validator(mode="after")
     def _validate_page_offset(self):

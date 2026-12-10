@@ -182,6 +182,8 @@ export function useCompanyLookupQuery(queryText: string, enabled: boolean) {
   });
 }
 
+const JOB_DETAIL_STALE_TIME_MS = 3 * 60_000;
+
 export function useJobDetailQuery(jobId: string | null) {
   return useQuery<JobDetailQueryResult>({
     queryKey: ['jobs', 'detail', jobId],
@@ -197,6 +199,7 @@ export function useJobDetailQuery(jobId: string | null) {
         requestId: response.requestId ?? null,
       };
     },
+    staleTime: JOB_DETAIL_STALE_TIME_MS,
     retry: false,
   });
 }
@@ -211,6 +214,7 @@ export function useSimilarJobsQuery(jobId: string | null) {
         { signal },
       )) as JobRecommendationsResponse;
     },
+    staleTime: JOB_DETAIL_STALE_TIME_MS,
     retry: false,
   });
 }

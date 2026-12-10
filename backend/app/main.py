@@ -26,6 +26,7 @@ from app.logging_config import configure_logging, redact_url
 from app.request_monitoring import CORS_EXPOSED_HEADERS, install_request_monitoring
 from app.server_runtime import run_api_app
 from app.services.crawl_job_dispatch_service import CrawlJobDispatchService
+from app.services.enrichment_run_service import EnrichmentRunService
 from app.services.source_classification_registry import (
     build_source_classification_adapters,
     synchronize_source_classification_adapters,
@@ -102,7 +103,11 @@ def synchronize_skill_taxonomy_on_startup() -> dict[str, int | bool]:
 def reconcile_orphaned_crawl_jobs_on_startup() -> int:
     startup_db = SessionLocal()
     try:
-        return CrawlJobDispatchService().reconcile_orphaned_active_jobs(startup_db)
+        dispatch_service = CrawlJobDispatchService()
+        settled = dispatch_service.reconcile_orphaned_active_jobs(startup_db)
+        settled += dispatch_service._reconcile_terminal_cancelling_jobs_only(startup_db)
+        settled += EnrichmentRunService(startup_db).reconcile_terminal_stopping_runs()
+        return settled
     finally:
         startup_db.close()
 

@@ -354,6 +354,107 @@ describe('AiLeadsWorkspace', () => {
     await waitFor(() => expect(retriedRunIds).toEqual(['run-failed-1']));
   });
 
+  it('allows launching a 10,000-job enrichment run and exposes Force Stop for stopping runs', async () => {
+    const launchPayloads: Array<Record<string, unknown>> = [];
+    const stoppedRunIds: string[] = [];
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input.toString(),
+        'http://localhost',
+      );
+      const method = (init?.method ?? 'GET').toUpperCase();
+
+      if (url.pathname === '/api/ai/overview') {
+        return jsonResponse({
+          total_jobs: 39000,
+          enriched_jobs: 21000,
+          pending_jobs: 18000,
+          running_runs: 0,
+          active_runs: 1,
+          failed_jobs: 0,
+          failed_items: 0,
+        });
+      }
+      if (url.pathname === '/api/ai/pending/filter-options') {
+        return jsonResponse({ sources: [] });
+      }
+      if (url.pathname === '/api/ai/runs' && method === 'GET') {
+        return jsonResponse({
+          runs: [
+            {
+              id: 'run-stuck-stopping',
+              source_type: 'manual_pending',
+              status: 'stopping',
+              total_items: 1000,
+              pending_items: 148,
+              completed_items: 833,
+              failed_items: 9,
+              cancelled_items: 0,
+              excluded_items: 0,
+              current_job_title: 'ERP Engineer / System Developer',
+              error_message:
+                'Stop requested by operator; in-flight items are finishing',
+              execution_mode: 'interactive',
+              prefect_flow_run_id: 'pf-stuck-1',
+            },
+          ],
+        });
+      }
+      if (url.pathname === '/api/ai/runs/run-stuck-stopping/stop' && method === 'POST') {
+        stoppedRunIds.push('run-stuck-stopping');
+        return jsonResponse({
+          id: 'run-stuck-stopping',
+          status: 'cancelled',
+          total_items: 1000,
+          pending_items: 0,
+          completed_items: 833,
+          failed_items: 9,
+          cancelled_items: 158,
+          execution_mode: 'interactive',
+        });
+      }
+      if (url.pathname === '/api/ai/runs' && method === 'POST') {
+        const parsed = JSON.parse(String(init?.body || '{}')) as Record<
+          string,
+          unknown
+        >;
+        launchPayloads.push(parsed);
+        return jsonResponse({
+          id: 'run-10k',
+          status: 'pending',
+          total_items: 10000,
+          pending_items: 10000,
+          completed_items: 0,
+          failed_items: 0,
+          execution_mode: parsed.execution_mode,
+        });
+      }
+      if (url.pathname === '/api/leads') {
+        return jsonResponse({ items: [], total: 0, page: 1, page_size: 1 });
+      }
+      return jsonResponse({});
+    });
+
+    const user = userEvent.setup();
+    renderAiLeadsWorkspace({ pollIntervalMs: 60_000 });
+
+    const limitInput = await screen.findByLabelText(/Job Limit/i);
+    expect(limitInput).toHaveAttribute('max', '10000');
+    await user.clear(limitInput);
+    await user.type(limitInput, '10000');
+    await user.click(screen.getByRole('button', { name: /Launch Run/i }));
+
+    await waitFor(() => expect(launchPayloads).toHaveLength(1));
+    expect(launchPayloads[0]).toMatchObject({
+      limit: 10000,
+      all_pending_acknowledged: true,
+    });
+
+    await user.click(screen.getByRole('button', { name: /Force Stop/i }));
+    await waitFor(() => expect(stoppedRunIds).toEqual(['run-stuck-stopping']));
+  });
+
   it('auto-stops polling once active job runs finish', async () => {
     let runFetchCount = 0;
 

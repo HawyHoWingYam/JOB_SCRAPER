@@ -200,6 +200,7 @@ class Settings(BaseSettings):
     debug: bool = False
     uvicorn_reload: Optional[bool] = None
     uvicorn_reload_force_polling: bool = False
+    uvicorn_workers: int = 1
     sqlalchemy_echo: bool = False
     log_level: str = "INFO"
     scraper_log_level: Optional[str] = None

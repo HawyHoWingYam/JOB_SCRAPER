@@ -144,9 +144,9 @@ def build_deployments(*, work_pools: bool = False) -> list[Any]:
         ),
         poll_batch_enrichment_runs_flow.to_deployment(
             name="poll-batch-enrichment-runs",
-            interval=60,
+            interval=300,
             tags=["enrichment", "batch-poll", runner_tag],
-            description="Periodic 60s Batch API status poller and Meilisearch sync flow.",
+            description="Periodic 300s Batch API status poller and Meilisearch sync flow.",
             **_pool_kwargs(DEFAULT_WORK_POOL),
         ),
         linkedin_jobs_crawl_flow.to_deployment(

@@ -7,6 +7,11 @@ import {
 } from '@tanstack/react-query';
 import { apiPath } from '@/api/base';
 import { HEAVY_API_TIMEOUT_MS, apiFetchJson } from '@/api/client';
+import {
+  CAPABILITIES_QUERY_KEY,
+  useRuntimeCapabilitiesQuery as useSharedRuntimeCapabilitiesQuery,
+  type RuntimeCapabilitiesPayload,
+} from '@/lib/sourceCatalog';
 import { MANUAL_ACTION_HELPER_URL } from '@/workspaces/collection/types';
 import type { AiSettingsResponse } from '@/workspaces/settings/types';
 import type {
@@ -43,6 +48,25 @@ import type {
 } from './types';
 
 export const DEFAULT_AI_POLL_INTERVAL_MS = 5000;
+export const ERROR_AI_POLL_BACKOFF_BASE_MS = 15_000;
+export const ERROR_AI_POLL_BACKOFF_MAX_MS = 30_000;
+
+export function resolveAiPollInterval(
+  isActive: boolean,
+  status: 'pending' | 'error' | 'success',
+  errorUpdateCount: number,
+  activePollIntervalMs = DEFAULT_AI_POLL_INTERVAL_MS,
+): number | false {
+  if (!isActive) return false;
+  if (status === 'error') {
+    const step = Math.max(0, Math.min(errorUpdateCount - 1, 1));
+    return Math.min(
+      ERROR_AI_POLL_BACKOFF_MAX_MS,
+      Math.max(activePollIntervalMs, ERROR_AI_POLL_BACKOFF_BASE_MS * 2 ** step),
+    );
+  }
+  return activePollIntervalMs;
+}
 
 export const aiLeadsKeys = {
   all: ['ai-leads'] as const,
@@ -51,7 +75,7 @@ export const aiLeadsKeys = {
   jobRuns: () => ['ai-leads', 'job-runs'] as const,
   jobRunItems: (runId: string, status?: string) =>
     ['ai-leads', 'job-run-items', runId, status ?? 'all'] as const,
-  capabilities: () => ['ai-leads', 'capabilities'] as const,
+  capabilities: () => CAPABILITIES_QUERY_KEY,
   companyCurrentRun: () => ['ai-leads', 'company-run', 'current'] as const,
   companyRunItems: (runId: string) =>
     ['ai-leads', 'company-run-items', runId] as const,
@@ -116,7 +140,13 @@ export function useAiOverviewQuery(options?: {
     },
     refetchInterval: (query) => {
       const activeCount = Number(query.state.data?.active_runs ?? 0);
-      return activeCount > 0 || options?.hasActiveRuns ? pollIntervalMs : false;
+      const isActive = activeCount > 0 || Boolean(options?.hasActiveRuns);
+      return resolveAiPollInterval(
+        isActive,
+        query.state.status,
+        query.state.errorUpdateCount,
+        pollIntervalMs,
+      );
     },
     retry: false,
   });
@@ -155,7 +185,12 @@ export function useAiRunsQuery(options?: { pollIntervalMs?: number }) {
       return Array.isArray(payload?.runs) ? payload.runs : [];
     },
     refetchInterval: (query) =>
-      hasActiveJobRuns(query.state.data) ? pollIntervalMs : false,
+      resolveAiPollInterval(
+        hasActiveJobRuns(query.state.data),
+        query.state.status,
+        query.state.errorUpdateCount,
+        pollIntervalMs,
+      ),
     retry: false,
   });
 }
@@ -213,7 +248,13 @@ export function useAiRunItemsQuery(
         page_size: payload?.page_size,
       };
     },
-    refetchInterval: () => (isParentActive ? pollIntervalMs : false),
+    refetchInterval: (query) =>
+      resolveAiPollInterval(
+        isParentActive,
+        query.state.status,
+        query.state.errorUpdateCount,
+        pollIntervalMs,
+      ),
     retry: false,
   });
 }
@@ -302,16 +343,15 @@ export function useRetryFailedAiRunMutation() {
   });
 }
 
+const selectAiCapabilities = (
+  payload: RuntimeCapabilitiesPayload,
+): AiCapabilitiesPayload => ({
+  ai: (payload as AiCapabilitiesPayload).ai,
+});
+
 export function useAiCapabilitiesQuery() {
-  return useQuery<AiCapabilitiesPayload>({
-    queryKey: aiLeadsKeys.capabilities(),
-    queryFn: async ({ signal }) => {
-      return (await apiFetchJson(apiPath('/capabilities'), {
-        signal,
-      })) as AiCapabilitiesPayload;
-    },
-    staleTime: 30_000,
-    retry: false,
+  return useSharedRuntimeCapabilitiesQuery({
+    select: selectAiCapabilities,
   });
 }
 
@@ -345,7 +385,12 @@ export function useCurrentCompanyRunQuery(options?: {
       }
     },
     refetchInterval: (query) =>
-      isActiveCompanyRun(query.state.data) ? pollIntervalMs : false,
+      resolveAiPollInterval(
+        isActiveCompanyRun(query.state.data),
+        query.state.status,
+        query.state.errorUpdateCount,
+        pollIntervalMs,
+      ),
     retry: false,
   });
 }
@@ -889,9 +934,12 @@ export function useSocialCaptureRunsQuery(options?: {
     },
     refetchInterval: (query) => {
       const items = query.state.data?.items ?? [];
-      return items.some((run) => isActiveSocialCaptureRun(run))
-        ? pollIntervalMs
-        : false;
+      return resolveAiPollInterval(
+        items.some((run) => isActiveSocialCaptureRun(run)),
+        query.state.status,
+        query.state.errorUpdateCount,
+        pollIntervalMs,
+      );
     },
     retry: false,
   });

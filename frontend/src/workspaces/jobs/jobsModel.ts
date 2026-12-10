@@ -26,6 +26,7 @@ import type {
   JobListItem,
   JobSearchFacetOption,
   JobsFilterState,
+  JobsSortBy,
   RecentSearchEntry,
   RequestErrorInfo,
   RetrievalMode,
@@ -72,6 +73,32 @@ export const RETRIEVAL_MODE_OPTIONS: ReadonlyArray<{
   { value: 'semantic', label: 'Semantic' },
 ];
 
+export const SORT_BY_OPTIONS: ReadonlyArray<{
+  value: JobsSortBy;
+  label: string;
+}> = [
+  { value: 'relevance', label: 'Relevance' },
+  { value: 'posted_date_desc', label: 'Newest Posted' },
+  { value: 'posted_date_asc', label: 'Oldest Posted' },
+  { value: 'salary_desc', label: 'Salary: High to Low' },
+  { value: 'salary_asc', label: 'Salary: Low to High' },
+  { value: 'created_at_desc', label: 'Recently Added' },
+  { value: 'experience_asc', label: 'Experience: Low to High' },
+  { value: 'experience_desc', label: 'Experience: High to Low' },
+];
+
+const VALID_SORT_BY_VALUES = new Set<string>(
+  SORT_BY_OPTIONS.map((option) => option.value),
+);
+
+export function normalizeSortBy(raw?: string | null): JobsSortBy {
+  const normalized = String(raw ?? '').trim().toLowerCase();
+  if (VALID_SORT_BY_VALUES.has(normalized)) {
+    return normalized as JobsSortBy;
+  }
+  return 'relevance';
+}
+
 export const COUNTRY_OPTIONS: ReadonlyArray<{ value: CountryCode; label: string }> = [
   { value: 'ALL', label: 'All' },
   { value: 'HK', label: 'HK' },
@@ -105,6 +132,7 @@ const SOURCE_SLUG_PATTERN = /^[a-z][a-z0-9_]{1,31}$/;
 export const DEFAULT_JOBS_FILTERS: JobsFilterState = {
   q: '',
   retrievalMode: 'hybrid',
+  sortBy: 'relevance',
   country: 'ALL',
   directOnly: false,
   foldDuplicates: true,
@@ -180,6 +208,7 @@ export function filtersFromRouteSearch(search: JobsRouteSearch): JobsFilterState
     ...DEFAULT_JOBS_FILTERS,
     q: search.q?.trim() ?? '',
     retrievalMode,
+    sortBy: normalizeSortBy(search.sort_by),
     country: normalizeCountry(search.country),
     directOnly: Boolean(search.direct_only),
     foldDuplicates:
@@ -213,6 +242,9 @@ export function routeSearchFromFilters(
   if (filters.q.trim()) next.q = filters.q.trim();
   if (filters.retrievalMode !== 'hybrid') {
     next.retrieval_mode = filters.retrievalMode;
+  }
+  if (filters.sortBy !== 'relevance') {
+    next.sort_by = filters.sortBy;
   }
   if (filters.country !== 'ALL') next.country = filters.country;
   if (filters.directOnly) next.direct_only = true;
@@ -258,6 +290,7 @@ export interface JobSearchRequestPayload {
     }>;
   };
   retrieval_mode: RetrievalMode;
+  sort_by: JobsSortBy;
   page: number;
   page_size: number;
   include_facets: boolean;
@@ -351,11 +384,95 @@ export function buildJobSearchRequest(
         : [],
     },
     retrieval_mode: filters.retrievalMode,
+    sort_by: filters.sortBy,
     page,
     page_size: pageSize,
     include_facets: true,
     fold_duplicates: filters.foldDuplicates,
   };
+}
+
+function normalizedSetSignature(
+  values: readonly string[],
+  caseInsensitive = false,
+): string {
+  return Array.from(
+    new Set(
+      values
+        .map((item) => {
+          const trimmed = item.trim();
+          return caseInsensitive ? trimmed.toLowerCase() : trimmed;
+        })
+        .filter(Boolean),
+    ),
+  )
+    .sort()
+    .join('\u001f');
+}
+
+export function countUnappliedFilterChanges(
+  draft: JobsFilterState,
+  applied: JobsFilterState,
+): number {
+  let changes = 0;
+  if (draft.q.trim() !== applied.q.trim()) changes += 1;
+  if (draft.retrievalMode !== applied.retrievalMode) changes += 1;
+  if (draft.sortBy !== applied.sortBy) changes += 1;
+  if (draft.country !== applied.country) changes += 1;
+  if (draft.directOnly !== applied.directOnly) changes += 1;
+  if (draft.foldDuplicates !== applied.foldDuplicates) changes += 1;
+  if (
+    draft.industryL1.trim() !== applied.industryL1.trim() ||
+    draft.industryL2.trim() !== applied.industryL2.trim()
+  ) {
+    changes += 1;
+  }
+  if (
+    normalizedSetSignature(draft.sources, true) !==
+    normalizedSetSignature(applied.sources, true)
+  ) {
+    changes += 1;
+  }
+  if (
+    normalizedSetSignature(draft.skillIds, true) !==
+    normalizedSetSignature(applied.skillIds, true)
+  ) {
+    changes += 1;
+  }
+  if (draft.companyId.trim() !== applied.companyId.trim()) changes += 1;
+  if (
+    normalizedSetSignature(draft.categoryIds, false) !==
+    normalizedSetSignature(applied.categoryIds, false)
+  ) {
+    changes += 1;
+  }
+  if (draft.currency !== applied.currency) changes += 1;
+  if (
+    draft.salaryMin.trim() !== applied.salaryMin.trim() ||
+    draft.salaryMax.trim() !== applied.salaryMax.trim()
+  ) {
+    changes += 1;
+  }
+  if (
+    draft.experienceMin.trim() !== applied.experienceMin.trim() ||
+    draft.experienceMax.trim() !== applied.experienceMax.trim()
+  ) {
+    changes += 1;
+  }
+  if (
+    draft.postedDateFrom.trim() !== applied.postedDateFrom.trim() ||
+    draft.postedDateTo.trim() !== applied.postedDateTo.trim()
+  ) {
+    changes += 1;
+  }
+  return changes;
+}
+
+export function areFiltersEqual(
+  a: JobsFilterState,
+  b: JobsFilterState,
+): boolean {
+  return countUnappliedFilterChanges(a, b) === 0;
 }
 
 export function hasActiveFilters(filters: JobsFilterState): boolean {
@@ -968,10 +1085,18 @@ export function recordRecentSearch(filters: JobsFilterState): RecentSearchEntry[
   if (!hasActiveFilters(filters)) return readRecentSearches();
   const label = summarizeFilterState(filters);
   const current = readRecentSearches();
-  const { retrievalMode: _ignoredMode, ...comparableFilters } = filters;
+  const {
+    retrievalMode: _ignoredMode,
+    sortBy: _ignoredSortBy,
+    ...comparableFilters
+  } = filters;
   const signature = JSON.stringify(comparableFilters);
   const deduped = current.filter((entry) => {
-    const { retrievalMode: _entryMode, ...entryComparable } = entry.filters;
+    const {
+      retrievalMode: _entryMode,
+      sortBy: _entrySortBy,
+      ...entryComparable
+    } = entry.filters;
     return JSON.stringify(entryComparable) !== signature;
   });
   const next: RecentSearchEntry[] = [

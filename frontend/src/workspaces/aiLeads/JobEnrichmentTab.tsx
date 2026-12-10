@@ -223,7 +223,7 @@ export function JobEnrichmentTab({
   const parsedLimit = React.useMemo(() => {
     const num = Number(limitInput);
     if (!Number.isFinite(num) || num < 1) return 100;
-    return Math.min(Math.floor(num), 5000);
+    return Math.min(Math.floor(num), 10000);
   }, [limitInput]);
 
   const buildScopeFilters = React.useCallback((): PendingSelectionScope => {
@@ -488,7 +488,7 @@ export function JobEnrichmentTab({
               id="ai-run-limit"
               type="number"
               min={1}
-              max={5000}
+              max={10000}
               value={limitInput}
               onChange={(event) => setLimitInput(event.target.value)}
             />
@@ -633,7 +633,9 @@ export function JobEnrichmentTab({
                           onClick={() => stopMutation.mutate(run.id)}
                         >
                           <Square className="h-3.5 w-3.5" aria-hidden="true" />
-                          Stop
+                          {String(run.status || '').toLowerCase() === 'stopping'
+                            ? 'Force Stop'
+                            : 'Stop'}
                         </Button>
                       )}
                       {!active && run.failed_items > 0 && (

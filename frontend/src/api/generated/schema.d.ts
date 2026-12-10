@@ -4139,6 +4139,12 @@ export interface components {
              */
             retrieval_mode: "lexical" | "semantic" | "hybrid";
             scope: components["schemas"]["JobSearchScopeSchema"];
+            /**
+             * Sort By
+             * @default relevance
+             * @enum {string}
+             */
+            sort_by: "relevance" | "posted_date_desc" | "posted_date_asc" | "salary_desc" | "salary_asc" | "created_at_desc" | "experience_asc" | "experience_desc";
         };
         /**
          * JobSearchResponse
@@ -8294,6 +8300,8 @@ export interface operations {
                 salary_max?: number | null;
                 /** @description Fold suspected cross-source duplicate listings */
                 fold_duplicates?: boolean;
+                /** @description Sort order for search results */
+                sort_by?: ("relevance" | "posted_date_desc" | "posted_date_asc" | "salary_desc" | "salary_asc" | "created_at_desc" | "experience_asc" | "experience_desc") | "" | null;
                 /** @description Page number */
                 page?: number;
                 /** @description Items per page */
