@@ -1,0 +1,264 @@
+#!/usr/bin/env bash
+# Safe one-command production deployment script for the Ubuntu NAS.
+#
+# Features:
+#   - Tracks the NAS's currently checked-out branch by default (or --branch <name>)
+#   - Refuses dirty tracked working trees
+#   - Guards against interrupting active Prefect flows, crawl jobs, or AI enrichment runs (--force overrides)
+#   - Takes a verified rolling-3 pre-deploy Postgres snapshot before updating (--skip-backup overrides)
+#   - Fast-forwards directly to the previewed fetched commit (no mid-deploy commit drift)
+#   - Records rollback state in ~/backups/.deploy-state after git update succeeds
+#   - Waits for containers + Prefect work pools READY, runs smoke.sh, and prints rollback command on failure
+#
+# Usage:
+#   deploy/nas/deploy.sh [--branch <name>] [--force] [--skip-backup] [--no-build] [--dry-run]
+
+set -Eeuo pipefail
+export PATH="${PATH:+${PATH}:}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=deploy/nas/_common.sh
+source "${SCRIPT_DIR}/_common.sh"
+
+REPO_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+BACKUP_ROOT="${NAS_BACKUP_ROOT:-$HOME/backups}"
+TARGET_BRANCH=""
+FORCE=0
+SKIP_BACKUP=0
+NO_BUILD=0
+DRY_RUN=0
+PRE_DEPLOY_KEEP=3
+HEALTH_WAIT_SECONDS="${NAS_DEPLOY_HEALTH_WAIT_SECONDS:-180}"
+
+usage() {
+  cat <<'EOF'
+Usage: deploy/nas/deploy.sh [options]
+
+Options:
+  --branch <name>       Target git branch to track/deploy (default: current NAS branch)
+  --force               Proceed even if active crawl/AI/Prefect tasks are detected
+  --skip-backup         Skip pre-deploy PostgreSQL snapshot
+  --no-build            Skip Docker image rebuild and recreate containers (--force-recreate;
+                        reloads bind-mounted backend Python only; frontend SPA requires a build)
+  --dry-run             Fetch and preview incoming changes + active task check without modifying anything
+  --backup-root <dir>   Root directory for backups and deploy state (default: ~/backups)
+  -h, --help            Show this help message
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --branch)
+      [[ $# -ge 2 ]] || { echo "ERROR: --branch requires a value" >&2; exit 2; }
+      TARGET_BRANCH="$2"
+      shift 2
+      ;;
+    --force)
+      FORCE=1
+      shift
+      ;;
+    --skip-backup)
+      SKIP_BACKUP=1
+      shift
+      ;;
+    --no-build)
+      NO_BUILD=1
+      shift
+      ;;
+    --dry-run)
+      DRY_RUN=1
+      shift
+      ;;
+    --backup-root)
+      [[ $# -ge 2 ]] || { echo "ERROR: --backup-root requires a value" >&2; exit 2; }
+      BACKUP_ROOT="$2"
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "ERROR: Unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+validate_branch_name() {
+  local b="$1"
+  if [[ -z "$b" || "$b" == -* || "$b" == *".."* || ! "$b" =~ ^[A-Za-z0-9._/-]+$ ]]; then
+    echo "ERROR: Invalid git branch name: '$b'" >&2
+    exit 2
+  fi
+}
+
+if [[ -n "$TARGET_BRANCH" ]]; then
+  validate_branch_name "$TARGET_BRANCH"
+fi
+
+# Canonicalize BEFORE changing working directory to REPO_DIR
+BACKUP_ROOT="$(nas_canonical_path "$BACKUP_ROOT")"
+mkdir -p "$BACKUP_ROOT"
+chmod 700 "$BACKUP_ROOT"
+
+trap nas_release_lock EXIT
+nas_setup_signal_traps
+nas_acquire_lock "${BACKUP_ROOT}/.deploy"
+
+START_TS="$(date +%s)"
+cd "$REPO_DIR"
+
+# 1. Clean tracked working tree check
+dirty_tracked="$(git status --porcelain --untracked-files=no)"
+if [[ -n "$dirty_tracked" ]]; then
+  echo "ERROR: Refusing to deploy with uncommitted tracked changes on NAS:" >&2
+  echo "$dirty_tracked" >&2
+  echo "Fix code on your dev machine and push via Git instead of editing on the NAS." >&2
+  exit 1
+fi
+
+# 2. Resolve current/target branch
+CURRENT_BRANCH="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo "")"
+if [[ -z "$TARGET_BRANCH" ]]; then
+  if [[ -z "$CURRENT_BRANCH" ]]; then
+    echo "ERROR: NAS repository is in detached HEAD state. Pass --branch <branch> explicitly." >&2
+    exit 2
+  fi
+  TARGET_BRANCH="$CURRENT_BRANCH"
+fi
+PREV_COMMIT="$(git rev-parse HEAD)"
+PREV_BRANCH="${CURRENT_BRANCH:-DETACHED}"
+
+# 3. Active task guard (Prefect API + PostgreSQL crawl/enrichment tables)
+echo "[deploy] Checking for active crawl / AI enrichment / Prefect tasks..."
+if ! nas_check_active_tasks; then
+  if [[ "$FORCE" -eq 1 ]]; then
+    echo "[deploy] WARNING: Active tasks detected, continuing because --force was specified." >&2
+  else
+    echo "ERROR: Deployment aborted to avoid interrupting active tasks. Re-run with --force to override." >&2
+    exit 2
+  fi
+else
+  echo "[deploy] No blocking active tasks detected."
+fi
+
+# 4. Fetch remote once & validate fast-forward feasibility before mutating anything
+echo "[deploy] Fetching origin (target branch: ${TARGET_BRANCH})..."
+git fetch origin --prune
+if ! git rev-parse --verify --quiet "refs/remotes/origin/${TARGET_BRANCH}" >/dev/null; then
+  echo "ERROR: Remote branch 'origin/${TARGET_BRANCH}' does not exist." >&2
+  exit 1
+fi
+
+TARGET_COMMIT="$(git rev-parse "origin/${TARGET_BRANCH}")"
+if git show-ref --verify --quiet "refs/heads/${TARGET_BRANCH}"; then
+  LOCAL_BRANCH_COMMIT="$(git rev-parse "refs/heads/${TARGET_BRANCH}")"
+  if ! git merge-base --is-ancestor "$LOCAL_BRANCH_COMMIT" "$TARGET_COMMIT"; then
+    echo "ERROR: Local branch '${TARGET_BRANCH}' (${LOCAL_BRANCH_COMMIT:0:8}) cannot fast-forward to origin/${TARGET_BRANCH} (${TARGET_COMMIT:0:8})." >&2
+    exit 1
+  fi
+fi
+
+echo "[deploy] Current commit: ${PREV_COMMIT:0:8} (${PREV_BRANCH})"
+echo "[deploy] Target  commit: ${TARGET_COMMIT:0:8} (origin/${TARGET_BRANCH})"
+
+if [[ "$PREV_COMMIT" != "$TARGET_COMMIT" ]]; then
+  echo "[deploy] Incoming commits:"
+  git log --oneline "${PREV_COMMIT}..${TARGET_COMMIT}" | sed 's/^/  /'
+else
+  echo "[deploy] Already at latest commit on origin/${TARGET_BRANCH}."
+fi
+
+if [[ "$DRY_RUN" -eq 1 ]]; then
+  echo "[deploy] --dry-run enabled: stopping before backup, git update, and container restart."
+  exit 0
+fi
+
+# 5. Pre-flight check for required NAS local secret files
+if [[ ! -f "${REPO_DIR}/.env" ]]; then
+  echo "ERROR: Missing ${REPO_DIR}/.env on NAS." >&2
+  exit 1
+fi
+if [[ ! -f "${REPO_DIR}/deploy/nas/auth.caddy" ]]; then
+  echo "ERROR: Missing ${REPO_DIR}/deploy/nas/auth.caddy on NAS." >&2
+  exit 1
+fi
+
+# 6. Pre-deploy backup (rolling keep=3)
+PRE_DEPLOY_DUMP=""
+if [[ "$SKIP_BACKUP" -eq 0 ]]; then
+  backup_out="$("${SCRIPT_DIR}/backup.sh" --bucket pre-deploy --keep "$PRE_DEPLOY_KEEP" --backup-root "$BACKUP_ROOT")"
+  echo "$backup_out"
+  PRE_DEPLOY_DUMP="$(echo "$backup_out" | awk 'index($0, "BACKUP_FILE=") == 1 { print substr($0, 13) }' | tail -n 1)"
+else
+  echo "[deploy] Skipping pre-deploy backup (--skip-backup)."
+fi
+
+# 7. Fast-forward directly to the previewed TARGET_COMMIT (no second fetch)
+if [[ "$CURRENT_BRANCH" != "$TARGET_BRANCH" ]]; then
+  if git show-ref --verify --quiet "refs/heads/${TARGET_BRANCH}"; then
+    git checkout "$TARGET_BRANCH"
+    git merge --ff-only "$TARGET_COMMIT"
+  else
+    git checkout -b "$TARGET_BRANCH" "$TARGET_COMMIT"
+  fi
+else
+  git merge --ff-only "$TARGET_COMMIT"
+fi
+NEW_COMMIT="$(git rev-parse HEAD)"
+
+# 8. Persist rollback state AFTER git update succeeds
+STATE_FILE="${BACKUP_ROOT}/.deploy-state"
+(
+  umask 077
+  cat > "$STATE_FILE" <<EOF
+PREV_COMMIT=${PREV_COMMIT}
+PREV_BRANCH=${PREV_BRANCH}
+TARGET_BRANCH=${TARGET_BRANCH}
+PRE_DEPLOY_DUMP=${PRE_DEPLOY_DUMP}
+DEPLOYED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+EOF
+)
+chmod 600 "$STATE_FILE"
+
+# 9. Bring up NAS production stack
+COMPOSE_CMD=(docker compose -f "${REPO_DIR}/docker-compose.yml" -f "${REPO_DIR}/docker-compose.nas.yml")
+UP_ARGS=(up -d)
+if [[ "$NO_BUILD" -eq 0 ]]; then
+  UP_ARGS+=(--build)
+else
+  UP_ARGS+=(--force-recreate)
+fi
+
+echo "[deploy] Running: ${COMPOSE_CMD[*]} ${UP_ARGS[*]}"
+"${COMPOSE_CMD[@]}" "${UP_ARGS[@]}"
+
+echo "[deploy] Waiting for core containers healthy and Prefect work pools READY (timeout ${HEALTH_WAIT_SECONDS}s)..."
+if ! nas_wait_for_stack_ready "$HEALTH_WAIT_SECONDS"; then
+  echo "WARNING: Timed out waiting for stack/work pools readiness; proceeding to smoke diagnostics." >&2
+  "${COMPOSE_CMD[@]}" ps -a >&2 || true
+fi
+
+# 10. Post-deploy read-only smoke verification
+echo "[deploy] Running post-deploy smoke verification..."
+if ! "${SCRIPT_DIR}/smoke.sh" --repo-dir "$REPO_DIR"; then
+  echo "" >&2
+  echo "============================================================" >&2
+  echo "ERROR: Post-deploy smoke verification FAILED!" >&2
+  echo "Rollback code only:" >&2
+  echo "  ${SCRIPT_DIR}/rollback.sh --commit ${PREV_COMMIT} --force" >&2
+  if [[ -n "$PRE_DEPLOY_DUMP" ]]; then
+    echo "Rollback code + restore pre-deploy DB snapshot:" >&2
+    echo "  ${SCRIPT_DIR}/rollback.sh --commit ${PREV_COMMIT} --restore-db '${PRE_DEPLOY_DUMP}' --yes --force" >&2
+  fi
+  echo "============================================================" >&2
+  exit 1
+fi
+
+ELAPSED=$(( $(date +%s) - START_TS ))
+echo ""
+echo "[deploy] SUCCESS (${ELAPSED}s): ${PREV_COMMIT:0:8} -> ${NEW_COMMIT:0:8} on '${TARGET_BRANCH}'"
+[[ -n "$PRE_DEPLOY_DUMP" ]] && echo "[deploy] Pre-deploy backup: ${PRE_DEPLOY_DUMP}"
+exit 0
